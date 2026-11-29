@@ -15,8 +15,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   text-area size; every query and reply is logged at debug.
 - Cursor shape/colour from DECSCUSR, OSC 12/112, DECTCEM.
 - Box drawing, blocks and braille painted as pixel-snapped geometry; bold never dims.
-- Vertical pane padding is the terminal background so a first-row pill stays one cell tall;
-  left and right padding still use the edge cell's background.
+- No vertical pane padding: row 0 starts flush under the tab bar or pane header; left and right
+  padding still use the edge cell's background; a first-row pill stays one cell tall (12 px).
+  PTY row count comes from the full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
 - OSC 52 copy (paste from apps is refused); Ctrl+Shift+C/V copy/paste.
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
@@ -31,7 +32,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
 - New session (button, Ctrl+Shift+T): default shell in the active tab's cwd, else `C:\`.
 - Folder button right of New session: in-app directory picker (search, ".. (Parent Directory)",
-  folders only, starts at `C:\`, Enter starts a session there). No Windows browse dialog.
+  folders only, starts at `C:\`, Enter starts a session there). At most 8 full rows, scroll for
+  the rest, arrow-key selection kept fully visible, popup shifted up or left to stay in the
+  window (no half-cut row). No Windows browse dialog.
 - Plain shells take the name/icon of the agent running inside them (process snapshot).
 - Status: Idle (no dot) until the first work; Working while an agent reports it (OSC 7501)
   or, after Enter, while a child prints; Waiting once that work stops; Finished on exit.
@@ -58,13 +61,17 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
   lets you navigate up. Home (`%USERPROFILE%`) and a current-tab-folder button sit together.
   Browse-only tree, gitignored entries dimmed; selected-row highlight lines up with the indent;
-  "New tab here" on folders; the Files X hides the whole sidebar.
+  right-click — folder: "New terminal here" (default profile), one "Open <launcher name> here"
+  per launcher, "Reveal in Explorer", "Copy path"; file: same menu with cwd the parent, plus
+  "Open"; spawn via
+  `open_tab` / `run_launcher` (WSL default profiles keep the Windows path, no `/mnt/<drive>`
+  translation); the Files X hides the whole sidebar.
 - Archived (N): scrollable overlay upward over the sidebar (max about 60% of sidebar height).
   Esc or the header closes it. Launcher icons show their name on hover.
 
 ## File viewer
 
-- Clicking a file (tree, or a changes card) opens a read-only pane right of the terminal
+- Clicking a file (tree click, tree menu Open, or a changes card) opens a read-only pane right of the terminal
   (50/50, draggable divider), reusing the open pane. Tied to the tab it was opened in.
 - Header: path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X.
 - Esc closes it when the last click was in the viewer.
@@ -80,8 +87,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   until the shell reports a new path (or a different picker cd). Repeat picker cds within about
   a second are ignored.
 - The cwd chip opens the picker: "Search directories...", ".. (Parent Directory)", folders then
-  greyed files; arrows or click, Enter cds, typing filters, Esc. `cd` lines quote the path for
-  the active shell (PowerShell, cmd, or bash).
+  greyed files; arrows or click, Enter cds, typing filters, Esc. Same list rules as the sidebar
+  folder button (8 full rows, scroll, clamp inside the window, selection stays fully visible).
+  `cd` lines quote the path for the active shell (PowerShell, cmd, or bash).
 - The branch chip opens a menu of local branches (current marked, recent first); choosing one
   runs `git switch` off the UI thread. A dirty tree shows git's error in the popup (no
   create/delete).

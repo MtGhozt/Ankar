@@ -18,7 +18,9 @@ asserts only fire there, so a release-only check is not enough.
   `files::pane_split`, `app::strip_slots`, `ui_theme::cell_size`, `resize::hold_frame`),
   parsers (`osc`, `gitinfo::parse_head/parse_porcelain_z/parse_numstat_z`,
   `changes::parse_unified/compare_url`),   decisions (`status::next_status`, `stats::panel::stats_layout`,
-  `dir_picker::visible_rows/step`, `window_watch::changes/layout_untrusted`,
+  `dir_picker::visible_rows/step`, `dir_picker::dir_picker_popup_geom`,
+  `files::tree_menu_labels`, `files::tree_menu_cwd`,
+  `window_watch::changes/layout_untrusted`,
   `procs::has_foreground_child`, `layout::new_session_cwd`, `config::migrate`).
 - Panels that are hard to click headlessly (changes pane, inbox): render a few frames with
   `run_ui` and fake state so egui's debug asserts (id clashes, layout) still run.

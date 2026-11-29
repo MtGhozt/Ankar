@@ -14,7 +14,7 @@ Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini
 - Midterm-style UI: pure black terminal, gray chrome, project-grouped session sidebar
 - Configurable launchers (sidebar icon row + palette; Lucide icon + color per launcher)
 - Command palette (`Ctrl+Shift+K`)
-- Read-only project file viewer with syntect highlighting
+- Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get the Windows path (no `/mnt/<drive>` translation)
 - Zero network calls from the app itself
 - Fonts: Inter (UI) + Lucide subset (icons) — see `assets/fonts/LICENSES.md`
 
