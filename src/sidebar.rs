@@ -627,10 +627,10 @@ pub fn draw(
                     } else {
                         format!("{} {}", launcher.command, launcher.args.join(" "))
                     };
+                    let cmd_quoted = crate::shell::ShellKind::quote_powershell_literal(&cmd_line);
                     let script = format!(
-                        "Write-Host '{name} is not installed.' -ForegroundColor Yellow; Write-Host \"Command: {cmd}\" -ForegroundColor Cyan",
+                        "Write-Host '{name} is not installed.' -ForegroundColor Yellow; Write-Host ('Command: ' + {cmd_quoted}) -ForegroundColor Cyan",
                         name = launcher.name.replace('\'', "''"),
-                        cmd = cmd_line.replace('"', "'"),
                     );
                     let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), script];
                     let _ = workspace.open_command_tab(

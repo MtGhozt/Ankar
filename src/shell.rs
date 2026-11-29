@@ -14,6 +14,53 @@ pub enum ShellKind {
     Wsl { distro: Option<String> },
 }
 
+impl ShellKind {
+    /// PowerShell single-quoted literal, including the surrounding `'`.
+    pub fn quote_powershell_literal(s: &str) -> String {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('\'');
+        for ch in s.chars() {
+            if ch == '\'' {
+                out.push_str("''");
+            } else {
+                out.push(ch);
+            }
+        }
+        out.push('\'');
+        out
+    }
+
+    /// cmd.exe double-quoted literal, including the surrounding `"`.
+    pub fn quote_cmd_literal(s: &str) -> String {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        for ch in s.chars() {
+            if ch == '"' {
+                out.push_str("\"\"");
+            } else {
+                out.push(ch);
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    /// bash single-quoted literal, including the surrounding `'`.
+    pub fn quote_bash_literal(s: &str) -> String {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('\'');
+        for ch in s.chars() {
+            if ch == '\'' {
+                out.push_str("'\\''");
+            } else {
+                out.push(ch);
+            }
+        }
+        out.push('\'');
+        out
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ShellProfile {
     pub id: String,
@@ -150,4 +197,30 @@ fn decode_wsl_list(bytes: &[u8]) -> String {
         }
     }
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ShellKind;
+
+    #[test]
+    fn quote_powershell_literal_escapes_single_quotes() {
+        let s = "a b'&;$x";
+        assert_eq!(
+            ShellKind::quote_powershell_literal(s),
+            "'a b''&;$x'"
+        );
+    }
+
+    #[test]
+    fn quote_cmd_literal_escapes_double_quotes() {
+        let s = r#"a b"&;$x"#;
+        assert_eq!(ShellKind::quote_cmd_literal(s), r#""a b""&;$x""#);
+    }
+
+    #[test]
+    fn quote_bash_literal_escapes_single_quotes() {
+        let s = "a b'&;$x";
+        assert_eq!(ShellKind::quote_bash_literal(s), r"'a b'\''&;$x'");
+    }
 }

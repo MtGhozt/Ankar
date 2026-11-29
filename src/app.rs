@@ -133,12 +133,17 @@ impl AnkarApp {
         self.changes.open_here();
     }
 
-    /// Types `cd "<dir>"` into the active tab's focused shell (footer picker).
+    /// Types `cd` with a shell-appropriate quoted path into the active tab (footer picker).
     fn cd_active_shell(&mut self, dir: &std::path::Path) {
+        let kind = self
+            .workspace
+            .active_tab()
+            .map(|tab| self.workspace.profile_by_id(&tab.profile_id).kind)
+            .unwrap_or_else(|| crate::shell::default_profile().kind);
         if let Some(tab) = self.workspace.active_tab_mut() {
             let pane = tab.focused_pane;
             if let Some(session) = tab.sessions.get_mut(&pane) {
-                session.write(folder_pick::cd_command(dir).into_bytes());
+                session.write(folder_pick::cd_command(kind, dir).into_bytes());
             }
         }
     }
