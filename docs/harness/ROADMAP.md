@@ -13,7 +13,9 @@ Open work, most important first. Remove items when done (and add them to FEATURE
   (OS, host, kernel, uptime, shell, display, CPU, GPU, memory, disk, battery, locale), and a color
   palette strip. Read locally; no network. Reference: user's fastfetch screenshot.
 - Full optimization pass: keep Ankar's own private memory as low as possible with many tabs and
-  processes open (currently ~112 MB with 2 tabs, plus ~2–3 MB per console host). Profile
+  processes open (`docs/ram.md`: 104.4 MB Private for one idle tab; 3-tab scenario B still
+  pending; 116.0 MB for a 5-tab restored session with stats closed; plus ~2–3 MB per console
+  host). Profile
   allocations, glyph/texture caches, scrollback size, idle repaint, and per-session buffers.
 - Release to main when stable and not crashing: merge `estabilizacion` into `main`, then publish a
   tagged GitHub Release (for example, `v0.1.0`) with a downloadable Windows installer or zip asset,
@@ -54,8 +56,8 @@ Open work, most important first. Remove items when done (and add them to FEATURE
   0), shorter than the 16–17 px Windows Terminal figure; win metrics would be 16–17 and are not
   used; log once: `cell metrics:` in ankar-log.txt.
 - ConPTY: closing a tab or quitting does not leave OpenConsole.exe / "Console Window and PTY Host"
-  behind; the in-app "Ankar: N MB private · M console hosts" line was NOT built (Private Bytes
-  needs windows-sys feature `Win32_System_ProcessStatus`, not enabled).
+  behind; the stats pane shows Ankar private bytes and console-host count (sampled via
+  `procs::private_bytes_mb` while the pane is open; see `docs/ram.md`).
 
 ## Leftovers
 

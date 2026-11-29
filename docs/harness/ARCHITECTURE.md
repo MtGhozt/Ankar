@@ -15,6 +15,9 @@ the whole UI from state; nothing is retained between frames except that state.
 | `ankar-git-diff` | `ChangesPane::ensure_diffs` | one `git diff HEAD -- <file>` per file while the pane is open |
 | `ankar-git-job` | `ChangesPane::start` | commit, push, open PR URL, revert, discard all |
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
+| `ankar-stats` | `stats::loader` | stats snapshot (`compute` on a background thread) |
+| unnamed | `handoff_conpty_teardown` | ConPTY teardown worker (`conpty_teardown_worker`) |
+| unnamed | `stats::panel` | private-bytes sample (`private_bytes_mb`, console-host count) while the stats pane is open |
 
 Shared state between threads is `Arc<Mutex<..>>` / atomics owned by `TerminalSession` (cwd,
 agent info, last output time, exit code, clipboard, window size).
@@ -29,9 +32,11 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 ```
 
 - `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
-- Cell metrics: `ui_theme::cell_size(font)` = Hack advance from the font x
-  `round(ascent + descent + line_gap)`; `glyph_top_offset` centres each row's text;
-  `term_row_top` snaps rows to device pixels. Logged at startup and on resize.
+- Cell metrics: `ui_theme::cell_size_px` = glyph advance x
+  `round(ascent + descent)` (line gap is not part of the cell); `glyph_top_offset` puts the
+  face ascent on the row top (`ascent - baseline_from_galley_top`); `centered_glyph_top_offset`
+  is the old centred formula and the terminal view does not call it; `term_row_top` snaps rows
+  to device pixels. Logged at startup and on resize.
 - Box drawing, blocks and braille are geometry, not glyphs (view.rs), snapped to whole pixels.
 
 ## Resize

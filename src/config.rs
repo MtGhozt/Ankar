@@ -87,13 +87,6 @@ pub struct Config {
     /// Collapsed project group keys in the sidebar.
     #[serde(default)]
     pub collapsed_groups: Vec<String>,
-    /// Experimental custom title bar (off by default).
-    #[serde(default)]
-    pub custom_titlebar: bool,
-    /// Optional host-drawn pane status line for plain shells (off by default).
-    /// TUIs like Claude Code draw their own — leave false to avoid a double bar.
-    #[serde(default)]
-    pub pane_status_bar: bool,
     /// Filter for `ankar-log.txt` (same syntax as `RUST_LOG`, which overrides it).
     pub log_level: String,
     /// One-time migrations already applied. Missing in old files, so it reads as 0.
@@ -135,8 +128,6 @@ impl Default for Config {
             sidebar_width: default_sidebar_width(),
             dim_inactive_panes: true,
             collapsed_groups: Vec::new(),
-            custom_titlebar: false,
-            pane_status_bar: false,
             log_level: "info".into(),
             config_version: CONFIG_VERSION,
         }
@@ -421,6 +412,18 @@ color = "#8A8A8A"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_titlebar_keys_parse_but_are_not_saved() {
+        let cfg: Config = toml::from_str(
+            "custom_titlebar = true\npane_status_bar = true\nfont_size = 14.0\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.font_size, 14.0);
+        let saved = toml::to_string(&cfg).unwrap();
+        assert!(!saved.contains("custom_titlebar"));
+        assert!(!saved.contains("pane_status_bar"));
+    }
 
     #[test]
     fn sidebar_width_is_clamped_to_180_420() {
