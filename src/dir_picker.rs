@@ -33,48 +33,60 @@ fn full_rows_that_fit(vertical_space: f32, chrome_h: f32, row_h: f32, wanted_row
     ((for_list / row_h).floor() as usize).min(wanted_rows)
 }
 
+fn visible_row_count(entry_count: usize, wanted: usize, space: usize) -> usize {
+    if entry_count == 0 {
+        0
+    } else {
+        entry_count.min(wanted).min(space).max(1)
+    }
+}
+
 /// Clamp anchor inside `window` and pick an integer row count so list height is exactly `list_rows * row_h`.
-fn dir_picker_popup_geom(
-    anchor: Pos2,
-    window: Rect,
-    grows_down: bool,
-    chrome_h: f32,
-    row_h: f32,
-    width: f32,
-    wanted_rows: usize,
-) -> DirPickerPopupGeom {
+fn dir_picker_popup_geom(anchor: Pos2, window: Rect, grows_down: bool, entry_count: usize) -> DirPickerPopupGeom {
+    let chrome_h = popup_chrome_height();
     let mut x = anchor.x;
-    if x + width > window.right() {
-        x = window.right() - width;
+    if x + WIDTH > window.right() {
+        x = window.right() - WIDTH;
     }
     x = x.max(window.left());
 
     if grows_down {
         let mut y = anchor.y;
-        let mut n = full_rows_that_fit(window.bottom() - y, chrome_h, row_h, wanted_rows);
-        n = n.max(1);
-        let popup_h = chrome_h + n as f32 * row_h;
+        let space = full_rows_that_fit(window.bottom() - y, chrome_h, ROW_H, WANTED_ROWS).max(1);
+        let mut list_rows = visible_row_count(entry_count, WANTED_ROWS, space);
+        let popup_h = chrome_h + list_rows as f32 * ROW_H;
         if y + popup_h > window.bottom() {
             y = (window.bottom() - popup_h).max(window.top());
+            let space = full_rows_that_fit(window.bottom() - y, chrome_h, ROW_H, WANTED_ROWS).max(1);
+            list_rows = visible_row_count(entry_count, WANTED_ROWS, space);
         }
-        n = full_rows_that_fit(window.bottom() - y, chrome_h, row_h, wanted_rows).max(1);
         DirPickerPopupGeom {
             anchor: Pos2::new(x, y),
-            list_rows: n,
+            list_rows,
         }
     } else {
         let mut y = anchor.y;
-        let mut n = full_rows_that_fit(y - window.top(), chrome_h, row_h, wanted_rows);
-        n = n.max(1);
-        let popup_h = chrome_h + n as f32 * row_h;
+        let space = full_rows_that_fit(y - window.top(), chrome_h, ROW_H, WANTED_ROWS).max(1);
+        let mut list_rows = visible_row_count(entry_count, WANTED_ROWS, space);
+        let popup_h = chrome_h + list_rows as f32 * ROW_H;
         if y - popup_h < window.top() {
             y = window.top() + popup_h;
+            let space = full_rows_that_fit(y - window.top(), chrome_h, ROW_H, WANTED_ROWS).max(1);
+            list_rows = visible_row_count(entry_count, WANTED_ROWS, space);
         }
-        n = full_rows_that_fit(y - window.top(), chrome_h, row_h, wanted_rows).max(1);
         DirPickerPopupGeom {
             anchor: Pos2::new(x, y),
-            list_rows: n,
+            list_rows,
         }
+    }
+}
+
+fn prime_popup_area_size(ctx: &egui::Context, area_id: egui::Id, size: Vec2, forget: bool) {
+    let layer_id = egui::LayerId::new(egui::Order::Foreground, area_id);
+    let mut state = egui::AreaState::load(ctx, area_id).unwrap_or_default();
+    if forget || state.size != Some(size) {
+        state.size = Some(size);
+        ctx.memory_mut(|m| m.areas_mut().set_state(layer_id, state));
     }
 }
 
@@ -109,6 +121,7 @@ pub struct DirPicker {
     folders_only: bool,
     /// Parent and folder rows navigate in the listing; Enter picks the current directory.
     new_session: bool,
+    forget_popup_size: bool,
 }
 
 /// Folders first, then files, each sorted case-insensitively; dot entries hidden like Warp.
@@ -207,6 +220,7 @@ impl DirPicker {
         self.dir = Some(cwd.to_path_buf());
         self.query.clear();
         self.just_opened = true;
+        self.forget_popup_size = true;
         let rows = visible_rows(&self.entries, cwd.parent().is_some(), "");
         self.selected = first_selectable(&rows, &self.entries);
     }
@@ -226,6 +240,7 @@ impl DirPicker {
         self.dir = Some(start);
         self.query.clear();
         self.just_opened = true;
+        self.forget_popup_size = true;
         let has_parent = self.dir.as_ref().and_then(|d| d.parent()).is_some();
         let rows = visible_rows(&self.entries, has_parent, "");
         self.selected = first_selectable(&rows, &self.entries);
@@ -246,6 +261,7 @@ impl DirPicker {
                     self.entries = list(cwd, false);
                     self.dir = Some(cwd.to_path_buf());
                     self.query.clear();
+                    self.forget_popup_size = true;
                     let rows = visible_rows(&self.entries, cwd.parent().is_some(), "");
                     self.selected = first_selectable(&rows, &self.entries);
                 }
@@ -285,20 +301,26 @@ impl DirPicker {
         } else {
             (Align2::LEFT_BOTTOM, egui::Id::unique("footer_dir_picker"))
         };
-        let window = ctx.content_rect();
+        let window = ctx.viewport_rect();
         let chrome = popup_chrome_height();
+        let entry_count = rows.len();
         let geom = if self.new_session {
-            dir_picker_popup_geom(anchor, window, true, chrome, ROW_H, WIDTH, WANTED_ROWS)
+            dir_picker_popup_geom(anchor, window, true, entry_count)
         } else {
             let anchor = clamp_footer_popup_anchor(ctx, anchor);
-            dir_picker_popup_geom(anchor, window, false, chrome, ROW_H, WIDTH, WANTED_ROWS)
+            dir_picker_popup_geom(anchor, window, false, entry_count)
         };
         let list_rows = geom.list_rows;
         let anchor = geom.anchor;
+        let scroll_h = ROW_H * list_rows as f32;
+        let popup_size = Vec2::new(WIDTH, chrome + scroll_h);
+        let forget = std::mem::take(&mut self.forget_popup_size);
+        prime_popup_area_size(ctx, area_id, popup_size, forget);
         let area = egui::Area::new(area_id)
             .order(egui::Order::Foreground)
             .pivot(pivot)
             .fixed_pos(anchor)
+            .default_size(popup_size)
             .show(ctx, |ui| {
                 Frame::NONE
                     .fill(ui_theme::SURFACE_2)
@@ -330,8 +352,9 @@ impl DirPicker {
                         let (line, _) = ui.allocate_exact_size(Vec2::new(WIDTH, 5.0), Sense::hover());
                         ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, ui_theme::CHIP_BORDER));
                         egui::ScrollArea::vertical()
-                            .max_height(ROW_H * list_rows as f32)
-                            .auto_shrink([false, true])
+                            .max_height(scroll_h)
+                            .min_scrolled_height(scroll_h)
+                            .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 for (i, &row) in rows.iter().enumerate() {
                                     if let Some(hit) = self.row(ui, i, row, scroll_to == Some(i)) {
@@ -366,6 +389,7 @@ impl DirPicker {
                 self.entries = list(&next, true);
                 self.dir = Some(next);
                 self.query.clear();
+                self.forget_popup_size = true;
                 let rows = visible_rows(&self.entries, self.dir.as_ref().and_then(|d| d.parent()).is_some(), "");
                 self.selected = first_selectable(&rows, &self.entries);
                 return None;
@@ -463,19 +487,32 @@ mod tests {
     }
 
     #[test]
+    fn visible_row_count_respects_entries_wanted_and_space() {
+        assert_eq!(visible_row_count(0, WANTED_ROWS, WANTED_ROWS), 0);
+        assert_eq!(visible_row_count(2, WANTED_ROWS, WANTED_ROWS), 2);
+        assert_eq!(visible_row_count(32, WANTED_ROWS, WANTED_ROWS), WANTED_ROWS);
+        assert_eq!(visible_row_count(32, WANTED_ROWS, 3), 3);
+    }
+
+    #[test]
     fn popup_geom_uses_eight_rows_when_space_allows() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-        let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, chrome, ROW_H, WIDTH, WANTED_ROWS);
+        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 32);
         assert_eq!(g.list_rows, WANTED_ROWS);
         assert_eq!(g.anchor, Pos2::new(100.0, 100.0));
     }
 
     #[test]
+    fn popup_geom_caps_rows_to_entry_count() {
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 2);
+        assert_eq!(g.list_rows, 2);
+    }
+
+    #[test]
     fn popup_geom_clamps_right_overflow() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0));
-        let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(80.0, 100.0), window, true, chrome, ROW_H, WIDTH, WANTED_ROWS);
+        let g = dir_picker_popup_geom(Pos2::new(80.0, 100.0), window, true, 32);
         assert_eq!(g.anchor.x, window.right() - WIDTH);
     }
 
@@ -483,7 +520,7 @@ mod tests {
     fn popup_geom_shifts_up_and_fewer_rows_when_bottom_overflow() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 200.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(50.0, 150.0), window, true, chrome, ROW_H, WIDTH, WANTED_ROWS);
+        let g = dir_picker_popup_geom(Pos2::new(50.0, 150.0), window, true, 32);
         let popup_h = chrome + g.list_rows as f32 * ROW_H;
         assert!(g.anchor.y + popup_h <= window.bottom() + 0.01);
         assert!(g.list_rows < WANTED_ROWS);
@@ -493,9 +530,9 @@ mod tests {
     fn popup_geom_short_window_fits_integer_rows_only() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 120.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(20.0, 20.0), window, true, chrome, ROW_H, WIDTH, WANTED_ROWS);
+        let g = dir_picker_popup_geom(Pos2::new(20.0, 20.0), window, true, 32);
         let fit = full_rows_that_fit(window.bottom() - g.anchor.y, chrome, ROW_H, WANTED_ROWS).max(1);
-        assert_eq!(g.list_rows, fit);
+        assert_eq!(g.list_rows, visible_row_count(32, WANTED_ROWS, fit));
         let popup_h = chrome + g.list_rows as f32 * ROW_H;
         assert!(g.anchor.y + popup_h <= window.bottom() + 0.01);
     }
@@ -504,7 +541,7 @@ mod tests {
     fn popup_geom_grows_up_from_footer_anchor() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(200.0, 380.0), window, false, chrome, ROW_H, WIDTH, WANTED_ROWS);
+        let g = dir_picker_popup_geom(Pos2::new(200.0, 380.0), window, false, 32);
         let popup_h = chrome + g.list_rows as f32 * ROW_H;
         assert!(g.anchor.y - popup_h >= window.top() - 0.01);
         assert_eq!(g.list_rows, WANTED_ROWS);
