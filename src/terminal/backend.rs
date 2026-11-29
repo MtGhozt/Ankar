@@ -22,6 +22,34 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const MAX_SCROLLBACK: usize = 50_000;
+// shortcut: viewport rows + 200, raise the tail if a hidden tab should keep a longer history
+const HIDDEN_SCROLLBACK_TAIL: usize = 200;
+
+fn term_config(scrollback_lines: usize) -> term::Config {
+    term::Config {
+        scrolling_history: scrollback_lines,
+        default_cursor_style: CursorStyle {
+            shape: CursorShape::Beam,
+            blinking: false,
+        },
+        ..term::Config::default()
+    }
+}
+
+/// History lines kept above the viewport while a tab is off screen, never above the configured cap.
+/// Raising the limit later does not bring back lines this cap already dropped.
+pub(crate) fn hidden_history_limit(screen_lines: usize, configured: usize) -> usize {
+    screen_lines
+        .saturating_add(HIDDEN_SCROLLBACK_TAIL)
+        .min(configured)
+}
+
+fn apply_history_limit<T: EventListener>(term: &mut Term<T>, limit: usize) {
+    // Caps primary scrollback (inactive on the alt screen) and the visible grid.
+    // Dropped lines stay dropped; a higher limit only admits new output.
+    term.set_options(term_config(limit));
+    term.grid_mut().update_history(limit);
+}
 
 /// What `TerminalSession::resize` did this frame.
 pub enum ResizeState {
@@ -185,6 +213,8 @@ pub struct TerminalSession {
     /// When the user last sent Enter: work starts with a submitted command or prompt.
     last_submit: Option<Instant>,
     pub colors: TermColors,
+    scrollback_lines: usize,
+    history_capped: bool,
 }
 
 impl TerminalSession {
@@ -214,15 +244,8 @@ impl TerminalSession {
         };
 
         let history = scrollback_lines.min(MAX_SCROLLBACK);
-        let config = term::Config {
-            scrolling_history: history,
-            // Midterm bar until an app picks a shape with DECSCUSR (DECSCUSR 0 returns here).
-            default_cursor_style: CursorStyle {
-                shape: CursorShape::Beam,
-                blinking: false,
-            },
-            ..term::Config::default()
-        };
+        // Midterm bar until an app picks a shape with DECSCUSR (DECSCUSR 0 returns here).
+        let config = term_config(history);
         let terminal_size = TerminalSize::default();
         let pty = tty::new(&pty_config, terminal_size.into(), id)
             .map_err(|e| anyhow::anyhow!("failed to open PTY for {program}: {e}"))?;
@@ -413,6 +436,8 @@ impl TerminalSession {
             pty_thread: Some(pty_thread),
             last_submit: None,
             colors,
+            scrollback_lines: history,
+            history_capped: false,
         })
     }
 
@@ -433,10 +458,32 @@ impl TerminalSession {
         self.visible.store(visible, Ordering::SeqCst);
     }
 
-    /// Drop viewport cells for background tabs so clones do not linger.
+    /// Drop viewport cells for background tabs and cap scrollback to the last screen plus a short tail.
     pub fn release_snapshot(&mut self) {
         self.snapshot.cells.clear();
         self.snapshot.cells.shrink_to(0);
+        self.cap_hidden_scrollback();
+    }
+
+    fn cap_hidden_scrollback(&mut self) {
+        if self.history_capped {
+            return;
+        }
+        let cap = hidden_history_limit(self.size.num_lines as usize, self.scrollback_lines);
+        if cap >= self.scrollback_lines {
+            return;
+        }
+        self.history_capped = true;
+        apply_history_limit(&mut self.term.lock(), cap);
+    }
+
+    /// Configured scrollback for new output. Lines the hidden cap already dropped stay dropped.
+    pub fn restore_scrollback(&mut self) {
+        if !self.history_capped {
+            return;
+        }
+        self.history_capped = false;
+        apply_history_limit(&mut self.term.lock(), self.scrollback_lines);
     }
 
     pub fn is_exited(&self) -> bool {
@@ -1199,6 +1246,76 @@ mod tests {
             Some((0x76, 0x99, 0xFE)),
             "default is the Ankar accent blue"
         );
+    }
+
+    #[test]
+    fn hidden_tab_keeps_the_last_screen_and_caps_scrollback() {
+        use alacritty_terminal::vte::ansi::Processor;
+        const SCREEN: usize = 8;
+        const CONFIGURED: usize = 2_000;
+        let cap = hidden_history_limit(SCREEN, CONFIGURED);
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(term_config(CONFIGURED), &TermSize::new(20, SCREEN), EventProxy(tx));
+        let mut parser: Processor = Processor::new();
+        for n in 0..400u32 {
+            let line = format!("M{n:04}\r\n");
+            parser.advance(&mut term, line.as_bytes());
+        }
+        let history = term.grid().total_lines() - term.grid().screen_lines();
+        assert!(history > cap, "fixture scrollback should exceed the hidden cap");
+        let last_screen = viewport_chars(&term);
+        assert!(
+            last_screen.contains("M0399"),
+            "last screen should still hold the newest line"
+        );
+
+        apply_history_limit(&mut term, cap);
+
+        let capped = term.grid().total_lines() - term.grid().screen_lines();
+        assert_eq!(capped, cap, "hidden scrollback drops to the cap");
+        assert_eq!(viewport_chars(&term), last_screen, "last screen stays");
+        assert!(
+            !grid_text(&term).contains("M0000"),
+            "lines above the cap are dropped"
+        );
+
+        // Showing the tab again raises the cap for new output; dropped lines stay dropped.
+        apply_history_limit(&mut term, CONFIGURED);
+        assert!(
+            !grid_text(&term).contains("M0000"),
+            "dropped lines stay dropped"
+        );
+        for _ in 0..50 {
+            parser.advance(&mut term, b"Z\r\n");
+        }
+        let grown = term.grid().total_lines() - term.grid().screen_lines();
+        assert!(grown > cap, "new output can use the restored scrollback cap");
+    }
+
+    fn viewport_chars(term: &Term<EventProxy>) -> String {
+        let grid = term.grid();
+        let mut out = String::new();
+        for line in 0..grid.screen_lines() as i32 {
+            let row = &grid[Line(line)];
+            for col in 0..grid.columns() {
+                out.push(row[Column(col)].c);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn grid_text(term: &Term<EventProxy>) -> String {
+        let grid = term.grid();
+        let top = -(grid.total_lines().saturating_sub(grid.screen_lines()) as i32);
+        let mut out = String::new();
+        for line in top..grid.screen_lines() as i32 {
+            let row = &grid[Line(line)];
+            for col in 0..grid.columns() {
+                out.push(row[Column(col)].c);
+            }
+        }
+        out
     }
 
     #[test]

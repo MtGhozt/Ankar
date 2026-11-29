@@ -426,6 +426,8 @@ impl eframe::App for AnkarApp {
                 session.set_visible(tab_visible);
                 if !tab_visible {
                     session.release_snapshot();
+                } else {
+                    session.restore_scrollback();
                 }
             }
         }

@@ -21,6 +21,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Zoom: Ctrl+= / Ctrl+- / Ctrl+0, 8..24 px, "12 px" toast for a second; size persisted.
 - Resize: 80 ms debounce, grid and PTY together, last frame held until the app redraws;
   minimized or tiny transient frames never resize; a DPI change applies at once.
+- Hidden tabs keep the last screen plus 200 lines of scrollback. Older lines are dropped
+  and stay dropped; showing the tab again lets new output fill the configured scrollback.
 
 ## Tabs, panes and sessions
 
