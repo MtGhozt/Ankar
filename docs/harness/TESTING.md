@@ -18,6 +18,7 @@ asserts only fire there, so a release-only check is not enough.
   `files::pane_split`, `app::strip_slots`, `ui_theme::cell_size`, `resize::hold_frame`),
   parsers (`osc`, `gitinfo::parse_head/parse_porcelain_z/parse_numstat_z`,
   `changes::parse_unified/compare_url`),   decisions (`status::next_status`, `stats::panel::stats_layout`,
+  `dir_picker::session_key_action`, `dir_picker::new_session_cwd`,
   `dir_picker::visible_rows/step`, `dir_picker::dir_picker_popup_geom`,
   `files::tree_menu_labels`, `files::tree_menu_cwd`,
   `window_watch::changes/layout_untrusted`,

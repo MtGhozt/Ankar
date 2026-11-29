@@ -32,8 +32,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
 - New session (button, Ctrl+Shift+T): default shell in the active tab's cwd, else `C:\`.
 - Folder button right of New session: in-app directory picker (search, ".. (Parent Directory)",
-  folders only, starts at `C:\`, Enter starts a session there). At most 8 full rows, scroll for
-  the rest, arrow-key selection kept fully visible, popup shifted up or left to stay in the
+  folders only, starts at `C:\`). Enter, click, or double-click opens a folder; **Open here** or
+  Ctrl+Enter starts a session (current directory or selected row). Header and rows share the Files
+  tree right-click menu; the new tab is focused when the picker closes. At most 8 full rows, scroll
+  for the rest, arrow-key selection kept fully visible, popup shifted up or left to stay in the
   window (no half-cut row). No Windows browse dialog.
 - Plain shells take the name/icon of the agent running inside them (process snapshot).
 - Status: Idle (no dot) until the first work; Working while an agent reports it (OSC 7501)

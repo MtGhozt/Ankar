@@ -10,6 +10,7 @@ Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini
 - Shell profiles: PowerShell, cmd, WSL (distros via `wsl -l -q`)
 - Session sidebar grouped by project folder, with pins and archives
 - Session restore from `%APPDATA%\ankar\sessions.json`
+- New-session folder picker: Enter or click to browse; **Open here** or Ctrl+Enter to start; header and row menus match the Files tree
 - Status detection: active / waiting / finished + Windows toasts when unfocused
 - Midterm-style UI: pure black terminal, gray chrome, project-grouped session sidebar
 - Configurable launchers (sidebar icon row + palette; Lucide icon + color per launcher)
