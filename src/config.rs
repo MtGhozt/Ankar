@@ -263,18 +263,22 @@ impl Config {
     /// Returns `(config, load_failed)`. When `load_failed` is true the on-disk
     /// TOML was unreadable/unparseable — callers must not overwrite it on exit.
     pub fn load_or_create() -> anyhow::Result<(Self, bool)> {
-        let dir = Self::config_dir()?;
-        fs::create_dir_all(&dir)?;
-        let path = Self::config_path()?;
+        Self::load_or_create_at(&Self::config_path()?)
+    }
+
+    fn load_or_create_at(path: &Path) -> anyhow::Result<(Self, bool)> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
         if path.exists() {
-            let text = fs::read_to_string(&path)?;
+            let text = fs::read_to_string(path)?;
             match toml::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
                     cfg.sidebar_width = Self::clamp_sidebar_width(cfg.sidebar_width);
                     cfg.merge_default_launchers();
                     if cfg.migrate() {
                         log::info!("config migrated to version {CONFIG_VERSION} (font_size {})", cfg.font_size);
-                        if let Err(e) = cfg.save() {
+                        if let Err(e) = cfg.save_to(path) {
                             log::warn!("could not save migrated config: {e}");
                         }
                     }
@@ -282,8 +286,8 @@ impl Config {
                 }
                 Err(e) => {
                     log::warn!("config.toml parse failed: {e}");
-                    let bad = dir.join("config.toml.bad");
-                    if let Err(copy_err) = fs::copy(&path, &bad) {
+                    let bad = path.with_extension("toml.bad");
+                    if let Err(copy_err) = fs::copy(path, &bad) {
                         log::warn!("could not back up broken config.toml: {copy_err}");
                     } else {
                         log::warn!("broken config copied to {}", bad.display());
@@ -293,7 +297,7 @@ impl Config {
             }
         } else {
             let cfg = Config::default();
-            cfg.write_default_file(&path)?;
+            cfg.write_default_file(path)?;
             Ok((cfg, false))
         }
     }
@@ -335,10 +339,12 @@ impl Config {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        let path = Self::config_path()?;
+        self.save_to(&Self::config_path()?)
+    }
+
+    fn save_to(&self, path: &Path) -> anyhow::Result<()> {
         let text = toml::to_string_pretty(self)?;
-        fs::write(path, text)?;
-        Ok(())
+        crate::persist::atomic_write(path, &text)
     }
 
     fn write_default_file(&self, path: &Path) -> anyhow::Result<()> {
@@ -408,8 +414,7 @@ color = "#8A8A8A"
             log_level = self.log_level,
             config_version = self.config_version,
         );
-        fs::write(path, body)?;
-        Ok(())
+        crate::persist::atomic_write(path, &body)
     }
 }
 
@@ -438,6 +443,35 @@ mod tests {
         assert!(custom.migrate());
         assert_eq!(custom.font_size, 15.0, "other sizes are the user's choice");
         assert!(!Config::default().migrate(), "new configs start migrated");
+    }
+
+    #[test]
+    fn atomic_save_round_trip_leaves_no_tmp_or_bak() {
+        let dir = std::env::temp_dir().join(format!("ankar-cfg-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let cfg = Config { font_size: 17.5, ..Config::default() };
+        cfg.save_to(&path).unwrap();
+        let loaded: Config = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(loaded.font_size, 17.5);
+        assert!(!path.with_extension("toml.tmp").exists());
+        assert!(!path.with_extension("toml.bak").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unparseable_config_is_left_byte_for_byte() {
+        let dir = std::env::temp_dir().join(format!("ankar-cfg-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let original = b"this is not toml [[[";
+        fs::write(&path, original).unwrap();
+        let (_cfg, failed) = Config::load_or_create_at(&path).unwrap();
+        assert!(failed);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

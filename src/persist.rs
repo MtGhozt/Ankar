@@ -101,11 +101,12 @@ pub fn save_workspace(ws: &Workspace, archived: &[ArchivedSession]) -> anyhow::R
     Ok(())
 }
 
-fn atomic_write(path: &Path, text: &str) -> anyhow::Result<()> {
-    let tmp = path.with_extension("json.tmp");
+pub(crate) fn atomic_write(path: &Path, text: &str) -> anyhow::Result<()> {
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    let tmp = path.with_extension(format!("{ext}.tmp"));
     fs::write(&tmp, text)?;
     if path.exists() {
-        let bak = path.with_extension("json.bak");
+        let bak = path.with_extension(format!("{ext}.bak"));
         let _ = fs::remove_file(&bak);
         fs::rename(path, &bak)?;
         if let Err(e) = fs::rename(&tmp, path) {
