@@ -220,9 +220,9 @@ impl FileViewer {
         self.set_root(self.synced_cwd.clone());
     }
 
-    /// Draw the tree (browsing only; a clicked file opens in the viewer pane). Returns a folder
-    /// that asked for a new tab ("New tab here").
-    pub fn draw(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+    /// Draw the tree. A clicked file opens in the viewer pane. A context-menu spawn
+    /// (new terminal or one configured launcher) is returned for the sidebar to run.
+    pub fn draw(&mut self, ui: &mut Ui, launcher_names: &[&str]) -> Option<FileTreeSpawn> {
         // Just the path, truncated; the close X lives in the sidebar's header row.
         let (header, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
         if let Some(root) = &self.root {
@@ -295,7 +295,7 @@ impl FileViewer {
 
         let root = self.root.clone().unwrap_or(root);
         let mut clicked: Option<PathBuf> = None;
-        let mut new_tab: Option<PathBuf> = None;
+        let mut spawn: Option<FileTreeSpawn> = None;
         egui::ScrollArea::vertical()
             .id_salt("file_tree")
             .show(ui, |ui| {
@@ -304,14 +304,18 @@ impl FileViewer {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| root.display().to_string());
-                tree_row(ui, None, Icon::Folder, &root_name, true, false);
+                let root_resp = tree_row(ui, None, Icon::Folder, &root_name, true, false);
+                root_resp.context_menu(|ui| {
+                    tree_context_menu(ui, &root, true, launcher_names, &mut clicked, &mut spawn);
+                });
                 ui.indent(("tree_root", &root), |ui| {
                     draw_tree(
                         ui,
                         &root,
                         self.open_file.as_ref(),
                         &mut clicked,
-                        &mut new_tab,
+                        &mut spawn,
+                        launcher_names,
                         &mut self.dir_cache,
                         &mut self.expanded,
                     );
@@ -321,7 +325,7 @@ impl FileViewer {
         if let Some(path) = clicked {
             self.open_in_pane(ui.ctx(), path);
         }
-        new_tab
+        spawn
     }
 
     /// Shows `path` in the viewer pane (tree click, or "Open in viewer" from the changes pane).
@@ -516,6 +520,77 @@ pub enum PaneAction {
     Close,
 }
 
+/// File-tree menu asked for a new terminal or a configured launcher. The sidebar spawns it.
+#[derive(Debug)]
+pub enum FileTreeSpawn {
+    NewTerminal(PathBuf),
+    Launcher { index: usize, cwd: PathBuf },
+}
+
+/// Menu row, in display order. Files start with Open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TreeMenuKind {
+    Open,
+    NewTerminal,
+    Launcher(usize),
+    Reveal,
+    CopyPath,
+}
+
+fn tree_menu_labels(is_file: bool, launcher_names: &[&str]) -> Vec<(String, TreeMenuKind)> {
+    let mut items = Vec::with_capacity(launcher_names.len() + 4);
+    if is_file {
+        items.push(("Open".to_string(), TreeMenuKind::Open));
+    }
+    items.push(("New terminal here".to_string(), TreeMenuKind::NewTerminal));
+    for (index, name) in launcher_names.iter().enumerate() {
+        items.push((format!("Open {name} here"), TreeMenuKind::Launcher(index)));
+    }
+    items.push(("Reveal in Explorer".to_string(), TreeMenuKind::Reveal));
+    items.push(("Copy path".to_string(), TreeMenuKind::CopyPath));
+    items
+}
+
+/// Folder stays itself. A file uses its parent; a missing parent keeps the file path.
+fn tree_menu_cwd(path: &Path, is_dir: bool) -> PathBuf {
+    if is_dir {
+        return path.to_path_buf();
+    }
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(path)
+        .to_path_buf()
+}
+
+fn tree_context_menu(
+    ui: &mut Ui,
+    path: &Path,
+    is_dir: bool,
+    launcher_names: &[&str],
+    open: &mut Option<PathBuf>,
+    spawn: &mut Option<FileTreeSpawn>,
+) {
+    for (label, kind) in tree_menu_labels(!is_dir, launcher_names) {
+        if ui.button(label).clicked() {
+            match kind {
+                TreeMenuKind::Open => *open = Some(path.to_path_buf()),
+                TreeMenuKind::NewTerminal => {
+                    *spawn = Some(FileTreeSpawn::NewTerminal(tree_menu_cwd(path, is_dir)));
+                }
+                TreeMenuKind::Launcher(index) => {
+                    *spawn = Some(FileTreeSpawn::Launcher {
+                        index,
+                        cwd: tree_menu_cwd(path, is_dir),
+                    });
+                }
+                TreeMenuKind::Reveal => reveal_in_explorer(path, is_dir),
+                TreeMenuKind::CopyPath => ui.ctx().copy_text(path.display().to_string()),
+            }
+            ui.close();
+        }
+    }
+}
+
 fn read_file_capped(path: &Path) -> std::io::Result<(String, bool)> {
     let mut file = File::open(path)?;
     let mut buf = Vec::new();
@@ -679,12 +754,14 @@ fn tree_row(
     resp
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_tree(
     ui: &mut Ui,
     dir: &Path,
     selected: Option<&PathBuf>,
     clicked: &mut Option<PathBuf>,
-    new_tab: &mut Option<PathBuf>,
+    spawn: &mut Option<FileTreeSpawn>,
+    launcher_names: &[&str],
     cache: &mut HashMap<PathBuf, Vec<DirEntryInfo>>,
     expanded: &mut HashSet<PathBuf>,
 ) {
@@ -696,14 +773,7 @@ fn draw_tree(
             let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
             let resp = tree_row(ui, Some(chevron), Icon::Folder, &entry.name, false, entry.ignored);
             resp.context_menu(|ui| {
-                if ui.button("New tab here").clicked() {
-                    *new_tab = Some(entry.path.clone());
-                    ui.close();
-                }
-                if ui.button("Reveal in Explorer").clicked() {
-                    reveal_in_explorer(&entry.path, true);
-                    ui.close();
-                }
+                tree_context_menu(ui, &entry.path, true, launcher_names, clicked, spawn);
             });
             if resp.clicked() {
                 if open {
@@ -714,17 +784,23 @@ fn draw_tree(
             }
             if open {
                 ui.indent(entry.path.as_os_str(), |ui| {
-                    draw_tree(ui, &entry.path, selected, clicked, new_tab, cache, expanded);
+                    draw_tree(
+                        ui,
+                        &entry.path,
+                        selected,
+                        clicked,
+                        spawn,
+                        launcher_names,
+                        cache,
+                        expanded,
+                    );
                 });
             }
         } else {
             let is_sel = selected == Some(&entry.path);
             let resp = tree_row(ui, None, Icon::File, &entry.name, is_sel, entry.ignored);
             resp.context_menu(|ui| {
-                if ui.button("Reveal in Explorer").clicked() {
-                    reveal_in_explorer(&entry.path, false);
-                    ui.close();
-                }
+                tree_context_menu(ui, &entry.path, false, launcher_names, clicked, spawn);
             });
             if resp.clicked() {
                 *clicked = Some(entry.path);
@@ -857,5 +933,43 @@ mod tests {
         assert!(!is_dir_ignored(&rules, "src")); // sub-path pattern is not a name match
         assert!(!is_dir_ignored(&rules, "main.rs"));
         assert!(glob_match("*.ts", "main.ts") && !glob_match("*.ts", "main.rs"));
+    }
+
+    #[test]
+    fn tree_menu_labels_follow_the_launcher_list() {
+        let names = ["OpenCode", "Codex"];
+        let folder = tree_menu_labels(false, &names);
+        assert_eq!(
+            folder.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(),
+            vec![
+                "New terminal here",
+                "Open OpenCode here",
+                "Open Codex here",
+                "Reveal in Explorer",
+                "Copy path",
+            ]
+        );
+        assert_eq!(folder[1].1, TreeMenuKind::Launcher(0));
+        assert_eq!(folder[2].1, TreeMenuKind::Launcher(1));
+
+        let file = tree_menu_labels(true, &names);
+        assert_eq!(file[0], ("Open".to_string(), TreeMenuKind::Open));
+        assert_eq!(file[1..], folder[..]);
+
+        let bare = tree_menu_labels(true, &[]);
+        assert_eq!(
+            bare.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(),
+            vec!["Open", "New terminal here", "Reveal in Explorer", "Copy path"]
+        );
+    }
+
+    #[test]
+    fn tree_menu_cwd_uses_the_folder_or_the_file_parent() {
+        assert_eq!(tree_menu_cwd(Path::new(r"C:\proj"), true), PathBuf::from(r"C:\proj"));
+        assert_eq!(
+            tree_menu_cwd(Path::new(r"C:\proj\src\main.rs"), false),
+            PathBuf::from(r"C:\proj\src")
+        );
+        assert_eq!(tree_menu_cwd(Path::new("main.rs"), false), PathBuf::from("main.rs"));
     }
 }

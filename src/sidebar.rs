@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::files::FileViewer;
+use crate::files::{FileTreeSpawn, FileViewer};
 use crate::dir_picker::DirPicker;
 use crate::launchers;
 use crate::layout::{SessionStatus, Workspace};
@@ -247,8 +247,18 @@ pub fn draw(
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
-        if let Some(cwd) = files.draw(&mut child) {
-            let _ = workspace.open_tab(ui.ctx(), &crate::shell::default_profile(), Some(cwd));
+        let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
+        if let Some(spawn) = files.draw(&mut child, &launcher_names) {
+            match spawn {
+                FileTreeSpawn::NewTerminal(cwd) => {
+                    let _ = workspace.open_tab(ui.ctx(), &crate::shell::default_profile(), Some(cwd));
+                }
+                FileTreeSpawn::Launcher { index, cwd } => {
+                    if let Some(launcher) = config.launchers.get(index) {
+                        let _ = launchers::run_launcher(ui.ctx(), workspace, launcher, Some(cwd));
+                    }
+                }
+            }
         }
         return;
     }
