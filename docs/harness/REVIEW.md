@@ -24,7 +24,7 @@ No HTTP client. Create PR only hands a GitHub URL to `explorer.exe`. Stats queri
 
 ## Top 10 next actions
 
-1. ankar-hard: Fix ConPTY teardown and host identity (F01, F03). Always join the PTY thread after a tab close, and stop identifying OpenConsole by "which pids appeared during spawn". One step, with a test that a failed kill still joins and that two overlapping spawns do not share host pids.
+1. Done (F01 `a48924b`, F03 `d1b8866` `3996d2e`): tab close joins the PTY thread and closes that session's pseudoconsole; leftover hosts die with the job.
 2. ankar-hard: Make `config.toml` an atomic replace (F02), using the temp-file pattern `sessions.json` already has. Keep the existing rule that a file which failed to parse is never overwritten.
 3. ankar-step: Rotate `ankar-log.txt` and install a panic hook (F04). The previous run's log must still be on disk after the next launch. Release builds have nowhere else for a panic to go.
 4. ankar-hard: Profile the one-tab idle regression in `docs/ram.md` (78.4 MB private, then 104.4 MB) before changing scrollback. The expected prize is about 26 MB. Do not guess which cache it is.
