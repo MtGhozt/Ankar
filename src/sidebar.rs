@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::files::{FileTreeSpawn, FileViewer};
-use crate::dir_picker::DirPicker;
+use crate::dir_picker::{DirPicker, DirPickerChoice};
 use crate::launchers;
 use crate::layout::{SessionStatus, Workspace};
 use crate::logos::LogoAtlas;
@@ -32,6 +32,19 @@ pub enum SessionFilter {
 pub enum SidebarView {
     Sessions,
     Files,
+}
+
+fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Config, spawn: FileTreeSpawn) {
+    match spawn {
+        FileTreeSpawn::NewTerminal(cwd) => {
+            let _ = workspace.open_tab(ctx, &crate::shell::default_profile(), Some(cwd));
+        }
+        FileTreeSpawn::Launcher { index, cwd } => {
+            if let Some(launcher) = config.launchers.get(index) {
+                let _ = launchers::run_launcher(ctx, workspace, launcher, Some(cwd));
+            }
+        }
+    }
 }
 
 /// Sessions | Files icon row at the top of the sidebar.
@@ -249,16 +262,7 @@ pub fn draw(
         child.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
         let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
         if let Some(spawn) = files.draw(&mut child, &launcher_names) {
-            match spawn {
-                FileTreeSpawn::NewTerminal(cwd) => {
-                    let _ = workspace.open_tab(ui.ctx(), &crate::shell::default_profile(), Some(cwd));
-                }
-                FileTreeSpawn::Launcher { index, cwd } => {
-                    if let Some(launcher) = config.launchers.get(index) {
-                        let _ = launchers::run_launcher(ui.ctx(), workspace, launcher, Some(cwd));
-                    }
-                }
-            }
+            spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
         return;
     }
@@ -791,11 +795,12 @@ pub fn draw(
     }
     if sidebar.new_session_picker.is_open() {
         let anchor = folder_button_rect.left_bottom() + Vec2::new(0.0, 4.0);
-        if let Some(dir) = sidebar
+        let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
+        if let Some(DirPickerChoice::Spawn(spawn)) = sidebar
             .new_session_picker
-            .show(ui.ctx(), anchor, folder_button_rect, None)
+            .show(ui.ctx(), anchor, folder_button_rect, None, &launcher_names)
         {
-            workspace.new_session_in(ui.ctx(), dir);
+            spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
     }
     if let Some(i) = start_rename {

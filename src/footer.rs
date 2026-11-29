@@ -91,9 +91,16 @@ impl ShellFooter {
                 self.branches.dismiss();
                 self.picker.toggle(cwd);
             }
-            cd = self
-                .picker
-                .show(ui.ctx(), resp.rect.left_top() - Vec2::new(0.0, 4.0), resp.rect, Some(cwd));
+            cd = match self.picker.show(
+                ui.ctx(),
+                resp.rect.left_top() - Vec2::new(0.0, 4.0),
+                resp.rect,
+                Some(cwd),
+                &[],
+            ) {
+                Some(dir_picker::DirPickerChoice::Cd(dir)) => Some(dir),
+                _ => None,
+            };
         }
         if let Some(branch) = branch {
             let resp = chip(ui, &mut x, rect, Some(ChipIcon::Branch), plain(&branch, ui_theme::TEXT_MUTED), "branch");

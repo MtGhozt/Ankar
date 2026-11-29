@@ -1,7 +1,8 @@
-//! The footer's "cd" popup (Warp look): opens above the cwd chip with a search field, a
-//! ".. (Parent Directory)" row, then the folders and greyed-out files of the shell's directory.
-//! Arrow keys or the mouse move, Enter or a click cds, typing filters, Esc closes.
+//! The footer's "cd" popup, and the sidebar's new-session folder picker.
+//! Footer: Enter or a click cds. New session: Enter, click, or double-click opens a folder;
+//! Ctrl+Enter, "Open here", or the file-tree menu starts a terminal there.
 
+use crate::files::{tree_context_menu, tree_menu_cwd, FileTreeSpawn};
 use crate::ui_theme::{self, Icon};
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Modifiers, Pos2, Rect, Sense, Stroke, Vec2};
 use std::path::{Path, PathBuf};
@@ -9,8 +10,43 @@ use std::time::Duration;
 
 const WIDTH: f32 = 360.0;
 const ROW_H: f32 = 24.0;
+const HINT_H: f32 = 16.0;
 const WANTED_ROWS: usize = 8;
 const SELECTED: Color32 = Color32::from_rgb(0x1E, 0x9F, 0xD6);
+
+/// Path header, "Open here", and the hint. Outside the scroll list.
+fn session_picker_extra() -> f32 {
+    ROW_H + ROW_H + HINT_H
+}
+
+/// Footer returns a directory to cd into. New session returns a file-tree spawn.
+#[derive(Debug)]
+pub enum DirPickerChoice {
+    Cd(PathBuf),
+    Spawn(FileTreeSpawn),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionKeyAction {
+    Navigate,
+    NewTerminal,
+}
+
+/// Enter opens the selected folder. Ctrl+Enter starts a terminal there.
+fn session_key_action(enter: bool, ctrl: bool) -> Option<SessionKeyAction> {
+    if !enter {
+        None
+    } else if ctrl {
+        Some(SessionKeyAction::NewTerminal)
+    } else {
+        Some(SessionKeyAction::Navigate)
+    }
+}
+
+/// A row uses that folder. The header and "Open here" pass `None` and use `current`.
+fn new_session_cwd(current: &Path, row: Option<&Path>) -> PathBuf {
+    tree_menu_cwd(row.unwrap_or(current), true)
+}
 
 /// Search row, divider, and frame inner margin — everything above the scroll list.
 fn popup_chrome_height() -> f32 {
@@ -42,8 +78,13 @@ fn visible_row_count(entry_count: usize, wanted: usize, space: usize) -> usize {
 }
 
 /// Clamp anchor inside `window` and pick an integer row count so list height is exactly `list_rows * row_h`.
-fn dir_picker_popup_geom(anchor: Pos2, window: Rect, grows_down: bool, entry_count: usize) -> DirPickerPopupGeom {
-    let chrome_h = popup_chrome_height();
+fn dir_picker_popup_geom(
+    anchor: Pos2,
+    window: Rect,
+    grows_down: bool,
+    entry_count: usize,
+    chrome_h: f32,
+) -> DirPickerPopupGeom {
     let mut x = anchor.x;
     if x + WIDTH > window.right() {
         x = window.right() - WIDTH;
@@ -119,7 +160,7 @@ pub struct DirPicker {
     just_opened: bool,
     /// Lists folders only (new session in folder); footer still shows greyed files.
     folders_only: bool,
-    /// Parent and folder rows navigate in the listing; Enter picks the current directory.
+    /// Folder rows navigate. Ctrl+Enter, "Open here", or the menu starts a session.
     new_session: bool,
     forget_popup_size: bool,
 }
@@ -247,14 +288,15 @@ impl DirPicker {
     }
 
     /// Draws the popup at `anchor` (footer: bottom-left above the chip; new session: top-left below the button).
-    /// Returns a directory to cd into, or for new session mode the folder to start in.
+    /// Footer: a directory to cd into. New session: a spawn, or `None` while navigating folders.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         anchor: egui::Pos2,
         dismiss_rect: Rect,
         external_cwd: Option<&Path>,
-    ) -> Option<PathBuf> {
+        launcher_names: &[&str],
+    ) -> Option<DirPickerChoice> {
         if !self.new_session {
             if let Some(cwd) = external_cwd {
                 if self.dir.as_deref().is_some_and(|d| d != cwd) {
@@ -269,11 +311,13 @@ impl DirPicker {
         }
         let dir = self.dir.clone()?;
         let rows = visible_rows(&self.entries, dir.parent().is_some(), &self.query);
-        let (up, down, enter, esc) = ctx.input_mut(|i| {
+        let new_session = self.new_session;
+        let (up, down, enter, ctrl_enter, esc) = ctx.input_mut(|i| {
             (
                 i.consume_key(Modifiers::NONE, Key::ArrowUp),
                 i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::NONE, Key::Enter),
+                new_session && i.consume_key(Modifiers::CTRL, Key::Enter),
                 i.consume_key(Modifiers::NONE, Key::Escape),
             )
         });
@@ -287,13 +331,22 @@ impl DirPicker {
             scroll_to = Some(self.selected);
         }
         let mut chosen = None;
-        let mut confirm = None;
-        if enter {
-            if self.new_session {
-                confirm = Some(dir.clone());
-            } else {
-                chosen = rows.get(self.selected).copied().filter(|&r| selectable(r, &self.entries));
+        let mut spawn = None;
+        if new_session {
+            match session_key_action(enter || ctrl_enter, ctrl_enter) {
+                Some(SessionKeyAction::Navigate) => {
+                    chosen = rows.get(self.selected).copied().filter(|&r| selectable(r, &self.entries));
+                }
+                Some(SessionKeyAction::NewTerminal) => {
+                    if let Some(row) = rows.get(self.selected).copied().filter(|&r| selectable(r, &self.entries)) {
+                        let path = row_path(&dir, row, &self.entries);
+                        spawn = Some(FileTreeSpawn::NewTerminal(new_session_cwd(&dir, Some(&path))));
+                    }
+                }
+                None => {}
             }
+        } else if enter {
+            chosen = rows.get(self.selected).copied().filter(|&r| selectable(r, &self.entries));
         }
 
         let (pivot, area_id) = if self.new_session {
@@ -302,13 +355,17 @@ impl DirPicker {
             (Align2::LEFT_BOTTOM, egui::Id::unique("footer_dir_picker"))
         };
         let window = ctx.viewport_rect();
-        let chrome = popup_chrome_height();
+        let chrome = if self.new_session {
+            popup_chrome_height() + session_picker_extra()
+        } else {
+            popup_chrome_height()
+        };
         let entry_count = rows.len();
         let geom = if self.new_session {
-            dir_picker_popup_geom(anchor, window, true, entry_count)
+            dir_picker_popup_geom(anchor, window, true, entry_count, chrome)
         } else {
             let anchor = clamp_footer_popup_anchor(ctx, anchor);
-            dir_picker_popup_geom(anchor, window, false, entry_count)
+            dir_picker_popup_geom(anchor, window, false, entry_count, chrome)
         };
         let list_rows = geom.list_rows;
         let anchor = geom.anchor;
@@ -331,6 +388,9 @@ impl DirPicker {
                     .show(ui, |ui| {
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        if self.new_session {
+                            session_path_header(ui, &dir, launcher_names, &mut spawn);
+                        }
                         let before = self.query.clone();
                         let edit = egui::TextEdit::singleline(&mut self.query)
                             .hint_text("Search directories...")
@@ -357,11 +417,15 @@ impl DirPicker {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 for (i, &row) in rows.iter().enumerate() {
-                                    if let Some(hit) = self.row(ui, i, row, scroll_to == Some(i)) {
+                                    if let Some(hit) = self.row(ui, i, row, scroll_to == Some(i), launcher_names, &mut spawn) {
                                         chosen = Some(hit);
                                     }
                                 }
                             });
+                        if self.new_session {
+                            session_open_here(ui, &dir, &mut spawn);
+                            session_hint(ui);
+                        }
                     });
             });
 
@@ -374,11 +438,9 @@ impl DirPicker {
             self.new_session = false;
             self.folders_only = false;
         }
-        if let Some(path) = confirm {
-            self.dir = None;
-            self.new_session = false;
-            self.folders_only = false;
-            return Some(path);
+        if let Some(spawn) = spawn {
+            self.close();
+            return Some(DirPickerChoice::Spawn(spawn));
         }
         if self.new_session {
             if let Some(row) = chosen {
@@ -396,16 +458,36 @@ impl DirPicker {
             }
             return None;
         }
-        chosen.map(|row| match row {
-            Row::Parent => dir.parent().unwrap_or(&dir).to_path_buf(),
-            Row::Entry(i) => dir.join(&self.entries[i].name),
+        chosen.map(|row| {
+            let path = match row {
+                Row::Parent => dir.parent().unwrap_or(&dir).to_path_buf(),
+                Row::Entry(i) => dir.join(&self.entries[i].name),
+            };
+            DirPickerChoice::Cd(path)
         })
     }
 
-    /// One row; returns it when clicked.
-    fn row(&mut self, ui: &mut egui::Ui, i: usize, row: Row, scroll_here: bool) -> Option<Row> {
+    /// One row; returns it when clicked or double-clicked.
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        i: usize,
+        row: Row,
+        scroll_here: bool,
+        launcher_names: &[&str],
+        spawn: &mut Option<FileTreeSpawn>,
+    ) -> Option<Row> {
         let can_pick = selectable(row, &self.entries);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
+        if self.new_session {
+            if let Some(dir) = self.dir.clone() {
+                let path = new_session_cwd(&dir, Some(&row_path(&dir, row, &self.entries)));
+                resp.context_menu(|ui| {
+                    let mut open = None;
+                    tree_context_menu(ui, &path, true, launcher_names, &mut open, spawn);
+                });
+            }
+        }
         if can_pick && resp.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
             self.selected = i;
         }
@@ -439,8 +521,59 @@ impl DirPicker {
             FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
             color,
         );
-        (can_pick && resp.clicked()).then_some(row)
+        (can_pick && (resp.clicked() || resp.double_clicked())).then_some(row)
     }
+}
+
+fn row_path(dir: &Path, row: Row, entries: &[Entry]) -> PathBuf {
+    match row {
+        Row::Parent => dir.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()),
+        Row::Entry(i) => dir.join(&entries[i].name),
+    }
+}
+
+fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], spawn: &mut Option<FileTreeSpawn>) {
+    let cwd = new_session_cwd(dir, None);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
+    resp.context_menu(|ui| {
+        let mut open = None;
+        tree_context_menu(ui, &cwd, true, launcher_names, &mut open, spawn);
+    });
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.text(
+        egui::pos2(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        cwd.display().to_string(),
+        FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+        ui_theme::TEXT,
+    );
+}
+
+fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeSpawn>) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
+    let fill = if resp.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
+    ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(ui_theme::RADIUS_ROW), fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "Open here",
+        FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+        ui_theme::TEXT,
+    );
+    if resp.clicked() {
+        *spawn = Some(FileTreeSpawn::NewTerminal(new_session_cwd(dir, None)));
+    }
+}
+
+fn session_hint(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(WIDTH, HINT_H), Sense::hover());
+    ui.painter().with_clip_rect(rect).text(
+        egui::pos2(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Enter: open folder \u{00b7} Ctrl+Enter: new terminal here \u{00b7} Right-click: more",
+        FontId::new(10.0, FontFamily::Proportional),
+        ui_theme::TEXT_MUTED,
+    );
 }
 
 #[cfg(test)]
@@ -449,6 +582,22 @@ mod tests {
 
     fn e(name: &str, is_dir: bool) -> Entry {
         Entry { name: name.into(), is_dir }
+    }
+
+    #[test]
+    fn enter_opens_the_folder_and_ctrl_enter_starts_a_terminal() {
+        assert_eq!(session_key_action(false, false), None);
+        assert_eq!(session_key_action(false, true), None);
+        assert_eq!(session_key_action(true, false), Some(SessionKeyAction::Navigate));
+        assert_eq!(session_key_action(true, true), Some(SessionKeyAction::NewTerminal));
+    }
+
+    #[test]
+    fn new_session_cwd_is_the_row_or_the_open_directory() {
+        let current = Path::new(r"C:\proj");
+        let row = Path::new(r"C:\proj\src");
+        assert_eq!(new_session_cwd(current, Some(row)), tree_menu_cwd(row, true));
+        assert_eq!(new_session_cwd(current, None), tree_menu_cwd(current, true));
     }
 
     #[test]
@@ -497,7 +646,7 @@ mod tests {
     #[test]
     fn popup_geom_uses_eight_rows_when_space_allows() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 32);
+        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 32, popup_chrome_height());
         assert_eq!(g.list_rows, WANTED_ROWS);
         assert_eq!(g.anchor, Pos2::new(100.0, 100.0));
     }
@@ -505,14 +654,14 @@ mod tests {
     #[test]
     fn popup_geom_caps_rows_to_entry_count() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 2);
+        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 2, popup_chrome_height());
         assert_eq!(g.list_rows, 2);
     }
 
     #[test]
     fn popup_geom_clamps_right_overflow() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0));
-        let g = dir_picker_popup_geom(Pos2::new(80.0, 100.0), window, true, 32);
+        let g = dir_picker_popup_geom(Pos2::new(80.0, 100.0), window, true, 32, popup_chrome_height());
         assert_eq!(g.anchor.x, window.right() - WIDTH);
     }
 
@@ -520,7 +669,7 @@ mod tests {
     fn popup_geom_shifts_up_and_fewer_rows_when_bottom_overflow() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 200.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(50.0, 150.0), window, true, 32);
+        let g = dir_picker_popup_geom(Pos2::new(50.0, 150.0), window, true, 32, chrome);
         let popup_h = chrome + g.list_rows as f32 * ROW_H;
         assert!(g.anchor.y + popup_h <= window.bottom() + 0.01);
         assert!(g.list_rows < WANTED_ROWS);
@@ -530,7 +679,7 @@ mod tests {
     fn popup_geom_short_window_fits_integer_rows_only() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 120.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(20.0, 20.0), window, true, 32);
+        let g = dir_picker_popup_geom(Pos2::new(20.0, 20.0), window, true, 32, chrome);
         let fit = full_rows_that_fit(window.bottom() - g.anchor.y, chrome, ROW_H, WANTED_ROWS).max(1);
         assert_eq!(g.list_rows, visible_row_count(32, WANTED_ROWS, fit));
         let popup_h = chrome + g.list_rows as f32 * ROW_H;
@@ -541,7 +690,7 @@ mod tests {
     fn popup_geom_grows_up_from_footer_anchor() {
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(200.0, 380.0), window, false, 32);
+        let g = dir_picker_popup_geom(Pos2::new(200.0, 380.0), window, false, 32, chrome);
         let popup_h = chrome + g.list_rows as f32 * ROW_H;
         assert!(g.anchor.y - popup_h >= window.top() - 0.01);
         assert_eq!(g.list_rows, WANTED_ROWS);

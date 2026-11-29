@@ -529,7 +529,7 @@ pub enum FileTreeSpawn {
 
 /// Menu row, in display order. Files start with Open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TreeMenuKind {
+pub(crate) enum TreeMenuKind {
     Open,
     NewTerminal,
     Launcher(usize),
@@ -537,7 +537,7 @@ enum TreeMenuKind {
     CopyPath,
 }
 
-fn tree_menu_labels(is_file: bool, launcher_names: &[&str]) -> Vec<(String, TreeMenuKind)> {
+pub(crate) fn tree_menu_labels(is_file: bool, launcher_names: &[&str]) -> Vec<(String, TreeMenuKind)> {
     let mut items = Vec::with_capacity(launcher_names.len() + 4);
     if is_file {
         items.push(("Open".to_string(), TreeMenuKind::Open));
@@ -552,7 +552,7 @@ fn tree_menu_labels(is_file: bool, launcher_names: &[&str]) -> Vec<(String, Tree
 }
 
 /// Folder stays itself. A file uses its parent; a missing parent keeps the file path.
-fn tree_menu_cwd(path: &Path, is_dir: bool) -> PathBuf {
+pub(crate) fn tree_menu_cwd(path: &Path, is_dir: bool) -> PathBuf {
     if is_dir {
         return path.to_path_buf();
     }
@@ -562,7 +562,7 @@ fn tree_menu_cwd(path: &Path, is_dir: bool) -> PathBuf {
         .to_path_buf()
 }
 
-fn tree_context_menu(
+pub(crate) fn tree_context_menu(
     ui: &mut Ui,
     path: &Path,
     is_dir: bool,
