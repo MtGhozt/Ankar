@@ -27,8 +27,8 @@ No HTTP client. Create PR only hands a GitHub URL to `explorer.exe`. Stats queri
 1. Done (F01 `a48924b`, F03 `d1b8866` `3996d2e`): tab close joins the PTY thread and closes that session's pseudoconsole; leftover hosts die with the job.
 2. ankar-hard: Make `config.toml` an atomic replace (F02), using the temp-file pattern `sessions.json` already has. Keep the existing rule that a file which failed to parse is never overwritten.
 3. ankar-step: Rotate `ankar-log.txt` and install a panic hook (F04). The previous run's log must still be on disk after the next launch. Release builds have nowhere else for a panic to go.
-4. ankar-hard: Profile the one-tab idle regression in `docs/ram.md` (78.4 MB private, then 104.4 MB) before changing scrollback. The expected prize is about 26 MB. Do not guess which cache it is.
-5. ankar-hard: After that profile, drop or cap the alacritty grid for tabs that are not on screen. The viewport snapshot is already freed (`src/app.rs:330`, `src/terminal/backend.rs:439`); the scrollback grid is not. This is what 20 tabs will be made of.
+4. Done (`6a36bbd`, `2477b35`): debug `ANKAR_MEMLOG` private milestones and cut idle cost via font fallback on demand plus a 2048-px font atlas cap.
+5. Done (`b025bc9`): hidden tabs keep the last screen plus 200 scrollback lines; older grid lines stay dropped.
 6. ankar-step: Quote launcher commands (F05) and quote `cd` paths (F06). Both are local, both are one function, neither needs a new crate.
 7. ankar-hard: Stop spawning every restored PTY inside `AnkarApp::new` (F07). The visible tab comes up first; the others start after the window is up, off the UI thread.
 8. ankar-step: Add a window icon and a VERSIONINFO resource, and spell the zip layout in the README (F08). Do not build an installer in this step.

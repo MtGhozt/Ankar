@@ -95,6 +95,23 @@ Notes:
 - B–E need tabs opened and commands typed inside Ankar; they were not measured in the stabilization session.
 - Goal: B < 100 MB Private (ideally C too). A alone is already ≈4.4 MB over it, so B will not meet the goal without further work. The stats panel is not the cause: its loader only runs when the panel is opened.
 
+## Snapshot (estabilizacion, release)
+
+Metric: `ankar.exe` Private MB only (same `Get-Process` line as above). `cargo build --release`, default session, **~10 s idle** before each read. Values below are **release** unless noted.
+
+| Scenario | ankar Private |
+|---|---:|
+| 1 tab idle | 89.7 |
+| 3 tabs idle | not measured |
+| 10 tabs idle | not measured |
+| Stats panel open | not measured |
+
+Notes:
+
+- 3-tab, 10-tab, and stats-open were not measured in this session (no GUI drive).
+- Hidden tabs keep the last screen plus **200** history lines (`b025bc9`; `HIDDEN_SCROLLBACK_TAIL`); older lines stay dropped.
+- Debug `ANKAR_MEMLOG=1` (`6a36bbd`): first-frame private **81 → 72** MB after font fallback on demand and a **2048**-px font atlas cap (`2477b35`), `pixels_per_point` 1 — not a release figure.
+
 ## Stats page (08)
 
 Metric: same `Get-Process ankar` Private MB line as above. Gate release build; measured 2026-11-25.

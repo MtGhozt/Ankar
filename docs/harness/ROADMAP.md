@@ -13,10 +13,10 @@ Open work, most important first. Remove items when done (and add them to FEATURE
   (OS, host, kernel, uptime, shell, display, CPU, GPU, memory, disk, battery, locale), and a color
   palette strip. Read locally; no network. Reference: user's fastfetch screenshot.
 - Full optimization pass: keep Ankar's own private memory as low as possible with many tabs and
-  processes open (`docs/ram.md`: 104.4 MB Private for one idle tab; 3-tab scenario B still
-  pending; 116.0 MB for a 5-tab restored session with stats closed; plus ~2–3 MB per console
-  host). Profile
-  allocations, glyph/texture caches, scrollback size, idle repaint, and per-session buffers.
+  processes open. Done: font fallback on demand and font atlas cap 2048 (`2477b35`), hidden-tab grid
+  capped to viewport + 200 lines (`b025bc9`), debug private milestones (`6a36bbd`). Still open:
+  release Private MB for 3-tab / 10-tab / stats-open and in-process hidden-tab cost (`docs/ram.md`
+  snapshot table); 1-tab idle release measured **89.7 MB** (2026-11-29).
 - Release to main when stable and not crashing: merge `estabilizacion` into `main`, then publish a
   tagged GitHub Release (for example, `v0.1.0`) with a downloadable Windows installer or zip asset,
   like Capri-Desktop. The installer must create a Start Menu entry so Ankar appears in Windows
@@ -68,7 +68,7 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Inbox lists agent-done and non-zero exits only; agents have no "needs input" report.
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
-- RAM scenarios B–E in `docs/ram.md` are still unmeasured (changes pane included).
+- RAM: release 1-tab idle in `docs/ram.md` snapshot; 3-tab, 10-tab, stats-open, and §07 B–E still unmeasured.
 - Viewer pane as a real layout leaf, so it splits the focused pane, not the whole tab area;
   persist its ratio.
 - Esc focus: clicking the viewer does not take keyboard focus from the terminal.
