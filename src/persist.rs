@@ -466,4 +466,92 @@ mod tests {
         assert_eq!(now, vec![2]);
         assert_eq!(later, vec![0, 1]);
     }
+
+    #[test]
+    fn split_launcher_tab_round_trips_in_memory() {
+        let tab = Tab {
+            id: 1,
+            title: "opencode".into(),
+            profile_id: "launcher".into(),
+            cwd: None,
+            layout: LayoutNode::Split {
+                direction: SplitDir::Horizontal,
+                ratio: 0.5,
+                first: Box::new(LayoutNode::Leaf(10)),
+                second: Box::new(LayoutNode::Leaf(11)),
+            },
+            sessions: HashMap::new(),
+            focused_pane: 10,
+            command: None,
+            program: Some("powershell.exe".into()),
+            args: vec![
+                "-NoLogo".to_string(),
+                "-Command".to_string(),
+                "opencode".to_string(),
+            ],
+            session_name: "opencode".into(),
+            pinned: false,
+            project_key: String::new(),
+            status: crate::layout::SessionStatus::Idle,
+            activity: None,
+            exit_code: None,
+            status_changed_at: std::time::Instant::now(),
+            detected: None,
+            busy_child: false,
+        };
+        let saved = SavedWorkspace {
+            active_tab: 0,
+            tabs: vec![tab_to_saved(&tab)],
+            archived: Vec::new(),
+        };
+        let json = serde_json::to_string(&saved).unwrap();
+        let back: SavedWorkspace = serde_json::from_str(&json).unwrap();
+        let st = &back.tabs[0];
+        let mut next_id = 1u64;
+        let mut panes = Vec::new();
+        let layout = layout_from_saved(&st.layout, &[], &mut next_id, &mut panes);
+        match &layout {
+            LayoutNode::Split { first, second, .. } => {
+                assert!(matches!(first.as_ref(), LayoutNode::Leaf(_)));
+                assert!(matches!(second.as_ref(), LayoutNode::Leaf(_)));
+            }
+            LayoutNode::Leaf(_) => panic!("split was dropped"),
+        }
+        let leaves = saved_leaves(&st.layout);
+        assert_eq!(leaves.len(), 2);
+        assert_eq!(panes.len(), 2);
+        for (pane, leaf) in panes.iter().zip(&leaves) {
+            let SavedLayout::Leaf {
+                profile_id,
+                command,
+                program,
+                args,
+                ..
+            } = leaf
+            else {
+                panic!("expected a leaf");
+            };
+            let spawned = spawn_argv(profile_id, command, program, args, &[]);
+            let launcher = [
+                "-NoLogo".to_string(),
+                "-Command".to_string(),
+                "opencode".to_string(),
+            ];
+            assert_eq!(spawned.0, "powershell.exe");
+            assert_eq!(spawned.1, launcher);
+            assert_eq!(pane.program, spawned.0);
+            assert_eq!(pane.args, spawned.1);
+        }
+    }
+
+    fn saved_leaves(node: &SavedLayout) -> Vec<SavedLayout> {
+        match node {
+            SavedLayout::Leaf { .. } => vec![node.clone()],
+            SavedLayout::Split { first, second, .. } => {
+                let mut out = saved_leaves(first);
+                out.extend(saved_leaves(second));
+                out
+            }
+        }
+    }
 }

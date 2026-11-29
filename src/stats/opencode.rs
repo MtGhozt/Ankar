@@ -165,11 +165,57 @@ fn path_to_uri(path: &Path) -> String {
     }
 }
 
+/// Queries `prepare` runs. The privacy test reads these same strings.
+const OPENCODE_SQL: [&str; 4] = [
+    "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+    "SELECT id, parent_id, time_created FROM session_v2
+             WHERE time_created >= ?1 AND time_created < ?2",
+    "
+        SELECT message.session_id,
+               session.parent_id,
+               message.type,
+               message.time_created,
+               json_extract(message.data,'$.model.providerID'),
+               json_extract(message.data,'$.model.id'),
+               json_extract(message.data,'$.tokens.input'),
+               json_extract(message.data,'$.tokens.output'),
+               json_extract(message.data,'$.tokens.reasoning'),
+               json_extract(message.data,'$.tokens.cache.read'),
+               json_extract(message.data,'$.tokens.cache.write'),
+               json_extract(message.data,'$.cost'),
+               json_extract(message.data,'$.agent'),
+               json_extract(message.data,'$.time.created'),
+               json_extract(message.data,'$.time.completed')
+        FROM session_message AS message
+        JOIN session_v2 AS session ON session.id = message.session_id
+        WHERE message.type IN ('user','assistant')
+          AND message.time_created >= ?1 AND message.time_created < ?2
+          AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)
+    ",
+    "
+        SELECT message.session_id,
+               json_extract(message.data,'$.role'),
+               json_extract(message.data,'$.providerID'),
+               json_extract(message.data,'$.modelID'),
+               json_extract(message.data,'$.tokens.input'),
+               json_extract(message.data,'$.tokens.output'),
+               json_extract(message.data,'$.tokens.reasoning'),
+               json_extract(message.data,'$.tokens.cache.read'),
+               json_extract(message.data,'$.tokens.cache.write'),
+               json_extract(message.data,'$.cost'),
+               json_extract(message.data,'$.agent'),
+               json_extract(message.data,'$.time.created'),
+               json_extract(message.data,'$.time.completed')
+        FROM message
+        WHERE json_extract(message.data,'$.role') IN ('user','assistant')
+          AND COALESCE(json_extract(message.data,'$.time.created'), 0) >= ?1
+          AND COALESCE(json_extract(message.data,'$.time.created'), 0) < ?2
+    ",
+];
+
 fn table_names(conn: &Connection) -> Vec<String> {
     let mut out = Vec::new();
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
-    ) else {
+    let Ok(mut stmt) = conn.prepare(OPENCODE_SQL[0]) else {
         return out;
     };
     let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
@@ -200,10 +246,7 @@ fn aggregate_v2(
 ) -> Result<(), rusqlite::Error> {
     // Session counts (with a filter they come from the kept messages below).
     {
-        let mut stmt = conn.prepare(
-            "SELECT id, parent_id, time_created FROM session_v2
-             WHERE time_created >= ?1 AND time_created < ?2",
-        )?;
+        let mut stmt = conn.prepare(OPENCODE_SQL[1])?;
         let rows = stmt.query_map(rusqlite::params![since_ms, until_ms], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -226,30 +269,7 @@ fn aggregate_v2(
         }
     }
 
-    let sql = "
-        SELECT message.session_id,
-               session.parent_id,
-               message.type,
-               message.time_created,
-               json_extract(message.data,'$.model.providerID'),
-               json_extract(message.data,'$.model.id'),
-               json_extract(message.data,'$.tokens.input'),
-               json_extract(message.data,'$.tokens.output'),
-               json_extract(message.data,'$.tokens.reasoning'),
-               json_extract(message.data,'$.tokens.cache.read'),
-               json_extract(message.data,'$.tokens.cache.write'),
-               json_extract(message.data,'$.cost'),
-               json_extract(message.data,'$.agent'),
-               json_extract(message.data,'$.time.created'),
-               json_extract(message.data,'$.time.completed')
-        FROM session_message AS message
-        JOIN session_v2 AS session ON session.id = message.session_id
-        WHERE message.type IN ('user','assistant')
-          AND message.time_created >= ?1 AND message.time_created < ?2
-          AND (session.fork_session_id IS NULL OR message.time_created >= session.time_created)
-    ";
-
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare(OPENCODE_SQL[2])?;
     let mut accs: Vec<V2Acc> = snaps.iter().map(|_| V2Acc::default()).collect();
 
     let rows = stmt.query_map(rusqlite::params![since_ms, until_ms], |r| {
@@ -414,26 +434,7 @@ fn aggregate_v1(
     v2_ids: &HashMap<String, ()>,
 ) -> Result<(), rusqlite::Error> {
     // Only sessions not already in v2.
-    let sql = "
-        SELECT message.session_id,
-               json_extract(message.data,'$.role'),
-               json_extract(message.data,'$.providerID'),
-               json_extract(message.data,'$.modelID'),
-               json_extract(message.data,'$.tokens.input'),
-               json_extract(message.data,'$.tokens.output'),
-               json_extract(message.data,'$.tokens.reasoning'),
-               json_extract(message.data,'$.tokens.cache.read'),
-               json_extract(message.data,'$.tokens.cache.write'),
-               json_extract(message.data,'$.cost'),
-               json_extract(message.data,'$.agent'),
-               json_extract(message.data,'$.time.created'),
-               json_extract(message.data,'$.time.completed')
-        FROM message
-        WHERE json_extract(message.data,'$.role') IN ('user','assistant')
-          AND COALESCE(json_extract(message.data,'$.time.created'), 0) >= ?1
-          AND COALESCE(json_extract(message.data,'$.time.created'), 0) < ?2
-    ";
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare(OPENCODE_SQL[3])?;
     let rows = stmt.query_map(rusqlite::params![since_ms, until_ms], |r| {
         Ok((
             r.get::<_, Option<String>>(0)?.unwrap_or_default(),
@@ -714,5 +715,71 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         let tables = table_names(&c);
         assert!(tables.is_empty());
+    }
+
+    #[test]
+    fn opencode_sql_never_selects_message_or_prompt_text() {
+        const ALLOW: &[&str] = &[
+            "$.model.providerID",
+            "$.model.id",
+            "$.tokens.input",
+            "$.tokens.output",
+            "$.tokens.reasoning",
+            "$.tokens.cache.read",
+            "$.tokens.cache.write",
+            "$.cost",
+            "$.agent",
+            "$.time.created",
+            "$.time.completed",
+            "$.role",
+            "$.providerID",
+            "$.modelID",
+        ];
+        const BANNED: &[&str] = &[
+            "$.content",
+            "$.text",
+            "$.parts",
+            "$.prompt",
+            "$.body",
+            "SELECT *",
+        ];
+        assert_eq!(OPENCODE_SQL.len(), 4);
+        for sql in OPENCODE_SQL {
+            for path in dollar_paths(sql) {
+                assert!(ALLOW.contains(&path), "json path {path} is outside the allowlist");
+            }
+            for bad in BANNED {
+                assert!(!sql.contains(bad), "sql contains {bad}");
+            }
+            let stripped = sql.replace("json_extract(message.data", "");
+            assert!(
+                !stripped.contains("message.data"),
+                "bare message.data column"
+            );
+        }
+    }
+
+    fn dollar_paths(sql: &str) -> Vec<&str> {
+        let bytes = sql.as_bytes();
+        let mut i = 0;
+        let mut out = Vec::new();
+        while i + 1 < bytes.len() {
+            if bytes[i] == b'$' && bytes[i + 1] == b'.' {
+                let start = i;
+                i += 2;
+                while i < bytes.len() {
+                    let c = bytes[i];
+                    if c.is_ascii_alphanumeric() || c == b'.' || c == b'_' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                out.push(&sql[start..i]);
+            } else {
+                i += 1;
+            }
+        }
+        out
     }
 }
