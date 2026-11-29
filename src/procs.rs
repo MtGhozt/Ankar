@@ -64,6 +64,94 @@ pub fn snapshot() -> Vec<ProcEntry> {
     Vec::new()
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateJobObjectW(
+        attrs: *const core::ffi::c_void,
+        name: *const u16,
+    ) -> windows_sys::Win32::Foundation::HANDLE;
+}
+
+#[cfg(windows)]
+fn job_limit_flags() -> u32 {
+    use windows_sys::Win32::System::JobObjects::{
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    // Silent breakaway would let OpenConsole leave the job; only explorer is marked breakaway.
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
+}
+
+#[cfg(windows)]
+fn explorer_creation_flags() -> u32 {
+    windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB
+}
+
+/// `explorer.exe` with `CREATE_BREAKAWAY_FROM_JOB`, so the window outlives Ankar.
+pub fn explorer() -> std::process::Command {
+    let mut cmd = std::process::Command::new("explorer.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(explorer_creation_flags());
+    }
+    cmd
+}
+
+#[cfg(windows)]
+static CHILD_JOB: std::sync::atomic::AtomicPtr<core::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Assign this process to a job before any PTY exists. Closing the job handle would kill Ankar.
+#[cfg(windows)]
+pub fn arm_child_job() {
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            log::warn!("job object: create failed ({})", std::io::Error::last_os_error());
+            return;
+        }
+        let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                LimitFlags: job_limit_flags(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const core::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+        {
+            log::warn!("job object: limits not set ({})", std::io::Error::last_os_error());
+            CloseHandle(job);
+            return;
+        }
+        if AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
+            log::warn!(
+                "job object: already in a job that disallows nesting ({})",
+                std::io::Error::last_os_error()
+            );
+            CloseHandle(job);
+            return;
+        }
+        CHILD_JOB.store(job, Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn arm_child_job() {}
+
 /// Launcher name of the first known agent anywhere below `shell_pid`.
 pub fn agent_under(shell_pid: u32, procs: &[ProcEntry]) -> Option<&'static str> {
     let mut seen = HashSet::from([shell_pid]);
@@ -201,5 +289,20 @@ mod tests {
             let me = std::process::id();
             assert!(snapshot().iter().any(|e| e.pid == me));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_limits_kill_on_close_and_explorer_breaks_away() {
+        use windows_sys::Win32::System::JobObjects::{
+            JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+        };
+        use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+        let flags = job_limit_flags();
+        assert_eq!(flags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+        assert_eq!(flags & JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_BREAKAWAY_OK);
+        assert_eq!(flags & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, 0);
+        assert_eq!(explorer_creation_flags() & CREATE_BREAKAWAY_FROM_JOB, CREATE_BREAKAWAY_FROM_JOB);
     }
 }

@@ -286,7 +286,7 @@ fn run_job(root: &Path, branch: Option<&str>, job: Job) -> Result<String, String
             let remote = git(root, &["remote", "get-url", "origin"])?;
             let branch = branch.ok_or("No branch checked out")?;
             let url = compare_url(&remote, branch).ok_or("origin is not a GitHub remote")?;
-            std::process::Command::new("explorer.exe").arg(&url).spawn().map_err(|e| e.to_string())?;
+            crate::procs::explorer().arg(&url).spawn().map_err(|e| e.to_string())?;
             Ok(format!("Opened {url}"))
         }
         Job::Revert(c) if c.code == "??" => {

@@ -453,7 +453,7 @@ fn ellipsize_start(s: &str, max_chars: usize) -> String {
 }
 
 fn reveal_in_explorer(path: &Path) {
-    let mut cmd = std::process::Command::new("explorer.exe");
+    let mut cmd = crate::procs::explorer();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

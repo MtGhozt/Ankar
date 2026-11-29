@@ -321,7 +321,7 @@ impl AnkarApp {
             }
             PaletteAction::OpenLogFolder => {
                 if let Ok(dir) = Config::config_dir() {
-                    if let Err(e) = std::process::Command::new("explorer.exe").arg(&dir).spawn() {
+                    if let Err(e) = crate::procs::explorer().arg(&dir).spawn() {
                         log::warn!("could not open {}: {e}", dir.display());
                     }
                 }
