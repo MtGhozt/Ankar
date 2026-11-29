@@ -1,7 +1,7 @@
 ## Verdict
 
 One process, one window, and a green gate. Session restore and the PTY teardown path are real, not sketches, and stats readers stay off prompts and credential files. It is not something to hand someone as v0.1.0: no icon, no Windows version resource, no installer, and one idle tab is already over the 100 MB private-bytes goal.
-Biggest risk: tab close always shuts the PTY loop down and joins its thread (capped at 2 s), but the process-list diff is gone and no OpenConsole host pid is stored yet, so the host is not killed and can leak until quit.
+Tab close closes that session's pseudoconsole. Any host still alive when Ankar exits dies with the job.
 Biggest win: one idle tab grew from 78.4 MB to 104.4 MB private between the two tables in `docs/ram.md`. That gap is larger than another scrollback cut.
 No HTTP client. Create PR only hands a GitHub URL to `explorer.exe`. Stats queries take tokens, model ids, and timestamps.
 `config.toml` is a direct `fs::write`. A crash mid-save can leave a file the next launch will refuse to overwrite.
@@ -12,7 +12,7 @@ No HTTP client. Create PR only hands a GitHub URL to `explorer.exe`. Stats queri
 |---|---|---|---|---|---|---|
 | F01 | Stability | P1 | `src/terminal/backend.rs:766` joins the PTY thread only when `release_hosts` returns true. A failed `WaitForSingleObject` (`src/terminal/backend.rs:847`) drops the `JoinHandle` and never sends `Msg::Shutdown`. | Always shut the event loop down and join, whether or not the kill waited out. | S | `a48924b` |
 | F02 | Stability | P1 | `src/config.rs:340` writes `config.toml` in place. `src/persist.rs:104` already writes `sessions.json` via a temp file and rename. Zoom (`src/app.rs:364`) and exit (`src/app.rs:753`) both call `save`. | Use the same temp-and-rename write for `config.toml`. | S | `340afe4` |
-| F03 | Stability | P1 | `src/terminal/backend.rs:229` records hosts as "console pids that appeared during `tty::new`". `src/terminal/backend.rs:822` later `TerminateProcess`es that set. Two overlapping spawns can record each other's OpenConsole. | Store the host pid the ConPTY API returns for that session. | M | blocked |
+| F03 | Stability | P1 | `src/terminal/backend.rs:229` records hosts as "console pids that appeared during `tty::new`". `src/terminal/backend.rs:822` later `TerminateProcess`es that set. Two overlapping spawns can record each other's OpenConsole. | Store the host pid the ConPTY API returns for that session. | M | `d1b8866` `3996d2e` |
 | F04 | Stability | P2 | `src/logging.rs:54` truncates `ankar-log.txt` on every start. `src/logging.rs:51` installs `env_logger` and no panic hook. A crash report is gone on the next launch, and a release build has no console (`src/main.rs:1`). | Rename the previous log aside before truncating, and write panics into the new file. | S | `30f798d` |
 | F05 | Security | P2 | `src/launchers.rs:16` interpolates `launcher.command` into `powershell -Command` with no quoting. Args are quoted; the command is not. | Spawn the executable with an argument vector. Do not build a script string. | S | `2efd09c` |
 | F06 | Security | P2 | `src/folder_pick.rs:7` sends `cd "<path>"`. A directory name that contains a quote breaks out of the string. | Escape quotes in the path before writing the line. | S | `2efd09c` |

@@ -195,3 +195,9 @@ own pid. The low 2 bits are flags and the rest is that pid, not a handle; `GetPr
 returns 0.
 Fix: the process-list diff is gone; host identity is unsolved (`a48924b`).
 Guard: do not record a pid equal to `std::process::id()`.
+
+## 2026-11-29 — Job object instead of OpenConsole pids
+Symptom: closing a tab or quitting could leave OpenConsole running, and a stored host pid would be Ankar.
+Root cause: the class-49 query returns Ankar's own pid, so there is no OpenConsole pid to track.
+Fix: tab close kills the spawned shell and the PTY thread drops that session's pseudoconsole with `ClosePseudoConsole` (`d1b8866`). Startup assigns Ankar to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and `JOB_OBJECT_LIMIT_BREAKAWAY_OK`, so leftover consoles die on exit or crash (`3996d2e`).
+Guard: the ignored test `close_session_reaps_its_console_host`. Do not set silent breakaway (that would let OpenConsole leave the job).
