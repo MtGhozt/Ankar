@@ -1654,4 +1654,51 @@ mod tests {
         let top = half[0].visual_bounding_rect();
         assert!(((top.max.y * ppp) - (top.max.y * ppp).round()).abs() < 1e-4);
     }
+
+    /// ▀ / ▄ are half of the cell pitch. ankar-log.txt reports pixels_per_point 1,
+    /// so this is both the unit case and the log's DPI. Half of 12 is 6.
+    #[test]
+    fn half_blocks_are_half_of_a_12px_cell() {
+        let ppp = 1.0;
+        let (w, h) = (8.0, 12.0);
+        let mut upper = Vec::new();
+        assert!(paint_block(&mut upper, '▀', 0.0, 0.0, w, h, Color32::WHITE, ppp));
+        let mut lower = Vec::new();
+        assert!(paint_block(&mut lower, '▄', 0.0, 0.0, w, h, Color32::WHITE, ppp));
+        let top = upper[0].visual_bounding_rect();
+        let bot = lower[0].visual_bounding_rect();
+        assert!((top.height() - 6.0).abs() < 1e-3, "▀ {}", top.height());
+        assert!((bot.height() - 6.0).abs() < 1e-3, "▄ {}", bot.height());
+        assert!((top.min.y - 0.0).abs() < 1e-3);
+        assert!((top.max.y - bot.min.y).abs() < 1e-3, "halves share the mid edge");
+        assert!((bot.max.y - h).abs() < 1e-3);
+        assert!(top.height() < 12.0 && (top.height() - 14.0).abs() > 1.0);
+    }
+
+    #[test]
+    fn stacked_row_backgrounds_are_12px_and_abut() {
+        let ppp = 1.0;
+        let h = 12.0;
+        let mut cell = cell(' ');
+        cell.bg = TermColor::Spec(Rgb { r: 1, g: 2, b: 3 });
+        let paint = |y: f32| {
+            let mut shapes = Vec::new();
+            paint_row_backgrounds(
+                &mut shapes,
+                0.0,
+                y,
+                h,
+                &[&cell],
+                None,
+                &TermColors::default(),
+                ppp,
+            );
+            shapes[0].visual_bounding_rect()
+        };
+        let row0 = paint(0.0);
+        let row1 = paint(h);
+        assert!((row0.height() - 12.0).abs() < 1e-3, "{}", row0.height());
+        assert!((row1.height() - 12.0).abs() < 1e-3, "{}", row1.height());
+        assert!((row0.max.y - row1.min.y).abs() < 1e-4, "no gap and no overlap");
+    }
 }

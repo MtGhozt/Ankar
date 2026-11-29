@@ -226,6 +226,87 @@ impl Default for Snapshot {
     }
 }
 
+/// Visible grid only (viewport rows, not scrollback). One text line, one background-run
+/// line, and a `blocks:` note when the row uses block, powerline, or box-drawing chars.
+pub fn format_visible_grid(snap: &Snapshot, colors: &TermColors) -> String {
+    let cols = snap.size.num_cols as usize;
+    let lines = snap.size.num_lines as usize;
+    let offset = snap.display_offset as i32;
+    let mut placed: Vec<Vec<Option<&VisibleCell>>> = vec![vec![None; cols]; lines];
+    for cell in &snap.cells {
+        let row = cell.line + offset;
+        if row < 0 || row as usize >= lines {
+            continue;
+        }
+        let col = cell.col as usize;
+        if col < cols {
+            placed[row as usize][col] = Some(cell);
+        }
+    }
+    let default_bg = colors.resolve(Color::Named(NamedColor::Background));
+    let mut out = String::new();
+    for (r, row) in placed.iter().enumerate() {
+        let mut text = String::new();
+        let mut notes = Vec::new();
+        let mut bgs = Vec::with_capacity(cols);
+        let mut c = 0;
+        while c < cols {
+            let (ch, bg, span) = match row[c] {
+                Some(cell) => {
+                    let span = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+                    (cell.c, colors.resolve(cell.bg), span)
+                }
+                None => (' ', default_bg, 1),
+            };
+            text.push(ch);
+            if dump_note(ch) && !notes.contains(&ch) {
+                notes.push(ch);
+            }
+            let rgb = (bg.r(), bg.g(), bg.b());
+            bgs.push(rgb);
+            for extra in 1..span {
+                if c + extra < cols {
+                    text.push(' ');
+                    bgs.push(rgb);
+                }
+            }
+            c += span.max(1);
+        }
+        let shown = text.trim_end();
+        out.push_str(&format!("row {r}: {shown}\nbg"));
+        let mut start = 0;
+        for i in 1..=bgs.len() {
+            if i == bgs.len() || bgs[i] != bgs[start] {
+                let (rr, gg, bb) = bgs[start];
+                out.push_str(&format!(" {start}-{} #{rr:02x}{gg:02x}{bb:02x}", i - 1));
+                start = i;
+            }
+        }
+        out.push('\n');
+        if !notes.is_empty() {
+            out.push_str("blocks:");
+            for ch in notes {
+                out.push_str(&format!(" U+{:04X}", ch as u32));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn dump_note(c: char) -> bool {
+    matches!(c, '\u{2500}'..='\u{257F}' | '\u{2580}'..='\u{259F}' | '\u{E0B0}'..='\u{E0B7}')
+}
+
+/// `ANKAR_CELLDUMP=1` only. Returns the visible-grid text to write; `None` otherwise.
+pub fn visible_grid_dump(session: &mut TerminalSession) -> Option<String> {
+    if std::env::var("ANKAR_CELLDUMP").ok().as_deref() != Some("1") {
+        return None;
+    }
+    let colors = session.colors.clone();
+    Some(format_visible_grid(session.sync(), &colors))
+}
+
 type PtyThread = std::thread::JoinHandle<(
     EventLoop<OscTap<tty::Pty>, EventProxy>,
     alacritty_terminal::event_loop::State,
@@ -1167,6 +1248,49 @@ impl EventListener for EventProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec(r: u8, g: u8, b: u8) -> Color {
+        Color::Spec(Rgb { r, g, b })
+    }
+
+    fn vis(line: i32, col: u16, c: char, bg: Color) -> VisibleCell {
+        VisibleCell {
+            line,
+            col,
+            c,
+            fg: spec(200, 200, 200),
+            bg,
+            flags: Flags::empty(),
+        }
+    }
+
+    #[test]
+    fn visible_grid_dump_lists_runs_and_skips_scrollback() {
+        let colors = TermColors::default();
+        let bg = colors.resolve(Color::Named(NamedColor::Background));
+        let plain = format!("#{:02x}{:02x}{:02x}", bg.r(), bg.g(), bg.b());
+        let mut snap = Snapshot::default();
+        snap.size.num_cols = 5;
+        snap.size.num_lines = 2;
+        snap.cells = vec![
+            vis(-4, 0, 'Z', spec(9, 9, 9)),
+            vis(0, 0, 'a', spec(1, 2, 3)),
+            vis(0, 1, 'b', spec(1, 2, 3)),
+            vis(0, 3, '▀', spec(4, 5, 6)),
+            vis(0, 4, '\u{E0B0}', spec(4, 5, 6)),
+        ];
+        let text = format_visible_grid(&snap, &colors);
+        assert!(
+            !text.contains('Z'),
+            "scrollback cell must stay out of the dump: {text}"
+        );
+        assert_eq!(
+            text,
+            format!(
+                "row 0: ab ▀\u{E0B0}\nbg 0-1 #010203 2-2 {plain} 3-4 #040506\nblocks: U+2580 U+E0B0\nrow 1: \nbg 0-4 {plain}\n"
+            )
+        );
+    }
 
     #[test]
     fn failed_kill_still_joins_the_pty_thread() {

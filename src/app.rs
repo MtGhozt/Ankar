@@ -1605,6 +1605,27 @@ fn log_ctrl_events(events: &[egui::Event], focused: Option<egui::Id>) {
     }
 }
 
+fn write_cell_dump(workspace: &mut Workspace) {
+    let Some(tab) = workspace.active_tab_mut() else {
+        return;
+    };
+    let Some(session) = tab.sessions.get_mut(&tab.focused_pane) else {
+        return;
+    };
+    let Some(text) = crate::terminal::visible_grid_dump(session) else {
+        return;
+    };
+    let Ok(dir) = Config::config_dir() else {
+        log::warn!("cell dump: no config dir");
+        return;
+    };
+    let path = dir.join("celldump.txt");
+    match std::fs::write(&path, text) {
+        Ok(()) => log::info!("cell dump {}", path.display()),
+        Err(e) => log::warn!("cell dump failed: {e}"),
+    }
+}
+
 fn handle_shortcuts(
     ui: &egui::Ui,
     workspace: &mut Workspace,
@@ -1667,6 +1688,13 @@ fn handle_shortcuts(
         }
         if consume_chord(i, cs, Key::E) {
             let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
+        }
+        // G is free (I T W K B F L P N S D E are taken). Only when the dump is asked for,
+        // so the chord still reaches the program in the terminal otherwise.
+        if std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1")
+            && consume_chord(i, cs, Key::G)
+        {
+            write_cell_dump(workspace);
         }
         if consume_chord(i, cs, Key::Tab) && !workspace.tabs.is_empty() {
             let n = workspace.tabs.len();
