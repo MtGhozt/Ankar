@@ -1128,8 +1128,9 @@ fn paint_row_backgrounds(
     }
 }
 
-/// Extends the edge cells' background over the pane padding and the leftover pixels
-/// past the last cell, so a TUI with its own background has no frame (Alacritty/Warp do this).
+/// Extends each row's edge-cell background into the side padding and the leftover
+/// pixels past the last column. The margin above and below the grid stays the
+/// terminal background; copying row 0 into the top pad made a one-cell pill two cells tall.
 fn paint_edge_backgrounds(
     shapes: &mut Vec<Shape>,
     pane: Rect,
@@ -1142,7 +1143,7 @@ fn paint_edge_backgrounds(
     if cols == 0 || lines == 0 {
         return;
     }
-    let (last_col, last_row) = (cols - 1, lines as i32 - 1);
+    let last_col = cols - 1;
     // A wide glyph's spacer cell is not in the snapshot: the glyph's own bg covers it.
     let edge = |row: i32, col: u16| {
         by_line
@@ -1167,23 +1168,12 @@ fn paint_edge_backgrounds(
         );
     };
     let grid_right = ui_theme::term_col_x(origin.x, cols, ppp);
-    let grid_bottom = ui_theme::term_row_top(origin.y, lines as i32, ppp);
 
     for row in 0..lines as i32 {
         let y0 = ui_theme::term_row_top(origin.y, row, ppp);
         let y1 = ui_theme::term_row_top(origin.y, row + 1, ppp);
         fill(shapes, pane.min.x, origin.x, y0, y1, edge(row, 0));
         fill(shapes, grid_right, pane.max.x, y0, y1, edge(row, last_col));
-    }
-    // Top and bottom bands follow the first/last row cell by cell (status bars stay intact).
-    for (row, y0, y1) in [(0, pane.min.y, origin.y), (last_row, grid_bottom, pane.max.y)] {
-        if y1 > y0 {
-            if let Some(cells) = by_line.get(&row) {
-                paint_row_backgrounds(shapes, origin.x, y0, y1 - y0, cells, None, colors, ppp);
-            }
-            fill(shapes, pane.min.x, origin.x, y0, y1, edge(row, 0));
-            fill(shapes, grid_right, pane.max.x, y0, y1, edge(row, last_col));
-        }
     }
 }
 
@@ -1445,18 +1435,39 @@ mod tests {
         a.bg = TermColor::Spec(Rgb { r: 10, g: 10, b: 10 });
         let mut b = a.clone();
         b.col = 1;
+        let refs = [&a, &b];
         let by_line = BTreeMap::from([(0, vec![&a, &b])]);
-        // 2x1 grid at (14, 15) inside a 60x50 pane: padding left/top, remainder right/bottom.
-        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(60.0, 50.0));
+        let cell_h = 12.0;
+        let origin = Pos2::new(ui_theme::PANE_PAD_X, ui_theme::PANE_PAD_Y);
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(80.0, ui_theme::PANE_PAD_Y + cell_h));
         let mut shapes = Vec::new();
-        paint_edge_backgrounds(&mut shapes, pane, Pos2::new(14.0, 15.0), (2, 1), &by_line, &colors, ppp);
+        // Same order as paint_grid: the row, then the margin around the grid.
+        paint_row_backgrounds(&mut shapes, origin.x, origin.y, cell_h, &refs, None, &colors, ppp);
+        paint_edge_backgrounds(&mut shapes, pane, origin, (2, 1), &by_line, &colors, ppp);
         let hit = |p: Pos2| shapes.iter().any(|s| s.visual_bounding_rect().contains(p));
-        assert!(hit(Pos2::new(5.0, 20.0)), "left padding");
-        assert!(hit(Pos2::new(20.0, 5.0)), "top padding over the grid columns");
-        assert!(hit(Pos2::new(5.0, 5.0)), "corner");
-        assert!(hit(Pos2::new(59.0, 20.0)), "right remainder takes the last column's bg");
-        assert!(hit(Pos2::new(20.0, 45.0)), "bottom remainder");
-        assert!(!hit(Pos2::new(20.0, 20.0)), "grid cells are painted elsewhere");
+        let x = origin.x + 1.0;
+        let y0 = shapes
+            .iter()
+            .map(|s| s.visual_bounding_rect())
+            .filter(|r| r.min.x <= x && x <= r.max.x)
+            .map(|r| r.min.y)
+            .fold(f32::INFINITY, f32::min);
+        let y1 = shapes
+            .iter()
+            .map(|s| s.visual_bounding_rect())
+            .filter(|r| r.min.x <= x && x <= r.max.x)
+            .map(|r| r.max.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (y1 - y0 - cell_h).abs() < 1e-3,
+            "pill height {y1}-{y0}={}, want {cell_h} not {}",
+            y1 - y0,
+            cell_h + ui_theme::PANE_PAD_Y
+        );
+        assert!(!hit(Pos2::new(x, ui_theme::PANE_PAD_Y * 0.5)), "top padding stays the terminal background");
+        let row_y = origin.y + cell_h * 0.5;
+        assert!(hit(Pos2::new(ui_theme::PANE_PAD_X * 0.5, row_y)), "left padding");
+        assert!(hit(Pos2::new(pane.max.x - 1.0, row_y)), "right remainder");
     }
 
     #[test]
