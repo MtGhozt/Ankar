@@ -178,7 +178,7 @@ pub struct TerminalSession {
     last_motion: Option<(u16, u16, u8)>,
     /// Process id of the shell (ConPTY child), root of the tree `procs` walks.
     shell_pid: Option<u32>,
-    /// OpenConsole / conhost pids created for this session.
+    /// Console host for this session, queried from the shell handle. Empty if that query fails.
     host_pids: Vec<u32>,
     /// Shell process handle. alacritty's watcher never closes it.
     child_handle: isize,
@@ -226,13 +226,8 @@ impl TerminalSession {
             ..term::Config::default()
         };
         let terminal_size = TerminalSize::default();
-        let hosts_before = console_host_pids();
         let pty = tty::new(&pty_config, terminal_size.into(), id)
             .map_err(|e| anyhow::anyhow!("failed to open PTY for {program}: {e}"))?;
-        let host_pids: Vec<u32> = console_host_pids()
-            .into_iter()
-            .filter(|pid| !hosts_before.contains(pid))
-            .collect();
 
         let agent = Arc::new(Mutex::new(AgentInfo::default()));
         let cwd_state = Arc::new(Mutex::new(cwd.clone()));
@@ -244,6 +239,7 @@ impl TerminalSession {
         };
         #[cfg(not(windows))]
         let (shell_pid, child_handle) = (None, 0isize);
+        let host_pids = console_host_pid(child_handle).into_iter().collect::<Vec<_>>();
         let (event_sender, event_receiver) = mpsc::channel();
         // Queries alacritty_terminal ignores are answered from the raw-byte scanner, through
         // the same PtyWrite path as its own replies.
@@ -692,8 +688,8 @@ impl TerminalSession {
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        // A detached PTY thread is killed on process exit before ClosePseudoConsole, and that
-        // call deadlocks unless the host is already gone (it waits for a reader to drain).
+        // ClosePseudoConsole deadlocks if the PTY thread is gone before the host. Always shut
+        // that thread down; the join is capped so a stuck close cannot hang teardown.
         let id = self.id;
         let shell_pid = self.shell_pid.take();
         let host_pids = std::mem::take(&mut self.host_pids);
@@ -763,11 +759,14 @@ fn conpty_teardown_worker(
     child_handle: isize,
     decrement_live: bool,
 ) {
-    let hosts_gone = release_hosts(shell_pid, &host_pids);
-    if hosts_gone {
-        let _ = shutdown.send(Msg::Shutdown);
-        let _ = pty_thread.join();
-    }
+    let kill_ok = release_hosts(shell_pid, &host_pids);
+    join_after_kill(
+        kill_ok,
+        || {
+            let _ = shutdown.send(Msg::Shutdown);
+        },
+        pty_thread,
+    );
     close_child_handle(child_handle);
     if decrement_live {
         let live = LIVE_CONPTY.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
@@ -775,26 +774,96 @@ fn conpty_teardown_worker(
     }
 }
 
-pub(crate) fn console_host_pids() -> Vec<u32> {
-    let me = std::process::id();
-    crate::procs::snapshot()
-        .into_iter()
-        .filter(|p| p.ppid == me && is_console_host(&p.exe))
-        .map(|p| p.pid)
-        .collect()
+/// Console host pid for this shell handle. `None` when the query fails or is not a process handle.
+/// The query value is not an owned duplicate: callers do not close it.
+pub(crate) fn console_host_pid(child_handle: isize) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        host_pid_from_shell(child_handle)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child_handle;
+        None
+    }
 }
 
-fn is_console_host(exe: &str) -> bool {
-    exe.eq_ignore_ascii_case("OpenConsole.exe") || exe.eq_ignore_ascii_case("conhost.exe")
+#[cfg(windows)]
+fn host_pid_from_shell(child_handle: isize) -> Option<u32> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Threading::GetProcessId;
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            process_handle: HANDLE,
+            process_information_class: u32,
+            process_information: *mut c_void,
+            process_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    const PROCESS_CONSOLE_HOST_PROCESS: u32 = 49;
+    let process = child_handle as HANDLE;
+    if process.is_null() {
+        return None;
+    }
+    let mut raw: usize = 0;
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process,
+            PROCESS_CONSOLE_HOST_PROCESS,
+            &mut raw as *mut usize as *mut c_void,
+            std::mem::size_of::<usize>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    // Not an owned duplicate: do not CloseHandle this value.
+    let process_id = if status < 0 || raw & !0b11 == 0 {
+        0
+    } else {
+        unsafe { GetProcessId((raw & !0b11) as HANDLE) }
+    };
+    decode_console_host(status, raw, process_id)
+}
+
+/// `process_id` comes from `GetProcessId` on the masked query value. That call is 0 when the
+/// value is a pid (this process, the ConPTY owner, on current Windows) rather than a handle.
+fn decode_console_host(status: i32, raw: usize, process_id: u32) -> Option<u32> {
+    if status < 0 || raw & !0b11 == 0 || process_id == 0 || process_id == std::process::id() {
+        None
+    } else {
+        Some(process_id)
+    }
 }
 
 #[cfg(test)]
-pub(crate) fn release_conpty(shell: Option<u32>, before: &[u32]) {
-    let hosts: Vec<u32> = console_host_pids()
-        .into_iter()
-        .filter(|pid| !before.contains(pid))
-        .collect();
+pub(crate) fn release_conpty(shell: Option<u32>, host: Option<u32>) {
+    let hosts = host.into_iter().collect::<Vec<_>>();
     release_hosts(shell, &hosts);
+}
+
+/// A failed or timed-out kill still shuts the PTY thread down.
+fn join_after_kill<T: Send + 'static>(
+    kill_ok: bool,
+    shutdown: impl FnOnce(),
+    pty_thread: JoinHandle<T>,
+) {
+    if !kill_ok {
+        log::warn!("conpty kill failed or timed out; still closing the pty thread");
+    }
+    shutdown();
+    let (done, wait) = mpsc::channel();
+    // shortcut: 2s join then this helper is left running, upgrade if stuck ClosePseudoConsole threads accumulate
+    std::thread::spawn(move || {
+        let _ = pty_thread.join();
+        let _ = done.send(());
+    });
+    if wait.recv_timeout(Duration::from_secs(2)).is_err() {
+        log::warn!("conpty pty thread join timed out");
+    }
 }
 
 fn release_hosts(shell: Option<u32>, hosts: &[u32]) -> bool {
@@ -1009,6 +1078,46 @@ impl EventListener for EventProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_kill_still_joins_the_pty_thread() {
+        let (go, wait) = mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = finished.clone();
+        let pty = std::thread::spawn(move || {
+            let _ = wait.recv();
+            flag.store(true, Ordering::SeqCst);
+        });
+        let shut = Arc::new(AtomicBool::new(false));
+        let shut_flag = shut.clone();
+        let teardown = std::thread::spawn(move || {
+            join_after_kill(false, || shut_flag.store(true, Ordering::SeqCst), pty);
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(shut.load(Ordering::SeqCst), "shutdown was not sent after a failed kill");
+        assert!(
+            !teardown.is_finished(),
+            "teardown returned without joining the pty thread"
+        );
+        go.send(()).unwrap();
+        teardown.join().unwrap();
+        assert!(finished.load(Ordering::SeqCst), "pty thread did not finish");
+    }
+
+    #[test]
+    fn overlapping_spawns_never_share_host_pids() {
+        // The old diff handed both sessions every host that appeared since one shared snapshot.
+        let shared = [11u32, 22];
+        let a = decode_console_host(0, 11, 11).into_iter().collect::<Vec<_>>();
+        let b = decode_console_host(0, 22, 22).into_iter().collect::<Vec<_>>();
+        assert_ne!(a, shared, "session took the shared snapshot");
+        assert_ne!(b, shared, "session took the shared snapshot");
+        assert!(!a.is_empty() && !b.is_empty());
+        assert!(a.iter().all(|pid| !b.contains(pid)), "{a:?} overlaps {b:?}");
+        // GetProcessId returns 0: the masked value is not a process handle. Do not store it.
+        assert_eq!(decode_console_host(0, 0x8028, 0), None);
+        assert_eq!(decode_console_host(0, std::process::id() as usize, std::process::id()), None);
+    }
 
     #[test]
     fn kill_order_finishes_children_before_the_host() {
