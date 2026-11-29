@@ -478,19 +478,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
-    struct ConptyReap {
-        shell: Option<u32>,
-        host: Option<u32>,
-    }
-
-    #[cfg(windows)]
-    impl Drop for ConptyReap {
-        fn drop(&mut self) {
-            crate::terminal::release_conpty(self.shell, self.host);
-        }
-    }
-
     /// Inbox Windows ConPTY swallows OSC 10/11 and DA queries, so TUIs (Junie) never learn the
     /// background and fall back to a light theme. Passes only when a current conpty.dll +
     /// OpenConsole.exe sit beside the test binary or on PATH.
@@ -509,9 +496,6 @@ mod tests {
         };
         let size = WindowSize { num_lines: 24, num_cols: 80, cell_width: 8, cell_height: 16 };
         let mut pty = tty::new(&opts, size, 0).expect("conpty");
-        let shell = pty.child_watcher().pid().map(|p| p.get());
-        let host = crate::terminal::console_host_pid(pty.child_watcher().raw_handle() as isize);
-        let _reap = ConptyReap { shell, host };
         let (mut out, mut buf) = (Vec::new(), [0u8; 4096]);
         let deadline = Instant::now() + std::time::Duration::from_secs(15);
         while Instant::now() < deadline && !out.windows(4).any(|w| w == b"QEND") {
@@ -523,6 +507,16 @@ mod tests {
         let text = String::from_utf8_lossy(&out);
         assert!(text.contains("QEND"), "no output: {text:?}");
         assert!(text.contains("\x1b]11;?"), "OSC 11 query swallowed by ConPTY: {text:?}");
+        // A live client makes ClosePseudoConsole wait. This is the shell we spawned; Pty::drop
+        // then closes the pseudoconsole.
+        let handle = pty.child_watcher().raw_handle();
+        unsafe {
+            use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+            if !handle.is_null() {
+                TerminateProcess(handle, 1);
+                WaitForSingleObject(handle, 2000);
+            }
+        }
     }
 
     #[test]
