@@ -44,6 +44,62 @@ pub(crate) fn hidden_history_limit(screen_lines: usize, configured: usize) -> us
         .min(configured)
 }
 
+/// Plain-text lines from the grid tail (viewport + scrollback), at most `max` lines, each trimmed.
+pub(crate) fn term_last_text_lines<T: EventListener>(term: &Term<T>, max: usize) -> Vec<String> {
+    let grid = term.grid();
+    let history = grid.total_lines().saturating_sub(grid.screen_lines());
+    let top = -(history as i32);
+    let bottom = grid.screen_lines() as i32;
+    let mut lines = Vec::new();
+    for line in top..bottom {
+        let row = &grid[Line(line)];
+        let mut text = String::new();
+        for col in 0..grid.columns() {
+            text.push(row[Column(col)].c);
+        }
+        lines.push(text.trim().to_string());
+    }
+    if lines.len() > max {
+        lines.drain(0..lines.len().saturating_sub(max));
+    }
+    lines
+}
+
+pub(crate) fn child_exit_log_message(
+    id: u64,
+    title: &str,
+    visible: bool,
+    code: Option<i32>,
+    uptime: Duration,
+    tail: &[String],
+) -> String {
+    let tab = if visible { "visible" } else { "hidden" };
+    let code_s = code.map(|c| c.to_string()).unwrap_or_else(|| "?".to_string());
+    let secs = uptime.as_secs_f32();
+    format!(
+        "session exit id={id} title={title:?} tab={tab} code={code_s} uptime={secs:.1}s tail={tail:?}"
+    )
+}
+
+fn log_session_child_exit(
+    id: u64,
+    started_at: Instant,
+    visible: &Arc<AtomicBool>,
+    activity: &Arc<Mutex<Option<String>>>,
+    term: &Arc<FairMutex<Term<EventProxy>>>,
+    code: Option<i32>,
+) {
+    let visible = visible.load(Ordering::Relaxed);
+    let title = activity
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default();
+    let tail = term_last_text_lines(&*term.lock(), 20);
+    let msg = child_exit_log_message(id, &title, visible, code, started_at.elapsed(), &tail);
+    log::info!("{msg}");
+}
+
 fn apply_history_limit<T: EventListener>(term: &mut Term<T>, limit: usize) {
     // Caps primary scrollback (inactive on the alt screen) and the visible grid.
     // Dropped lines stay dropped; a higher limit only admits new output.
@@ -289,6 +345,7 @@ impl TerminalSession {
         let bell_flag = bell.clone();
         let last_output = Arc::new(Mutex::new(Instant::now()));
         let last_output_flag = last_output.clone();
+        let started_at = Instant::now();
         let visible = Arc::new(AtomicBool::new(true));
         let visible_flag = visible.clone();
         let activity_state = Arc::new(Mutex::new(None::<String>));
@@ -307,16 +364,34 @@ impl TerminalSession {
                 while let Ok(event) = event_receiver.recv() {
                     match &event {
                         Event::Exit => {
+                            let code = exit_code_flag.lock().ok().and_then(|g| *g);
+                            log_session_child_exit(
+                                id,
+                                started_at,
+                                &visible_flag,
+                                &activity_flag,
+                                &term_events,
+                                code,
+                            );
                             exited_flag.store(true, Ordering::SeqCst);
                             ctx.request_repaint();
                             break;
                         }
                         Event::ChildExit(status) => {
-                            if let Some(code) = status.code() {
+                            let code = status.code();
+                            if let Some(c) = code {
                                 if let Ok(mut g) = exit_code_flag.lock() {
-                                    *g = Some(code);
+                                    *g = Some(c);
                                 }
                             }
+                            log_session_child_exit(
+                                id,
+                                started_at,
+                                &visible_flag,
+                                &activity_flag,
+                                &term_events,
+                                code,
+                            );
                             exited_flag.store(true, Ordering::SeqCst);
                             ctx.request_repaint();
                             break;
@@ -473,8 +548,18 @@ impl TerminalSession {
         if cap >= self.scrollback_lines {
             return;
         }
+        let mut term = self.term.lock();
+        let history = term.grid().total_lines().saturating_sub(term.grid().screen_lines());
         self.history_capped = true;
-        apply_history_limit(&mut self.term.lock(), cap);
+        if history > cap {
+            log::info!(
+                "session {} hidden scrollback trimmed: limit {} -> {}",
+                self.id,
+                self.scrollback_lines,
+                cap
+            );
+        }
+        apply_history_limit(&mut term, cap);
     }
 
     /// Configured scrollback for new output. Lines the hidden cap already dropped stay dropped.
@@ -1316,6 +1401,31 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn child_exit_log_line_and_tail_lines() {
+        use alacritty_terminal::vte::ansi::Processor;
+        let tail = vec!["done".into(), "error".into()];
+        let msg = child_exit_log_message(7, "build", false, Some(1), Duration::from_secs(42), &tail);
+        assert!(msg.contains("id=7"));
+        assert!(msg.contains(r#"title="build""#));
+        assert!(msg.contains("tab=hidden"));
+        assert!(msg.contains("code=1"));
+        assert!(msg.contains("uptime=42.0s"));
+        assert!(msg.contains(r#""done""#));
+
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(term_config(200), &TermSize::new(10, 3), EventProxy(tx));
+        let mut parser: Processor = Processor::new();
+        for n in 0..25u32 {
+            let line = format!("L{n:02}\r\n");
+            parser.advance(&mut term, line.as_bytes());
+        }
+        let lines = term_last_text_lines(&term, 20);
+        assert_eq!(lines.len(), 20);
+        assert!(lines.iter().any(|l| l == "L24"));
+        assert!(lines.first().is_some_and(|l| l.starts_with("L0")));
     }
 
     #[test]

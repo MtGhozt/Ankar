@@ -150,6 +150,16 @@ impl AnkarApp {
             let scrollback = self.workspace.scrollback_lines;
             match std::thread::Builder::new().name("ankar-restore".into()).spawn(move || {
                 for job in jobs {
+                    let cwd = job
+                        .cwd
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "-".into());
+                    log::info!(
+                        "deferred pane {} spawn start: {} cwd={cwd}",
+                        job.pane_id,
+                        job.program
+                    );
                     match crate::terminal::TerminalSession::spawn(
                         job.pane_id,
                         ctx.clone(),
@@ -165,7 +175,11 @@ impl AnkarApp {
                                 session,
                             });
                         }
-                        Err(e) => log::warn!("deferred pane {} failed: {e}", job.pane_id),
+                        Err(e) => log::warn!(
+                            "deferred pane {} spawn failed: {} cwd={cwd}: {e}",
+                            job.pane_id,
+                            job.program
+                        ),
                     }
                 }
             }) {
