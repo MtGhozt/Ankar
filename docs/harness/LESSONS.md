@@ -201,3 +201,15 @@ Symptom: closing a tab or quitting could leave OpenConsole running, and a stored
 Root cause: the class-49 query returns Ankar's own pid, so there is no OpenConsole pid to track.
 Fix: tab close kills the spawned shell and the PTY thread drops that session's pseudoconsole with `ClosePseudoConsole` (`d1b8866`). Startup assigns Ankar to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and `JOB_OBJECT_LIMIT_BREAKAWAY_OK`, so leftover consoles die on exit or crash (`3996d2e`).
 Guard: the ignored test `close_session_reaps_its_console_host`. Do not set silent breakaway (that would let OpenConsole leave the job).
+
+## 2026-11-29 — Child exit left no log and a live-looking frame
+Symptom: OpenCode's tab stopped taking input, sidebar said Exited (code 1), the TUI frame stayed frozen and looked alive. ankar-log.txt had no exit line.
+Root cause: the PTY thread recorded the code and never logged it. The OpenCode exit itself was NOT reproduced. Checked and cleared: hidden scrollback trim (`update_history`) does not change screen size or resize the PTY; deferred spawn stays at the last real size and never 0x0; the job object is only KILL_ON_JOB_CLOSE | BREAKAWAY_OK (no silent breakaway, no memory/process limit); hidden tabs still drain the PTY (visibility only skips repaint).
+Fix: one info line on child exit with id, title, visible/hidden, code, uptime, and the last 20 grid lines (`efa21de`). A dim overlay "Process exited (code N) - Enter to restart" and Enter restarts that program (`dc29602`).
+Guard: the exit-log and overlay-label tests. Do not resize the PTY from the scrollback cap. Do not set silent breakaway.
+
+## 2026-11-29 — First-row pill stretched into the top padding
+Symptom: Copilot CLI's top tab pills looked taller in Ankar than in Warp, even though Ankar's cell is 12 px and Warp's row is about 15.6 px (Hack 13, line height 1.2).
+Root cause: `paint_edge_backgrounds` painted row 0's background runs again in the 12 px `PANE_PAD_Y`, so a colored or inverse pill was 24 px. Half-blocks were already half of the 12 px cell. Row backgrounds were already 12 px and did not overlap. TERM_PROGRAM is Ankar; Copilot did not get a taller style from the env. A headless capture showed a plain `[Current]` line; that was not the colored pill in the screenshot.
+Fix: vertical padding stays the terminal background (`371cbef`). Side padding still uses the edge cell.
+Guard: `edge_cell_background_covers_padding_and_remainder` (pill height is the cell, not cell+pad).

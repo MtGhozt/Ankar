@@ -15,6 +15,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   text-area size; every query and reply is logged at debug.
 - Cursor shape/colour from DECSCUSR, OSC 12/112, DECTCEM.
 - Box drawing, blocks and braille painted as pixel-snapped geometry; bold never dims.
+- Vertical pane padding is the terminal background so a first-row pill stays one cell tall;
+  left and right padding still use the edge cell's background.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
 - OSC 52 copy (paste from apps is refused); Ctrl+Shift+C/V copy/paste.
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
@@ -33,6 +35,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Plain shells take the name/icon of the agent running inside them (process snapshot).
 - Status: Idle (no dot) until the first work; Working while an agent reports it (OSC 7501)
   or, after Enter, while a child prints; Waiting once that work stops; Finished on exit.
+- A pane whose process exited is dimmed with "Process exited (code N) - Enter to restart";
+  Enter starts that same program again.
   Toasts only for long agent work that ends while unfocused (off by default).
 - Notifications inbox (tray icon, tab bar): agent done and non-zero exits, newest first, time
   and tab name, "All tabs"/"This tab" chip, click to go to the tab; 100 max, memory only.
@@ -120,3 +124,6 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Window focus, occlusion, minimize, maximize, DPI and size changes are logged at info as
   `window t+<ms>: …`, with "(layout held)" for frames that may not resize the terminals.
 - "Debug: check colors" paints #0a0a0a, #1e1e1e, #7699FE and logs the framebuffer pixels.
+- With `ANKAR_CELLDUMP=1`, Ctrl+Shift+G writes the active tab's visible grid to
+  `%APPDATA%\ankar\celldump.txt` (row text, background runs, block/powerline/box notes); off
+  when the env is unset.
