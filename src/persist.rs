@@ -120,11 +120,54 @@ pub(crate) fn atomic_write(path: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub type LoadedWorkspace = (Vec<Tab>, usize, Vec<ArchivedSession>, u64, bool);
+pub type LoadedWorkspace = (
+    Vec<Tab>,
+    usize,
+    Vec<ArchivedSession>,
+    u64,
+    bool,
+    Vec<DeferredSpawn>,
+);
 
-/// Returns `(tabs, active, archived, next_id, corrupt)`.
+/// A saved pane whose console starts after the first frame, off the UI thread.
+pub struct DeferredSpawn {
+    pub tab_id: u64,
+    pub pane_id: u64,
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+}
+
+struct PaneSpec {
+    pane_id: u64,
+    program: String,
+    args: Vec<String>,
+    cwd: Option<PathBuf>,
+}
+
+/// Which restored tabs get a console before the window is shown.
+/// The active index is clamped into range; it is the only immediate tab.
+fn restore_spawn_plan(active: usize, tab_count: usize) -> (Vec<usize>, Vec<usize>) {
+    if tab_count == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let active = active.min(tab_count - 1);
+    let mut now = Vec::with_capacity(1);
+    let mut later = Vec::with_capacity(tab_count - 1);
+    for i in 0..tab_count {
+        if i == active {
+            now.push(i);
+        } else {
+            later.push(i);
+        }
+    }
+    (now, later)
+}
+
+/// Returns `(tabs, active, archived, next_id, corrupt, deferred)`.
 /// `corrupt` is true when the JSON did not parse — caller must not overwrite
-/// until the user makes a structural change.
+/// until the user makes a structural change. Hidden tabs are fully built here;
+/// only their PTYs are deferred.
 pub fn load_workspace(
     ctx: &Context,
     profiles: &[ShellProfile],
@@ -132,7 +175,7 @@ pub fn load_workspace(
 ) -> anyhow::Result<LoadedWorkspace> {
     let path = crate::config::Config::sessions_path()?;
     if !path.exists() {
-        return Ok((Vec::new(), 0, Vec::new(), 1, false));
+        return Ok((Vec::new(), 0, Vec::new(), 1, false, Vec::new()));
     }
     let text = fs::read_to_string(&path)?;
     let saved: SavedWorkspace = match serde_json::from_str(&text) {
@@ -145,19 +188,37 @@ pub fn load_workspace(
             } else {
                 log::warn!("broken sessions copied to {}", bad.display());
             }
-            return Ok((Vec::new(), 0, Vec::new(), 1, true));
+            return Ok((Vec::new(), 0, Vec::new(), 1, true, Vec::new()));
         }
     };
     let mut next_id = 1u64;
-    let mut tabs = Vec::new();
-    for st in &saved.tabs {
-        match restore_tab(ctx, st, profiles, &mut next_id, scrollback_lines) {
-            Ok(tab) => tabs.push(tab),
-            Err(e) => log::warn!("skip restore tab {}: {e}", st.title),
+    let built: Vec<_> = saved
+        .tabs
+        .iter()
+        .map(|st| restore_tab(st, profiles, &mut next_id))
+        .collect();
+    let (now, _) = restore_spawn_plan(saved.active_tab, built.len());
+    let active = now.first().copied().unwrap_or(0);
+    let mut deferred = Vec::new();
+    let mut tabs = Vec::with_capacity(built.len());
+    for (i, (st, (mut tab, panes))) in saved.tabs.iter().zip(built).enumerate() {
+        if i == active {
+            spawn_panes(ctx, &mut tab.sessions, &panes, scrollback_lines);
+            tab.focused_pane = restored_focus(st.focused_pane, &tab.layout, &tab.sessions);
+        } else {
+            for pane in panes {
+                deferred.push(DeferredSpawn {
+                    tab_id: tab.id,
+                    pane_id: pane.pane_id,
+                    program: pane.program,
+                    args: pane.args,
+                    cwd: pane.cwd,
+                });
+            }
         }
+        tabs.push(tab);
     }
-    let active = saved.active_tab.min(tabs.len().saturating_sub(1));
-    Ok((tabs, active, saved.archived, next_id, false))
+    Ok((tabs, active, saved.archived, next_id, false, deferred))
 }
 
 fn tab_to_saved(tab: &Tab) -> SavedTab {
@@ -200,33 +261,18 @@ fn layout_to_saved(node: &LayoutNode, tab: &Tab) -> SavedLayout {
 }
 
 fn restore_tab(
-    ctx: &Context,
     saved: &SavedTab,
     profiles: &[ShellProfile],
     next_id: &mut u64,
-    scrollback_lines: usize,
-) -> anyhow::Result<Tab> {
-    let mut sessions = HashMap::new();
-    let layout = restore_layout(
-        ctx,
-        &saved.layout,
-        profiles,
-        &mut sessions,
-        next_id,
-        scrollback_lines,
-    )?;
-    let focused = if sessions.contains_key(&saved.focused_pane) {
-        saved.focused_pane
-    } else {
-        crate::layout::collect_leaves(&layout)
-            .into_iter()
-            .next()
-            .unwrap_or(0)
-    };
+) -> (Tab, Vec<PaneSpec>) {
+    let mut panes = Vec::new();
+    let layout = layout_from_saved(&saved.layout, profiles, next_id, &mut panes);
     let tab_id = *next_id;
     *next_id += 1;
     let cwd = resolve_cwd(saved.cwd.clone());
-    Ok(Tab {
+    let sessions = HashMap::new();
+    let focused = restored_focus(saved.focused_pane, &layout, &sessions);
+    let tab = Tab {
         id: tab_id,
         title: saved.title.clone(),
         profile_id: saved.profile_id.clone(),
@@ -246,7 +292,19 @@ fn restore_tab(
         status_changed_at: std::time::Instant::now(),
         detected: None,
         busy_child: false,
-    })
+    };
+    (tab, panes)
+}
+
+fn restored_focus(saved_focus: u64, layout: &LayoutNode, sessions: &HashMap<u64, TerminalSession>) -> u64 {
+    if sessions.contains_key(&saved_focus) {
+        saved_focus
+    } else {
+        crate::layout::collect_leaves(layout)
+            .into_iter()
+            .next()
+            .unwrap_or(0)
+    }
 }
 
 fn resolve_cwd(cwd: Option<PathBuf>) -> Option<PathBuf> {
@@ -263,14 +321,12 @@ fn resolve_cwd(cwd: Option<PathBuf>) -> Option<PathBuf> {
     }
 }
 
-fn restore_layout(
-    ctx: &Context,
+fn layout_from_saved(
     node: &SavedLayout,
     profiles: &[ShellProfile],
-    sessions: &mut HashMap<u64, TerminalSession>,
     next_id: &mut u64,
-    scrollback_lines: usize,
-) -> anyhow::Result<LayoutNode> {
+    panes: &mut Vec<PaneSpec>,
+) -> LayoutNode {
     match node {
         SavedLayout::Leaf {
             profile_id,
@@ -282,63 +338,77 @@ fn restore_layout(
         } => {
             let id = *next_id;
             *next_id += 1;
-            let profile = profiles
-                .iter()
-                .find(|p| p.id == *profile_id)
-                .cloned()
-                .unwrap_or_else(shell::default_profile);
-            let cwd = resolve_cwd(cwd.clone());
-            let (spawn_program, spawn_args) = if let Some(prog) = program.as_ref().filter(|p| !p.is_empty()) {
-                (prog.clone(), args.clone())
-            } else if command.is_some() {
-                // Legacy sessions.json: command-only tabs would be re-wrapped in
-                // pwsh -Command and break on paths with spaces. Restore a plain
-                // default-profile shell instead.
-                log::warn!(
-                    "legacy command tab without program/args ({:?}); opening default shell",
-                    command
-                );
-                let def = shell::default_profile();
-                (def.program, def.args)
-            } else {
-                (profile.program.clone(), profile.args.clone())
-            };
-            let session = TerminalSession::spawn(
-                id,
-                ctx.clone(),
-                &spawn_program,
-                &spawn_args,
-                cwd,
-                scrollback_lines,
-            )?;
-            sessions.insert(id, session);
-            Ok(LayoutNode::Leaf(id))
+            let (program, args) = spawn_argv(profile_id, command, program, args, profiles);
+            panes.push(PaneSpec {
+                pane_id: id,
+                program,
+                args,
+                cwd: resolve_cwd(cwd.clone()),
+            });
+            LayoutNode::Leaf(id)
         }
         SavedLayout::Split {
             direction,
             ratio,
             first,
             second,
-        } => Ok(LayoutNode::Split {
+        } => LayoutNode::Split {
             direction: (*direction).into(),
             ratio: *ratio,
-            first: Box::new(restore_layout(
-                ctx,
-                first,
-                profiles,
-                sessions,
-                next_id,
-                scrollback_lines,
-            )?),
-            second: Box::new(restore_layout(
-                ctx,
-                second,
-                profiles,
-                sessions,
-                next_id,
-                scrollback_lines,
-            )?),
-        }),
+            first: Box::new(layout_from_saved(first, profiles, next_id, panes)),
+            second: Box::new(layout_from_saved(second, profiles, next_id, panes)),
+        },
+    }
+}
+
+fn spawn_argv(
+    profile_id: &str,
+    command: &Option<String>,
+    program: &Option<String>,
+    args: &[String],
+    profiles: &[ShellProfile],
+) -> (String, Vec<String>) {
+    let profile = profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .cloned()
+        .unwrap_or_else(shell::default_profile);
+    if let Some(prog) = program.as_ref().filter(|p| !p.is_empty()) {
+        (prog.clone(), args.to_vec())
+    } else if command.is_some() {
+        // Legacy sessions.json: command-only tabs would be re-wrapped in
+        // pwsh -Command and break on paths with spaces. Restore a plain
+        // default-profile shell instead.
+        log::warn!(
+            "legacy command tab without program/args ({command:?}); opening default shell"
+        );
+        let def = shell::default_profile();
+        (def.program, def.args)
+    } else {
+        (profile.program, profile.args)
+    }
+}
+
+fn spawn_panes(
+    ctx: &Context,
+    sessions: &mut HashMap<u64, TerminalSession>,
+    panes: &[PaneSpec],
+    scrollback_lines: usize,
+) {
+    for pane in panes {
+        match TerminalSession::spawn(
+            pane.pane_id,
+            ctx.clone(),
+            &pane.program,
+            &pane.args,
+            pane.cwd.clone(),
+            scrollback_lines,
+        ) {
+            Ok(session) => {
+                sessions.insert(pane.pane_id, session);
+            }
+            Err(e) => log::warn!("restore pane {} failed: {e}", pane.pane_id),
+        }
     }
 }
 
@@ -380,5 +450,20 @@ mod tests {
         assert_eq!(project_key_for(Some(&plain)), plain.display().to_string());
         assert_eq!(project_key_for(None), "(no project)");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_the_active_tab_spawns_before_the_first_frame() {
+        let (now, later) = restore_spawn_plan(1, 4);
+        assert_eq!(now, vec![1]);
+        assert_eq!(later, vec![0, 2, 3]);
+
+        let (now, later) = restore_spawn_plan(0, 1);
+        assert_eq!(now, vec![0]);
+        assert!(later.is_empty());
+
+        let (now, later) = restore_spawn_plan(9, 3);
+        assert_eq!(now, vec![2]);
+        assert_eq!(later, vec![0, 1]);
     }
 }

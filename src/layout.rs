@@ -91,12 +91,16 @@ impl Workspace {
     pub fn new(
         ctx: &Context,
         scrollback_lines: usize,
-    ) -> anyhow::Result<(Self, Vec<crate::persist::ArchivedSession>)> {
+    ) -> anyhow::Result<(
+        Self,
+        Vec<crate::persist::ArchivedSession>,
+        Vec<crate::persist::DeferredSpawn>,
+    )> {
         let profiles = crate::shell::list_profiles();
-        let (tabs, active_tab, archived, next_id, corrupt) =
+        let (tabs, active_tab, archived, next_id, corrupt, deferred) =
             crate::persist::load_workspace(ctx, &profiles, scrollback_lines).unwrap_or_else(|e| {
                 log::warn!("session restore failed: {e}");
-                (Vec::new(), 0, Vec::new(), 1, false)
+                (Vec::new(), 0, Vec::new(), 1, false, Vec::new())
             });
         let mut ws = Self {
             tabs,
@@ -118,7 +122,19 @@ impl Workspace {
                 ws.dirty = false;
             }
         }
-        Ok((ws, archived))
+        Ok((ws, archived, deferred))
+    }
+
+    /// A console that finished spawning off the UI thread. A tab or pane the user already
+    /// closed drops the session (its Drop tears the PTY down). Arrival is not a user edit.
+    pub fn attach_restored(&mut self, tab_id: u64, pane_id: u64, session: TerminalSession) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if !collect_leaves(&tab.layout).contains(&pane_id) || tab.sessions.contains_key(&pane_id) {
+            return;
+        }
+        tab.sessions.insert(pane_id, session);
     }
 
     pub fn mark_dirty(&mut self) {

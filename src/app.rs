@@ -60,6 +60,17 @@ pub struct AnkarApp {
     pending_cd: Option<(u64, u64, PathBuf, PathBuf, std::time::Instant)>,
     /// Debug colour check in flight: swatch origin, and the flag the screenshot callback sets.
     color_check: Option<(egui::Pos2, Option<Arc<std::sync::atomic::AtomicBool>>)>,
+    /// Hidden tabs' consoles, started on the frame after the window is up.
+    deferred_spawns: Vec<persist::DeferredSpawn>,
+    restore_rx: Option<std::sync::mpsc::Receiver<RestoredPane>>,
+    /// The first frame only paints. The worker starts on the next one.
+    saw_first_frame: bool,
+}
+
+struct RestoredPane {
+    tab_id: u64,
+    pane_id: u64,
+    session: crate::terminal::TerminalSession,
 }
 
 impl AnkarApp {
@@ -77,7 +88,8 @@ impl AnkarApp {
             ui_theme::SIZE_UI_SMALL,
             cc.egui_ctx.pixels_per_point()
         );
-        let (mut workspace, archived) = Workspace::new(&cc.egui_ctx, config.scrollback_lines)?;
+        let (mut workspace, archived, deferred_spawns) =
+            Workspace::new(&cc.egui_ctx, config.scrollback_lines)?;
         for tab in &mut workspace.tabs {
             if config.pinned_sessions.contains(&tab.session_name) {
                 tab.pinned = true;
@@ -116,7 +128,71 @@ impl AnkarApp {
             last_footer_shown: false,
             pending_cd: None,
             color_check: None,
+            deferred_spawns,
+            restore_rx: None,
+            saw_first_frame: false,
         })
+    }
+
+    /// Hidden tabs already have names. Their consoles start after this frame, off the UI thread.
+    fn pump_deferred_sessions(&mut self, ctx: &Context) {
+        if !self.saw_first_frame {
+            self.saw_first_frame = true;
+            if !self.deferred_spawns.is_empty() {
+                ctx.request_repaint();
+            }
+            return;
+        }
+        if self.restore_rx.is_none() && !self.deferred_spawns.is_empty() {
+            let jobs = std::mem::take(&mut self.deferred_spawns);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ctx = ctx.clone();
+            let scrollback = self.workspace.scrollback_lines;
+            match std::thread::Builder::new().name("ankar-restore".into()).spawn(move || {
+                for job in jobs {
+                    match crate::terminal::TerminalSession::spawn(
+                        job.pane_id,
+                        ctx.clone(),
+                        &job.program,
+                        &job.args,
+                        job.cwd,
+                        scrollback,
+                    ) {
+                        Ok(session) => {
+                            let _ = tx.send(RestoredPane {
+                                tab_id: job.tab_id,
+                                pane_id: job.pane_id,
+                                session,
+                            });
+                        }
+                        Err(e) => log::warn!("deferred pane {} failed: {e}", job.pane_id),
+                    }
+                }
+            }) {
+                Ok(_) => self.restore_rx = Some(rx),
+                Err(e) => log::warn!("deferred restore thread failed: {e}"),
+            }
+        }
+        let Some(rx) = self.restore_rx.take() else {
+            return;
+        };
+        let mut open = true;
+        loop {
+            match rx.try_recv() {
+                Ok(arrived) => {
+                    self.workspace
+                        .attach_restored(arrived.tab_id, arrived.pane_id, arrived.session);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    open = false;
+                    break;
+                }
+            }
+        }
+        if open {
+            self.restore_rx = Some(rx);
+        }
     }
 
     /// The "± +N -N" button / footer chip: closes the changes pane when it shows in this tab,
@@ -294,6 +370,7 @@ impl eframe::App for AnkarApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.pump_deferred_sessions(ui.ctx());
         let (window, dpi_changed) = self.window.frame(ui.ctx());
         crate::terminal::hold_layout(window.layout_untrusted());
         if dpi_changed {
