@@ -1,26 +1,26 @@
 ## Verdict
 
 One process, one window, and a green gate. Session restore and the PTY teardown path are real, not sketches, and stats readers stay off prompts and credential files. It is not something to hand someone as v0.1.0: no icon, no Windows version resource, no installer, and one idle tab is already over the 100 MB private-bytes goal.
-Biggest risk: OpenConsole pids are guessed by diffing the process list at spawn, and a kill that does not stick never joins the PTY thread, so closing a tab can leak a host or kill another tab's host.
+Biggest risk: tab close always shuts the PTY loop down and joins its thread (capped at 2 s), but the process-list diff is gone and no OpenConsole host pid is stored yet, so the host is not killed and can leak until quit.
 Biggest win: one idle tab grew from 78.4 MB to 104.4 MB private between the two tables in `docs/ram.md`. That gap is larger than another scrollback cut.
 No HTTP client. Create PR only hands a GitHub URL to `explorer.exe`. Stats queries take tokens, model ids, and timestamps.
 `config.toml` is a direct `fs::write`. A crash mid-save can leave a file the next launch will refuse to overwrite.
 
 ## Findings
 
-| ID | Area | Severity | Evidence | Fix | Effort |
-|---|---|---|---|---|---|
-| F01 | Stability | P1 | `src/terminal/backend.rs:766` joins the PTY thread only when `release_hosts` returns true. A failed `WaitForSingleObject` (`src/terminal/backend.rs:847`) drops the `JoinHandle` and never sends `Msg::Shutdown`. | Always shut the event loop down and join, whether or not the kill waited out. | S |
-| F02 | Stability | P1 | `src/config.rs:340` writes `config.toml` in place. `src/persist.rs:104` already writes `sessions.json` via a temp file and rename. Zoom (`src/app.rs:364`) and exit (`src/app.rs:753`) both call `save`. | Use the same temp-and-rename write for `config.toml`. | S |
-| F03 | Stability | P1 | `src/terminal/backend.rs:229` records hosts as "console pids that appeared during `tty::new`". `src/terminal/backend.rs:822` later `TerminateProcess`es that set. Two overlapping spawns can record each other's OpenConsole. | Store the host pid the ConPTY API returns for that session. | M |
-| F04 | Stability | P2 | `src/logging.rs:54` truncates `ankar-log.txt` on every start. `src/logging.rs:51` installs `env_logger` and no panic hook. A crash report is gone on the next launch, and a release build has no console (`src/main.rs:1`). | Rename the previous log aside before truncating, and write panics into the new file. | S |
-| F05 | Security | P2 | `src/launchers.rs:16` interpolates `launcher.command` into `powershell -Command` with no quoting. Args are quoted; the command is not. | Spawn the executable with an argument vector. Do not build a script string. | S |
-| F06 | Security | P2 | `src/folder_pick.rs:7` sends `cd "<path>"`. A directory name that contains a quote breaks out of the string. | Escape quotes in the path before writing the line. | S |
-| F07 | Performance | P2 | `src/layout.rs:97` calls `load_workspace` from `AnkarApp::new` (`src/app.rs:80`). Each saved pane calls `TerminalSession::spawn` (`src/persist.rs:305`) before the first frame. | Restore the metadata, spawn the visible pane, and open the rest off the UI thread. | M |
-| F08 | Release | P2 | `Cargo.toml:3` says 0.1.0. The window title is `Ankar (r15)` (`src/main.rs:32`, `src/main.rs:102`). `build.rs` only copies ConPTY. `git ls-files` has no `.ico`. README install steps are `cargo build --release`. | Add an icon and a VERSIONINFO resource, and document the zip (exe + `conpty.dll` + `x64\OpenConsole.exe`). | M |
-| F09 | Maintainability | P2 | `AnkarApp` (`src/app.rs:26`) owns the workspace, sidebar, files, git, changes, stats, inbox, palette, and footer. `src/app.rs` is 1909 lines, `src/terminal/view.rs` 1613, `src/sidebar.rs` 1604. | Split panel state out of the frame loop when the next feature needs a new owner. Not as a drive-by. | L |
-| F10 | Maintainability | P3 | `src/config.rs:92` and `src/config.rs:96` define `custom_titlebar` and `pane_status_bar`. Nothing outside `config.rs` reads them. The window is always chromeless (`src/main.rs:108`). | Delete both fields. | S |
-| F11 | Stability | P3 | `src/files.rs:41` is `.expect("syntect theme")` inside `Syntect::load`. It is the only `.unwrap(` / `.expect(` in `src` outside tests. A missing bundled theme kills the file-load thread. | Return the error and show the file as plain text. | S |
+| ID | Area | Severity | Evidence | Fix | Effort | Fixed |
+|---|---|---|---|---|---|---|
+| F01 | Stability | P1 | `src/terminal/backend.rs:766` joins the PTY thread only when `release_hosts` returns true. A failed `WaitForSingleObject` (`src/terminal/backend.rs:847`) drops the `JoinHandle` and never sends `Msg::Shutdown`. | Always shut the event loop down and join, whether or not the kill waited out. | S | `a48924b` |
+| F02 | Stability | P1 | `src/config.rs:340` writes `config.toml` in place. `src/persist.rs:104` already writes `sessions.json` via a temp file and rename. Zoom (`src/app.rs:364`) and exit (`src/app.rs:753`) both call `save`. | Use the same temp-and-rename write for `config.toml`. | S | `340afe4` |
+| F03 | Stability | P1 | `src/terminal/backend.rs:229` records hosts as "console pids that appeared during `tty::new`". `src/terminal/backend.rs:822` later `TerminateProcess`es that set. Two overlapping spawns can record each other's OpenConsole. | Store the host pid the ConPTY API returns for that session. | M | blocked |
+| F04 | Stability | P2 | `src/logging.rs:54` truncates `ankar-log.txt` on every start. `src/logging.rs:51` installs `env_logger` and no panic hook. A crash report is gone on the next launch, and a release build has no console (`src/main.rs:1`). | Rename the previous log aside before truncating, and write panics into the new file. | S | `30f798d` |
+| F05 | Security | P2 | `src/launchers.rs:16` interpolates `launcher.command` into `powershell -Command` with no quoting. Args are quoted; the command is not. | Spawn the executable with an argument vector. Do not build a script string. | S | `2efd09c` |
+| F06 | Security | P2 | `src/folder_pick.rs:7` sends `cd "<path>"`. A directory name that contains a quote breaks out of the string. | Escape quotes in the path before writing the line. | S | `2efd09c` |
+| F07 | Performance | P2 | `src/layout.rs:97` calls `load_workspace` from `AnkarApp::new` (`src/app.rs:80`). Each saved pane calls `TerminalSession::spawn` (`src/persist.rs:305`) before the first frame. | Restore the metadata, spawn the visible pane, and open the rest off the UI thread. | M | `8fefd84` |
+| F08 | Release | P2 | `Cargo.toml:3` says 0.1.0. The window title is `Ankar (r15)` (`src/main.rs:32`, `src/main.rs:102`). `build.rs` only copies ConPTY. `git ls-files` has no `.ico`. README install steps are `cargo build --release`. | Add an icon and a VERSIONINFO resource, and document the zip (exe + `conpty.dll` + `x64\OpenConsole.exe`). | M | |
+| F09 | Maintainability | P2 | `AnkarApp` (`src/app.rs:26`) owns the workspace, sidebar, files, git, changes, stats, inbox, palette, and footer. `src/app.rs` is 1909 lines, `src/terminal/view.rs` 1613, `src/sidebar.rs` 1604. | Split panel state out of the frame loop when the next feature needs a new owner. Not as a drive-by. | L | |
+| F10 | Maintainability | P3 | `src/config.rs:92` and `src/config.rs:96` define `custom_titlebar` and `pane_status_bar`. Nothing outside `config.rs` reads them. The window is always chromeless (`src/main.rs:108`). | Delete both fields. | S | `65f77c4` |
+| F11 | Stability | P3 | `src/files.rs:41` is `.expect("syntect theme")` inside `Syntect::load`. It is the only `.unwrap(` / `.expect(` in `src` outside tests. A missing bundled theme kills the file-load thread. | Return the error and show the file as plain text. | S | |
 
 ## Top 10 next actions
 
@@ -56,7 +56,7 @@ No HTTP client. Create PR only hands a GitHub URL to `explorer.exe`. Stats queri
 
 ## Docs drift
 
-- `docs/harness/ARCHITECTURE.md` says `glyph_top_offset` centres each row, and that cell height is `round(ascent + descent + line_gap)`. `src/ui_theme.rs:153` omits the line gap. `src/ui_theme.rs:163` places the face ascent on the row top. The old centred formula is `centered_glyph_top_offset` at `src/ui_theme.rs:176` and is not what `src/terminal/view.rs:1245` calls. `FEATURES.md` already matches the code.
-- `docs/harness/ARCHITECTURE.md` thread table misses `ankar-stats` (`src/stats/loader.rs:147`), the ConPTY teardown workers (`src/terminal/backend.rs:740`), and the stats RAM sample thread (`src/stats/panel.rs:111`).
-- `docs/harness/ROADMAP.md` says `Win32_System_ProcessStatus` is not enabled and the in-app private-bytes line was not built. `Cargo.toml:41` enables the feature. `src/procs.rs:96` reads `PrivateUsage`. `src/stats/panel.rs:112` samples it while the stats pane is open. `docs/ram.md` already describes that line.
-- `docs/harness/ROADMAP.md` says about 112 MB with 2 tabs. `docs/ram.md` has 104.4 MB private for one idle tab, 3-tab scenario B still marked pending, and 116.0 MB for a 5-tab restored session. There is no 2-tab row.
+- `docs/harness/ARCHITECTURE.md` says `glyph_top_offset` centres each row, and that cell height is `round(ascent + descent + line_gap)`. `src/ui_theme.rs:153` omits the line gap. `src/ui_theme.rs:163` places the face ascent on the row top. The old centred formula is `centered_glyph_top_offset` at `src/ui_theme.rs:176` and is not what `src/terminal/view.rs:1245` calls. `FEATURES.md` already matches the code. Fixed in `65f77c4` (`ARCHITECTURE.md` cell-metrics paragraph).
+- `docs/harness/ARCHITECTURE.md` thread table misses `ankar-stats` (`src/stats/loader.rs:147`), the ConPTY teardown workers (`src/terminal/backend.rs:740`), and the stats RAM sample thread (`src/stats/panel.rs:111`). Fixed in `65f77c4` (thread table rows added).
+- `docs/harness/ROADMAP.md` says `Win32_System_ProcessStatus` is not enabled and the in-app private-bytes line was not built. `Cargo.toml:41` enables the feature. `src/procs.rs:96` reads `PrivateUsage`. `src/stats/panel.rs:112` samples it while the stats pane is open. `docs/ram.md` already describes that line. Fixed in `65f77c4` (`ROADMAP.md` updated).
+- `docs/harness/ROADMAP.md` says about 112 MB with 2 tabs. `docs/ram.md` has 104.4 MB private for one idle tab, 3-tab scenario B still marked pending, and 116.0 MB for a 5-tab restored session. There is no 2-tab row. Fixed in `65f77c4` (`ROADMAP.md` points at `docs/ram.md` rows).

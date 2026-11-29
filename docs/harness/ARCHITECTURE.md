@@ -16,6 +16,7 @@ the whole UI from state; nothing is retained between frames except that state.
 | `ankar-git-job` | `ChangesPane::start` | commit, push, open PR URL, revert, discard all |
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
 | `ankar-stats` | `stats::loader` | stats snapshot (`compute` on a background thread) |
+| `ankar-restore` | `AnkarApp::pump_deferred_sessions` | spawns deferred restored panes after the first frame |
 | unnamed | `handoff_conpty_teardown` | ConPTY teardown worker (`conpty_teardown_worker`) |
 | unnamed | `stats::panel` | private-bytes sample (`private_bytes_mb`, console-host count) while the stats pane is open |
 
@@ -80,9 +81,9 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 | File | Writer | Notes |
 |---|---|---|
-| `%APPDATA%\ankar\config.toml` | `Config::save` | not overwritten if it failed to parse |
+| `%APPDATA%\ankar\config.toml` | `Config::save` | temp file then rename (same as `sessions.json`); not overwritten if it failed to parse |
 | `%APPDATA%\ankar\sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit |
-| `%APPDATA%\ankar\ankar-log.txt` | `logging::init` | truncated at start; RUST_LOG else `log_level` |
+| `%APPDATA%\ankar\ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
 
 ## Groups
 

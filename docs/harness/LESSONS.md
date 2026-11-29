@@ -180,3 +180,18 @@ Guard: `ui_theme::tests::hack_cell_uses_the_typo_box_and_shifts_the_galley_up_to
 
 ## 2026-11-25 — TerminalSession drop blocked the UI thread
 `TerminalSession` drop waited on OpenConsole (`WaitForSingleObject` and `ClosePseudoConsole`) on the UI thread, so a stuck host froze the window; `ad64658` moves teardown to a background thread and joins workers only after `eframe::run_native` returns.
+
+## 2026-11-28 — PTY join skipped after a failed host kill
+Symptom: closing a tab could leave a detached PTY thread when the host kill timed out.
+Root cause: teardown joined the PTY thread only when the host kill returned success, so a
+timed-out kill never sent `Msg::Shutdown`. `ClosePseudoConsole` can still block.
+Fix: always attempt the join and cap it at 2 seconds (`a48924b`).
+Guard: the failed-kill join test in `terminal::backend`.
+
+## 2026-11-28 — ProcessConsoleHostProcess returns Ankar's own pid
+Symptom: storing a "host pid" from ConPTY would kill the wrong process.
+Root cause: `ProcessConsoleHostProcess` (ntdll class 49) on a ConPTY shell handle returns Ankar's
+own pid. The low 2 bits are flags and the rest is that pid, not a handle; `GetProcessId` on it
+returns 0.
+Fix: the process-list diff is gone; host identity is unsolved (`a48924b`).
+Guard: do not record a pid equal to `std::process::id()`.

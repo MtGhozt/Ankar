@@ -35,7 +35,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Notifications inbox (tray icon, tab bar): agent done and non-zero exits, newest first, time
   and tab name, "All tabs"/"This tab" chip, click to go to the tab; 100 max, memory only.
 - Restore from `%APPDATA%\ankar\sessions.json`; autosave every 30 s when something changed.
-- Pins and archives; launchers row and palette entries per agent CLI.
+  Saved tab names appear in the bar at once; only the active tab's panes open a ConPTY during
+  startup, and other panes spawn on the `ankar-restore` worker after the first frame.
+- Pins and archives; launchers row and palette entries per agent CLI (PowerShell, cmd, and bash
+  each get correct quoting for the launcher command line).
 
 ## Sidebar
 
@@ -71,7 +74,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   until the shell reports a new path (or a different picker cd). Repeat picker cds within about
   a second are ignored.
 - The cwd chip opens the picker: "Search directories...", ".. (Parent Directory)", folders then
-  greyed files; arrows or click, Enter cds, typing filters, Esc.
+  greyed files; arrows or click, Enter cds, typing filters, Esc. `cd` lines quote the path for
+  the active shell (PowerShell, cmd, or bash).
 - The branch chip opens a menu of local branches (current marked, recent first); choosing one
   runs `git switch` off the UI thread. A dirty tree shows git's error in the popup (no
   create/delete).
@@ -106,8 +110,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Diagnostics
 
-- `%APPDATA%\ankar\ankar-log.txt`, truncated each start; level from RUST_LOG, else
-  `log_level` in config.toml, default info. Startup logs version, build mark, exe path,
+- `%APPDATA%\ankar\ankar-log.txt`; the previous run is kept as `ankar-log.prev.txt` (one file).
+  Level from RUST_LOG, else `log_level` in config.toml, default info. A panic appends message,
+  location, and a backtrace when Rust captured one. Startup logs version, build mark, exe path,
   config path, ConPTY in use, font sizes.
 - Every key pressed with Ctrl is logged at trace only (`log_level = "ankar=trace"`).
 - Window focus, occlusion, minimize, maximize, DPI and size changes are logged at info as
