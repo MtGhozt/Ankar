@@ -359,6 +359,8 @@ impl AnkarApp {
 
 impl eframe::App for AnkarApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // shortcut: 2048 is egui's default atlas side; GL_MAX_TEXTURE_SIZE (16384) makes a 2 MB strip for 12 px glyphs. Raise it if the atlas fill ratio stays high.
+        raw_input.max_texture_side = Some(raw_input.max_texture_side.unwrap_or(2048).min(2048));
         if log::log_enabled!(log::Level::Trace) {
             log_ctrl_events(&raw_input.events, ctx.memory(|m| m.focused()));
         }

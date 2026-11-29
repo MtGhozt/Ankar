@@ -641,6 +641,8 @@ pub fn popup_shadow() -> Shadow {
 /// Force dark theme and register Inter + icon fonts.
 /// Does **not** call `set_pixels_per_point` — eframe keeps the monitor's native DPI.
 pub fn apply(ctx: &Context) {
+    #[cfg(debug_assertions)]
+    crate::procs::memlog("before fonts");
     install_fonts(ctx);
     ctx.set_theme(ThemePreference::Dark);
     ctx.options_mut(|o| {
@@ -691,26 +693,38 @@ fn apply_text_styles(s: &mut Style) {
     ]);
 }
 
-/// Monochrome emoji (U+2705, U+1F525): the bundled symbols font has none, Windows ships Segoe UI
-/// Symbol. Last in the proportional and monospace chains; skipped when the file is missing.
-fn add_system_symbols(fonts: &mut FontDefinitions) {
-    let Some(windir) = std::env::var_os("WINDIR") else {
-        return;
-    };
-    let path = std::path::Path::new(&windir).join("Fonts").join("seguisym.ttf");
-    let Ok(bytes) = std::fs::read(path) else {
-        return;
-    };
-    fonts.font_data.insert("SegoeSymbols".to_owned(), Arc::new(FontData::from_owned(bytes)));
-    for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        fonts.families.entry(family).or_default().push("SegoeSymbols".to_owned());
+/// Segoe UI Symbol (~2.5 MB) for emoji the bundled fonts lack (U+2705, U+1F525).
+/// egui parses every face in the chain on the first text, so this stays out of
+/// the chain and is read only when a glyph is actually missing.
+fn segoe_fallback(request: &egui::FallbackRequest<'_>) -> Option<egui::FontInsert> {
+    let c = request.cluster.chars().next()?;
+    if c.is_ascii() {
+        return None;
     }
+    static FONT: OnceLock<Option<FontData>> = OnceLock::new();
+    let data = FONT.get_or_init(read_segoe_symbols).as_ref()?.clone();
+    Some(egui::FontInsert::new(
+        "SegoeSymbols",
+        data,
+        vec![egui::InsertFontFamily {
+            family: request.family.clone(),
+            priority: egui::FontPriority::Lowest,
+        }],
+    ))
+}
+
+fn read_segoe_symbols() -> Option<FontData> {
+    let windir = std::env::var_os("WINDIR")?;
+    let path = std::path::Path::new(&windir).join("Fonts").join("seguisym.ttf");
+    let bytes = std::fs::read(path).ok()?;
+    Some(FontData::from_owned(bytes))
 }
 
 fn install_fonts(ctx: &Context) {
-    let mut fonts = font_definitions();
-    add_system_symbols(&mut fonts);
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(font_definitions());
+    ctx.add_font_provider(Arc::new(
+        segoe_fallback as fn(&egui::FallbackRequest<'_>) -> Option<egui::FontInsert>,
+    ));
     #[cfg(debug_assertions)]
     crate::procs::memlog("fonts");
 }
@@ -747,12 +761,11 @@ fn font_definitions() -> FontDefinitions {
     );
 
     // Start with Inter Medium for all UI text (egui strokes lighter than SF on macOS).
-    // Keep Inter Regular + egui fallbacks after it; drop Ubuntu-Light from the chain.
+    // Keep Inter Regular + egui fallbacks after it.
     let proportional = fonts
         .families
         .entry(FontFamily::Proportional)
         .or_default();
-    proportional.retain(|name| name != "Ubuntu-Light");
     proportional.insert(0, "Inter".to_owned());
     proportional.insert(0, "InterMedium".to_owned());
     proportional.push("AnkarSymbols".to_owned());
@@ -772,6 +785,13 @@ fn font_definitions() -> FontDefinitions {
         .entry(FontFamily::Monospace)
         .or_default()
         .push("AnkarSymbols".to_owned());
+
+    // Ubuntu-Light is only a fallback (√ and similar). egui parses every face in
+    // the chain on the first text, so an idle tab was paying for it up front.
+    fonts.font_data.remove("Ubuntu-Light");
+    for chain in fonts.families.values_mut() {
+        chain.retain(|name| name != "Ubuntu-Light");
+    }
     fonts
 }
 
@@ -952,5 +972,20 @@ mod tests {
             assert_eq!(chain.last().map(String::as_str), Some("AnkarSymbols"), "{family:?}");
             assert!(fonts.font_data.contains_key("AnkarSymbols"));
         }
+    }
+
+    #[test]
+    fn idle_chain_drops_ubuntu_and_ascii_does_not_open_segoe() {
+        let fonts = font_definitions();
+        assert!(!fonts.font_data.contains_key("Ubuntu-Light"));
+        assert!(!fonts.font_data.contains_key("SegoeSymbols"));
+        for chain in fonts.families.values() {
+            assert!(!chain.iter().any(|name| name == "Ubuntu-Light"));
+        }
+        let request = egui::FallbackRequest {
+            cluster: "A",
+            family: &FontFamily::Monospace,
+        };
+        assert!(segoe_fallback(&request).is_none());
     }
 }
