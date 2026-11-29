@@ -39,7 +39,10 @@ impl Syntect {
             .remove("base16-ocean.dark")
             .or_else(|| ts.themes.into_values().next())
             .expect("syntect theme");
-        Self { syntax_set, theme }
+        let loaded = Self { syntax_set, theme };
+        #[cfg(debug_assertions)]
+        crate::procs::memlog("syntect");
+        loaded
     }
 }
 
@@ -88,6 +91,13 @@ pub struct FileViewer {
     pub pane_focused: bool,
     /// A file was picked in the tree this frame: the pane moves to the active tab.
     pub just_opened: bool,
+}
+
+#[cfg(debug_assertions)]
+impl FileViewer {
+    pub fn syntect_loaded(&self) -> bool {
+        self.syntect.is_some()
+    }
 }
 
 impl FileViewer {

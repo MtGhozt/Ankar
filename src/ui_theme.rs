@@ -691,12 +691,6 @@ fn apply_text_styles(s: &mut Style) {
     ]);
 }
 
-fn install_fonts(ctx: &Context) {
-    let mut fonts = font_definitions();
-    add_system_symbols(&mut fonts);
-    ctx.set_fonts(fonts);
-}
-
 /// Monochrome emoji (U+2705, U+1F525): the bundled symbols font has none, Windows ships Segoe UI
 /// Symbol. Last in the proportional and monospace chains; skipped when the file is missing.
 fn add_system_symbols(fonts: &mut FontDefinitions) {
@@ -711,6 +705,14 @@ fn add_system_symbols(fonts: &mut FontDefinitions) {
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         fonts.families.entry(family).or_default().push("SegoeSymbols".to_owned());
     }
+}
+
+fn install_fonts(ctx: &Context) {
+    let mut fonts = font_definitions();
+    add_system_symbols(&mut fonts);
+    ctx.set_fonts(fonts);
+    #[cfg(debug_assertions)]
+    crate::procs::memlog("fonts");
 }
 
 /// Inter + icons + bundled symbols on top of egui's defaults (Hack for monospace).

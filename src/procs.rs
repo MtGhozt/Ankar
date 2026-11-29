@@ -180,6 +180,19 @@ pub fn openconsole_child_count(parent_pid: u32, procs: &[ProcEntry]) -> u32 {
         .count() as u32
 }
 
+/// One line in the ankar log: `mem <milestone>: N MB private`.
+/// Debug builds only, and only when `ANKAR_MEMLOG=1`. Release builds do not include this.
+#[cfg(debug_assertions)]
+pub fn memlog(milestone: &str) {
+    if std::env::var_os("ANKAR_MEMLOG").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+    match private_bytes_mb() {
+        Some(mb) => log::info!("mem {milestone}: {mb} MB private"),
+        None => log::info!("mem {milestone}: unavailable"),
+    }
+}
+
 #[cfg(windows)]
 pub fn private_bytes_mb() -> Option<u32> {
     use windows_sys::Win32::System::ProcessStatus::{

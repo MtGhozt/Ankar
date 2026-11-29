@@ -139,6 +139,13 @@ impl StatsPanel {
         }
         self.tick_ram();
         if let Some(snap) = self.loader.poll() {
+            #[cfg(debug_assertions)]
+            {
+                static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    crate::procs::memlog("stats open");
+                }
+            }
             self.snapshot = Some(snap);
         }
         if self.snapshot.is_none() {

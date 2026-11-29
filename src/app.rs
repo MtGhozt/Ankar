@@ -370,6 +370,20 @@ impl eframe::App for AnkarApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Second entry: the first frame has already been painted.
+        #[cfg(debug_assertions)]
+        {
+            static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if SEEN.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                crate::procs::memlog("first frame");
+                if !self.files.syntect_loaded() {
+                    crate::procs::memlog("syntect: not loaded");
+                }
+            }
+        }
         self.pump_deferred_sessions(ui.ctx());
         let (window, dpi_changed) = self.window.frame(ui.ctx());
         crate::terminal::hold_layout(window.layout_untrusted());

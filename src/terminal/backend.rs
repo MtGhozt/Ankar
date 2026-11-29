@@ -381,6 +381,13 @@ impl TerminalSession {
 
         let live = LIVE_CONPTY.fetch_add(1, Ordering::Relaxed) + 1;
         log::debug!("conpty spawn id={id} live={live}");
+        #[cfg(debug_assertions)]
+        {
+            static FIRST: AtomicBool = AtomicBool::new(false);
+            if !FIRST.swap(true, Ordering::Relaxed) {
+                crate::procs::memlog("first pty");
+            }
+        }
         Ok(Self {
             term,
             size: terminal_size,
