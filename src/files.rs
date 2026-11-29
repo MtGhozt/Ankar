@@ -386,7 +386,7 @@ impl FileViewer {
                 ui.ctx().copy_text(path.display().to_string());
             }
             if ui.button("Reveal in Explorer").clicked() {
-                reveal_in_explorer(&path);
+                reveal_in_explorer(&path, false);
             }
         });
 
@@ -462,12 +462,27 @@ fn ellipsize_start(s: &str, max_chars: usize) -> String {
     format!("…{}", s.chars().skip(n - keep).collect::<String>())
 }
 
-fn reveal_in_explorer(path: &Path) {
+/// Single `explorer.exe` argument: folder path, or `/select,"…"` for a file (comma is part of the switch).
+fn explorer_reveal_argv(path: &Path, is_dir: bool) -> String {
+    let displayed = path.display().to_string();
+    if is_dir {
+        displayed
+    } else {
+        format!("/select,\"{displayed}\"")
+    }
+}
+
+fn reveal_in_explorer(path: &Path, is_dir: bool) {
+    let arg = explorer_reveal_argv(path, is_dir);
     let mut cmd = crate::procs::explorer();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.raw_arg(format!("/select,\"{}\"", path.display()));
+        if is_dir {
+            cmd.arg(&arg);
+        } else {
+            cmd.raw_arg(arg);
+        }
     }
     if let Err(e) = cmd.spawn() {
         log::warn!("reveal {}: {e}", path.display());
@@ -685,6 +700,10 @@ fn draw_tree(
                     *new_tab = Some(entry.path.clone());
                     ui.close();
                 }
+                if ui.button("Reveal in Explorer").clicked() {
+                    reveal_in_explorer(&entry.path, true);
+                    ui.close();
+                }
             });
             if resp.clicked() {
                 if open {
@@ -701,6 +720,12 @@ fn draw_tree(
         } else {
             let is_sel = selected == Some(&entry.path);
             let resp = tree_row(ui, None, Icon::File, &entry.name, is_sel, entry.ignored);
+            resp.context_menu(|ui| {
+                if ui.button("Reveal in Explorer").clicked() {
+                    reveal_in_explorer(&entry.path, false);
+                    ui.close();
+                }
+            });
             if resp.clicked() {
                 *clicked = Some(entry.path);
             }
@@ -789,6 +814,31 @@ mod tests {
         assert_eq!(gutter_digits(9), 1);
         assert_eq!(gutter_digits(10), 2);
         assert_eq!(gutter_digits(5001), 4);
+    }
+
+    #[test]
+    fn explorer_reveal_argv_quotes_paths_for_select_and_opens_folders() {
+        let with_spaces = Path::new(r"C:\Program Files\app\readme.txt");
+        let with_comma = Path::new(r"C:\docs\report,v2\file.txt");
+        let folder = Path::new(r"C:\Program Files\proj");
+        let file = Path::new(r"C:\proj\main.rs");
+
+        assert_eq!(
+            explorer_reveal_argv(folder, true),
+            r"C:\Program Files\proj".to_string()
+        );
+        assert_eq!(
+            explorer_reveal_argv(with_spaces, false),
+            r#"/select,"C:\Program Files\app\readme.txt""#.to_string()
+        );
+        assert_eq!(
+            explorer_reveal_argv(with_comma, false),
+            r#"/select,"C:\docs\report,v2\file.txt""#.to_string()
+        );
+        assert_eq!(
+            explorer_reveal_argv(file, false),
+            r#"/select,"C:\proj\main.rs""#.to_string()
+        );
     }
 
     #[test]
