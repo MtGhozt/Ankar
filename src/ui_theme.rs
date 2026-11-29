@@ -89,9 +89,8 @@ pub const CELL_H: f32 = 17.196;
 pub const DEFAULT_TERM_FONT: f32 = 12.0;
 pub const MIN_TERM_FONT: f32 = 8.0;
 pub const MAX_TERM_FONT: f32 = 24.0;
-/// Padding inside each pane before col 0 / row 0.
+/// Horizontal padding inside each pane before col 0.
 pub const PANE_PAD_X: f32 = 12.0;
-pub const PANE_PAD_Y: f32 = 12.0;
 
 /// Hack's hhea metrics (egui's line box; USE_TYPO_METRICS is off). The cell uses the
 /// shorter OS/2 typo box via [`pick_line_box`]. Design units.
