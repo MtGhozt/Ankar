@@ -87,6 +87,9 @@ impl TerminalView {
             content,
         );
         paint_grid(ui, &response, &painter, session, &font_id, metrics, content, focused);
+        if session.is_exited() {
+            paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
+        }
         if session.holding_frame() {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
@@ -103,6 +106,25 @@ fn content_rect(pane: Rect, ppp: f32) -> Rect {
         ),
         pane.max,
     )
+}
+
+pub(crate) fn exit_overlay_label(code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!("Process exited (code {code}) - Enter to restart"),
+        None => "Process exited - Enter to restart".to_string(),
+    }
+}
+
+fn paint_exit_overlay(ui: &Ui, rect: Rect, label: &str) {
+    ui.painter()
+        .rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(170));
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(13.0),
+        ui_theme::TEXT,
+    );
 }
 
 /// Convert a screen position to content-local coordinates (padding subtracted).
@@ -175,22 +197,35 @@ fn handle_input(
             egui::Event::Key {
                 key,
                 pressed,
+                repeat,
                 modifiers,
                 ..
-            } => match map_key(key, modifiers, mode, pressed) {
-                KeyAction::Bytes(bytes) => session.write(bytes),
-                KeyAction::Copy => {
-                    let text = session.selected_text();
-                    if !text.is_empty() {
-                        ui.ctx().copy_text(text);
+            } => {
+                if key == egui::Key::Enter && session.suppress_enter() {
+                    if !pressed {
+                        session.clear_suppress_enter();
                     }
+                    continue;
                 }
-                KeyAction::Paste => {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                if session.is_exited() && pressed && !repeat && key == egui::Key::Enter {
+                    session.restart(ui.ctx());
+                    break;
                 }
-                KeyAction::None => {}
-            },
+                match map_key(key, modifiers, mode, pressed) {
+                    KeyAction::Bytes(bytes) => session.write(bytes),
+                    KeyAction::Copy => {
+                        let text = session.selected_text();
+                        if !text.is_empty() {
+                            ui.ctx().copy_text(text);
+                        }
+                    }
+                    KeyAction::Paste => {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    }
+                    KeyAction::None => {}
+                }
+            }
             egui::Event::MouseWheel { unit, delta, .. } if !mouse_reporting => {
                 handle_wheel(session, mode, unit, delta, font_size);
             }
@@ -1297,6 +1332,15 @@ mod tests {
             bg: TermColor::Named(NamedColor::Background),
             flags: Flags::empty(),
         }
+    }
+
+    #[test]
+    fn exit_overlay_label_with_and_without_a_code() {
+        assert_eq!(
+            exit_overlay_label(Some(1)),
+            "Process exited (code 1) - Enter to restart"
+        );
+        assert_eq!(exit_overlay_label(None), "Process exited - Enter to restart");
     }
 
     #[test]

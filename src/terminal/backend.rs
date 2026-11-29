@@ -271,6 +271,11 @@ pub struct TerminalSession {
     pub colors: TermColors,
     scrollback_lines: usize,
     history_capped: bool,
+    /// Program and args from `spawn`, so Enter can start the same process again.
+    program: String,
+    args: Vec<String>,
+    /// The Enter that restarted this session is still down; drop it until release.
+    suppress_enter: bool,
 }
 
 impl TerminalSession {
@@ -513,7 +518,35 @@ impl TerminalSession {
             colors,
             scrollback_lines: history,
             history_capped: false,
+            program: program.to_string(),
+            args: args.to_vec(),
+            suppress_enter: false,
         })
+    }
+
+    /// Replace this pane with a new process using the same program, args, and cwd.
+    pub fn restart(&mut self, ctx: &Context) {
+        let program = self.program.clone();
+        let args = self.args.clone();
+        let cwd = self.cwd();
+        let id = self.id;
+        let scrollback = self.scrollback_lines;
+        match Self::spawn(id, ctx.clone(), &program, &args, cwd, scrollback) {
+            Ok(mut fresh) => {
+                fresh.suppress_enter = true;
+                *self = fresh;
+            }
+            Err(e) => log::warn!("session {id} restart failed: {e}"),
+        }
+    }
+
+    /// True while the Enter that just restarted the pane must not reach the new process.
+    pub fn suppress_enter(&self) -> bool {
+        self.suppress_enter
+    }
+
+    pub fn clear_suppress_enter(&mut self) {
+        self.suppress_enter = false;
     }
 
     pub fn last_submit(&self) -> Option<Instant> {
@@ -1375,6 +1408,25 @@ mod tests {
         }
         let grown = term.grid().total_lines() - term.grid().screen_lines();
         assert!(grown > cap, "new output can use the restored scrollback cap");
+    }
+
+    #[test]
+    fn hidden_cap_keeps_screen_lines_and_columns() {
+        use alacritty_terminal::vte::ansi::Processor;
+        const SCREEN: usize = 8;
+        const COLS: usize = 20;
+        let cap = hidden_history_limit(SCREEN, 2_000);
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(term_config(2_000), &TermSize::new(COLS, SCREEN), EventProxy(tx));
+        let mut parser: Processor = Processor::new();
+        for n in 0..80u32 {
+            parser.advance(&mut term, format!("L{n}\r\n").as_bytes());
+        }
+        assert_eq!(term.grid().screen_lines(), SCREEN);
+        assert_eq!(term.grid().columns(), COLS);
+        apply_history_limit(&mut term, cap);
+        assert_eq!(term.grid().screen_lines(), SCREEN);
+        assert_eq!(term.grid().columns(), COLS);
     }
 
     fn viewport_chars(term: &Term<EventProxy>) -> String {
