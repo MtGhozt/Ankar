@@ -815,31 +815,12 @@ pub fn draw(
         workspace.active_tab = i;
     }
     if let Some(i) = close_idx {
-        if i < workspace.tabs.len() {
-            workspace.tabs.remove(i);
-            if workspace.active_tab >= workspace.tabs.len() && !workspace.tabs.is_empty() {
-                workspace.active_tab = workspace.tabs.len() - 1;
-            } else if i < workspace.active_tab {
-                workspace.active_tab = workspace.active_tab.saturating_sub(1);
-            }
-            workspace.mark_dirty();
-        }
+        workspace.close_tab(i);
     }
     if let Some(i) = toggle_pin_session {
-        if let Some(tab) = workspace.tabs.get_mut(i) {
-            tab.pinned = !tab.pinned;
-            let name = tab.session_name.clone();
-            if tab.pinned {
-                if !config.pinned_sessions.contains(&name) {
-                    config.pinned_sessions.push(name);
-                }
-            } else {
-                config.pinned_sessions.retain(|s| s != &name);
-            }
-            workspace.mark_dirty();
-            if allow_config_save {
-                let _ = config.save();
-            }
+        workspace.toggle_pin(i, &mut config.pinned_sessions);
+        if allow_config_save {
+            let _ = config.save();
         }
     }
     if let Some(i) = archive_idx {

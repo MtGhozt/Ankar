@@ -59,6 +59,15 @@ pub struct Tab {
     pub busy_child: bool,
 }
 
+/// Startup forces a pin when the session name is still in config. It never clears one.
+pub fn apply_config_pins(tabs: &mut [Tab], pinned_sessions: &[String]) {
+    for tab in tabs {
+        if pinned_sessions.iter().any(|name| name == &tab.session_name) {
+            tab.pinned = true;
+        }
+    }
+}
+
 pub fn new_session_cwd(active: Option<&std::path::Path>) -> PathBuf {
     active
         .filter(|p| p.is_dir())
@@ -262,24 +271,120 @@ impl Workspace {
         Ok(tab_id)
     }
 
-    pub fn toggle_pin_active(&mut self) {
-        if let Some(tab) = self.active_tab_mut() {
-            tab.pinned = !tab.pinned;
+    /// Flips pin, keeps `pinned_sessions` in step with the flag, and parks the tab
+    /// in the left pinned group (or just after it, when unpinned).
+    pub fn toggle_pin(&mut self, index: usize, pinned_sessions: &mut Vec<String>) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let pinned = !tab.pinned;
+        let name = tab.session_name.clone();
+        let dest = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| *i != index && t.pinned)
+            .count();
+        self.tabs[index].pinned = pinned;
+        if pinned {
+            if !pinned_sessions.iter().any(|s| s == &name) {
+                pinned_sessions.push(name);
+            }
+        } else {
+            pinned_sessions.retain(|s| s != &name);
+        }
+        self.move_tab(index, dest);
+        self.mark_dirty();
+    }
+
+    pub fn toggle_pin_active(&mut self, pinned_sessions: &mut Vec<String>) {
+        self.toggle_pin(self.active_tab, pinned_sessions);
+    }
+
+    /// Moves a tab to index `to` in the list after `from` is removed.
+    /// A move that would put an unpinned tab left of a pinned one is left unchanged.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() {
+            return;
+        }
+        let active_id = self.tabs.get(self.active_tab).map(|t| t.id);
+        let tab = self.tabs.remove(from);
+        let pinned_left = self.tabs.iter().filter(|t| t.pinned).count();
+        let to = to.min(self.tabs.len());
+        let legal = if tab.pinned {
+            to <= pinned_left
+        } else {
+            to >= pinned_left
+        };
+        let dest = if legal { to } else { from.min(self.tabs.len()) };
+        self.tabs.insert(dest, tab);
+        if let Some(id) = active_id {
+            if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+                self.active_tab = i;
+            }
+        }
+        if legal && dest != from {
             self.mark_dirty();
         }
     }
 
-    pub fn close_active_tab(&mut self) {
-        if self.tabs.is_empty() {
-            return;
+    /// Closes one tab. A pinned tab stays until it is unpinned.
+    pub fn close_tab(&mut self, index: usize) -> bool {
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        if tab.pinned {
+            return false;
         }
-        self.tabs.remove(self.active_tab);
+        self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.active_tab = 0;
+        } else if index < self.active_tab {
+            self.active_tab -= 1;
         } else if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len() - 1;
         }
         self.mark_dirty();
+        true
+    }
+
+    pub fn close_active_tab(&mut self) {
+        self.close_tab(self.active_tab);
+    }
+
+    /// Drops unpinned tabs other than the active one. Pinned tabs stay.
+    /// No control calls this yet; the tests lock the rule.
+    #[allow(dead_code)]
+    pub fn close_other_tabs(&mut self) {
+        let Some(active_id) = self.tabs.get(self.active_tab).map(|t| t.id) else {
+            return;
+        };
+        let before = self.tabs.len();
+        self.tabs.retain(|t| t.pinned || t.id == active_id);
+        if self.tabs.len() == before {
+            return;
+        }
+        self.active_tab = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .unwrap_or(0);
+        self.mark_dirty();
+    }
+
+    /// Stable: pinned tabs first, previous order kept inside each group.
+    pub fn group_pinned_left(&mut self) {
+        let active_id = self.tabs.get(self.active_tab).map(|t| t.id);
+        let before: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        self.tabs.sort_by_key(|t| !t.pinned);
+        if let Some(id) = active_id {
+            if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+                self.active_tab = i;
+            }
+        }
+        if self.tabs.iter().map(|t| t.id).ne(before.iter().copied()) {
+            self.mark_dirty();
+        }
     }
 
     pub fn active_tab_mut(&mut self) -> Option<&mut Tab> {
@@ -489,5 +594,122 @@ mod tests {
         assert_eq!(new_session_cwd(None), PathBuf::from(r"C:\"));
         let gone = here.join("ankar-no-such-dir-4242");
         assert_eq!(new_session_cwd(Some(&gone)), PathBuf::from(r"C:\"), "a deleted folder falls back");
+    }
+
+    fn bare(specs: &[(&str, bool)]) -> Workspace {
+        let tabs = specs
+            .iter()
+            .enumerate()
+            .map(|(i, (name, pinned))| Tab {
+                id: (i as u64) + 1,
+                title: (*name).into(),
+                profile_id: "pwsh".into(),
+                cwd: None,
+                layout: LayoutNode::Leaf(1000 + i as u64),
+                sessions: HashMap::new(),
+                focused_pane: 1000 + i as u64,
+                command: None,
+                program: None,
+                args: Vec::new(),
+                session_name: (*name).into(),
+                pinned: *pinned,
+                project_key: (*name).into(),
+                status: SessionStatus::Idle,
+                activity: None,
+                exit_code: None,
+                status_changed_at: Instant::now(),
+                detected: None,
+                busy_child: false,
+            })
+            .collect();
+        Workspace {
+            tabs,
+            active_tab: 0,
+            next_id: 50,
+            profiles: Vec::new(),
+            scrollback_lines: 10,
+            dirty: false,
+            skip_save_until_dirty: false,
+            last_autosave: Instant::now(),
+        }
+    }
+
+    fn names(ws: &Workspace) -> Vec<&str> {
+        ws.tabs.iter().map(|t| t.session_name.as_str()).collect()
+    }
+
+    fn pins_are_a_left_prefix(ws: &Workspace) {
+        let mut saw_unpinned = false;
+        for tab in &ws.tabs {
+            if tab.pinned {
+                assert!(!saw_unpinned, "{} sits right of an unpinned tab", tab.session_name);
+            } else {
+                saw_unpinned = true;
+            }
+        }
+    }
+
+    #[test]
+    fn pinning_moves_the_tab_left_of_unpinned_and_records_the_name() {
+        let mut ws = bare(&[("p", true), ("u", false), ("b", false)]);
+        let mut sessions = vec!["p".to_string()];
+        ws.toggle_pin(2, &mut sessions);
+        assert_eq!(names(&ws), ["p", "b", "u"]);
+        assert!(ws.tabs[1].pinned);
+        assert!(sessions.iter().any(|s| s == "b"));
+        pins_are_a_left_prefix(&ws);
+    }
+
+    #[test]
+    fn unpinning_drops_the_name_so_startup_cannot_pin_it_again() {
+        let mut ws = bare(&[("p", true), ("q", true), ("u", false)]);
+        let mut sessions = vec!["p".into(), "q".into()];
+        ws.toggle_pin(0, &mut sessions);
+        assert_eq!(names(&ws), ["q", "p", "u"]);
+        assert!(!ws.tabs[1].pinned);
+        assert!(!sessions.iter().any(|s| s == "p"));
+        apply_config_pins(&mut ws.tabs, &sessions);
+        assert!(!ws.tabs.iter().any(|t| t.session_name == "p" && t.pinned));
+        pins_are_a_left_prefix(&ws);
+    }
+
+    #[test]
+    fn move_tab_cannot_place_an_unpinned_tab_left_of_a_pinned_one() {
+        let mut ws = bare(&[("p", true), ("q", true), ("u", false), ("v", false)]);
+        ws.active_tab = 3;
+        ws.move_tab(3, 0);
+        pins_are_a_left_prefix(&ws);
+        assert_eq!(ws.tabs[ws.active_tab].session_name, "v");
+        ws.move_tab(0, 1);
+        assert_eq!(names(&ws), ["q", "p", "u", "v"]);
+        pins_are_a_left_prefix(&ws);
+    }
+
+    #[test]
+    fn a_pinned_tab_stays_until_it_is_unpinned() {
+        let mut ws = bare(&[("p", true), ("u", false), ("v", false)]);
+        ws.active_tab = 0;
+        assert!(!ws.close_tab(0));
+        ws.close_active_tab();
+        assert_eq!(names(&ws), ["p", "u", "v"]);
+        ws.active_tab = 1;
+        ws.close_other_tabs();
+        assert_eq!(names(&ws), ["p", "u"]);
+        assert!(ws.tabs[0].pinned);
+        let mut sessions = vec!["p".into()];
+        ws.toggle_pin(0, &mut sessions);
+        assert!(ws.close_tab(ws.tabs.iter().position(|t| t.session_name == "p").unwrap()));
+        assert!(ws.tabs.iter().all(|t| t.session_name != "p"));
+    }
+
+    #[test]
+    fn saved_pins_group_on_the_left_without_losing_the_flag() {
+        let mut ws = bare(&[("u", false), ("p", true), ("v", false), ("q", true)]);
+        ws.active_tab = 1;
+        apply_config_pins(&mut ws.tabs, &["p".into(), "q".into()]);
+        ws.group_pinned_left();
+        assert_eq!(names(&ws), ["p", "q", "u", "v"]);
+        assert!(ws.tabs[0].pinned && ws.tabs[1].pinned);
+        assert_eq!(ws.tabs[ws.active_tab].session_name, "p");
     }
 }

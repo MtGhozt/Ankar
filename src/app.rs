@@ -90,11 +90,8 @@ impl AnkarApp {
         );
         let (mut workspace, archived, deferred_spawns) =
             Workspace::new(&cc.egui_ctx, config.scrollback_lines)?;
-        for tab in &mut workspace.tabs {
-            if config.pinned_sessions.contains(&tab.session_name) {
-                tab.pinned = true;
-            }
-        }
+        crate::layout::apply_config_pins(&mut workspace.tabs, &config.pinned_sessions);
+        workspace.group_pinned_left();
         let ankar_stats = Arc::new(Mutex::new(AnkarStatsStore::default()));
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
@@ -328,7 +325,11 @@ impl AnkarApp {
                 let _ = self.workspace.open_tab(ctx, &profile, cwd);
             }
             PaletteAction::PinActive => {
-                self.workspace.toggle_pin_active();
+                self.workspace
+                    .toggle_pin_active(&mut self.config.pinned_sessions);
+                if !self.config_load_failed {
+                    let _ = self.config.save();
+                }
             }
             PaletteAction::ToggleStats => {
                 self.stats.toggle();
@@ -480,14 +481,18 @@ impl eframe::App for AnkarApp {
         }
         ui_theme::set_term_font_size(self.config.font_size);
 
-        handle_shortcuts(
+        if handle_shortcuts(
             ui,
             &mut self.workspace,
+            &mut self.config.pinned_sessions,
             &mut self.show_profile_menu,
             &mut self.sidebar,
             &mut self.palette,
             &mut self.stats,
-        );
+        ) && !self.config_load_failed
+        {
+            let _ = self.config.save();
+        }
 
         let (shown_cwd, accept_cd) = self.shown_cwd();
         if let Some((_, _, _, _, at)) = self.pending_cd.as_ref().filter(|_| !accept_cd) {
@@ -1017,7 +1022,7 @@ fn draw_tab_bar(
 
             // The X is painted on hover only (midterm), but its slot is always reserved:
             // titles stop before `close_rect`, so the X never lands on top of text.
-            let show_close = tab_hovered;
+            let show_close = tab_hovered && !tab.pinned;
             let close_rect = egui::Rect::from_center_size(
                 egui::pos2(rect.right() - 14.0, rect.center().y),
                 Vec2::splat(18.0),
@@ -1116,9 +1121,11 @@ fn draw_tab_bar(
                     ui_theme::TEXT_MUTED,
                 );
             }
-            if close_resp.clicked() || resp.middle_clicked() {
+            // Pinned tabs ignore the X. Middle-click still goes through close_tab, which refuses.
+            let close_click = resp.middle_clicked() || (!tab.pinned && close_resp.clicked());
+            if close_click {
                 close_idx = Some(i);
-            } else if resp.clicked() && !close_resp.hovered() {
+            } else if resp.clicked() && (tab.pinned || !close_resp.hovered()) {
                 switch_to = Some(i);
             }
         }
@@ -1182,15 +1189,7 @@ fn draw_tab_bar(
         workspace.active_tab = i;
     }
     if let Some(i) = close_idx {
-        if i < workspace.tabs.len() {
-            workspace.tabs.remove(i);
-            if workspace.active_tab >= workspace.tabs.len() && !workspace.tabs.is_empty() {
-                workspace.active_tab = workspace.tabs.len() - 1;
-            } else if i < workspace.active_tab {
-                workspace.active_tab -= 1;
-            }
-            workspace.mark_dirty();
-        }
+        workspace.close_tab(i);
     }
     clicks
 }
@@ -1629,16 +1628,18 @@ fn write_cell_dump(workspace: &mut Workspace) {
 fn handle_shortcuts(
     ui: &egui::Ui,
     workspace: &mut Workspace,
+    pinned_sessions: &mut Vec<String>,
     show_menu: &mut bool,
     sidebar: &mut SidebarState,
     palette: &mut CommandPalette,
     stats: &mut StatsPanel,
-) {
+) -> bool {
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
     let cmd = Modifiers::COMMAND;
     let alt = Modifiers::ALT;
 
+    let mut pinned = false;
     ui.input_mut(|i| {
         if consume_chord(i, cs, Key::I) {
             stats.toggle();
@@ -1669,7 +1670,8 @@ fn handle_shortcuts(
             sidebar.search_focus = true;
         }
         if consume_chord(i, cs, Key::P) {
-            workspace.toggle_pin_active();
+            workspace.toggle_pin_active(pinned_sessions);
+            pinned = true;
         }
         if consume_chord(i, cs, Key::N) {
             *show_menu = !*show_menu;
@@ -1728,6 +1730,7 @@ fn handle_shortcuts(
             }
         }
     });
+    pinned
 }
 
 /// Returns true if a split ratio changed (caller should mark workspace dirty).
@@ -1994,7 +1997,15 @@ mod tests {
             let mut left_over = usize::MAX;
             let raw = egui::RawInput { events: vec![event], ..Default::default() };
             discard(ctx.run_ui(raw, |ui| {
-                handle_shortcuts(ui, &mut ws, &mut menu, &mut sidebar, &mut palette, &mut stats);
+                let _ = handle_shortcuts(
+                    ui,
+                    &mut ws,
+                    &mut Vec::new(),
+                    &mut menu,
+                    &mut sidebar,
+                    &mut palette,
+                    &mut stats,
+                );
                 left_over = ui.input(|i| i.events.len());
             }));
             assert_eq!(ws.tabs.len(), 1, "a session was opened");

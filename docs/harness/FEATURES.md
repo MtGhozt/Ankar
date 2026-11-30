@@ -30,6 +30,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Tabs, panes and sessions
 
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
+- Pin a tab from the sidebar or Ctrl+Shift+P: it stays left of every unpinned tab, the tab-bar
+  X, middle-click, Ctrl+Shift+W and the sidebar row close do nothing until it is unpinned, and
+  the pin survives reorder and restart.
 - New session (button, Ctrl+Shift+T): default shell in the active tab's cwd, else `C:\`.
 - Folder button right of New session: in-app directory picker (search, ".. (Parent Directory)",
   folders only, starts at `C:\`). Enter, click, or double-click opens a folder; **Open here** or

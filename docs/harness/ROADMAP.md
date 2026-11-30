@@ -2,10 +2,6 @@
 
 Open work, most important first. Remove items when done (and add them to FEATURES.md).
 
-## Next
-
-- Pin tabs in the tab bar (sessions can be pinned in the sidebar only).
-
 ## Later (after stabilization)
 
 - Home tab (fastfetch-style): a permanent, pinned main tab that cannot be closed (only when the
