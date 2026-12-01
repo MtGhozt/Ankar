@@ -36,6 +36,9 @@ pub enum SessionStatus {
 pub struct Tab {
     pub id: u64,
     pub title: String,
+    /// Set by double-click rename. Wins over session name and shell/OSC titles.
+    /// `None` (or empty) keeps automatic naming, which keeps updating.
+    pub custom_title: Option<String>,
     pub profile_id: String,
     pub cwd: Option<PathBuf>,
     pub layout: LayoutNode,
@@ -83,6 +86,15 @@ impl Tab {
         self.detected.as_deref().unwrap_or(&self.session_name)
     }
 
+    /// Tab-bar label. A custom title wins; otherwise the automatic name.
+    pub fn bar_title(&self) -> &str {
+        if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.is_empty()) {
+            return custom;
+        }
+        let auto = self.shown_name();
+        if auto.is_empty() { &self.title } else { auto }
+    }
+
     pub fn toggle_pane_zoom(&mut self) {
         self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane);
     }
@@ -118,6 +130,22 @@ pub fn pane_zoom_after_close(zoomed: Option<u64>, closed_pane: u64) -> Option<u6
 
 pub fn pane_zoom_after_split(_zoomed: Option<u64>) -> Option<u64> {
     None
+}
+
+/// Where a drag from `from` lands. `pinned` is left-to-right; pinned tabs are a prefix.
+/// The result stays inside that tab's group, so the pinned block stays on the left.
+pub fn reorder_tab(pinned: &[bool], from: usize, to: usize) -> usize {
+    let n = pinned.len();
+    if n == 0 || from >= n {
+        return from;
+    }
+    let to = to.min(n - 1);
+    let pinned_count = pinned.iter().take_while(|p| **p).count();
+    if pinned[from] {
+        to.min(pinned_count.saturating_sub(1))
+    } else {
+        to.max(pinned_count)
+    }
 }
 
 pub struct Workspace {
@@ -223,6 +251,7 @@ impl Workspace {
         self.tabs.push(Tab {
             id: tab_id,
             title: profile.name.clone(),
+            custom_title: None,
             profile_id: profile.id.clone(),
             cwd,
             layout: LayoutNode::Leaf(pane_id),
@@ -288,6 +317,7 @@ impl Workspace {
         self.tabs.push(Tab {
             id: tab_id,
             title: name.to_string(),
+            custom_title: None,
             profile_id: "command".into(),
             cwd,
             layout: LayoutNode::Leaf(pane_id),
@@ -432,6 +462,27 @@ impl Workspace {
         if self.tabs.iter().map(|t| t.id).ne(before.iter().copied()) {
             self.mark_dirty();
         }
+    }
+
+    /// Live drag reorder. Pins stay in the left group. Marks dirty when the order changes.
+    pub fn reorder_tabs(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() {
+            return;
+        }
+        let pins: Vec<bool> = self.tabs.iter().map(|t| t.pinned).collect();
+        let dest = reorder_tab(&pins, from, to);
+        if dest == from {
+            return;
+        }
+        let active_id = self.tabs.get(self.active_tab).map(|t| t.id);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(dest, tab);
+        if let Some(id) = active_id {
+            if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+                self.active_tab = i;
+            }
+        }
+        self.mark_dirty();
     }
 
     pub fn active_tab_mut(&mut self) -> Option<&mut Tab> {
@@ -683,6 +734,7 @@ mod tests {
             .map(|(i, (name, pinned))| Tab {
                 id: (i as u64) + 1,
                 title: (*name).into(),
+                custom_title: None,
                 profile_id: "pwsh".into(),
                 cwd: None,
                 layout: LayoutNode::Leaf(1000 + i as u64),
@@ -792,5 +844,25 @@ mod tests {
         assert_eq!(names(&ws), ["p", "q", "u", "v"]);
         assert!(ws.tabs[0].pinned && ws.tabs[1].pinned);
         assert_eq!(ws.tabs[ws.active_tab].session_name, "p");
+    }
+
+    #[test]
+    fn reorder_tab_clamps_across_the_pin_boundary() {
+        let pins = [true, true, false, false];
+        assert_eq!(reorder_tab(&pins, 0, 3), 1, "pinned stays out of the unpinned range");
+        assert_eq!(reorder_tab(&pins, 3, 0), 2, "unpinned stays out of the pinned range");
+        assert_eq!(reorder_tab(&pins, 0, 1), 1, "pinned tabs reorder inside the block");
+        assert_eq!(reorder_tab(&pins, 2, 3), 3, "unpinned tabs reorder inside the block");
+        assert_eq!(reorder_tab(&[true, true], 0, 1), 1);
+        assert_eq!(reorder_tab(&[false, false], 1, 0), 0);
+
+        let mut row = vec![true, true, false, false];
+        for (from, to) in [(0, 3), (0, 1), (3, 0), (2, 3)] {
+            let dest = reorder_tab(&row, from, to);
+            let bit = row.remove(from);
+            row.insert(dest, bit);
+            let split = row.iter().position(|p| !p).unwrap_or(row.len());
+            assert!(row[..split].iter().all(|p| *p) && row[split..].iter().all(|p| !*p));
+        }
     }
 }

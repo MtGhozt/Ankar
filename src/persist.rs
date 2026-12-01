@@ -28,6 +28,9 @@ pub struct SavedTab {
     pub args: Vec<String>,
     pub session_name: String,
     pub pinned: bool,
+    /// User rename. Missing on older sessions.json.
+    #[serde(default)]
+    pub custom_title: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -233,6 +236,7 @@ fn tab_to_saved(tab: &Tab) -> SavedTab {
         args: tab.args.clone(),
         session_name: tab.session_name.clone(),
         pinned: tab.pinned,
+        custom_title: tab.custom_title.clone(),
     }
 }
 
@@ -275,6 +279,7 @@ fn restore_tab(
     let tab = Tab {
         id: tab_id,
         title: saved.title.clone(),
+        custom_title: saved.custom_title.clone().filter(|s| !s.is_empty()),
         profile_id: saved.profile_id.clone(),
         cwd: cwd.clone(),
         layout,
@@ -474,6 +479,7 @@ mod tests {
         let tab = Tab {
             id: 1,
             title: "opencode".into(),
+            custom_title: None,
             profile_id: "launcher".into(),
             cwd: None,
             layout: LayoutNode::Split {
@@ -523,6 +529,7 @@ mod tests {
         let leaves = saved_leaves(&st.layout);
         assert_eq!(leaves.len(), 2);
         assert_eq!(panes.len(), 2);
+        assert!(st.custom_title.is_none());
         for (pane, leaf) in panes.iter().zip(&leaves) {
             let SavedLayout::Leaf {
                 profile_id,
@@ -545,6 +552,50 @@ mod tests {
             assert_eq!(pane.program, spawned.0);
             assert_eq!(pane.args, spawned.1);
         }
+    }
+
+    #[test]
+    fn custom_title_round_trips_and_old_json_omits_it() {
+        let saved = SavedTab {
+            title: "auto".into(),
+            profile_id: "pwsh".into(),
+            cwd: None,
+            layout: SavedLayout::Leaf {
+                id: 1,
+                profile_id: "pwsh".into(),
+                cwd: None,
+                command: None,
+                program: None,
+                args: vec![],
+            },
+            focused_pane: 1,
+            command: None,
+            program: None,
+            args: vec![],
+            session_name: "auto".into(),
+            pinned: false,
+            custom_title: Some("Mine".into()),
+        };
+        let ws = SavedWorkspace {
+            active_tab: 0,
+            tabs: vec![saved],
+            archived: vec![],
+        };
+        let json = serde_json::to_string(&ws).unwrap();
+        let back: SavedWorkspace = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.tabs[0].custom_title.as_deref(), Some("Mine"));
+        let mut next = 1u64;
+        let (tab, _) = restore_tab(&back.tabs[0], &[], &mut next);
+        assert_eq!(tab.custom_title.as_deref(), Some("Mine"));
+        assert_eq!(tab.bar_title(), "Mine");
+
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["tabs"][0].as_object_mut().unwrap().remove("custom_title");
+        let old: SavedWorkspace = serde_json::from_value(value).unwrap();
+        assert!(old.tabs[0].custom_title.is_none());
+        let (tab, _) = restore_tab(&old.tabs[0], &[], &mut next);
+        assert!(tab.custom_title.is_none());
+        assert_eq!(tab.bar_title(), "auto");
     }
 
     fn saved_leaves(node: &SavedLayout) -> Vec<SavedLayout> {

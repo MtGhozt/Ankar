@@ -940,6 +940,63 @@ const CLOSE_RED: Color32 = Color32::from_rgb(0xE8, 0x11, 0x23);
 const EDGE_GRAB: f32 = 4.0;
 const CORNER_GRAB: f32 = 10.0;
 
+#[derive(Clone, Default)]
+struct TabBarEdit {
+    id: Option<u64>,
+    buf: String,
+    just_started: bool,
+    /// Tab that last took a primary click, so the second press renames instead of dragging.
+    last_click: Option<u64>,
+}
+
+enum TitleField {
+    Editing,
+    Commit,
+    Cancel,
+}
+
+fn tab_rename_field(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    rect: egui::Rect,
+    buf: &mut String,
+    just_started: &mut bool,
+) -> TitleField {
+    let resp = {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(id)
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child.add(
+            egui::TextEdit::singleline(buf)
+                .id(id)
+                .desired_width(rect.width())
+                .font(egui::TextStyle::Body),
+        )
+    };
+    if *just_started {
+        resp.request_focus();
+        *just_started = false;
+        return TitleField::Editing;
+    }
+    if !resp.lost_focus() {
+        return TitleField::Editing;
+    }
+    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+    let esc = ui.input(|i| i.key_pressed(Key::Escape));
+    if enter && !esc {
+        ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        TitleField::Commit
+    } else {
+        if esc {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        }
+        TitleField::Cancel
+    }
+}
+
 fn draw_tab_bar(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
@@ -990,6 +1047,14 @@ fn draw_tab_bar(
     let tab_w = ((left_rect.width() - fixed_left) / workspace.tabs.len().max(1) as f32)
         .clamp(MIN_TAB_WIDTH, TAB_WIDTH);
 
+    let edit_store = egui::Id::unique("ankar_tab_title_edit");
+    let mut bar_edit = ui
+        .data(|d| d.get_temp::<TabBarEdit>(edit_store))
+        .unwrap_or_default();
+    if bar_edit.id.is_some_and(|id| !workspace.tabs.iter().any(|t| t.id == id)) {
+        bar_edit = TabBarEdit::default();
+    }
+
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(left_rect)
@@ -1005,6 +1070,11 @@ fn draw_tab_bar(
         }
         ui.add_space(slots.tabs_left - content.left());
 
+        let mut rects: Vec<egui::Rect> = Vec::new();
+        let mut drag_from = None;
+        let mut commit: Option<(u64, String)> = None;
+        let double_delay = ui.ctx().options(|o| o.input_options.max_double_click_delay as f32);
+
         for (i, tab) in workspace.tabs.iter().enumerate() {
             let selected = i == active;
             let (icon, color, logo_key) = crate::logos::agent_visual(tab, config);
@@ -1016,8 +1086,16 @@ fn draw_tab_bar(
             };
 
             // `content` stops above the divider, which runs unbroken under every tab.
-            let (rect, resp) =
-                ui.allocate_exact_size(Vec2::new(tab_w, content.height()), Sense::click());
+            // Hover allocation, then a stable id so a drag follows the tab after it moves.
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(tab_w, content.height()), Sense::hover());
+            let editing = bar_edit.id == Some(tab.id);
+            let resp = ui.interact(
+                rect,
+                ui.scope_id().with(("tab", tab.id)),
+                if editing { Sense::hover() } else { Sense::click_and_drag() },
+            );
+            rects.push(rect);
             let body = rect;
             ui.painter().rect_filled(body, CornerRadius::ZERO, fill);
 
@@ -1049,13 +1127,43 @@ fn draw_tab_bar(
             );
             let title_right = close_rect.left() - 4.0;
 
-            let title = if tab.shown_name().is_empty() {
-                tab.title.clone()
-            } else {
-                tab.shown_name().to_owned()
-            };
+            let title = tab.bar_title().to_owned();
 
-            if selected {
+            if editing {
+                let icon_x = rect.left() + 5.3;
+                let icon_y = rect.center().y - 8.0;
+                paint_tab_icon(
+                    ui,
+                    logo_tex.as_ref(),
+                    icon,
+                    color,
+                    egui::pos2(icon_x + 8.0, icon_y + 8.0),
+                    16.0,
+                    tab.status,
+                );
+                let title_x = rect.left() + 26.7;
+                let edit_rect = egui::Rect::from_min_max(
+                    egui::pos2(title_x, rect.top() + 6.0),
+                    egui::pos2(title_right, rect.bottom() - 6.0),
+                );
+                match tab_rename_field(
+                    ui,
+                    ui.scope_id().with(("tab_rename", tab.id)),
+                    edit_rect,
+                    &mut bar_edit.buf,
+                    &mut bar_edit.just_started,
+                ) {
+                    TitleField::Commit => {
+                        commit = Some((tab.id, bar_edit.buf.clone()));
+                        bar_edit.id = None;
+                    }
+                    TitleField::Cancel => {
+                        bar_edit.id = None;
+                        bar_edit.buf.clear();
+                    }
+                    TitleField::Editing => {}
+                }
+            } else if selected {
                 // Left-aligned: icon at x+5.3, title at x+26.7, fade last 20%.
                 let icon_x = rect.left() + 5.3;
                 let icon_y = rect.center().y - 8.0;
@@ -1143,10 +1251,62 @@ fn draw_tab_bar(
             }
             // Pinned tabs ignore the X. Middle-click still goes through close_tab, which refuses.
             let close_click = resp.middle_clicked() || (!tab.pinned && close_resp.clicked());
+            // Second press of a double-click is still inside egui's double-click window.
+            let second_press = bar_edit.last_click == Some(tab.id)
+                && ui.input(|i| i.pointer.time_since_last_click()) < double_delay;
             if close_click {
                 close_idx = Some(i);
-            } else if resp.clicked() && (tab.pinned || !close_resp.hovered()) {
+            } else if resp.double_clicked() && !close_resp.hovered() {
+                bar_edit.last_click = Some(tab.id);
+                bar_edit.id = Some(tab.id);
+                bar_edit.buf = tab.bar_title().to_string();
+                bar_edit.just_started = true;
                 switch_to = Some(i);
+            } else if resp.clicked() && (tab.pinned || !close_resp.hovered()) {
+                bar_edit.last_click = Some(tab.id);
+                switch_to = Some(i);
+            }
+            if !editing && resp.dragged() && !second_press && !resp.double_clicked() {
+                drag_from = Some(i);
+            }
+        }
+
+        if let Some(from) = drag_from {
+            if let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) {
+                let raw = rects
+                    .iter()
+                    .position(|r| pointer.x < r.right())
+                    .unwrap_or(rects.len().saturating_sub(1));
+                let pins: Vec<bool> = workspace.tabs.iter().map(|t| t.pinned).collect();
+                let to = crate::layout::reorder_tab(&pins, from, raw);
+                if let Some(rect) = rects.get(to) {
+                    ui.painter().vline(
+                        rect.left(),
+                        rect.y_range(),
+                        Stroke::new(2.0, ui_theme::ACCENT),
+                    );
+                }
+                workspace.reorder_tabs(from, to);
+            }
+        }
+        if let Some((id, text)) = commit {
+            let next = {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            };
+            let mut changed = false;
+            if let Some(tab) = workspace.tabs.iter_mut().find(|t| t.id == id) {
+                if tab.custom_title != next {
+                    tab.custom_title = next;
+                    changed = true;
+                }
+            }
+            if changed {
+                workspace.mark_dirty();
             }
         }
 
@@ -1163,6 +1323,8 @@ fn draw_tab_bar(
         }
         },
     );
+
+    ui.data_mut(|d| d.insert_temp(edit_store, bar_edit));
 
     ui.scope_builder(
         egui::UiBuilder::new()
