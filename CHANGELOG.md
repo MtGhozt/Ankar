@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Home tab: permanent "Home" chip before pinned tabs (no close, drag, or archive); fastfetch-style
+  system page with refresh; not a ConPTY and not in `sessions.json`. Closing the last terminal tab
+  focuses Home; a new workspace still starts one shell.
+- Stats: refresh control beside the date-range subtitle; MODELS and AGENTS bars end before the
+  numeric columns; agents with no token usage draw no bar.
+- Pane zoom: Ctrl+Shift+Z and the palette action do nothing on Home or a single-pane tab; the ZOOM
+  chip appears only when the focused tab has more than one pane.
 - Installer: NSIS uninstall pages before language selection.
 - WSL spawn and footer `cd`: Windows paths like `C:\foo` become `/mnt/c/foo`; PowerShell, cmd,
   and launchers keep the Windows path; UNC and non-drive paths unchanged.

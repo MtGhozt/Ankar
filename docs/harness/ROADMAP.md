@@ -4,10 +4,6 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 ## Later (after stabilization)
 
-- Home tab (fastfetch-style): a permanent, pinned main tab that cannot be closed (only when the
-  app closes). Show a large ASCII logo on the left, colored system key/value info on the right
-  (OS, host, kernel, uptime, shell, display, CPU, GPU, memory, disk, battery, locale), and a color
-  palette strip. Read locally; no network. Reference: user's fastfetch screenshot.
 - Full optimization pass: keep Ankar's own private memory as low as possible with many tabs and
   processes open. Done: font fallback on demand and font atlas cap 2048 (`2477b35`), hidden-tab grid
   capped to viewport + 200 lines (`b025bc9`), debug private milestones (`6a36bbd`). Still open:

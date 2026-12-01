@@ -36,6 +36,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Tabs, panes and sessions
 
+- Home tab: permanent chip at the far left of the tab bar, before pinned tabs. Label "Home"; no
+  close, drag, or archive. Not a shell tab — no ConPTY, omitted from `sessions.json` (older saves
+  still load). Centered fastfetch-style page: ASCII mark, local system key/values (cached background
+  read, Refresh), 8+8 strip from the terminal palette, chips for a new terminal and configured
+  launchers. Closing the last terminal tab focuses Home and does not start a shell; a brand-new
+  workspace still opens one default shell.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
 - Pane zoom (Ctrl+Shift+Z or palette "Toggle pane zoom"): the focused split fills the tab;
   siblings stay in the tree. ZOOM chip, a new split, focus change, or closing the pane clears it
