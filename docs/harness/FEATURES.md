@@ -37,11 +37,14 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Tabs, panes and sessions
 
 - Home tab: permanent chip at the far left of the tab bar, before pinned tabs. Label "Home"; no
-  close, drag, or archive. Not a shell tab — no ConPTY, omitted from `sessions.json` (older saves
-  still load). Centered fastfetch-style page: ASCII mark, local system key/values (cached background
-  read, Refresh), 8+8 strip from the terminal palette, chips for a new terminal and configured
-  launchers. Closing the last terminal tab focuses Home and does not start a shell; a brand-new
-  workspace still opens one default shell.
+  close, drag, or archive. Not a shell tab — painting Home never starts ConPTY, and it is omitted
+  from `sessions.json` (older saves still load). Fastfetch-style surface, top-left: Braille dragon
+  art left, `user@host` and system rows right (cached background read, ↻ refresh; memory and disk
+  show used/total with a percent). Eight-by-eight ANSI swatches from the terminal palette. A prompt
+  line under the block: Enter with a command opens a new tab on the default shell profile in the
+  active tab's cwd (or `C:\`) and sends the line; Enter on a blank line opens that empty tab only.
+  Closing the last terminal tab focuses Home and does not start a shell; a brand-new workspace still
+  opens one default shell.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
 - Pane zoom (Ctrl+Shift+Z or palette "Toggle pane zoom"): the focused split fills the tab;
   siblings stay in the tree. ZOOM chip, a new split, focus change, or closing the pane clears it
@@ -135,11 +138,18 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
   sidebar toggle at the top-left; 1 px #2E2E2E outline round the window (not when maximized).
-- Right of the tabs: "± +N -N" (in a git repo), inbox, stats, caption buttons.
-- Command palette (Ctrl+Shift+K): tabs, profiles, launchers, actions, archived sessions,
-  "Open log folder", "Debug: check colors (log)".
-- Stats panel (Ctrl+Shift+I, tab-bar icon, palette): read-only local usage. Opens in the right
-  split pane (same slot as file viewer / changes); ranges 7 / 30 / 90 / All; one scrollable page.
+- Right of the tabs: settings (⚙, Ctrl+,), "± +N -N" (in a git repo), inbox, stats, caption
+  buttons.
+- Settings & shortcuts modal (title-bar gear or Ctrl+,): Esc, the header X, or a click outside
+  closes it. Shortcuts tab lists every app chord (filterable). General tab: default shell profile
+  for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml` in
+  Explorer or the built-in viewer (config is TOML, not JSON).
+- Command palette (Ctrl+K or Ctrl+Shift+K): tabs, profiles, launchers, actions, archived sessions,
+  "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
+  not forwarded to the shell); Ctrl+, is consumed the same way.
+- Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right
+  split pane (same slot as file viewer / changes), including while Home is focused; ranges 7 / 30 /
+  90 / All; one scrollable page.
   Esc clears an agent filter first, then closes; clickable `esc` chip; Ctrl+Shift+I or the icon
   toggles. The page measures its width once and caps at 1100 px: under 600 px one KPI column,
   under 900 two, otherwise four side by side with the charts. Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap; tables (`stats/tables.rs`):

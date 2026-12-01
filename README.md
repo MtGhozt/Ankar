@@ -14,7 +14,7 @@ Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini
 - Status detection: active / waiting / finished + Windows toasts when unfocused
 - Midterm-style UI: pure black terminal, gray chrome, project-grouped session sidebar
 - Configurable launchers (sidebar icon row + palette; Lucide icon + color per launcher)
-- Command palette (`Ctrl+Shift+K`)
+- Command palette (`Ctrl+K` or `Ctrl+Shift+K`); settings modal (title-bar gear or `Ctrl+,`)
 - Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path
 - Tab bar: double-click to rename; drag to reorder within pinned or unpinned groups
 - Zero network calls from the app itself
@@ -76,7 +76,8 @@ On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\
 | `Alt+←` `↑` `↓` `→` | Focus previous / next pane |
 | `Ctrl+Shift+D` | Split vertical |
 | `Ctrl+Shift+E` | Split horizontal |
-| `Ctrl+Shift+K` | Command palette |
+| `Ctrl+K` / `Ctrl+Shift+K` | Command palette (consumed by Ankar, not sent to the shell) |
+| `Ctrl+,` | Settings & shortcuts (title-bar gear) |
 | `Ctrl+Shift+B` | Toggle sessions sidebar |
 | `Ctrl+Shift+F` | Search scrollback in the focused pane |
 | `Ctrl+Shift+O` | Show Files sidebar |

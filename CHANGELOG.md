@@ -3,8 +3,17 @@
 ## [Unreleased]
 
 - Home tab: permanent "Home" chip before pinned tabs (no close, drag, or archive); fastfetch-style
-  system page with refresh; not a ConPTY and not in `sessions.json`. Closing the last terminal tab
-  focuses Home; a new workspace still starts one shell.
+  local page top-left (Braille dragon, system rows with memory/disk %, ANSI swatches, ↻ refresh).
+  No ConPTY on paint; prompt Enter runs a command in a new default-profile tab or opens an empty tab
+  on a blank line. Not in `sessions.json`. Closing the last terminal tab focuses Home; a new
+  workspace still starts one shell.
+- Settings & shortcuts: title-bar gear or Ctrl+,. Shortcuts list plus General (default shell, Hack
+  font size, open `%APPDATA%\ankar\config.toml` in Explorer or Ankar viewer). Esc or click outside
+  closes.
+- Command palette: Ctrl+K in addition to Ctrl+Shift+K; both consumed by Ankar (not forwarded as ^K).
+  Ctrl+, consumed before the PTY.
+- Agent usage (Ctrl+Shift+I or tab-bar chart icon) opens the same right-hand pane on Home, not only
+  on terminal tabs.
 - Stats: refresh control beside the date-range subtitle; MODELS and AGENTS bars end before the
   numeric columns; agents with no token usage draw no bar.
 - Pane zoom: Ctrl+Shift+Z and the palette action do nothing on Home or a single-pane tab; the ZOOM
