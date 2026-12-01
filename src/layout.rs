@@ -57,6 +57,8 @@ pub struct Tab {
     pub detected: Option<String>,
     /// A shell in this tab is running a command (child process), from the last `procs` probe.
     pub busy_child: bool,
+    /// Pane id filling the tab terminal area while split zoom is active (`None` when normal).
+    pub zoomed_pane: Option<u64>,
 }
 
 /// Startup forces a pin when the session name is still in config. It never clears one.
@@ -80,6 +82,42 @@ impl Tab {
     pub fn shown_name(&self) -> &str {
         self.detected.as_deref().unwrap_or(&self.session_name)
     }
+
+    pub fn toggle_pane_zoom(&mut self) {
+        self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane);
+    }
+}
+
+pub fn pane_zoom_toggle(current: Option<u64>, focused: u64) -> Option<u64> {
+    if current == Some(focused) {
+        None
+    } else {
+        Some(focused)
+    }
+}
+
+pub fn pane_zoom_after_focus_change(
+    zoomed: Option<u64>,
+    old_focus: u64,
+    new_focus: u64,
+) -> Option<u64> {
+    if zoomed.is_some() && old_focus != new_focus {
+        None
+    } else {
+        zoomed
+    }
+}
+
+pub fn pane_zoom_after_close(zoomed: Option<u64>, closed_pane: u64) -> Option<u64> {
+    if zoomed == Some(closed_pane) {
+        None
+    } else {
+        zoomed
+    }
+}
+
+pub fn pane_zoom_after_split(_zoomed: Option<u64>) -> Option<u64> {
+    None
 }
 
 pub struct Workspace {
@@ -202,6 +240,7 @@ impl Workspace {
             status_changed_at: Instant::now(),
             detected: None,
             busy_child: false,
+            zoomed_pane: None,
         });
         self.active_tab = self.tabs.len() - 1;
         self.mark_dirty();
@@ -266,10 +305,17 @@ impl Workspace {
             status_changed_at: Instant::now(),
             detected: None,
             busy_child: false,
+            zoomed_pane: None,
         });
         self.active_tab = self.tabs.len() - 1;
         self.mark_dirty();
         Ok(tab_id)
+    }
+
+    pub fn toggle_pane_zoom_active(&mut self) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.toggle_pane_zoom();
+        }
     }
 
     /// Flips pin, keeps `pinned_sessions` in step with the flag, and parks the tab
@@ -440,6 +486,7 @@ impl Workspace {
         }
         tab.sessions.insert(new_id, session);
         tab.focused_pane = new_id;
+        tab.zoomed_pane = pane_zoom_after_split(tab.zoomed_pane);
         self.mark_dirty();
         Ok(())
     }
@@ -452,11 +499,13 @@ impl Workspace {
         if ids.is_empty() {
             return;
         }
+        let old = tab.focused_pane;
         let pos = ids
             .iter()
             .position(|id| *id == tab.focused_pane)
             .unwrap_or(0);
         tab.focused_pane = ids[(pos + 1) % ids.len()];
+        tab.zoomed_pane = pane_zoom_after_focus_change(tab.zoomed_pane, old, tab.focused_pane);
     }
 
     pub fn focus_prev_pane(&mut self) {
@@ -467,11 +516,13 @@ impl Workspace {
         if ids.is_empty() {
             return;
         }
+        let old = tab.focused_pane;
         let pos = ids
             .iter()
             .position(|id| *id == tab.focused_pane)
             .unwrap_or(0);
         tab.focused_pane = ids[(pos + ids.len() - 1) % ids.len()];
+        tab.zoomed_pane = pane_zoom_after_focus_change(tab.zoomed_pane, old, tab.focused_pane);
     }
 
     /// Returns true if the whole tab should be closed (only one pane left).
@@ -484,10 +535,12 @@ impl Workspace {
                 return true;
             }
             let focused = tab.focused_pane;
+            let zoomed = tab.zoomed_pane;
             if let Some((new_layout, sibling)) = collapse_leaf(&tab.layout, focused) {
                 tab.layout = new_layout;
                 tab.sessions.remove(&focused);
                 tab.focused_pane = sibling;
+                tab.zoomed_pane = pane_zoom_after_close(zoomed, focused);
             } else {
                 return false;
             }
@@ -590,6 +643,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pane_zoom_toggle_on_and_off() {
+        assert_eq!(pane_zoom_toggle(None, 5), Some(5));
+        assert_eq!(pane_zoom_toggle(Some(5), 5), None);
+    }
+
+    #[test]
+    fn pane_zoom_clears_when_the_zoomed_pane_is_closed() {
+        assert_eq!(pane_zoom_after_close(Some(5), 5), None);
+        assert_eq!(pane_zoom_after_close(Some(5), 6), Some(5));
+    }
+
+    #[test]
+    fn pane_zoom_clears_when_a_new_split_is_opened() {
+        assert_eq!(pane_zoom_after_split(Some(5)), None);
+        assert_eq!(pane_zoom_after_split(None), None);
+    }
+
+    #[test]
+    fn pane_zoom_clears_when_focus_moves_to_another_pane() {
+        assert_eq!(pane_zoom_after_focus_change(Some(5), 5, 6), None);
+        assert_eq!(pane_zoom_after_focus_change(Some(5), 5, 5), Some(5));
+        assert_eq!(pane_zoom_after_focus_change(None, 5, 6), None);
+    }
+
+    #[test]
     fn a_new_session_starts_in_the_active_folder_else_c() {
         let here = std::env::temp_dir();
         assert_eq!(new_session_cwd(Some(&here)), here);
@@ -622,6 +700,7 @@ mod tests {
                 status_changed_at: Instant::now(),
                 detected: None,
                 busy_child: false,
+                zoomed_pane: None,
             })
             .collect();
         Workspace {

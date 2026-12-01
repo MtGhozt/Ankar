@@ -17,7 +17,7 @@ use crate::status::StatusTracker;
 use crate::terminal::{TermSearch, TerminalView};
 use crate::ui_theme::{self, Icon};
 use egui::{
-    Color32, Context, CornerRadius, Frame, Key, Modifiers, Sense, Stroke, Vec2,
+    Color32, Context, CornerRadius, FontId, Frame, Key, Modifiers, Sense, Stroke, Vec2,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -348,6 +348,9 @@ impl AnkarApp {
             }
             PaletteAction::ColorCheck => {
                 self.color_check = Some((ctx.content_rect().center() - Vec2::new(48.0, 16.0), None));
+            }
+            PaletteAction::TogglePaneZoom => {
+                self.workspace.toggle_pane_zoom_active();
             }
             PaletteAction::RestoreArchived(i) => {
                 if i < self.sidebar.archived.len() {
@@ -1713,7 +1716,10 @@ fn handle_shortcuts(
         if consume_chord(i, cs, Key::E) {
             let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
         }
-        // G is free unless ANKAR_CELLDUMP=1 (I T W K B F L P N S D E O are taken).
+        if consume_chord(i, cs, Key::Z) {
+            workspace.toggle_pane_zoom_active();
+        }
+        // G is free unless ANKAR_CELLDUMP=1 (I T W K B F L P N S D E O Z are taken).
         // Only when the dump is asked for, so the chord still reaches the program otherwise.
         if std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1")
             && consume_chord(i, cs, Key::G)
@@ -1755,6 +1761,41 @@ fn handle_shortcuts(
     pinned
 }
 
+/// Subtle "ZOOM" chip on a zoomed pane; click to unzoom.
+fn paint_pane_zoom_chip(ui: &egui::Ui, pane_rect: egui::Rect) -> bool {
+    const CHIP_H: f32 = 18.0;
+    let galley = ui.painter().layout_no_wrap(
+        "ZOOM".to_string(),
+        FontId::proportional(11.0),
+        ui_theme::TEXT_MUTED,
+    );
+    let w = galley.size().x + 16.0;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(pane_rect.right() - w - 8.0, pane_rect.top() + 8.0),
+        egui::vec2(w, CHIP_H),
+    );
+    let resp = ui.interact(rect, ui.scope_id().with("pane_zoom_chip"), Sense::click());
+    let fill = if resp.hovered() {
+        ui_theme::SURFACE_SEL
+    } else {
+        ui_theme::CHIP_BG
+    };
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, CornerRadius::same(4), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, ui_theme::CHIP_BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let text_pos = egui::pos2(
+        rect.left() + 8.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    painter.galley(text_pos, galley, ui_theme::TEXT_MUTED);
+    resp.clicked()
+}
+
 /// Returns true if a split ratio changed (caller should mark workspace dirty).
 fn render_layout(
     ui: &mut egui::Ui,
@@ -1767,28 +1808,124 @@ fn render_layout(
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
     let focused = tab.focused_pane;
-    let crate::layout::Tab {
-        layout,
-        sessions,
-        focused_pane,
-        ..
-    } = tab;
     let mut dirty = false;
-    render_node(
-        ui,
-        layout,
-        sessions,
-        focused_pane,
-        focused,
-        rect,
-        &[],
-        font_size,
-        dim_inactive,
-        &mut dirty,
-        search,
-        open_file,
-    );
+    if let Some(zoom_id) = tab.zoomed_pane {
+        render_node_zoomed(
+            ui,
+            &mut tab.layout,
+            &mut tab.sessions,
+            &mut tab.focused_pane,
+            focused,
+            zoom_id,
+            rect,
+            font_size,
+            dim_inactive,
+            search,
+            open_file,
+        );
+        if paint_pane_zoom_chip(ui, rect) {
+            tab.zoomed_pane = None;
+        }
+    } else {
+        let crate::layout::Tab {
+            layout,
+            sessions,
+            focused_pane,
+            zoomed_pane,
+            ..
+        } = tab;
+        render_node(
+            ui,
+            layout,
+            sessions,
+            focused_pane,
+            focused,
+            rect,
+            &[],
+            font_size,
+            dim_inactive,
+            &mut dirty,
+            search,
+            open_file,
+            zoomed_pane,
+        );
+    }
     dirty
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_node_zoomed(
+    ui: &mut egui::Ui,
+    node: &mut LayoutNode,
+    sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
+    focused_pane: &mut u64,
+    focused: u64,
+    zoom_id: u64,
+    outer_rect: egui::Rect,
+    font_size: f32,
+    dim_inactive: bool,
+    search: &mut TermSearch,
+    open_file: &mut Option<(PathBuf, Option<u32>)>,
+) {
+    match node {
+        LayoutNode::Leaf(id) => {
+            if *id != zoom_id {
+                return;
+            }
+            let is_focused = *id == focused;
+            if let Some(session) = sessions.get_mut(id) {
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(outer_rect)
+                        .layout(*ui.layout()),
+                );
+                Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
+                    let response = TerminalView::show(
+                        ui,
+                        session,
+                        is_focused,
+                        font_size,
+                        if is_focused { Some(search) } else { None },
+                        open_file,
+                    );
+                    if response.clicked() {
+                        *focused_pane = *id;
+                    }
+                });
+                if dim_inactive && !is_focused {
+                    ui.painter().rect_filled(outer_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
+                }
+            }
+        }
+        LayoutNode::Split { first, second, .. } => {
+            render_node_zoomed(
+                ui,
+                first,
+                sessions,
+                focused_pane,
+                focused,
+                zoom_id,
+                outer_rect,
+                font_size,
+                dim_inactive,
+                search,
+                open_file,
+            );
+            render_node_zoomed(
+                ui,
+                second,
+                sessions,
+                focused_pane,
+                focused,
+                zoom_id,
+                outer_rect,
+                font_size,
+                dim_inactive,
+                search,
+                open_file,
+            );
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1805,6 +1942,7 @@ fn render_node(
     dirty: &mut bool,
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
+    zoomed_pane: &mut Option<u64>,
 ) {
     const DIVIDER_HIT: f32 = 5.0;
     match node {
@@ -1827,7 +1965,12 @@ fn render_node(
                         open_file,
                     );
                     if response.clicked() {
+                        let old = *focused_pane;
                         *focused_pane = *id;
+                        if old != *id {
+                            *zoomed_pane =
+                                crate::layout::pane_zoom_after_focus_change(*zoomed_pane, old, *id);
+                        }
                     }
                 });
                 if dim_inactive && !is_focused {
@@ -1949,6 +2092,7 @@ fn render_node(
                 dirty,
                 search,
                 open_file,
+                zoomed_pane,
             );
             let mut path_second = path.to_vec();
             path_second.push(1);
@@ -1965,6 +2109,7 @@ fn render_node(
                 dirty,
                 search,
                 open_file,
+                zoomed_pane,
             );
         }
     }

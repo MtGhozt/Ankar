@@ -17,6 +17,7 @@ pub enum PaletteAction {
     OpenLogFolder,
     ColorCheck,
     RestoreArchived(usize),
+    TogglePaneZoom,
 }
 
 struct PaletteItem {
@@ -234,6 +235,12 @@ fn build_groups(
             icon: Some(Icon::Pin),
             shortcut: "Ctrl+Shift+P".into(),
             action: PaletteAction::PinActive,
+        },
+        PaletteItem {
+            label: "Toggle pane zoom".into(),
+            icon: None,
+            shortcut: "Ctrl+Shift+Z".into(),
+            action: PaletteAction::TogglePaneZoom,
         },
         PaletteItem {
             label: "Open log folder".into(),

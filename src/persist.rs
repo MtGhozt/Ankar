@@ -292,6 +292,7 @@ fn restore_tab(
         status_changed_at: std::time::Instant::now(),
         detected: None,
         busy_child: false,
+        zoomed_pane: None,
     };
     (tab, panes)
 }
@@ -499,6 +500,7 @@ mod tests {
             status_changed_at: std::time::Instant::now(),
             detected: None,
             busy_child: false,
+            zoomed_pane: None,
         };
         let saved = SavedWorkspace {
             active_tab: 0,
