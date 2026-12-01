@@ -257,6 +257,11 @@ impl StatsPanel {
                 .size(11.0)
                 .color(MUTED),
             );
+            ui.label(
+                RichText::new(format!("Ankar {}", env!("CARGO_PKG_VERSION")))
+                    .size(11.0)
+                    .color(MUTED),
+            );
             ui.add_space(24.0);
         };
 
