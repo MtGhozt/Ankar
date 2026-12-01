@@ -23,6 +23,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
   Files sidebar moved to Ctrl+Shift+O.
+- Ctrl held: pointer and underline on `http(s)` URLs and on existing file paths (`file:line`
+  or `file:line:col`, relative to the pane cwd). Ctrl+Click URL opens in the default browser;
+  Ctrl+Click file opens the built-in viewer at that line. No link if the path has spaces, a bare
+  `file.rs` has no slash or drive letter, or a URL ends in `)`.
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
 - Zoom: Ctrl+= / Ctrl+- / Ctrl+0, 8..24 px, "12 px" toast for a second; size persisted.
 - Resize: 80 ms debounce, grid and PTY together, last frame held until the app redraws;
@@ -33,6 +37,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Tabs, panes and sessions
 
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
+- Pane zoom (Ctrl+Shift+Z or palette "Toggle pane zoom"): the focused split fills the tab;
+  siblings stay in the tree. ZOOM chip, a new split, focus change, or closing the pane clears it
+  (not font zoom — see Zoom above).
+- Tab bar: double-click renames inline (Enter saves, Esc cancels, empty restores auto naming);
+  custom title persists in `sessions.json` and wins over session name and OSC titles. Drag
+  reorders within the pinned group or the unpinned group only; order is saved with the tab vec.
 - Pin a tab from the sidebar or Ctrl+Shift+P: it stays left of every unpinned tab, the tab-bar
   X, middle-click, Ctrl+Shift+W and the sidebar row close do nothing until it is unpinned, and
   the pin survives reorder and restart.
@@ -72,8 +82,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   right-click — folder: "New terminal here" (default profile), one "Open <launcher name> here"
   per launcher, "Reveal in Explorer", "Copy path"; file: same menu with cwd the parent, plus
   "Open"; spawn via
-  `open_tab` / `run_launcher` (WSL default profiles keep the Windows path, no `/mnt/<drive>`
-  translation); the Files X hides the whole sidebar.
+  `open_tab` / `run_launcher` (WSL default profiles use `/mnt/<drive>/…`; PowerShell, cmd, and
+  launchers keep the Windows path); the Files X hides the whole sidebar.
 - Archived (N): scrollable overlay upward over the sidebar (max about 60% of sidebar height).
   Esc or the header closes it. Launcher icons show their name on hover.
 

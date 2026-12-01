@@ -15,7 +15,8 @@ Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini
 - Midterm-style UI: pure black terminal, gray chrome, project-grouped session sidebar
 - Configurable launchers (sidebar icon row + palette; Lucide icon + color per launcher)
 - Command palette (`Ctrl+Shift+K`)
-- Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get the Windows path (no `/mnt/<drive>` translation)
+- Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path
+- Tab bar: double-click to rename; drag to reorder within pinned or unpinned groups
 - Zero network calls from the app itself
 - Fonts: Inter (UI) + Lucide subset (icons) — see `assets/fonts/LICENSES.md`
 
@@ -78,7 +79,9 @@ On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\
 | `Ctrl+Shift+K` | Command palette |
 | `Ctrl+Shift+B` | Toggle sessions sidebar |
 | `Ctrl+Shift+F` | Search scrollback in the focused pane |
-| `Ctrl+Shift+O` | Toggle file viewer |
+| `Ctrl+Shift+O` | Show Files sidebar |
+| `Ctrl+Shift+Z` | Toggle pane zoom (focused split fills tab) |
+| `Ctrl+Click` | Open link URL in browser or `file:line` in viewer (hold Ctrl first) |
 | `Ctrl+Shift+I` | Agent usage stats (local-only) |
 | `Ctrl+Shift+L` | Focus session search in sidebar |
 | `Ctrl+Shift+P` | Pin / unpin active session |

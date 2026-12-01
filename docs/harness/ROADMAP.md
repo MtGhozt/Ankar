@@ -20,6 +20,12 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 ## Verify by eye (written, never seen running)
 
+- Scrollback search bar: chip styling, Aa toggle, match count, Enter / Shift+Enter highlights.
+- Ctrl held in a pane: pointer and underline on links; Ctrl+Click URL in browser; Ctrl+Click
+  `file:line` opens viewer scrolled to that line.
+- Pane zoom: Ctrl+Shift+Z or palette; ZOOM chip; cleared by split, focus change, or close.
+- Tab bar: double-click rename field; drag reorder and drop line inside pinned or unpinned group.
+- WSL tab or Files spawn: shell lands in `/mnt/<drive>/…`, not the raw `C:\` path.
 - Copilot pills and Junie dark with the vendored ConPTY (only the startup log was checked).
 - Sessions: Idle (no dot) -> Working -> Waiting in the real sidebar; the folder button.
 - Footer chips (branch icon, +N/-N colours) and the cd picker: arrows, Enter, filter, Esc.
