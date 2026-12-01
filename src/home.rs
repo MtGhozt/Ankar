@@ -188,7 +188,7 @@ fn prompt_line(
     size: f32,
     pause_prompt_focus: bool,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         line_label(ui, host, size, PROMPT);
         line_label(ui, ":~$ ", size, crate::ui_theme::TEXT_MUTED);
@@ -196,13 +196,15 @@ fn prompt_line(
         let mut line = ui.data(|d| d.get_temp::<String>(id).unwrap_or_default());
         let width = ui.available_width();
         let width = if width.is_finite() { width.max(40.0) } else { 240.0 };
-        let resp = ui.add(
+        let font = egui::FontId::new(size, egui::FontFamily::Monospace);
+        let row_h = ui.fonts_mut(|f| f.row_height(&font));
+        let resp = ui.add_sized(
+            egui::vec2(width, row_h),
             egui::TextEdit::singleline(&mut line)
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
-                .desired_width(width)
-                .font(egui::FontId::new(size, egui::FontFamily::Monospace))
+                .font(font)
                 .text_color(crate::ui_theme::TERM_FG),
         );
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());

@@ -1876,21 +1876,27 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
     resp.on_hover_text(tip)
 }
 
-/// Title-bar settings control (⚙ — no Lucide gear in `ankar-icons.ttf` yet).
+/// Title-bar settings control (stroke gear, same slot as inbox / stats icons).
 fn settings_title_icon(ui: &mut egui::Ui, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
     if resp.hovered() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
     }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "\u{2699}",
-        FontId::proportional(16.0),
-        ui_theme::TEXT_MUTED,
-    );
+    paint_settings_gear(ui.painter(), rect.center(), ui_theme::TEXT_MUTED);
     resp.on_hover_text(tip)
+}
+
+fn paint_settings_gear(p: &egui::Painter, c: egui::Pos2, color: Color32) {
+    let s = Stroke::new(1.4, color);
+    let pt = |x: f32, y: f32| c + Vec2::new(x, y);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::FRAC_PI_4;
+        let (ca, sa) = (a.cos(), a.sin());
+        p.line_segment([pt(ca * 4.5, sa * 4.5), pt(ca * 7.0, sa * 7.0)], s);
+    }
+    p.circle_stroke(c, 4.5, s);
+    p.circle_stroke(c, 2.0, s);
 }
 
 /// Midterm tab-bar right icons: 18px glyph in a compact hit target.

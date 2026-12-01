@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::logos::LogoAtlas;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke,
-    Ui, Vec2,
+    TextWrapMode, Ui, Vec2,
 };
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -422,6 +422,22 @@ fn place_row(
     );
 }
 
+fn range_strip_width(ui: &Ui) -> f32 {
+    let font = FontId::proportional(12.0);
+    let pill_pad = 16.0;
+    let labels: f32 = StatsRange::all()
+        .iter()
+        .map(|r| {
+            ui.fonts_mut(|f| {
+                f.layout_no_wrap(r.label().to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+        })
+        .sum();
+    labels + pill_pad * StatsRange::all().len() as f32 + 4.0
+}
+
 fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
     let mut close = false;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -446,7 +462,9 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         ui.add_space(18.0);
-        ui.allocate_ui(Vec2::new(0.0, 22.0), |ui| {
+        let strip_w = range_strip_width(ui);
+        ui.allocate_ui(Vec2::new(strip_w, 22.0), |ui| {
+            ui.set_min_width(strip_w);
             Frame::NONE
                 .fill(SEG_BG)
                 .corner_radius(CornerRadius::same(6))
@@ -454,6 +472,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
                         for r in StatsRange::all().into_iter().rev() {
                             let active = panel.range == r;
                             let resp = Frame::NONE
@@ -469,6 +488,10 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
                                 })
                                 .response
                                 .interact(Sense::click());
+                            if resp.hovered() {
+                                ui.ctx()
+                                    .set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
                             if resp.clicked() && panel.range != r {
                                 panel.range = r;
                                 panel.loader.request(r, panel.filter_agent.clone(), false);
@@ -480,7 +503,11 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
         if panel.filter_agent.is_some() {
             ui.add_space(8.0);
             let clear = egui::Button::new(RichText::new("× clear filter").size(11.0).color(MUTED)).frame(false);
-            if ui.add(clear).clicked() {
+            let clear_resp = ui.add(clear);
+            if clear_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if clear_resp.clicked() {
                 panel.filter_agent = None;
                 panel.loader.request(panel.range, None, false);
             }

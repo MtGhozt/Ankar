@@ -4,7 +4,7 @@ use super::links::{self, LinkAt};
 use super::resize::DEBOUNCE;
 use super::search::{GridHit, TermSearch};
 use crate::shortcuts::is_app_chord;
-use crate::ui_theme::{self, PANE_PAD_X};
+use crate::ui_theme::{self, PANE_PAD_X, PANE_PAD_TOP};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::{SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::Flags;
@@ -148,12 +148,12 @@ impl TerminalView {
     }
 }
 
-/// Pane content area: left inset only; row 0 is flush with the pane top.
+/// Pane content area: horizontal inset; [`PANE_PAD_TOP`] of terminal bg above row 0.
 fn content_rect(pane: Rect, ppp: f32) -> Rect {
     Rect::from_min_max(
         Pos2::new(
             ui_theme::snap(pane.min.x + PANE_PAD_X, ppp),
-            ui_theme::snap(pane.min.y, ppp),
+            ui_theme::snap(pane.min.y + PANE_PAD_TOP, ppp),
         ),
         pane.max,
     )
@@ -1819,8 +1819,8 @@ mod tests {
         let refs = [&a, &b];
         let by_line = BTreeMap::from([(0, vec![&a, &b])]);
         let cell_h = 12.0;
-        let origin = Pos2::new(ui_theme::PANE_PAD_X, 0.0);
-        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(80.0, cell_h));
+        let origin = Pos2::new(ui_theme::PANE_PAD_X, ui_theme::PANE_PAD_TOP);
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(80.0, cell_h + ui_theme::PANE_PAD_TOP));
         let mut shapes = Vec::new();
         // Same order as paint_grid: the row, then the margin around the grid.
         paint_row_backgrounds(&mut shapes, origin.x, origin.y, cell_h, &refs, None, &colors, ppp);
@@ -1844,7 +1844,11 @@ mod tests {
             "pill height {y1}-{y0}={}, want {cell_h}",
             y1 - y0
         );
-        assert!(hit(Pos2::new(x, cell_h * 0.5)), "row 0 starts flush at pane top");
+        assert!(
+            !hit(Pos2::new(x, ui_theme::PANE_PAD_TOP * 0.5)),
+            "top strip is plain terminal bg"
+        );
+        assert!(hit(Pos2::new(x, origin.y + cell_h * 0.5)), "row 0 starts below top pad");
         let row_y = origin.y + cell_h * 0.5;
         assert!(hit(Pos2::new(ui_theme::PANE_PAD_X * 0.5, row_y)), "left padding");
         assert!(hit(Pos2::new(pane.max.x - 1.0, row_y)), "right remainder");

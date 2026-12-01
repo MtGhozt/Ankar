@@ -4,7 +4,13 @@ use crate::config::Config;
 use crate::shell::ShellProfile;
 use crate::shortcuts::reference_shortcuts;
 use crate::ui_theme::{self, Icon};
-use egui::{Color32, CornerRadius, Key, Modifiers, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, CursorIcon, Key, Modifiers, Response, RichText, Sense, Stroke, Ui, Vec2};
+
+fn pointing_hand_on_hover(ui: &Ui, resp: &Response) {
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+}
 
 #[derive(Default)]
 pub struct SettingsModal {
@@ -72,10 +78,13 @@ impl SettingsModal {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button(ui_theme::icon(Icon::X, 14.0, ui_theme::TEXT_MUTED))
-                                            .clicked()
-                                        {
+                                        let close = ui.small_button(ui_theme::icon(
+                                            Icon::X,
+                                            14.0,
+                                            ui_theme::TEXT_MUTED,
+                                        ));
+                                        pointing_hand_on_hover(ui, &close);
+                                        if close.clicked() {
                                             self.close();
                                         }
                                     },
@@ -154,6 +163,7 @@ fn tab_chip(ui: &mut Ui, label: &str, active: bool, on_click: impl FnOnce()) {
         .show(ui, |ui| ui.label(RichText::new(label).size(ui_theme::SIZE_TITLE).color(text)))
         .response
         .interact(Sense::click());
+    pointing_hand_on_hover(ui, &resp);
     if resp.clicked() {
         on_click();
     }
@@ -216,7 +226,7 @@ fn draw_general(
     let mut action = None;
     ui.label(ui_theme::text_sub("Default shell profile (new tabs)"));
     let current = config.default_shell.clone();
-    egui::ComboBox::from_id_salt("default_shell")
+    let shell_box = egui::ComboBox::from_id_salt("default_shell")
         .selected_text(
             profiles
                 .iter()
@@ -226,14 +236,14 @@ fn draw_general(
         )
         .show_ui(ui, |ui| {
             for p in profiles {
-                if ui
-                    .selectable_value(&mut config.default_shell, p.id.clone(), p.name.as_str())
-                    .changed()
-                {
+                let pick = ui.selectable_value(&mut config.default_shell, p.id.clone(), p.name.as_str());
+                pointing_hand_on_hover(ui, &pick);
+                if pick.changed() {
                     *dirty = true;
                 }
             }
         });
+    pointing_hand_on_hover(ui, &shell_box.response);
     ui.add_space(12.0);
     ui.label(ui_theme::text_sub("Terminal font"));
     ui.horizontal(|ui| {
@@ -244,14 +254,13 @@ fn draw_general(
     ui.horizontal(|ui| {
         ui.label(ui_theme::text_sub("Size (px)"));
         let mut size = config.font_size;
-        if ui
-            .add(
-                egui::DragValue::new(&mut size)
-                    .range(ui_theme::MIN_TERM_FONT..=ui_theme::MAX_TERM_FONT)
-                    .speed(0.25),
-            )
-            .changed()
-        {
+        let size_resp = ui.add(
+            egui::DragValue::new(&mut size)
+                .range(ui_theme::MIN_TERM_FONT..=ui_theme::MAX_TERM_FONT)
+                .speed(0.25),
+        );
+        pointing_hand_on_hover(ui, &size_resp);
+        if size_resp.changed() {
             config.font_size = size;
             *dirty = true;
         }
@@ -264,10 +273,14 @@ fn draw_general(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "config.toml".into());
         ui.label(ui_theme::text_sub(config_path.display().to_string()));
-        if ui.button(format!("Open {name}")).clicked() {
+        let open_fs = ui.button(format!("Open {name}"));
+        pointing_hand_on_hover(ui, &open_fs);
+        if open_fs.clicked() {
             action = Some(SettingsAction::OpenConfigInExplorer);
         }
-        if ui.button("View in Ankar").clicked() {
+        let open_view = ui.button("View in Ankar");
+        pointing_hand_on_hover(ui, &open_view);
+        if open_view.clicked() {
             action = Some(SettingsAction::OpenConfigInViewer);
         }
     });
