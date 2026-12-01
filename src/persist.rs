@@ -396,12 +396,13 @@ fn spawn_panes(
     scrollback_lines: usize,
 ) {
     for pane in panes {
+        let cwd = shell::spawn_cwd_for_program(&pane.program, pane.cwd.clone());
         match TerminalSession::spawn(
             pane.pane_id,
             ctx.clone(),
             &pane.program,
             &pane.args,
-            pane.cwd.clone(),
+            cwd,
             scrollback_lines,
         ) {
             Ok(session) => {

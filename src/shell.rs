@@ -139,6 +139,62 @@ pub fn default_profile() -> ShellProfile {
     ShellProfile::powershell()
 }
 
+/// `C:\foo` or `C:/foo` → `/mnt/c/foo`. UNC and non-drive paths return `None`.
+pub fn win_path_to_wsl(path: &str) -> Option<String> {
+    let path = path.trim();
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return None;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    let drive = (bytes[0] as char).to_ascii_lowercase();
+    let rest = path.get(2..).unwrap_or("");
+    let rest = rest.strip_prefix(['\\', '/']).unwrap_or(rest);
+    let mut out = String::with_capacity(6 + rest.len());
+    out.push_str("/mnt/");
+    out.push(drive);
+    out.push('/');
+    for ch in rest.chars() {
+        out.push(if ch == '\\' { '/' } else { ch });
+    }
+    Some(out)
+}
+
+pub fn is_wsl_program(program: &str) -> bool {
+    program
+        .rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("wsl.exe") || name.eq_ignore_ascii_case("wsl"))
+}
+
+fn translate_cwd_for_wsl(cwd: Option<PathBuf>) -> Option<PathBuf> {
+    cwd.map(|p| {
+        win_path_to_wsl(&p.to_string_lossy())
+            .map(PathBuf::from)
+            .unwrap_or(p)
+    })
+}
+
+/// Working directory passed to ConPTY when opening a tab for this profile.
+pub fn spawn_cwd(profile: &ShellProfile, cwd: Option<PathBuf>) -> Option<PathBuf> {
+    if matches!(profile.kind, ShellKind::Wsl { .. }) {
+        translate_cwd_for_wsl(cwd)
+    } else {
+        cwd
+    }
+}
+
+/// Same as [`spawn_cwd`] when only the executable name is known (session restore).
+pub fn spawn_cwd_for_program(program: &str, cwd: Option<PathBuf>) -> Option<PathBuf> {
+    if is_wsl_program(program) {
+        translate_cwd_for_wsl(cwd)
+    } else {
+        cwd
+    }
+}
+
 fn which_exists(name: &str) -> bool {
     if name.eq_ignore_ascii_case("wsl.exe") {
         return PathBuf::from(r"C:\Windows\System32\wsl.exe").exists();
@@ -222,5 +278,34 @@ mod tests {
     fn quote_bash_literal_escapes_single_quotes() {
         let s = "a b'&;$x";
         assert_eq!(ShellKind::quote_bash_literal(s), r"'a b'\''&;$x'");
+    }
+
+    use super::win_path_to_wsl;
+
+    #[test]
+    fn win_path_to_wsl_normal_and_root() {
+        assert_eq!(
+            win_path_to_wsl(r"C:\foo\bar"),
+            Some("/mnt/c/foo/bar".into())
+        );
+        assert_eq!(win_path_to_wsl("C:/foo/bar"), Some("/mnt/c/foo/bar".into()));
+        assert_eq!(win_path_to_wsl(r"C:\"), Some("/mnt/c/".into()));
+    }
+
+    #[test]
+    fn win_path_to_wsl_spaces_and_lowercase_drive() {
+        assert_eq!(
+            win_path_to_wsl(r"C:\Program Files\x"),
+            Some("/mnt/c/Program Files/x".into())
+        );
+        assert_eq!(
+            win_path_to_wsl(r"c:\Users\me"),
+            Some("/mnt/c/Users/me".into())
+        );
+    }
+
+    #[test]
+    fn win_path_to_wsl_rejects_unc() {
+        assert_eq!(win_path_to_wsl(r"\\server\share\dir"), None);
     }
 }

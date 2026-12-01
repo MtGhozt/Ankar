@@ -167,6 +167,7 @@ impl Workspace {
         cwd: Option<PathBuf>,
     ) -> anyhow::Result<u64> {
         let cwd = cwd.or_else(dirs::home_dir);
+        let spawn_cwd = crate::shell::spawn_cwd(profile, cwd.clone());
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
         let session = TerminalSession::spawn(
@@ -174,7 +175,7 @@ impl Workspace {
             ctx.clone(),
             &profile.program,
             &profile.args,
-            cwd.clone(),
+            spawn_cwd,
             self.scrollback_lines,
         )?;
         let mut sessions = HashMap::new();
@@ -411,13 +412,14 @@ impl Workspace {
             (tab.profile_id.clone(), tab.cwd.clone(), tab.focused_pane)
         };
         let profile = self.profile_by_id(&profile_id);
+        let spawn_cwd = crate::shell::spawn_cwd(&profile, cwd.clone());
         let new_id = self.alloc_id();
         let session = TerminalSession::spawn(
             new_id,
             ctx.clone(),
             &profile.program,
             &profile.args,
-            cwd,
+            spawn_cwd,
             self.scrollback_lines,
         )?;
 

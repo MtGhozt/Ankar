@@ -21,9 +21,8 @@ ShowUninstDetails hide
 !define MUI_UNICON "..\assets\ankar.ico"
 
 !insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "English"
-
 !insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 
 Section "Ankar" SecMain
   Call CloseRunningAnkar
