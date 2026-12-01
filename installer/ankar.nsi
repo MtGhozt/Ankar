@@ -3,7 +3,7 @@
 ; Never touches %APPDATA%\ankar (install or uninstall).
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define VERSION "0.1.1"
 !endif
 
 !include "MUI2.nsh"

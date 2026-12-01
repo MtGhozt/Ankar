@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.1.1
+
 - Home tab: permanent "Home" chip before pinned tabs (no close, drag, or archive); fastfetch-style
   local page top-left (Braille dragon, system rows with memory/disk %, ANSI swatches, ↻ refresh).
   No ConPTY on paint; prompt Enter runs a command in a new default-profile tab or opens an empty tab

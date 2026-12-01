@@ -26,7 +26,7 @@ Coding agents working on this repo start at [`AGENTS.md`](AGENTS.md).
 
 ## Install
 
-Download `Ankar-Setup-0.1.0.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. There is no auto-update; install a newer release manually when you want one.
+Download `Ankar-Setup-0.1.1.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. There is no auto-update; install a newer release manually when you want one.
 
 ## Install / build
 
