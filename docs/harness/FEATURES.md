@@ -20,6 +20,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   PTY row count comes from the full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
 - OSC 52 copy (paste from apps is refused); Ctrl+Shift+C/V copy/paste.
+- Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
+  match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
+  Files sidebar moved to Ctrl+Shift+O.
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
 - Zoom: Ctrl+= / Ctrl+- / Ctrl+0, 8..24 px, "12 px" toast for a second; size persisted.
 - Resize: 80 ms debounce, grid and PTY together, last frame held until the app redraws;

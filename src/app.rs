@@ -14,7 +14,7 @@ use crate::persist;
 use crate::sidebar::{self, SidebarState, SidebarView};
 use crate::stats::{AnkarStatsStore, StatsPanel};
 use crate::status::StatusTracker;
-use crate::terminal::TerminalView;
+use crate::terminal::{TermSearch, TerminalView};
 use crate::ui_theme::{self, Icon};
 use egui::{
     Color32, Context, CornerRadius, Frame, Key, Modifiers, Sense, Stroke, Vec2,
@@ -49,6 +49,8 @@ pub struct AnkarApp {
     window: WindowWatch,
     /// Font size and when it was set, for the "12 px" toast.
     zoom_toast: Option<(f32, std::time::Instant)>,
+    /// Scrollback search for the focused pane (Ctrl+Shift+F).
+    term_search: TermSearch,
     /// Tab the file viewer pane was opened in; it shows only there.
     pane_tab: Option<u64>,
     /// (pane shown, maximized) last frame: opening/closing it is a discrete layout jump.
@@ -120,6 +122,7 @@ impl AnkarApp {
             inbox: Inbox::default(),
             window: WindowWatch::default(),
             zoom_toast: None,
+            term_search: TermSearch::default(),
             pane_tab: None,
             last_pane_layout: (false, false),
             last_footer_shown: false,
@@ -491,6 +494,7 @@ impl eframe::App for AnkarApp {
             &mut self.sidebar,
             &mut self.palette,
             &mut self.stats,
+            &mut self.term_search,
         ) && !self.config_load_failed
         {
             let _ = self.config.save();
@@ -799,7 +803,13 @@ impl eframe::App for AnkarApp {
                     }
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
                     let ratio_changed =
-                        render_layout(&mut child, &mut self.workspace.tabs[active], font_size, dim);
+                        render_layout(
+                            &mut child,
+                            &mut self.workspace.tabs[active],
+                            font_size,
+                            dim,
+                            &mut self.term_search,
+                        );
                     if ratio_changed {
                         self.workspace.mark_dirty();
                     }
@@ -1627,6 +1637,7 @@ fn write_cell_dump(workspace: &mut Workspace) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_shortcuts(
     ui: &egui::Ui,
     workspace: &mut Workspace,
@@ -1635,6 +1646,7 @@ fn handle_shortcuts(
     sidebar: &mut SidebarState,
     palette: &mut CommandPalette,
     stats: &mut StatsPanel,
+    search: &mut TermSearch,
 ) -> bool {
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -1663,6 +1675,9 @@ fn handle_shortcuts(
             sidebar.show = !sidebar.show;
         }
         if consume_chord(i, cs, Key::F) {
+            search.toggle();
+        }
+        if consume_chord(i, cs, Key::O) {
             sidebar.view = SidebarView::Files;
             sidebar.show = true;
         }
@@ -1693,8 +1708,8 @@ fn handle_shortcuts(
         if consume_chord(i, cs, Key::E) {
             let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
         }
-        // G is free (I T W K B F L P N S D E are taken). Only when the dump is asked for,
-        // so the chord still reaches the program in the terminal otherwise.
+        // G is free unless ANKAR_CELLDUMP=1 (I T W K B F L P N S D E O are taken).
+        // Only when the dump is asked for, so the chord still reaches the program otherwise.
         if std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1")
             && consume_chord(i, cs, Key::G)
         {
@@ -1741,6 +1756,7 @@ fn render_layout(
     tab: &mut crate::layout::Tab,
     font_size: f32,
     dim_inactive: bool,
+    search: &mut TermSearch,
 ) -> bool {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
@@ -1763,6 +1779,7 @@ fn render_layout(
         font_size,
         dim_inactive,
         &mut dirty,
+        search,
     );
     dirty
 }
@@ -1779,6 +1796,7 @@ fn render_node(
     font_size: f32,
     dim_inactive: bool,
     dirty: &mut bool,
+    search: &mut TermSearch,
 ) {
     const DIVIDER_HIT: f32 = 5.0;
     match node {
@@ -1792,7 +1810,13 @@ fn render_node(
                 );
                 // Edge-to-edge: padding created a visible black frame around TUIs.
                 Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                    let response = TerminalView::show(ui, session, is_focused, font_size);
+                    let response = TerminalView::show(
+                        ui,
+                        session,
+                        is_focused,
+                        font_size,
+                        if is_focused { Some(search) } else { None },
+                    );
                     if response.clicked() {
                         *focused_pane = *id;
                     }
@@ -1914,6 +1938,7 @@ fn render_node(
                 font_size,
                 dim_inactive,
                 dirty,
+                search,
             );
             let mut path_second = path.to_vec();
             path_second.push(1);
@@ -1928,6 +1953,7 @@ fn render_node(
                 font_size,
                 dim_inactive,
                 dirty,
+                search,
             );
         }
     }
@@ -1996,6 +2022,7 @@ mod tests {
             let mut sidebar = SidebarState::default();
             let mut palette = CommandPalette::default();
             let mut stats = StatsPanel::new(Arc::new(Mutex::new(AnkarStatsStore::default())));
+            let mut search = TermSearch::default();
             let mut left_over = usize::MAX;
             let raw = egui::RawInput { events: vec![event], ..Default::default() };
             discard(ctx.run_ui(raw, |ui| {
@@ -2007,6 +2034,7 @@ mod tests {
                     &mut sidebar,
                     &mut palette,
                     &mut stats,
+                    &mut search,
                 );
                 left_over = ui.input(|i| i.events.len());
             }));

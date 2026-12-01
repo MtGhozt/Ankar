@@ -1,4 +1,5 @@
 use super::osc::{AgentInfo, OscTap};
+use super::search::{find_matches, GridHit};
 use super::resize::{grid_size, hold_frame, ResizeDebouncer};
 use super::theme::{indexed_256, TermColors};
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
@@ -932,6 +933,100 @@ impl TerminalSession {
             .map(|t| t.elapsed())
             .unwrap_or(Duration::ZERO)
     }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn last_output_at(&self) -> Instant {
+        self.last_output
+            .lock()
+            .map(|t| *t)
+            .unwrap_or_else(|_| Instant::now())
+    }
+
+    /// Move the viewport so `grid_line` sits on the centre row, or as close as the
+    /// scrollback allows. Display offset only — this does not resize the PTY.
+    pub fn scroll_line_centered(&mut self, grid_line: i32) {
+        let screen = self.size.num_lines as i32;
+        let mut term = self.term.lock();
+        let history = term.grid().history_size() as i32;
+        let target = (screen / 2 - grid_line).clamp(0, history.max(0));
+        let delta = target - term.grid().display_offset() as i32;
+        if delta != 0 {
+            term.scroll_display(Scroll::Delta(delta));
+        }
+    }
+
+    /// Match positions in the grid already held by this session. The line strings
+    /// exist only for the scan and are dropped before returning.
+    pub fn search_matches(&self, query: &str, case_sensitive: bool) -> Vec<Vec<GridHit>> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let term = self.term.lock();
+        let grid = term.grid();
+        let top = grid.topmost_line().0;
+        let bottom = grid.bottommost_line().0;
+        let mut owned = Vec::with_capacity((bottom - top + 1).max(0) as usize);
+        for line in top..=bottom {
+            owned.push(row_text(grid, line));
+        }
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        find_matches(&refs, query, case_sensitive)
+            .into_iter()
+            .map(|spans| {
+                spans
+                    .into_iter()
+                    .map(|span| {
+                        let line = top + span.line as i32;
+                        GridHit {
+                            line,
+                            start_col: col_of_char(grid, line, span.start),
+                            end_col: col_of_char(grid, line, span.end),
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+fn row_text(grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>, line: i32) -> String {
+    let row = &grid[Line(line)];
+    let mut text = String::new();
+    for col in 0..grid.columns() {
+        let cell = &row[Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        text.push(cell.c);
+    }
+    while text.ends_with(' ') {
+        text.pop();
+    }
+    text
+}
+
+/// Column of the `char_idx`th non-spacer cell. `columns` when `char_idx` is past the end.
+fn col_of_char(
+    grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>,
+    line: i32,
+    char_idx: usize,
+) -> u16 {
+    let row = &grid[Line(line)];
+    let mut seen = 0usize;
+    for col in 0..grid.columns() {
+        let cell = &row[Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        if seen == char_idx {
+            return col as u16;
+        }
+        seen += 1;
+    }
+    grid.columns() as u16
 }
 
 impl Drop for TerminalSession {

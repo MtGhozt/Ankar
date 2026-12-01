@@ -1,6 +1,7 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
 use super::resize::DEBOUNCE;
 use super::bindings::{map_key, KeyAction};
+use super::search::{GridHit, TermSearch};
 use crate::ui_theme::{self, PANE_PAD_X};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::{SelectionRange, SelectionType};
@@ -25,6 +26,7 @@ impl TerminalView {
         session: &mut TerminalSession,
         focused: bool,
         font_size: f32,
+        mut search: Option<&mut TermSearch>,
     ) -> egui::Response {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -50,11 +52,18 @@ impl TerminalView {
             }
         }
 
+        let search_open = search.as_ref().is_some_and(|s| s.is_open());
+        // Opening the bar (or the field already owning keys) must not feed this frame to the PTY.
+        let block_keys = search_open
+            && (search.as_ref().is_some_and(|s| s.focus_pending())
+                || ui.memory(|m| m.has_focus(search_edit_id())));
+
         // Only take focus on click/drag — never every frame, or sidebar search
         // and other TextEdits can never keep the keyboard.
         if response.clicked() || response.dragged() {
             response.request_focus();
         } else if focused
+            && !search_open
             && !response.has_focus()
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.ctx().memory(|m| m.focused().is_none())
@@ -63,7 +72,7 @@ impl TerminalView {
             response.request_focus();
         }
 
-        if focused && response.has_focus() {
+        if focused && response.has_focus() && !block_keys {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     response.id,
@@ -76,6 +85,17 @@ impl TerminalView {
                 );
             });
         }
+
+        if focused {
+            if let Some(search) = search.as_mut() {
+                if search.is_open() {
+                    let cmd = paint_search_bar(ui, response.rect, search);
+                    let query_moved = refresh_search(search, session);
+                    apply_search_cmd(search, session, &response, cmd, query_moved);
+                }
+            }
+        }
+
         // Pointer reporting must work while hovering, even if another widget owns
         // the keyboard. Keys stay gated on this pane being active and focused.
         handle_input(
@@ -83,10 +103,25 @@ impl TerminalView {
             &response,
             session,
             font_size,
-            focused && response.has_focus(),
+            focused && response.has_focus() && !block_keys,
             content,
         );
-        paint_grid(ui, &response, &painter, session, &font_id, metrics, content, focused);
+        let (hits, active) = match search.as_ref() {
+            Some(search) if search.is_open() => (search.hits(), search.active()),
+            _ => (&[][..], 0),
+        };
+        paint_grid(
+            ui,
+            &response,
+            &painter,
+            session,
+            &font_id,
+            metrics,
+            content,
+            focused,
+            hits,
+            active,
+        );
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
         }
@@ -437,6 +472,204 @@ fn handle_selection_pointer(
     }
 }
 
+fn search_edit_id() -> egui::Id {
+    egui::Id::unique("ankar_term_search")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchCmd {
+    None,
+    Next,
+    Prev,
+    Close,
+}
+
+fn refresh_search(search: &mut TermSearch, session: &TerminalSession) -> bool {
+    let pane = session.id();
+    let output = session.last_output_at();
+    if !search.needs_rescan(pane, output) {
+        return false;
+    }
+    let matches = session.search_matches(search.query(), search.case_sensitive());
+    search.store(pane, output, matches)
+}
+
+fn apply_search_cmd(
+    search: &mut TermSearch,
+    session: &mut TerminalSession,
+    response: &egui::Response,
+    cmd: SearchCmd,
+    query_moved: bool,
+) {
+    match cmd {
+        SearchCmd::Close => {
+            search.close();
+            response.request_focus();
+        }
+        SearchCmd::Next | SearchCmd::Prev => {
+            if !query_moved {
+                search.step(cmd == SearchCmd::Next);
+            }
+            if let Some(line) = search.active_line() {
+                session.scroll_line_centered(line);
+            }
+        }
+        SearchCmd::None if query_moved => {
+            if let Some(line) = search.active_line() {
+                session.scroll_line_centered(line);
+            }
+        }
+        SearchCmd::None => {}
+    }
+}
+
+/// Chip-styled bar at the pane's top-right. Returns the key or button the user hit.
+fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch) -> SearchCmd {
+    let w = (pane.width() - 12.0).clamp(0.0, 340.0);
+    if w < 80.0 {
+        let _ = search.take_focus_request();
+        return SearchCmd::None;
+    }
+    let rect = Rect::from_min_size(
+        Pos2::new(pane.right() - w - 6.0, pane.top() + 6.0),
+        Vec2::new(w, 26.0),
+    );
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("ankar_search_bar"));
+    let painter = ui.ctx().layer_painter(layer);
+    painter.rect_filled(rect, CornerRadius::same(4), ui_theme::CHIP_BG);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, ui_theme::CHIP_BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink(4.0);
+    let mut bar = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .layer_id(layer),
+    );
+    let mut cmd = SearchCmd::None;
+    let mut refocus = false;
+    if search_button(&mut bar, "×", false).on_hover_text("Close").clicked() {
+        cmd = SearchCmd::Close;
+    }
+    if search_button(&mut bar, "↓", false).on_hover_text("Next match").clicked() {
+        cmd = SearchCmd::Next;
+        refocus = true;
+    }
+    if search_button(&mut bar, "↑", false).on_hover_text("Previous match").clicked() {
+        cmd = SearchCmd::Prev;
+        refocus = true;
+    }
+    search_counter(&mut bar, &search.counter());
+    if search_button(&mut bar, "Aa", search.case_sensitive())
+        .on_hover_text("Match case")
+        .clicked()
+    {
+        search.toggle_case();
+        refocus = true;
+    }
+
+    let enter = bar.input(|i| i.key_pressed(egui::Key::Enter));
+    let shift = bar.input(|i| i.modifiers.shift);
+    let esc = bar.input(|i| i.key_pressed(egui::Key::Escape));
+    let edit_w = bar.available_width();
+    let edit = egui::TextEdit::singleline(search.query_mut())
+        .id(search_edit_id())
+        .frame(egui::Frame::NONE)
+        .margin(egui::Margin::ZERO)
+        .desired_width(edit_w)
+        .hint_text(
+            egui::RichText::new("Find")
+                .size(11.0)
+                .color(ui_theme::TEXT_MUTED),
+        )
+        .font(FontId::new(11.0, egui::FontFamily::Proportional))
+        .text_color(ui_theme::TEXT);
+    let resp = bar.add(edit);
+    let grab = search.take_focus_request();
+    if grab {
+        resp.request_focus();
+    }
+    let editing = resp.has_focus() || resp.lost_focus();
+    if editing && esc {
+        cmd = SearchCmd::Close;
+    } else if editing && enter {
+        cmd = if shift { SearchCmd::Prev } else { SearchCmd::Next };
+        refocus = true;
+    }
+    if refocus && cmd != SearchCmd::Close {
+        resp.request_focus();
+    }
+    cmd
+}
+
+fn search_button(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0, ui.available_height().max(16.0)), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(3), ui_theme::SURFACE_SEL);
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::new(11.0, egui::FontFamily::Proportional),
+        if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
+    );
+    resp
+}
+
+fn search_counter(ui: &mut Ui, text: &str) {
+    let font = FontId::new(11.0, egui::FontFamily::Proportional);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ui_theme::TEXT_MUTED);
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(galley.size().x + 8.0, ui.available_height().max(16.0)),
+        Sense::hover(),
+    );
+    let pos = egui::pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, ui_theme::TEXT_MUTED);
+}
+
+fn paint_search_hits(
+    shapes: &mut Vec<Shape>,
+    origin: Pos2,
+    display_offset: i32,
+    screen_lines: i32,
+    hits: &[Vec<GridHit>],
+    active: usize,
+    ppp: f32,
+) {
+    let subtle = Color32::from_rgba_unmultiplied(255, 214, 90, 52);
+    let current = Color32::from_rgba_unmultiplied(255, 186, 40, 140);
+    let paint = |shapes: &mut Vec<Shape>, parts: &[GridHit], color: Color32| {
+        for hit in parts {
+            let row = hit.line + display_offset;
+            if row < 0 || row >= screen_lines || hit.end_col <= hit.start_col {
+                continue;
+            }
+            let y = ui_theme::term_row_top(origin.y, row, ppp);
+            let y1 = ui_theme::term_row_top(origin.y, row + 1, ppp);
+            let x = ui_theme::term_col_x(origin.x, hit.start_col, ppp);
+            let x1 = ui_theme::term_col_x(origin.x, hit.end_col, ppp);
+            let (x, x1) = px_span(x, x1, ppp);
+            let (y, y1) = px_span(y, y1, ppp);
+            push_solid_rect(shapes, Rect::from_min_max(Pos2::new(x, y), Pos2::new(x1, y1)), color);
+        }
+    };
+    for (i, parts) in hits.iter().enumerate() {
+        if i != active {
+            paint(shapes, parts, subtle);
+        }
+    }
+    if let Some(parts) = hits.get(active) {
+        paint(shapes, parts, current);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_grid(
     ui: &Ui,
@@ -447,6 +680,8 @@ fn paint_grid(
     metrics: CellMetrics,
     content_area: Rect,
     focused: bool,
+    hits: &[Vec<GridHit>],
+    active_hit: usize,
 ) {
     let colors = session.colors.clone();
     let grid = session.sync();
@@ -501,6 +736,15 @@ fn paint_grid(
         (grid.size.num_cols, grid.size.num_lines),
         &by_line,
         &colors,
+        ppp,
+    );
+    paint_search_hits(
+        &mut shapes,
+        origin,
+        display_offset,
+        grid.size.num_lines as i32,
+        hits,
+        active_hit,
         ppp,
     );
 

@@ -2,10 +2,12 @@ mod backend;
 mod bindings;
 mod osc;
 mod resize;
+mod search;
 mod theme;
 mod view;
 
 pub use backend::{join_conpty_teardown_workers, visible_grid_dump, TerminalSession};
 pub use osc::AgentState;
 pub use resize::hold_layout;
+pub(crate) use search::TermSearch;
 pub use view::TerminalView;

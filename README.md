@@ -77,7 +77,8 @@ On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\
 | `Ctrl+Shift+E` | Split horizontal |
 | `Ctrl+Shift+K` | Command palette |
 | `Ctrl+Shift+B` | Toggle sessions sidebar |
-| `Ctrl+Shift+F` | Toggle file viewer |
+| `Ctrl+Shift+F` | Search scrollback in the focused pane |
+| `Ctrl+Shift+O` | Toggle file viewer |
 | `Ctrl+Shift+I` | Agent usage stats (local-only) |
 | `Ctrl+Shift+L` | Focus session search in sidebar |
 | `Ctrl+Shift+P` | Pin / unpin active session |

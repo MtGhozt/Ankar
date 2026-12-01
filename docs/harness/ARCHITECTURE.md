@@ -35,6 +35,8 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 ```
 
 - `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
+- Scrollback search (`terminal/search.rs`) scans the session's grid in place and keeps
+  match positions only. It scrolls with `scroll_display`, not a second resize path.
 - Cell metrics: `ui_theme::cell_size_px` = glyph advance x
   `round(ascent + descent)` (line gap is not part of the cell); `glyph_top_offset` puts the
   face ascent on the row top (`ascent - baseline_from_galley_top`); `centered_glyph_top_offset`

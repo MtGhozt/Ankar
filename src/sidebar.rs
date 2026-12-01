@@ -201,7 +201,7 @@ pub fn draw(
     let (row, _) = ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), SWITCH_ROW_H), Sense::hover());
     let views = [
         (SidebarView::Sessions, Icon::Terminal, "Sessions"),
-        (SidebarView::Files, Icon::File, "Files (Ctrl+Shift+F)"),
+        (SidebarView::Files, Icon::File, "Files (Ctrl+Shift+O)"),
     ];
     for (i, (view, icon, tip)) in views.into_iter().enumerate() {
         let rect = Rect::from_min_size(

@@ -220,7 +220,7 @@ fn build_groups(
         PaletteItem {
             label: "Toggle files".into(),
             icon: Some(Icon::Folder),
-            shortcut: "Ctrl+Shift+F".into(),
+            shortcut: "Ctrl+Shift+O".into(),
             action: PaletteAction::ToggleFiles,
         },
         PaletteItem {
