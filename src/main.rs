@@ -17,6 +17,8 @@ mod logging;
 mod logos;
 mod notify;
 mod palette;
+mod settings;
+mod shortcuts;
 mod persist;
 mod procs;
 mod shell;

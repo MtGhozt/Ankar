@@ -71,7 +71,12 @@ fn command_bytes(line: &str) -> Option<Vec<u8>> {
     }
 }
 
-pub fn draw(ui: &mut egui::Ui, workspace: &mut Workspace, config: &Config) {
+pub fn draw(
+    ui: &mut egui::Ui,
+    workspace: &mut Workspace,
+    config: &Config,
+    pause_prompt_focus: bool,
+) {
     ui.painter()
         .rect_filled(ui.max_rect(), CornerRadius::ZERO, HOME_BG);
     // shortcut: the sysinfo thread cannot wake egui, so Home polls while it is open.
@@ -115,7 +120,7 @@ pub fn draw(ui: &mut egui::Ui, workspace: &mut Workspace, config: &Config) {
                 });
                 paint_specs(ui, &host, &rows, size, config);
             });
-            prompt_line(ui, workspace, &host, size);
+            prompt_line(ui, workspace, &host, size, pause_prompt_focus);
         });
 }
 
@@ -176,7 +181,13 @@ fn paint_ansi(ui: &mut egui::Ui) {
     }
 }
 
-fn prompt_line(ui: &mut egui::Ui, workspace: &mut Workspace, host: &str, size: f32) {
+fn prompt_line(
+    ui: &mut egui::Ui,
+    workspace: &mut Workspace,
+    host: &str,
+    size: f32,
+    pause_prompt_focus: bool,
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         line_label(ui, host, size, PROMPT);
@@ -200,7 +211,7 @@ fn prompt_line(ui: &mut egui::Ui, workspace: &mut Workspace, host: &str, size: f
             if launch(ui, workspace, bytes) {
                 line.clear();
             }
-        } else if !resp.has_focus() && !ui.ctx().text_edit_focused() {
+        } else if !pause_prompt_focus && !resp.has_focus() && !ui.ctx().text_edit_focused() {
             resp.request_focus();
         }
         ui.data_mut(|d| d.insert_temp(id, line));

@@ -10,6 +10,8 @@ use crate::launchers;
 use crate::layout::{LayoutNode, SessionStatus, SplitDir, Workspace};
 use crate::logos::LogoAtlas;
 use crate::palette::{CommandPalette, PaletteAction};
+use crate::settings::{SettingsAction, SettingsModal};
+use crate::shortcuts::consume_chord;
 use crate::persist;
 use crate::sidebar::{self, SidebarState, SidebarView};
 use crate::stats::{AnkarStatsStore, StatsPanel};
@@ -36,6 +38,7 @@ pub struct AnkarApp {
     /// Last foreground-process probe (at most one per second).
     last_probe: std::time::Instant,
     palette: CommandPalette,
+    settings: SettingsModal,
     files: FileViewer,
     logos: LogoAtlas,
     stats: StatsPanel,
@@ -93,7 +96,7 @@ impl AnkarApp {
             cc.egui_ctx.pixels_per_point()
         );
         let (mut workspace, archived, deferred_spawns) =
-            Workspace::new(&cc.egui_ctx, config.scrollback_lines)?;
+            Workspace::new(&cc.egui_ctx, config.scrollback_lines, &config.default_shell)?;
         crate::layout::apply_config_pins(&mut workspace.tabs, &config.pinned_sessions);
         workspace.group_pinned_left();
         let ankar_stats = Arc::new(Mutex::new(AnkarStatsStore::default()));
@@ -114,6 +117,7 @@ impl AnkarApp {
             status: StatusTracker::default(),
             last_probe: std::time::Instant::now(),
             palette: CommandPalette::default(),
+            settings: SettingsModal::default(),
             files: FileViewer::default(),
             logos,
             stats: StatsPanel::new(ankar_stats.clone()),
@@ -328,7 +332,7 @@ impl AnkarApp {
                 self.sidebar.show = true;
             }
             PaletteAction::NewTab => {
-                let profile = crate::shell::default_profile();
+                let profile = self.workspace.profile_by_id(&self.config.default_shell);
                 let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
                 let _ = self.workspace.open_tab(ctx, &profile, cwd);
             }
@@ -499,8 +503,10 @@ impl eframe::App for AnkarApp {
             &mut self.show_profile_menu,
             &mut self.sidebar,
             &mut self.palette,
+            &mut self.settings,
             &mut self.stats,
             &mut self.term_search,
+            &self.config.default_shell,
         ) && !self.config_load_failed
         {
             let _ = self.config.save();
@@ -538,6 +544,9 @@ impl eframe::App for AnkarApp {
                 );
                 if clicks.stats {
                     self.stats.toggle();
+                }
+                if clicks.settings {
+                    self.settings.toggle();
                 }
                 if clicks.changes {
                     self.toggle_changes(changes_shown);
@@ -672,7 +681,7 @@ impl eframe::App for AnkarApp {
                                     )
                                     .on_hover_text(dir.display().to_string());
                                 if resp.clicked() {
-                                    let profile = crate::shell::default_profile();
+                                    let profile = self.workspace.profile_by_id(&self.config.default_shell);
                                     let _ = self.workspace.open_tab(
                                         ui.ctx(),
                                         &profile,
@@ -736,7 +745,7 @@ impl eframe::App for AnkarApp {
             .frame(Frame::NONE.fill(ui_theme::BG))
             .show(ui, |ui| {
                 if self.workspace.showing_home {
-                    crate::home::draw(ui, &mut self.workspace, &self.config);
+                    crate::home::draw(ui, &mut self.workspace, &self.config, self.settings.open);
                     return;
                 }
                 let active = self.workspace.active_tab;
@@ -879,6 +888,31 @@ impl eframe::App for AnkarApp {
             &self.sidebar.archived,
         ) {
             self.apply_palette_action(&ctx, action);
+        }
+
+        let config_path = Config::config_path().unwrap_or_default();
+        let prev_font = self.config.font_size;
+        if let Some(action) = self.settings.draw(
+            ui,
+            &mut self.config,
+            &self.workspace.profiles,
+            &config_path,
+            !self.config_load_failed,
+        ) {
+            match action {
+                SettingsAction::OpenConfigInExplorer => {
+                    let _ = crate::procs::explorer().arg(&config_path).spawn();
+                }
+                SettingsAction::OpenConfigInViewer => {
+                    if config_path.is_file() {
+                        self.files.open_in_pane(ui.ctx(), config_path.clone(), None);
+                    }
+                }
+            }
+        }
+        if (self.config.font_size - prev_font).abs() > f32::EPSILON {
+            ui_theme::set_term_font_size(self.config.font_size);
+            resize_now(&mut self.workspace);
         }
 
         paint_window_outline(&ctx);
@@ -1360,7 +1394,7 @@ fn draw_tab_bar(
         ui.add_space(13.0);
         let plus = icon_square(ui, Icon::Plus, "New tab (Ctrl+Shift+T)");
         if plus.clicked() {
-            let profile = crate::shell::default_profile();
+            let profile = workspace.profile_by_id(&config.default_shell);
             let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
             let _ = workspace.open_tab(ui.ctx(), &profile, cwd);
         }
@@ -1391,6 +1425,10 @@ fn draw_tab_bar(
             }
             if window_button(ui, WinButton::Minimize, "Minimize").clicked() {
                 cmd(egui::ViewportCommand::Minimized(true));
+            }
+            ui.add_space(6.0);
+            if settings_title_icon(ui, "Settings (Ctrl+,)").clicked() {
+                clicks.settings = true;
             }
             ui.add_space(6.0);
             // Midterm right icon: 18px activity.
@@ -1435,6 +1473,7 @@ struct BarRight {
 /// Right-hand tab-bar buttons clicked this frame.
 struct BarClicks {
     stats: bool,
+    settings: bool,
     changes: bool,
     inbox: bool,
     /// Where the inbox icon sits, to hang its panel under it.
@@ -1443,7 +1482,13 @@ struct BarClicks {
 
 impl Default for BarClicks {
     fn default() -> Self {
-        Self { stats: false, changes: false, inbox: false, inbox_rect: egui::Rect::NOTHING }
+        Self {
+            stats: false,
+            settings: false,
+            changes: false,
+            inbox: false,
+            inbox_rect: egui::Rect::NOTHING,
+        }
     }
 }
 
@@ -1735,6 +1780,23 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
     resp.on_hover_text(tip)
 }
 
+/// Title-bar settings control (⚙ — no Lucide gear in `ankar-icons.ttf` yet).
+fn settings_title_icon(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "\u{2699}",
+        FontId::proportional(16.0),
+        ui_theme::TEXT_MUTED,
+    );
+    resp.on_hover_text(tip)
+}
+
 /// Midterm tab-bar right icons: 18px glyph in a compact hit target.
 fn tab_bar_right_icon(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
@@ -1750,22 +1812,6 @@ fn tab_bar_right_icon(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Respons
         ui_theme::TEXT_MUTED,
     );
     resp.on_hover_text(tip)
-}
-
-/// consume_key, but a chord also matches by physical key: a layout that reports another logical
-/// key for Ctrl+Shift+<letter> must not silently kill the shortcut.
-fn consume_chord(i: &mut egui::InputState, mods: Modifiers, key: Key) -> bool {
-    if i.consume_key(mods, key) {
-        return true;
-    }
-    let mut hit = false;
-    i.events.retain(|e| {
-        let is_match = matches!(e, egui::Event::Key { physical_key: Some(k), pressed: true, modifiers, .. }
-            if *k == key && modifiers.matches_logically(mods));
-        hit |= is_match;
-        !is_match
-    });
-    hit
 }
 
 /// Ctrl+= / Ctrl+- / Ctrl+0: the new terminal font size, or `None` when no zoom key was hit.
@@ -1864,8 +1910,10 @@ fn handle_shortcuts(
     show_menu: &mut bool,
     sidebar: &mut SidebarState,
     palette: &mut CommandPalette,
+    settings: &mut SettingsModal,
     stats: &mut StatsPanel,
     search: &mut TermSearch,
+    default_shell: &str,
 ) -> bool {
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -1879,16 +1927,20 @@ fn handle_shortcuts(
         }
         if consume_chord(i, cs, Key::T) {
             log::debug!("Ctrl+Shift+T: new session");
-            workspace.new_session(&ctx);
+            let profile = workspace.profile_by_id(default_shell);
+            workspace.new_session(&ctx, &profile);
         }
         if consume_chord(i, cs, Key::W) {
             workspace.close_shortcut();
         }
-        if consume_chord(i, cs, Key::K) {
+        if consume_chord(i, cs, Key::K) || consume_chord(i, cmd, Key::K) {
             palette.open = !palette.open;
             if !palette.open {
                 palette.query.clear();
             }
+        }
+        if consume_chord(i, cmd, Key::Comma) {
+            settings.toggle();
         }
         if consume_chord(i, cs, Key::B) {
             sidebar.show = !sidebar.show;
@@ -2335,6 +2387,7 @@ fn render_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::consume_chord;
     use egui::viewport::ResizeDirection::*;
 
     /// epaint debug-asserts that a frame's texture uploads were handled before the output drops.
@@ -2395,6 +2448,7 @@ mod tests {
             let mut menu = false;
             let mut sidebar = SidebarState::default();
             let mut palette = CommandPalette::default();
+            let mut settings = SettingsModal::default();
             let mut stats = StatsPanel::new(Arc::new(Mutex::new(AnkarStatsStore::default())));
             let mut search = TermSearch::default();
             let mut left_over = usize::MAX;
@@ -2407,8 +2461,10 @@ mod tests {
                     &mut menu,
                     &mut sidebar,
                     &mut palette,
+                    &mut settings,
                     &mut stats,
                     &mut search,
+                    "powershell",
                 );
                 left_over = ui.input(|i| i.events.len());
             }));

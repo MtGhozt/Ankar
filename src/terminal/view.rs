@@ -3,6 +3,7 @@ use super::bindings::{map_key, KeyAction};
 use super::links::{self, LinkAt};
 use super::resize::DEBOUNCE;
 use super::search::{GridHit, TermSearch};
+use crate::shortcuts::is_app_chord;
 use crate::ui_theme::{self, PANE_PAD_X};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::{SelectionRange, SelectionType};
@@ -358,6 +359,10 @@ fn handle_input(
                 if session.is_exited() && pressed && !repeat && key == egui::Key::Enter {
                     session.restart(ui.ctx());
                     break;
+                }
+                let dump = std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1");
+                if is_app_chord(modifiers, key, pressed, dump) {
+                    continue;
                 }
                 match map_key(key, modifiers, mode, pressed) {
                     KeyAction::Bytes(bytes) => session.write(bytes),

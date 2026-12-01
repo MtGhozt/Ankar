@@ -37,7 +37,8 @@ pub enum SidebarView {
 fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Config, spawn: FileTreeSpawn) {
     match spawn {
         FileTreeSpawn::NewTerminal(cwd) => {
-            let _ = workspace.open_tab(ctx, &crate::shell::default_profile(), Some(cwd));
+            let profile = workspace.profile_by_id(&config.default_shell);
+            let _ = workspace.open_tab(ctx, &profile, Some(cwd));
         }
         FileTreeSpawn::Launcher { index, cwd } => {
             if let Some(launcher) = config.launchers.get(index) {
@@ -788,7 +789,8 @@ pub fn draw(
         }
     }
     if new_session {
-        workspace.new_session(ui.ctx());
+        let profile = workspace.profile_by_id(&config.default_shell);
+        workspace.new_session(ui.ctx(), &profile);
     }
     if toggle_session_folder_picker {
         sidebar.new_session_picker.toggle_new_session();

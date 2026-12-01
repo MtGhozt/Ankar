@@ -172,6 +172,7 @@ impl Workspace {
     pub fn new(
         ctx: &Context,
         scrollback_lines: usize,
+        default_shell: &str,
     ) -> anyhow::Result<(
         Self,
         Vec<crate::persist::ArchivedSession>,
@@ -195,7 +196,7 @@ impl Workspace {
             last_autosave: std::time::Instant::now(),
         };
         if ws.tabs.is_empty() {
-            let profile = crate::shell::default_profile();
+            let profile = ws.profile_by_id(default_shell);
             ws.open_tab(ctx, &profile, None)?;
             // Opening the first tab after a corrupt load should not force a save
             // of an empty replacement until the user makes a real change — but we
@@ -284,15 +285,15 @@ impl Workspace {
         Ok(tab_id)
     }
 
-    /// The "New session" action (sidebar button and Ctrl+Shift+T): default shell, in the active
-    /// tab's folder.
-    pub fn new_session(&mut self, ctx: &Context) {
+    /// The "New session" action (sidebar button and Ctrl+Shift+T): configured shell, in the
+    /// active tab's folder.
+    pub fn new_session(&mut self, ctx: &Context, profile: &ShellProfile) {
         let cwd = new_session_cwd(self.active_tab().and_then(|t| t.cwd.as_deref()));
-        self.new_session_in(ctx, cwd);
+        self.new_session_in(ctx, cwd, profile);
     }
 
-    pub fn new_session_in(&mut self, ctx: &Context, cwd: PathBuf) {
-        if let Err(e) = self.open_tab(ctx, &crate::shell::default_profile(), Some(cwd)) {
+    pub fn new_session_in(&mut self, ctx: &Context, cwd: PathBuf, profile: &ShellProfile) {
+        if let Err(e) = self.open_tab(ctx, profile, Some(cwd)) {
             log::warn!("new session failed: {e}");
         }
     }
