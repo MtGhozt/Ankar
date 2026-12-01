@@ -5,6 +5,7 @@ use super::format::{format_hours_short, format_pct_delta, format_tokens, format_
 use super::loader::{StatsLoader, StatsRange};
 use super::{tables, AgentFilter, StatsSnapshot};
 use crate::config::Config;
+use crate::i18n::{self, t, Key, Language};
 use crate::logos::LogoAtlas;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke,
@@ -203,10 +204,21 @@ impl StatsPanel {
                 range,
                 ..StatsSnapshot::default()
             });
-            let sub = if missing { "…" } else { snap.range_label.as_str() };
-            close = draw_header(self, ui, content_w, stack_header, leaf_spacing, sub);
+            let sub = if missing {
+                "…".to_string()
+            } else {
+                range_subtitle(config.language, &snap.range_label)
+            };
+            close = draw_header(self, ui, content_w, stack_header, leaf_spacing, &sub, config.language);
             ui.add_space(12.0);
-            draw_kpi_row(ui, if missing { None } else { Some(&snap) }, range, plan, leaf_spacing);
+            draw_kpi_row(
+                ui,
+                if missing { None } else { Some(&snap) },
+                range,
+                plan,
+                leaf_spacing,
+                config.language,
+            );
             ui.add_space(14.0);
 
             // No snapshot yet: `snap` is an empty skeleton, never a blank page.
@@ -244,11 +256,11 @@ impl StatsPanel {
             }
             let ago = snap.computed_at.elapsed().map_or(0, |d| d.as_secs());
             ui.label(
-                RichText::new("Everything is read locally. Ankar sends nothing anywhere.")
+                RichText::new(t(config.language, Key::Privacy))
                     .size(11.0)
                     .color(MUTED),
             )
-            .on_hover_text(format!("Updated {ago}s ago"));
+            .on_hover_text(i18n::fill(config.language, Key::UpdatedAgo, "{n}", &ago.to_string()));
             ui.label(
                 RichText::new(format!(
                     "Ankar: {} MB private · {} console hosts",
@@ -422,14 +434,14 @@ fn place_row(
     );
 }
 
-fn range_strip_width(ui: &Ui) -> f32 {
+fn range_strip_width(ui: &Ui, lang: Language) -> f32 {
     let font = FontId::proportional(12.0);
     let pill_pad = 16.0;
     let labels: f32 = StatsRange::all()
         .iter()
         .map(|r| {
             ui.fonts_mut(|f| {
-                f.layout_no_wrap(r.label().to_owned(), font.clone(), Color32::WHITE)
+                f.layout_no_wrap(r.label(lang).to_owned(), font.clone(), Color32::WHITE)
                     .size()
                     .x
             })
@@ -438,7 +450,24 @@ fn range_strip_width(ui: &Ui) -> f32 {
     labels + pill_pad * StatsRange::all().len() as f32 + 4.0
 }
 
-fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
+/// Loader stores the English subtitle. Map the known shapes so a language switch is immediate.
+fn range_subtitle(lang: Language, label: &str) -> String {
+    if label == "all time" {
+        return t(lang, Key::AllTime).to_string();
+    }
+    if let Some(start) = label.strip_suffix(" — today") {
+        return format!("{start} — {}", t(lang, Key::Today));
+    }
+    match label {
+        "7 days" => t(lang, Key::Days7).to_string(),
+        "30 days" => t(lang, Key::Days30).to_string(),
+        "90 days" => t(lang, Key::Days90).to_string(),
+        "All" => t(lang, Key::All).to_string(),
+        _ => label.to_string(),
+    }
+}
+
+fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool {
     let mut close = false;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let (esc_rect, esc_resp) = ui.allocate_exact_size(Vec2::new(29.0, 17.0), Sense::click());
@@ -462,7 +491,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         ui.add_space(18.0);
-        let strip_w = range_strip_width(ui);
+        let strip_w = range_strip_width(ui, lang);
         ui.allocate_ui(Vec2::new(strip_w, 22.0), |ui| {
             ui.set_min_width(strip_w);
             Frame::NONE
@@ -481,7 +510,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
                                 .inner_margin(Margin::symmetric(8, 2))
                                 .show(ui, |ui| {
                                     ui.label(
-                                        RichText::new(r.label())
+                                        RichText::new(r.label(lang))
                                             .size(12.0)
                                             .color(if active { TEXT } else { MUTED }),
                                     );
@@ -502,7 +531,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
         });
         if panel.filter_agent.is_some() {
             ui.add_space(8.0);
-            let clear = egui::Button::new(RichText::new("× clear filter").size(11.0).color(MUTED)).frame(false);
+            let clear = egui::Button::new(RichText::new(format!("× {}", t(lang, Key::ClearFilter))).size(11.0).color(MUTED)).frame(false);
             let clear_resp = ui.add(clear);
             if clear_resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -523,6 +552,7 @@ fn draw_header(
     stack: bool,
     leaf_spacing: Vec2,
     sub: &str,
+    lang: Language,
 ) -> bool {
     let header_h = if stack { 76.0 } else { 44.0 };
     let header_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(width, header_h));
@@ -539,12 +569,12 @@ fn draw_header(
         |ui| {
             ui.spacing_mut().item_spacing = leaf_spacing;
             let mut titles = |ui: &mut Ui| {
-                ui.label(RichText::new("Agent usage").size(14.0).color(TEXT));
+                ui.label(RichText::new(t(lang, Key::AgentUsage)).size(14.0).color(TEXT));
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(sub).size(12.0).color(MUTED));
                     if ui
                         .add(egui::Button::new(RichText::new("↻").size(14.0).color(MUTED)).frame(false))
-                        .on_hover_text("Refresh")
+                        .on_hover_text(t(lang, Key::Refresh))
                         .clicked()
                     {
                         panel.loader.request(panel.range, panel.filter_agent.clone(), true);
@@ -561,7 +591,7 @@ fn draw_header(
                         .id_salt("stats_controls")
                         .max_rect(ctrl)
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                    |ui| close = header_controls(panel, ui),
+                    |ui| close = header_controls(panel, ui, lang),
                 );
             } else {
                 ui.scope_builder(
@@ -577,7 +607,7 @@ fn draw_header(
                     egui::UiBuilder::new()
                         .id_salt("stats_controls")
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                    |ui| close = header_controls(panel, ui),
+                    |ui| close = header_controls(panel, ui, lang),
                 );
             }
         },
@@ -591,6 +621,7 @@ fn draw_kpi_row(
     range: StatsRange,
     plan: StatsLayout,
     leaf_spacing: Vec2,
+    lang: Language,
 ) {
     let cols = plan.cols;
     let widths = [plan.card_w; 4];
@@ -599,7 +630,7 @@ fn draw_kpi_row(
             ui.add_space(KPI_GAP);
         }
         place_row(ui, row, &widths[..cols], KPI_GAP, leaf_spacing, |ui, w, i| {
-            draw_metric(ui, snap, range, row * cols + i, w);
+            draw_metric(ui, snap, range, row * cols + i, w, lang);
         });
     }
 }
@@ -612,7 +643,7 @@ enum SparkKind {
 }
 
 /// Card `i` of the top row.
-fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: usize, w: f32) {
+fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: usize, w: f32, lang: Language) {
     let kind = match i {
         0 => SparkKind::Input,
         1 => SparkKind::Output,
@@ -622,7 +653,7 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
     let spark = spark_series(snap, range, kind);
     let (title, value, delta, sub, tip) = match (i, snap) {
         (0, Some(snap)) => (
-            "INPUT TOKENS",
+            t(lang, Key::InputTokens),
             format_tokens(snap.tokens.input),
             snap.delta_input_pct,
             cache_subtext(snap),
@@ -634,7 +665,7 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
             ),
         ),
         (1, Some(snap)) => (
-            "OUTPUT TOKENS",
+            t(lang, Key::OutputTokens),
             format_tokens(snap.tokens.output),
             snap.delta_output_pct,
             format!(
@@ -644,7 +675,7 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
             "Assistant output tokens (OpenCode)".into(),
         ),
         (2, Some(snap)) => (
-            "TASKS",
+            t(lang, Key::Tasks),
             format_with_commas(snap.sessions.saturating_add(snap.ankar_starts)),
             snap.delta_tasks_pct,
             format!("{} turns", format_with_commas(snap.steps)),
@@ -654,7 +685,7 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
             ),
         ),
         (_, Some(snap)) => (
-            "AGENT TIME",
+            t(lang, Key::AgentTime),
             {
                 let secs = super::summed_busy_secs(&snap.agents);
                 if secs < 3600 {
@@ -680,10 +711,10 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
         ),
         _ => (
             match i {
-                0 => "INPUT TOKENS",
-                1 => "OUTPUT TOKENS",
-                2 => "TASKS",
-                _ => "AGENT TIME",
+                0 => t(lang, Key::InputTokens),
+                1 => t(lang, Key::OutputTokens),
+                2 => t(lang, Key::Tasks),
+                _ => t(lang, Key::AgentTime),
             },
             "—".into(),
             None,

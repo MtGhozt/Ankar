@@ -12,6 +12,7 @@ mod folder_pick;
 mod footer;
 mod gitinfo;
 mod home;
+mod i18n;
 mod inbox;
 mod logging;
 mod logos;

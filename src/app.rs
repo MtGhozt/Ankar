@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::files::{self, FileViewer};
 use crate::folder_pick;
 use crate::footer::{self, FooterAction, ShellFooter};
+use crate::i18n::{t, Key as Msg};
 use crate::inbox::Inbox;
 use crate::window_watch::WindowWatch;
 use crate::launchers;
@@ -626,7 +627,7 @@ impl eframe::App for AnkarApp {
                         .inner_margin(8.0)
                         .show(ui, |ui| {
                             ui.set_min_width(180.0);
-                            ui.label(ui_theme::text_sub("Profiles"));
+                            ui.label(ui_theme::text_sub(t(self.config.language, Msg::Profiles)));
                             let profiles = self.workspace.profiles.clone();
                             for profile in &profiles {
                                 if ui
@@ -645,7 +646,7 @@ impl eframe::App for AnkarApp {
                                 }
                             }
                             ui.separator();
-                            ui.label(ui_theme::text_sub("Launchers"));
+                            ui.label(ui_theme::text_sub(t(self.config.language, Msg::Launchers)));
                             let launchers = self.config.launchers.clone();
                             let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
                             for launcher in &launchers {
@@ -668,7 +669,7 @@ impl eframe::App for AnkarApp {
                                 }
                             }
                             ui.separator();
-                            ui.label(ui_theme::text_sub("New tab in"));
+                            ui.label(ui_theme::text_sub(t(self.config.language, Msg::NewTabIn)));
                             for dir in &recent_dirs {
                                 let name = dir
                                     .file_name()
@@ -726,7 +727,7 @@ impl eframe::App for AnkarApp {
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
                     let display = shown_cwd.as_deref().or(cwd.as_deref());
-                    match self.footer.draw(ui, rect, display, &git, &self.git) {
+                    match self.footer.draw(ui, rect, display, &git, &self.git, self.config.language) {
                         Some(FooterAction::Cd(dir)) if accept_cd => {
                             let here = self.workspace.active_tab().map(|t| (t.id, t.focused_pane, t.cwd.clone()));
                             self.cd_active_shell(&dir);
@@ -923,6 +924,7 @@ impl eframe::App for AnkarApp {
                             dim,
                             &mut self.term_search,
                             &mut open_file,
+                            self.config.language,
                         );
                     if let Some((path, line)) = open_file {
                         self.files.open_in_pane(ui.ctx(), path, line);
@@ -1204,7 +1206,7 @@ fn draw_tab_bar(
         ui.spacing_mut().item_spacing.x = 0.0;
 
         // The toggle always sits at the window's top-left; the sidebar hangs below the bar.
-        if crate::sidebar::sidebar_toggle(ui, slots.toggle, sidebar.show).clicked() {
+        if crate::sidebar::sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
             sidebar.show = !sidebar.show;
         }
         ui.add_space(slots.tabs_left - content.left());
@@ -1231,7 +1233,7 @@ fn draw_tab_bar(
         ui.painter().text(
             home_rect.center(),
             egui::Align2::CENTER_CENTER,
-            "Home",
+            t(config.language, Msg::Home),
             egui::FontId::proportional(ui_theme::SIZE_UI),
             if workspace.showing_home {
                 ui_theme::TEXT
@@ -1488,7 +1490,7 @@ fn draw_tab_bar(
 
         // "+" right after the last tab (gap ≈ 13).
         ui.add_space(13.0);
-        let plus = icon_square(ui, Icon::Plus, "New tab (Ctrl+Shift+T)");
+        let plus = icon_square(ui, Icon::Plus, t(config.language, Msg::NewTabChord));
         if plus.clicked() {
             let profile = workspace.profile_by_id(&config.default_shell);
             let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
@@ -1511,24 +1513,28 @@ fn draw_tab_bar(
             // RTL: the first thing added sits at the window edge.
             let ctx = ui.ctx().clone();
             let cmd = |c| ctx.send_viewport_cmd(c);
-            if window_button(ui, WinButton::Close, "Close").clicked() {
+            if window_button(ui, WinButton::Close, t(config.language, Msg::Close)).clicked() {
                 cmd(egui::ViewportCommand::Close);
             }
             let max_kind = if maximized { WinButton::Restore } else { WinButton::Maximize };
-            let max_tip = if maximized { "Restore" } else { "Maximize" };
+            let max_tip = if maximized {
+                t(config.language, Msg::Restore)
+            } else {
+                t(config.language, Msg::Maximize)
+            };
             if window_button(ui, max_kind, max_tip).clicked() {
                 cmd(egui::ViewportCommand::Maximized(!maximized));
             }
-            if window_button(ui, WinButton::Minimize, "Minimize").clicked() {
+            if window_button(ui, WinButton::Minimize, t(config.language, Msg::Minimize)).clicked() {
                 cmd(egui::ViewportCommand::Minimized(true));
             }
             ui.add_space(6.0);
-            if settings_title_icon(ui, "Settings (Ctrl+,)").clicked() {
+            if settings_title_icon(ui, t(config.language, Msg::SettingsChord)).clicked() {
                 clicks.settings = true;
             }
             ui.add_space(6.0);
             // Midterm right icon: 18px activity.
-            if tab_bar_right_icon(ui, Icon::ChartColumn, "Agent usage (Ctrl+Shift+I)").clicked()
+            if tab_bar_right_icon(ui, Icon::ChartColumn, t(config.language, Msg::AgentUsageChord)).clicked()
             {
                 clicks.stats = true;
             }
@@ -1538,7 +1544,7 @@ fn draw_tab_bar(
                 ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
             }
             crate::inbox::paint_inbox_icon(ui.painter(), rect.center(), ui_theme::TEXT_MUTED);
-            clicks.inbox = resp.on_hover_text("Notifications").clicked();
+            clicks.inbox = resp.on_hover_text(t(config.language, Msg::Notifications)).clicked();
             clicks.inbox_rect = rect;
             if let Some((galley, open)) = changes_label {
                 ui.add_space(6.0);
@@ -2172,6 +2178,7 @@ fn render_layout(
     dim_inactive: bool,
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
+    lang: crate::i18n::Language,
 ) -> bool {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
@@ -2193,6 +2200,7 @@ fn render_layout(
             dim_inactive,
             search,
             open_file,
+            lang,
         );
         if paint_pane_zoom_chip(ui, rect) {
             tab.zoomed_pane = None;
@@ -2219,6 +2227,7 @@ fn render_layout(
             search,
             open_file,
             zoomed_pane,
+            lang,
         );
     }
     dirty
@@ -2237,6 +2246,7 @@ fn render_node_zoomed(
     dim_inactive: bool,
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
+    lang: crate::i18n::Language,
 ) {
     match node {
         LayoutNode::Leaf(id) => {
@@ -2258,6 +2268,7 @@ fn render_node_zoomed(
                         font_size,
                         if is_focused { Some(search) } else { None },
                         open_file,
+                        lang,
                     );
                     if response.clicked() {
                         *focused_pane = *id;
@@ -2281,6 +2292,7 @@ fn render_node_zoomed(
                 dim_inactive,
                 search,
                 open_file,
+                lang,
             );
             render_node_zoomed(
                 ui,
@@ -2294,6 +2306,7 @@ fn render_node_zoomed(
                 dim_inactive,
                 search,
                 open_file,
+                lang,
             );
         }
     }
@@ -2314,6 +2327,7 @@ fn render_node(
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     zoomed_pane: &mut Option<u64>,
+    lang: crate::i18n::Language,
 ) {
     const DIVIDER_HIT: f32 = 5.0;
     match node {
@@ -2334,6 +2348,7 @@ fn render_node(
                         font_size,
                         if is_focused { Some(search) } else { None },
                         open_file,
+                        lang,
                     );
                     if response.clicked() {
                         let old = *focused_pane;
@@ -2464,6 +2479,7 @@ fn render_node(
                 search,
                 open_file,
                 zoomed_pane,
+                lang,
             );
             let mut path_second = path.to_vec();
             path_second.push(1);
@@ -2478,12 +2494,13 @@ fn render_node(
                 font_size,
                 dim_inactive,
                 dirty,
-                search,
-                open_file,
-                zoomed_pane,
-            );
-        }
+            search,
+            open_file,
+            zoomed_pane,
+            lang,
+        );
     }
+}
 }
 
 #[cfg(test)]

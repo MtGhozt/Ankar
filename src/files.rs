@@ -1,3 +1,4 @@
+use crate::i18n::{self, t, Key, Language};
 use crate::ui_theme::{self, Icon};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Rect, Sense, Ui, Vec2};
@@ -226,7 +227,7 @@ impl FileViewer {
 
     /// Draw the tree. A clicked file opens in the viewer pane. A context-menu spawn
     /// (new terminal or one configured launcher) is returned for the sidebar to run.
-    pub fn draw(&mut self, ui: &mut Ui, launcher_names: &[&str]) -> Option<FileTreeSpawn> {
+    pub fn draw(&mut self, ui: &mut Ui, launcher_names: &[&str], lang: Language) -> Option<FileTreeSpawn> {
         // Just the path, truncated; the close X lives in the sidebar's header row.
         let (header, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
         if let Some(root) = &self.root {
@@ -247,7 +248,7 @@ impl FileViewer {
         ui.add_space(4.0);
 
         let Some(root) = self.root.clone() else {
-            ui.label(ui_theme::text_sub("No home folder."));
+            ui.label(ui_theme::text_sub(t(lang, Key::NoHomeFolder)));
             return None;
         };
 
@@ -261,21 +262,21 @@ impl FileViewer {
                     )
                     .frame(false),
                 )
-                .on_hover_text("Parent")
+                .on_hover_text(t(lang, Key::Parent))
                 .clicked()
             {
                 self.go_parent();
             }
             if ui
                 .add(egui::Button::new(ui_theme::icon(Icon::Folder, 14.0, ui_theme::TEXT_MUTED)).frame(false))
-                .on_hover_text("Home")
+                .on_hover_text(t(lang, Key::Home))
                 .clicked()
             {
                 self.go_home();
             }
             if ui
                 .add(egui::Button::new(ui_theme::icon(Icon::Terminal, 14.0, ui_theme::TEXT_MUTED)).frame(false))
-                .on_hover_text("Current tab folder")
+                .on_hover_text(t(lang, Key::CurrentTabFolder))
                 .clicked()
             {
                 self.go_tab_cwd();
@@ -290,7 +291,7 @@ impl FileViewer {
                     )
                     .frame(false),
                 )
-                .on_hover_text("Refresh")
+                .on_hover_text(t(lang, Key::Refresh))
                 .clicked()
             {
                 self.dir_cache.clear();
@@ -310,7 +311,7 @@ impl FileViewer {
                     .unwrap_or_else(|| root.display().to_string());
                 let root_resp = tree_row(ui, None, Icon::Folder, &root_name, true, false);
                 root_resp.context_menu(|ui| {
-                    tree_context_menu(ui, &root, true, launcher_names, &mut clicked, &mut spawn);
+                    tree_context_menu(ui, &root, true, launcher_names, &mut clicked, &mut spawn, lang);
                 });
                 ui.indent(("tree_root", &root), |ui| {
                     draw_tree(
@@ -322,6 +323,7 @@ impl FileViewer {
                         launcher_names,
                         &mut self.dir_cache,
                         &mut self.expanded,
+                        lang,
                     );
                 });
             });
@@ -569,17 +571,17 @@ pub(crate) enum TreeMenuKind {
     CopyPath,
 }
 
-pub(crate) fn tree_menu_labels(is_file: bool, launcher_names: &[&str]) -> Vec<(String, TreeMenuKind)> {
+pub(crate) fn tree_menu_labels(is_file: bool, launcher_names: &[&str], lang: Language) -> Vec<(String, TreeMenuKind)> {
     let mut items = Vec::with_capacity(launcher_names.len() + 4);
     if is_file {
-        items.push(("Open".to_string(), TreeMenuKind::Open));
+        items.push((t(lang, Key::Open).to_string(), TreeMenuKind::Open));
     }
-    items.push(("New terminal here".to_string(), TreeMenuKind::NewTerminal));
+    items.push((t(lang, Key::NewTerminalHere).to_string(), TreeMenuKind::NewTerminal));
     for (index, name) in launcher_names.iter().enumerate() {
-        items.push((format!("Open {name} here"), TreeMenuKind::Launcher(index)));
+        items.push((i18n::fill(lang, Key::OpenNameHere, "{name}", name), TreeMenuKind::Launcher(index)));
     }
-    items.push(("Reveal in Explorer".to_string(), TreeMenuKind::Reveal));
-    items.push(("Copy path".to_string(), TreeMenuKind::CopyPath));
+    items.push((t(lang, Key::RevealExplorer).to_string(), TreeMenuKind::Reveal));
+    items.push((t(lang, Key::CopyPath).to_string(), TreeMenuKind::CopyPath));
     items
 }
 
@@ -601,8 +603,9 @@ pub(crate) fn tree_context_menu(
     launcher_names: &[&str],
     open: &mut Option<PathBuf>,
     spawn: &mut Option<FileTreeSpawn>,
+    lang: Language,
 ) {
-    for (label, kind) in tree_menu_labels(!is_dir, launcher_names) {
+    for (label, kind) in tree_menu_labels(!is_dir, launcher_names, lang) {
         if ui.button(label).clicked() {
             match kind {
                 TreeMenuKind::Open => *open = Some(path.to_path_buf()),
@@ -796,6 +799,7 @@ fn draw_tree(
     launcher_names: &[&str],
     cache: &mut HashMap<PathBuf, Vec<DirEntryInfo>>,
     expanded: &mut HashSet<PathBuf>,
+    lang: Language,
 ) {
     let items = list_dir_cached(dir, cache);
 
@@ -805,7 +809,7 @@ fn draw_tree(
             let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
             let resp = tree_row(ui, Some(chevron), Icon::Folder, &entry.name, false, entry.ignored);
             resp.context_menu(|ui| {
-                tree_context_menu(ui, &entry.path, true, launcher_names, clicked, spawn);
+                tree_context_menu(ui, &entry.path, true, launcher_names, clicked, spawn, lang);
             });
             if resp.clicked() {
                 if open {
@@ -825,6 +829,7 @@ fn draw_tree(
                         launcher_names,
                         cache,
                         expanded,
+                        lang,
                     );
                 });
             }
@@ -832,7 +837,7 @@ fn draw_tree(
             let is_sel = selected == Some(&entry.path);
             let resp = tree_row(ui, None, Icon::File, &entry.name, is_sel, entry.ignored);
             resp.context_menu(|ui| {
-                tree_context_menu(ui, &entry.path, false, launcher_names, clicked, spawn);
+                tree_context_menu(ui, &entry.path, false, launcher_names, clicked, spawn, lang);
             });
             if resp.clicked() {
                 *clicked = Some(entry.path);
@@ -970,7 +975,7 @@ mod tests {
     #[test]
     fn tree_menu_labels_follow_the_launcher_list() {
         let names = ["OpenCode", "Codex"];
-        let folder = tree_menu_labels(false, &names);
+        let folder = tree_menu_labels(false, &names, crate::i18n::Language::En);
         assert_eq!(
             folder.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(),
             vec![
@@ -984,11 +989,11 @@ mod tests {
         assert_eq!(folder[1].1, TreeMenuKind::Launcher(0));
         assert_eq!(folder[2].1, TreeMenuKind::Launcher(1));
 
-        let file = tree_menu_labels(true, &names);
+        let file = tree_menu_labels(true, &names, crate::i18n::Language::En);
         assert_eq!(file[0], ("Open".to_string(), TreeMenuKind::Open));
         assert_eq!(file[1..], folder[..]);
 
-        let bare = tree_menu_labels(true, &[]);
+        let bare = tree_menu_labels(true, &[], crate::i18n::Language::En);
         assert_eq!(
             bare.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(),
             vec!["Open", "New terminal here", "Reveal in Explorer", "Copy path"]

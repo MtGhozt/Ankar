@@ -1,10 +1,11 @@
 //! Settings & keyboard shortcuts modal (Ctrl+, or title-bar gear).
 
 use crate::config::Config;
+use crate::i18n::{self, t, Key, Language};
 use crate::shell::ShellProfile;
 use crate::shortcuts::reference_shortcuts;
 use crate::ui_theme::{self, Icon};
-use egui::{Color32, CornerRadius, CursorIcon, Key, Modifiers, Response, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, CursorIcon, Key as EKey, Modifiers, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 fn pointing_hand_on_hover(ui: &Ui, resp: &Response) {
     if resp.hovered() {
@@ -74,7 +75,7 @@ impl SettingsModal {
                         ui.set_min_height(h);
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
-                                ui.label(ui_theme::text_title("Settings & shortcuts"));
+                                ui.label(ui_theme::text_title(t(config.language, Key::SettingsTitle)));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -92,10 +93,10 @@ impl SettingsModal {
                             });
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
-                                tab_chip(ui, "Shortcuts", self.shortcuts_tab, || {
+                                tab_chip(ui, t(config.language, Key::Shortcuts), self.shortcuts_tab, || {
                                     self.shortcuts_tab = true;
                                 });
-                                tab_chip(ui, "General", !self.shortcuts_tab, || {
+                                tab_chip(ui, t(config.language, Key::General), !self.shortcuts_tab, || {
                                     self.shortcuts_tab = false;
                                 });
                             });
@@ -105,7 +106,7 @@ impl SettingsModal {
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     if self.shortcuts_tab {
-                                        draw_shortcuts(ui, &mut self.shortcut_filter);
+                                        draw_shortcuts(ui, &mut self.shortcut_filter, config.language);
                                     } else {
                                         action = draw_general(
                                             ui,
@@ -123,7 +124,7 @@ impl SettingsModal {
             .response
             .rect;
 
-        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) {
             self.close();
         }
         if !block_outside
@@ -169,38 +170,49 @@ fn tab_chip(ui: &mut Ui, label: &str, active: bool, on_click: impl FnOnce()) {
     }
 }
 
-fn draw_shortcuts(ui: &mut Ui, filter: &mut String) {
+fn chord_text(lang: Language, chord: &str) -> &str {
+    match chord {
+        "Double-click tab title" => t(lang, Key::DoubleClickTitle),
+        "Drag tab" => t(lang, Key::DragTab),
+        other => other,
+    }
+}
+
+fn draw_shortcuts(ui: &mut Ui, filter: &mut String, lang: Language) {
     ui.horizontal(|ui| {
         ui.label(ui_theme::icon(Icon::Search, 14.0, ui_theme::TEXT_MUTED));
         ui.add(
             egui::TextEdit::singleline(filter)
-                .hint_text("Filter shortcuts…")
+                .hint_text(t(lang, Key::FilterShortcuts))
                 .desired_width(f32::INFINITY),
         );
     });
     ui.add_space(10.0);
     let q = filter.trim().to_lowercase();
-    let mut last_group = "";
+    let mut last_group = None;
     for row in reference_shortcuts() {
+        let label = t(lang, row.label);
+        let group = t(lang, row.group);
+        let chord = chord_text(lang, row.chord);
         if !q.is_empty()
-            && !row.label.to_lowercase().contains(&q)
-            && !row.chord.to_lowercase().contains(&q)
-            && !row.group.to_lowercase().contains(&q)
+            && !label.to_lowercase().contains(&q)
+            && !chord.to_lowercase().contains(&q)
+            && !group.to_lowercase().contains(&q)
         {
             continue;
         }
-        if row.group != last_group {
-            last_group = row.group;
+        if last_group != Some(row.group) {
+            last_group = Some(row.group);
             ui.add_space(6.0);
-            ui.label(ui_theme::text_sub(row.group));
+            ui.label(ui_theme::text_sub(group));
             ui.add_space(4.0);
         }
         ui.horizontal(|ui| {
             ui.set_min_height(22.0);
-            ui.add_enabled(false, egui::Label::new(ui_theme::text_title(row.label)));
+            ui.add_enabled(false, egui::Label::new(ui_theme::text_title(label)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !row.chord.is_empty() {
-                    kbd_chip(ui, row.chord);
+                if !chord.is_empty() {
+                    kbd_chip(ui, chord);
                 }
             });
         });
@@ -224,7 +236,22 @@ fn draw_general(
     dirty: &mut bool,
 ) -> Option<SettingsAction> {
     let mut action = None;
-    ui.label(ui_theme::text_sub("Default shell profile (new tabs)"));
+    let lang = config.language;
+    ui.label(ui_theme::text_sub(t(lang, Key::Language)));
+    let lang_box = egui::ComboBox::from_id_salt("ui_language")
+        .selected_text(i18n::endonym(config.language))
+        .show_ui(ui, |ui| {
+            for choice in [Language::En, Language::Es] {
+                let pick = ui.selectable_value(&mut config.language, choice, i18n::endonym(choice));
+                pointing_hand_on_hover(ui, &pick);
+                if pick.changed() {
+                    *dirty = true;
+                }
+            }
+        });
+    pointing_hand_on_hover(ui, &lang_box.response);
+    ui.add_space(12.0);
+    ui.label(ui_theme::text_sub(t(lang, Key::DefaultProfile)));
     let current = config.default_shell.clone();
     let shell_box = egui::ComboBox::from_id_salt("default_shell")
         .selected_text(
@@ -245,14 +272,14 @@ fn draw_general(
         });
     pointing_hand_on_hover(ui, &shell_box.response);
     ui.add_space(12.0);
-    ui.label(ui_theme::text_sub("Terminal font"));
+    ui.label(ui_theme::text_sub(t(lang, Key::TerminalFont)));
     ui.horizontal(|ui| {
         ui.label(ui_theme::text_title("Hack"));
-        ui.label(ui_theme::text_sub("(bundled monospace)"));
+        ui.label(ui_theme::text_sub(t(lang, Key::BundledMono)));
     });
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label(ui_theme::text_sub("Size (px)"));
+        ui.label(ui_theme::text_sub(t(lang, Key::FontSize)));
         let mut size = config.font_size;
         let size_resp = ui.add(
             egui::DragValue::new(&mut size)
@@ -266,19 +293,19 @@ fn draw_general(
         }
     });
     ui.add_space(12.0);
-    ui.label(ui_theme::text_sub("Config file"));
+    ui.label(ui_theme::text_sub(t(lang, Key::ConfigFile)));
     ui.horizontal_wrapped(|ui| {
         let name = config_path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "config.toml".into());
         ui.label(ui_theme::text_sub(config_path.display().to_string()));
-        let open_fs = ui.button(format!("Open {name}"));
+        let open_fs = ui.button(i18n::fill(lang, Key::OpenNamed, "{name}", &name));
         pointing_hand_on_hover(ui, &open_fs);
         if open_fs.clicked() {
             action = Some(SettingsAction::OpenConfigInExplorer);
         }
-        let open_view = ui.button("View in Ankar");
+        let open_view = ui.button(t(lang, Key::ViewInAnkar));
         pointing_hand_on_hover(ui, &open_view);
         if open_view.clicked() {
             action = Some(SettingsAction::OpenConfigInViewer);

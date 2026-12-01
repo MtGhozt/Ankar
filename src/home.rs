@@ -2,6 +2,7 @@
 //! Painting this does not start a ConPTY. A PTY starts only when the prompt submits.
 
 use crate::config::Config;
+use crate::i18n::{t, Key};
 use crate::layout::Workspace;
 use crate::sysinfo::Snapshot;
 use egui::{Color32, CornerRadius, Sense};
@@ -145,9 +146,9 @@ fn paint_specs(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             paint_bold(ui, host, size, crate::ui_theme::TERM_FG);
-            let refresh = ui.add(
-                egui::Label::new(mono("↻", size, crate::ui_theme::TEXT_MUTED)).sense(Sense::click()),
-            );
+            let refresh = ui
+                .add(egui::Label::new(mono("↻", size, crate::ui_theme::TEXT_MUTED)).sense(Sense::click()))
+                .on_hover_text(t(config.language, Key::Refresh));
             if refresh.clicked() {
                 crate::sysinfo::refresh(config.default_shell.clone());
             }
@@ -155,9 +156,14 @@ fn paint_specs(
         let dashes = "-".repeat(host.chars().count().clamp(16, 48));
         line_label(ui, &dashes, size, RULE);
         for (key, value) in rows {
+            let shown = if *key == "Terminal" {
+                t(config.language, Key::Terminal)
+            } else {
+                key
+            };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                line_label(ui, &format!("{key}: "), size, crate::ui_theme::ACCENT);
+                line_label(ui, &format!("{shown}: "), size, crate::ui_theme::ACCENT);
                 line_label(ui, value, size, crate::ui_theme::TERM_FG);
             });
         }

@@ -3,6 +3,7 @@ use super::bindings::{map_key, KeyAction};
 use super::links::{self, LinkAt};
 use super::resize::DEBOUNCE;
 use super::search::{GridHit, TermSearch};
+use crate::i18n::{t, Key, Language};
 use crate::shortcuts::is_app_chord;
 use crate::ui_theme::{self, PANE_PAD_X, PANE_PAD_TOP};
 use alacritty_terminal::index::{Column, Line, Point};
@@ -32,6 +33,7 @@ impl TerminalView {
         font_size: f32,
         mut search: Option<&mut TermSearch>,
         open_file: &mut Option<(PathBuf, Option<u32>)>,
+        lang: Language,
     ) -> egui::Response {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -94,7 +96,7 @@ impl TerminalView {
         if focused {
             if let Some(search) = search.as_mut() {
                 if search.is_open() {
-                    let cmd = paint_search_bar(ui, response.rect, search);
+                    let cmd = paint_search_bar(ui, response.rect, search, lang);
                     let query_moved = refresh_search(search, session);
                     apply_search_cmd(search, session, &response, cmd, query_moved);
                 }
@@ -647,7 +649,7 @@ fn apply_search_cmd(
 }
 
 /// Chip-styled bar at the pane's top-right. Returns the key or button the user hit.
-fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch) -> SearchCmd {
+fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Language) -> SearchCmd {
     let w = (pane.width() - 12.0).clamp(0.0, 340.0);
     if w < 80.0 {
         let _ = search.take_focus_request();
@@ -676,20 +678,20 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch) -> SearchC
     );
     let mut cmd = SearchCmd::None;
     let mut refocus = false;
-    if search_button(&mut bar, "×", false).on_hover_text("Close").clicked() {
+    if search_button(&mut bar, "×", false).on_hover_text(t(lang, Key::Close)).clicked() {
         cmd = SearchCmd::Close;
     }
-    if search_button(&mut bar, "↓", false).on_hover_text("Next match").clicked() {
+    if search_button(&mut bar, "↓", false).on_hover_text(t(lang, Key::NextMatch)).clicked() {
         cmd = SearchCmd::Next;
         refocus = true;
     }
-    if search_button(&mut bar, "↑", false).on_hover_text("Previous match").clicked() {
+    if search_button(&mut bar, "↑", false).on_hover_text(t(lang, Key::PrevMatch)).clicked() {
         cmd = SearchCmd::Prev;
         refocus = true;
     }
     search_counter(&mut bar, &search.counter());
     if search_button(&mut bar, "Aa", search.case_sensitive())
-        .on_hover_text("Match case")
+        .on_hover_text(t(lang, Key::MatchCase))
         .clicked()
     {
         search.toggle_case();
@@ -706,7 +708,7 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch) -> SearchC
         .margin(egui::Margin::ZERO)
         .desired_width(edit_w)
         .hint_text(
-            egui::RichText::new("Find")
+            egui::RichText::new(t(lang, Key::Find))
                 .size(11.0)
                 .color(ui_theme::TEXT_MUTED),
         )

@@ -1,6 +1,7 @@
 //! Background loader + 60s cache keyed by range and OpenCode mtimes.
 
 use super::ankar::AnkarStatsStore;
+use crate::i18n::{t, Key, Language};
 use super::format::pct_change;
 use super::{cursor_agent, junie, opencode, AgentFilter, StatsSnapshot};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -17,12 +18,12 @@ pub enum StatsRange {
 }
 
 impl StatsRange {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Days7 => "7 days",
-            Self::Days30 => "30 days",
-            Self::Days90 => "90 days",
-            Self::All => "All",
+            Self::Days7 => t(lang, Key::Days7),
+            Self::Days30 => t(lang, Key::Days30),
+            Self::Days90 => t(lang, Key::Days90),
+            Self::All => t(lang, Key::All),
         }
     }
 
@@ -351,7 +352,7 @@ fn range_label(range: StatsRange, since_ms: i64, _until_ms: i64) -> String {
         return "all time".into();
     }
     let Ok(ts) = jiff::Timestamp::from_millisecond(since_ms) else {
-        return range.label().into();
+        return range.label(Language::En).into();
     };
     let z = ts.to_zoned_datetime(jiff::tz::TimeZone::system());
     let start = z.strftime("%b %d").to_string();

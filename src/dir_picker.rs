@@ -3,8 +3,9 @@
 //! Ctrl+Enter, "Open here", or the file-tree menu starts a terminal there.
 
 use crate::files::{tree_context_menu, tree_menu_cwd, FileTreeSpawn};
+use crate::i18n::{t, Key, Language};
 use crate::ui_theme::{self, Icon};
-use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Modifiers, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key as EKey, Modifiers, Pos2, Rect, Sense, Stroke, Vec2};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -296,6 +297,7 @@ impl DirPicker {
         dismiss_rect: Rect,
         external_cwd: Option<&Path>,
         launcher_names: &[&str],
+        lang: Language,
     ) -> Option<DirPickerChoice> {
         if !self.new_session {
             if let Some(cwd) = external_cwd {
@@ -314,11 +316,11 @@ impl DirPicker {
         let new_session = self.new_session;
         let (up, down, enter, ctrl_enter, esc) = ctx.input_mut(|i| {
             (
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                i.consume_key(Modifiers::NONE, Key::Enter),
-                new_session && i.consume_key(Modifiers::CTRL, Key::Enter),
-                i.consume_key(Modifiers::NONE, Key::Escape),
+                i.consume_key(Modifiers::NONE, EKey::ArrowUp),
+                i.consume_key(Modifiers::NONE, EKey::ArrowDown),
+                i.consume_key(Modifiers::NONE, EKey::Enter),
+                new_session && i.consume_key(Modifiers::CTRL, EKey::Enter),
+                i.consume_key(Modifiers::NONE, EKey::Escape),
             )
         });
         let mut scroll_to = None;
@@ -389,11 +391,11 @@ impl DirPicker {
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         if self.new_session {
-                            session_path_header(ui, &dir, launcher_names, &mut spawn);
+                            session_path_header(ui, &dir, launcher_names, &mut spawn, lang);
                         }
                         let before = self.query.clone();
                         let edit = egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("Search directories...")
+                            .hint_text(t(lang, Key::SearchDirs))
                             .font(FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional))
                             .text_color(ui_theme::TEXT)
                             .frame(Frame::NONE)
@@ -417,14 +419,14 @@ impl DirPicker {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 for (i, &row) in rows.iter().enumerate() {
-                                    if let Some(hit) = self.row(ui, i, row, scroll_to == Some(i), launcher_names, &mut spawn) {
+                                    if let Some(hit) = self.row(ui, i, row, scroll_to == Some(i), launcher_names, &mut spawn, lang) {
                                         chosen = Some(hit);
                                     }
                                 }
                             });
                         if self.new_session {
-                            session_open_here(ui, &dir, &mut spawn);
-                            session_hint(ui);
+                            session_open_here(ui, &dir, &mut spawn, lang);
+                            session_hint(ui, lang);
                         }
                     });
             });
@@ -468,6 +470,7 @@ impl DirPicker {
     }
 
     /// One row; returns it when clicked or double-clicked.
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &mut self,
         ui: &mut egui::Ui,
@@ -476,6 +479,7 @@ impl DirPicker {
         scroll_here: bool,
         launcher_names: &[&str],
         spawn: &mut Option<FileTreeSpawn>,
+        lang: Language,
     ) -> Option<Row> {
         let can_pick = selectable(row, &self.entries);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
@@ -484,7 +488,7 @@ impl DirPicker {
                 let path = new_session_cwd(&dir, Some(&row_path(&dir, row, &self.entries)));
                 resp.context_menu(|ui| {
                     let mut open = None;
-                    tree_context_menu(ui, &path, true, launcher_names, &mut open, spawn);
+                    tree_context_menu(ui, &path, true, launcher_names, &mut open, spawn, lang);
                 });
             }
         }
@@ -532,12 +536,12 @@ fn row_path(dir: &Path, row: Row, entries: &[Entry]) -> PathBuf {
     }
 }
 
-fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], spawn: &mut Option<FileTreeSpawn>) {
+fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], spawn: &mut Option<FileTreeSpawn>, lang: Language) {
     let cwd = new_session_cwd(dir, None);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
     resp.context_menu(|ui| {
         let mut open = None;
-        tree_context_menu(ui, &cwd, true, launcher_names, &mut open, spawn);
+        tree_context_menu(ui, &cwd, true, launcher_names, &mut open, spawn, lang);
     });
     let painter = ui.painter().with_clip_rect(rect);
     painter.text(
@@ -549,14 +553,14 @@ fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], s
     );
 }
 
-fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeSpawn>) {
+fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeSpawn>, lang: Language) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
     let fill = if resp.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
     ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(ui_theme::RADIUS_ROW), fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        "Open here",
+        t(lang, Key::OpenHere),
         FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
         ui_theme::TEXT,
     );
@@ -565,12 +569,12 @@ fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeS
     }
 }
 
-fn session_hint(ui: &mut egui::Ui) {
+fn session_hint(ui: &mut egui::Ui, lang: Language) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(WIDTH, HINT_H), Sense::hover());
     ui.painter().with_clip_rect(rect).text(
         egui::pos2(rect.left() + 8.0, rect.center().y),
         Align2::LEFT_CENTER,
-        "Enter: open folder \u{00b7} Ctrl+Enter: new terminal here \u{00b7} Right-click: more",
+        t(lang, Key::DirHint),
         FontId::new(10.0, FontFamily::Proportional),
         ui_theme::TEXT_MUTED,
     );

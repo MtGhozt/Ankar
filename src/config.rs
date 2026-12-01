@@ -1,3 +1,4 @@
+use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,10 @@ fn default_font_size() -> f32 {
     crate::ui_theme::DEFAULT_TERM_FONT
 }
 
+fn default_language() -> Language {
+    Language::system()
+}
+
 fn default_accent() -> String {
     "#0F8CEC".into()
 }
@@ -71,6 +76,9 @@ pub struct Config {
     pub notifications: bool,
     #[serde(default = "default_font_size")]
     pub font_size: f32,
+    /// `en` or `es`. Missing key: Windows locale when it is Spanish, otherwise English.
+    #[serde(default = "default_language")]
+    pub language: Language,
     #[serde(default = "default_accent")]
     pub accent: String,
     pub pinned_projects: Vec<String>,
@@ -120,6 +128,7 @@ impl Default for Config {
             waiting_timeout_secs: 30,
             notifications: false,
             font_size: default_font_size(),
+            language: default_language(),
             accent: default_accent(),
             pinned_projects: Vec::new(),
             pinned_sessions: Vec::new(),
@@ -356,6 +365,9 @@ notifications = {notifications}
 # Terminal font size (px, Hack). Row height is the font's own line box. Ctrl+= / Ctrl+- / Ctrl+0 zoom.
 font_size = {font_size}
 
+# UI language: en | es. Omitted on older files: Spanish Windows locale, otherwise English.
+language = "{language}"
+
 # One-time migrations already applied (do not edit)
 config_version = {config_version}
 
@@ -399,6 +411,7 @@ color = "#8A8A8A"
             waiting_timeout_secs = self.waiting_timeout_secs,
             notifications = self.notifications,
             font_size = self.font_size,
+            language = self.language.code(),
             scrollback_lines = self.scrollback_lines,
             sidebar_width = self.sidebar_width,
             dim_inactive_panes = self.dim_inactive_panes,
@@ -412,6 +425,18 @@ color = "#8A8A8A"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_round_trip_and_missing_key_uses_system() {
+        for (code, lang) in [("en", Language::En), ("es", Language::Es)] {
+            let cfg: Config = toml::from_str(&format!("language = \"{code}\"\n")).unwrap();
+            assert_eq!(cfg.language, lang);
+            let again: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(again.language, lang);
+        }
+        let missing: Config = toml::from_str("font_size = 14.0\n").unwrap();
+        assert_eq!(missing.language, Language::system());
+    }
 
     #[test]
     fn stale_titlebar_keys_parse_but_are_not_saved() {

@@ -1,8 +1,9 @@
 use crate::config::{Config, Launcher};
+use crate::i18n::{t, Key, Language};
 use crate::layout::Workspace;
 use crate::persist::ArchivedSession;
 use crate::ui_theme::{self, Icon};
-use egui::{CornerRadius, Key, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{CornerRadius, Key as EKey, RichText, Sense, Stroke, Ui, Vec2};
 
 #[derive(Clone, Debug)]
 pub enum PaletteAction {
@@ -79,7 +80,7 @@ impl CommandPalette {
                                 egui::TextEdit::singleline(&mut self.query)
                                     .frame(egui::Frame::NONE)
                                     .desired_width(width - 48.0)
-                                    .hint_text("Search…")
+                                    .hint_text(t(config.language, Key::SearchPlaceholder))
                                     .text_color(ui_theme::TEXT),
                             );
                             resp.request_focus();
@@ -88,25 +89,25 @@ impl CommandPalette {
                             ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
                         ui.painter().rect_filled(sep, 0.0, ui_theme::BORDER);
 
-                        if ui.input(|i| i.key_pressed(Key::Escape)) {
+                        if ui.input(|i| i.key_pressed(EKey::Escape)) {
                             self.open = false;
                             self.query.clear();
                             self.selected = 0;
                         }
 
                         let q = self.query.to_lowercase();
-                        let groups = build_groups(workspace, config, archived, &q);
+                        let groups = build_groups(workspace, config, archived, &q, config.language);
 
                         let flat: Vec<&PaletteItem> =
                             groups.iter().flat_map(|g| g.items.iter()).collect();
                         let total = flat.len();
-                        if ui.input(|i| i.key_pressed(Key::ArrowDown)) && total > 0 {
+                        if ui.input(|i| i.key_pressed(EKey::ArrowDown)) && total > 0 {
                             self.selected = (self.selected + 1) % total;
                         }
-                        if ui.input(|i| i.key_pressed(Key::ArrowUp)) && total > 0 {
+                        if ui.input(|i| i.key_pressed(EKey::ArrowUp)) && total > 0 {
                             self.selected = (self.selected + total - 1) % total;
                         }
-                        if ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if ui.input(|i| i.key_pressed(EKey::Enter)) {
                             if let Some(item) = flat.get(self.selected) {
                                 action = Some(item.action.clone());
                                 self.open = false;
@@ -202,54 +203,55 @@ fn build_groups(
     config: &Config,
     archived: &[ArchivedSession],
     q: &str,
+    lang: Language,
 ) -> Vec<PaletteGroup> {
     let mut groups = Vec::new();
 
     let mut actions = vec![
         PaletteItem {
-            label: "New tab".into(),
+            label: t(lang, Key::NewTab).into(),
             icon: Some(Icon::Plus),
             shortcut: "Ctrl+Shift+T".into(),
             action: PaletteAction::NewTab,
         },
         PaletteItem {
-            label: "Toggle sidebar".into(),
+            label: t(lang, Key::ToggleSidebar).into(),
             icon: Some(Icon::PanelLeft),
             shortcut: "Ctrl+Shift+B".into(),
             action: PaletteAction::ToggleSidebar,
         },
         PaletteItem {
-            label: "Toggle files".into(),
+            label: t(lang, Key::ToggleFiles).into(),
             icon: Some(Icon::Folder),
             shortcut: "Ctrl+Shift+O".into(),
             action: PaletteAction::ToggleFiles,
         },
         PaletteItem {
-            label: "Agent usage".into(),
+            label: t(lang, Key::AgentUsage).into(),
             icon: Some(Icon::ChartColumn),
             shortcut: "Ctrl+Shift+I".into(),
             action: PaletteAction::ToggleStats,
         },
         PaletteItem {
-            label: "Pin active session".into(),
+            label: t(lang, Key::PinActive).into(),
             icon: Some(Icon::Pin),
             shortcut: "Ctrl+Shift+P".into(),
             action: PaletteAction::PinActive,
         },
         PaletteItem {
-            label: "Toggle pane zoom".into(),
+            label: t(lang, Key::TogglePaneZoom).into(),
             icon: None,
             shortcut: "Ctrl+Shift+Z".into(),
             action: PaletteAction::TogglePaneZoom,
         },
         PaletteItem {
-            label: "Open log folder".into(),
+            label: t(lang, Key::OpenLogFolder).into(),
             icon: Some(Icon::Folder),
             shortcut: String::new(),
             action: PaletteAction::OpenLogFolder,
         },
         PaletteItem {
-            label: "Debug: check colors (log)".into(),
+            label: t(lang, Key::DebugColors).into(),
             icon: None,
             shortcut: String::new(),
             action: PaletteAction::ColorCheck,
@@ -258,7 +260,7 @@ fn build_groups(
     actions.retain(|i| q.is_empty() || i.label.to_lowercase().contains(q));
     if !actions.is_empty() {
         groups.push(PaletteGroup {
-            heading: "Acciones",
+            heading: t(lang, Key::Actions),
             items: actions,
         });
     }
@@ -281,7 +283,7 @@ fn build_groups(
     }
     if !sessions.is_empty() {
         groups.push(PaletteGroup {
-            heading: "Sesiones",
+            heading: t(lang, Key::Sessions),
             items: sessions,
         });
     }
@@ -299,7 +301,7 @@ fn build_groups(
     }
     if !profiles.is_empty() {
         groups.push(PaletteGroup {
-            heading: "Profiles",
+            heading: t(lang, Key::Profiles),
             items: profiles,
         });
     }
@@ -317,7 +319,7 @@ fn build_groups(
     }
     if !launchers.is_empty() {
         groups.push(PaletteGroup {
-            heading: "Launchers",
+            heading: t(lang, Key::Launchers),
             items: launchers,
         });
     }
@@ -335,7 +337,7 @@ fn build_groups(
     }
     if !arch.is_empty() {
         groups.push(PaletteGroup {
-            heading: "Archived",
+            heading: t(lang, Key::Archived),
             items: arch,
         });
     }

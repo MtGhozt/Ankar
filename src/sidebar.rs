@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::i18n::{self, t, Key};
 use crate::files::{FileTreeSpawn, FileViewer};
 use crate::dir_picker::{DirPicker, DirPickerChoice};
 use crate::launchers;
@@ -96,7 +97,7 @@ fn row_layout(row: Rect, time_w: f32) -> RowLayout {
     }
 }
 /// The sidebar toggle: 28 px hit area, white icon, a subtle box while the sidebar is open.
-pub fn sidebar_toggle(ui: &mut Ui, rect: Rect, open: bool) -> egui::Response {
+pub fn sidebar_toggle(ui: &mut Ui, rect: Rect, open: bool, lang: crate::i18n::Language) -> egui::Response {
     let resp = ui.interact(rect, ui.scope_id().with("sidebar_toggle"), Sense::click());
     let fill = if open {
         ui_theme::TOGGLE_OPEN_BG
@@ -113,7 +114,11 @@ pub fn sidebar_toggle(ui: &mut Ui, rect: Rect, open: bool) -> egui::Response {
         FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
         Color32::WHITE,
     );
-    resp.on_hover_text(if open { "Hide sidebar (Ctrl+Shift+B)" } else { "Show sidebar (Ctrl+Shift+B)" })
+    resp.on_hover_text(if open {
+        t(lang, Key::HideSidebarChord)
+    } else {
+        t(lang, Key::ShowSidebarChord)
+    })
 }
 
 pub struct SidebarState {
@@ -201,8 +206,8 @@ pub fn draw(
     // --- Sessions | Files icon switch, at the top (the toggle lives in the tab bar above) ---
     let (row, _) = ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), SWITCH_ROW_H), Sense::hover());
     let views = [
-        (SidebarView::Sessions, Icon::Terminal, "Sessions"),
-        (SidebarView::Files, Icon::File, "Files (Ctrl+Shift+O)"),
+        (SidebarView::Sessions, Icon::Terminal, t(config.language, Key::Sessions)),
+        (SidebarView::Files, Icon::File, t(config.language, Key::FilesChord)),
     ];
     for (i, (view, icon, tip)) in views.into_iter().enumerate() {
         let rect = Rect::from_min_size(
@@ -236,7 +241,7 @@ pub fn draw(
         );
         let close = ui
             .interact(close_rect, ui.scope_id().with("files_close"), Sense::click())
-            .on_hover_text("Hide sidebar");
+            .on_hover_text(t(config.language, Key::HideSidebar));
         if close.hovered() {
             painter.rect_filled(close_rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
         }
@@ -262,7 +267,7 @@ pub fn draw(
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
         let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
-        if let Some(spawn) = files.draw(&mut child, &launcher_names) {
+        if let Some(spawn) = files.draw(&mut child, &launcher_names, config.language) {
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
         return;
@@ -277,7 +282,7 @@ pub fn draw(
     {
         let folder = ui
             .interact(folder_button_rect, search_field_id().with("new_in_folder"), Sense::click())
-            .on_hover_text("New session in folder…");
+            .on_hover_text(t(config.language, Key::NewSessionInFolder));
         let fill = if folder.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
         painter.rect_filled(folder_button_rect, CornerRadius::same(ui_theme::RADIUS_ROW), fill);
         paint_button_top_highlight(&painter, folder_button_rect, ui_theme::RADIUS_ROW);
@@ -320,7 +325,7 @@ pub fn draw(
         let label_rect = painter.text(
             egui::pos2(new_rect.left() + 36.67, y_mid),
             Align2::LEFT_CENTER,
-            "New session",
+            t(config.language, Key::NewSession),
             font.clone(),
             ui_theme::TEXT,
         );
@@ -352,7 +357,7 @@ pub fn draw(
             new_session = true;
         }
         new_resp.context_menu(|ui| {
-            if ui.button("New session in folder…").clicked() {
+            if ui.button(t(config.language, Key::NewSessionInFolder)).clicked() {
                 toggle_session_folder_picker = true;
                 ui.close();
             }
@@ -442,7 +447,7 @@ pub fn draw(
         .align(Align2::LEFT_CENTER)
         .desired_width(edit_rect.width())
         .hint_text(
-            RichText::new("Search agents")
+            RichText::new(t(config.language, Key::SearchAgents))
                 .size(ui_theme::SIZE_UI)
                 .color(ui_theme::TEXT_MUTED),
         )
@@ -481,7 +486,7 @@ pub fn draw(
         .filter(|t| t.status == SessionStatus::Active)
         .count();
 
-    draw_filter_bar(ui, &mut sidebar.filter, n_all, n_waiting, n_working);
+    draw_filter_bar(ui, &mut sidebar.filter, n_all, n_waiting, n_working, config.language);
 
     ui.add_space(8.0);
 
@@ -521,7 +526,7 @@ pub fn draw(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if !pinned.is_empty() {
-                draw_group_header(ui, "pinned", false, false, || {});
+                draw_group_header(ui, t(config.language, Key::Pinned), false, false, || {});
                 for i in &pinned {
                     draw_session_row(
                         ui,
@@ -650,7 +655,7 @@ pub fn draw(
                     let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), script];
                     let _ = workspace.open_command_tab(
                         ui.ctx(),
-                        &format!("{} (missing)", launcher.name),
+                        &i18n::fill(config.language, Key::MissingName, "{name}", &launcher.name),
                         &ps.program,
                         &args,
                         cwd.clone(),
@@ -685,7 +690,7 @@ pub fn draw(
             painter.text(
                 egui::pos2(arch_row.left() + 36.0, y_mid),
                 Align2::LEFT_CENTER,
-                "Archived",
+                t(config.language, Key::Archived),
                 FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
                 ui_theme::TEXT_MUTED,
             );
@@ -742,28 +747,28 @@ pub fn draw(
                                         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                             if sidebar.confirm_delete == Some(i) {
                                                 if ui
-                                                    .add(egui::Button::new(ui_theme::text_kbd("Yes")).frame(false))
+                                                    .add(egui::Button::new(ui_theme::text_kbd(t(config.language, Key::Yes))).frame(false))
                                                     .clicked()
                                                 {
                                                     forget = Some(i);
                                                     sidebar.confirm_delete = None;
                                                 }
                                                 if ui
-                                                    .add(egui::Button::new(ui_theme::text_kbd("No")).frame(false))
+                                                    .add(egui::Button::new(ui_theme::text_kbd(t(config.language, Key::No))).frame(false))
                                                     .clicked()
                                                 {
                                                     sidebar.confirm_delete = None;
                                                 }
-                                                ui.label(ui_theme::text_kbd("Delete?"));
+                                                ui.label(ui_theme::text_kbd(t(config.language, Key::DeleteAsk)));
                                             } else {
                                                 if icon_btn(ui, Icon::Trash2, ui_theme::TEXT_MUTED, 20.0)
-                                                    .on_hover_text("Delete")
+                                                    .on_hover_text(t(config.language, Key::Delete))
                                                     .clicked()
                                                 {
                                                     sidebar.confirm_delete = Some(i);
                                                 }
                                                 if icon_btn(ui, Icon::ArchiveRestore, ui_theme::TEXT_MUTED, 20.0)
-                                                    .on_hover_text("Restore")
+                                                    .on_hover_text(t(config.language, Key::Restore))
                                                     .clicked()
                                                 {
                                                     restore = Some(i);
@@ -800,7 +805,7 @@ pub fn draw(
         let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
         if let Some(DirPickerChoice::Spawn(spawn)) = sidebar
             .new_session_picker
-            .show(ui.ctx(), anchor, folder_button_rect, None, &launcher_names)
+            .show(ui.ctx(), anchor, folder_button_rect, None, &launcher_names, config.language)
         {
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
@@ -917,6 +922,7 @@ fn draw_filter_bar(
     n_all: usize,
     n_waiting: usize,
     n_working: usize,
+    lang: crate::i18n::Language,
 ) {
     if n_working > 0 {
         ui.ctx()
@@ -952,9 +958,9 @@ fn draw_filter_bar(
     let seg_w = inner.width() / 3.0;
     let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let segments = [
-        (SessionFilter::All, "All", n_all),
-        (SessionFilter::Waiting, "Waiting", n_waiting),
-        (SessionFilter::Working, "Working", n_working),
+        (SessionFilter::All, t(lang, Key::All), n_all),
+        (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting),
+        (SessionFilter::Working, t(lang, Key::Working), n_working),
     ];
 
     for (idx, (seg_filter, label, count)) in segments.iter().enumerate() {
@@ -1131,7 +1137,7 @@ fn draw_session_row(
     let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 18.0));
     let now = sidebar.cached_now;
     let rel = relative_time(now.duration_since(tab.status_changed_at));
-    let (sub, sub_color) = subtitle_for(tab);
+    let (sub, sub_color) = subtitle_for(tab, config.language);
 
     let full = ui.available_rect_before_wrap();
     let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::click());
@@ -1292,20 +1298,24 @@ fn draw_session_row(
         *start_rename = Some(idx);
     }
     resp.context_menu(|ui| {
-        if ui.button("Rename").clicked() {
+        if ui.button(t(config.language, Key::Rename)).clicked() {
             *start_rename = Some(idx);
             ui.close();
         }
-        let pin_label = if tab.pinned { "Unpin" } else { "Pin" };
+        let pin_label = if tab.pinned {
+            t(config.language, Key::Unpin)
+        } else {
+            t(config.language, Key::Pin)
+        };
         if ui.button(pin_label).clicked() {
             *toggle_pin = Some(idx);
             ui.close();
         }
-        if ui.button("Archive").clicked() {
+        if ui.button(t(config.language, Key::Archive)).clicked() {
             *archive_idx = Some(idx);
             ui.close();
         }
-        if ui.button("Close").clicked() {
+        if ui.button(t(config.language, Key::Close)).clicked() {
             *close_idx = Some(idx);
             ui.close();
         }
@@ -1361,7 +1371,7 @@ fn paint_launcher_button(
     }
 }
 
-fn subtitle_for(tab: &crate::layout::Tab) -> (String, Color32) {
+fn subtitle_for(tab: &crate::layout::Tab, lang: crate::i18n::Language) -> (String, Color32) {
     let activity_ok = tab.activity.as_ref().filter(|a| {
         let t = a.trim();
         // Don't show absolute paths as the activity line.
@@ -1372,20 +1382,20 @@ fn subtitle_for(tab: &crate::layout::Tab) -> (String, Color32) {
             if let Some(a) = activity_ok {
                 (a.clone(), ui_theme::TEXT_MUTED)
             } else {
-                ("Working".into(), ui_theme::TEXT_MUTED)
+                (t(lang, Key::Working).into(), ui_theme::TEXT_MUTED)
             }
         }
-        SessionStatus::Idle => ("Idle".into(), ui_theme::TEXT_FAINT),
-        SessionStatus::Waiting => ("Waiting".into(), ui_theme::TEXT_MUTED),
+        SessionStatus::Idle => (t(lang, Key::Idle).into(), ui_theme::TEXT_FAINT),
+        SessionStatus::Waiting => (t(lang, Key::Waiting).into(), ui_theme::TEXT_MUTED),
         SessionStatus::Finished => {
             if let Some(code) = tab.exit_code {
                 if code == 0 {
-                    ("Done".into(), ui_theme::OK)
+                    (t(lang, Key::Done).into(), ui_theme::OK)
                 } else {
-                    (format!("Exited (code {code})"), ui_theme::ERROR)
+                    (i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string()), ui_theme::ERROR)
                 }
             } else {
-                ("Done".into(), ui_theme::OK)
+                (t(lang, Key::Done).into(), ui_theme::OK)
             }
         }
     }

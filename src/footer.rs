@@ -3,6 +3,7 @@
 //! facts come from the app's [`crate::changes::GitWatch`].
 
 use crate::changes::{GitSnapshot, GitWatch};
+use crate::i18n::Language;
 use crate::dir_picker::{self, DirPicker};
 use crate::gitinfo;
 use crate::ui_theme::{self, Icon};
@@ -66,6 +67,7 @@ impl ShellFooter {
         cwd: Option<&Path>,
         git: &GitSnapshot,
         watch: &GitWatch,
+        lang: Language,
     ) -> Option<FooterAction> {
         let block_bottom = rect.bottom() - FOOTER_BOTTOM_MARGIN;
         let block_top = block_bottom - FOOTER_BLOCK_H;
@@ -97,6 +99,7 @@ impl ShellFooter {
                 resp.rect,
                 Some(cwd),
                 &[],
+                lang,
             ) {
                 Some(dir_picker::DirPickerChoice::Cd(dir)) => Some(dir),
                 _ => None,

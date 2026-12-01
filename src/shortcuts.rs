@@ -1,5 +1,6 @@
 //! Ankar-wide keyboard chords: match, consume, and list for the settings UI.
 
+use crate::i18n::Key as StrKey;
 use egui::{Key, Modifiers};
 
 /// True when this key event is an app chord that must not reach the PTY.
@@ -38,41 +39,41 @@ pub fn is_app_chord(modifiers: Modifiers, key: Key, pressed: bool, ankar_celldum
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortcutEntry {
-    pub group: &'static str,
-    pub label: &'static str,
+    pub group: StrKey,
+    pub label: StrKey,
     pub chord: &'static str,
 }
 
 /// Rows for the Shortcuts tab (only bindings that exist in `src/app.rs`).
 pub fn reference_shortcuts() -> &'static [ShortcutEntry] {
     const ROWS: &[ShortcutEntry] = &[
-        ShortcutEntry { group: "Tabs & splits", label: "New session", chord: "Ctrl+Shift+T" },
-        ShortcutEntry { group: "Tabs & splits", label: "Close tab", chord: "Ctrl+Shift+W" },
-        ShortcutEntry { group: "Tabs & splits", label: "Split vertical", chord: "Ctrl+Shift+D" },
-        ShortcutEntry { group: "Tabs & splits", label: "Split horizontal", chord: "Ctrl+Shift+E" },
-        ShortcutEntry { group: "Tabs & splits", label: "Toggle pane zoom", chord: "Ctrl+Shift+Z" },
-        ShortcutEntry { group: "Tabs & splits", label: "Rename tab", chord: "Double-click tab title" },
-        ShortcutEntry { group: "Tabs & splits", label: "Reorder tabs", chord: "Drag tab" },
-        ShortcutEntry { group: "Tabs & splits", label: "Next tab", chord: "Ctrl+Tab" },
-        ShortcutEntry { group: "Tabs & splits", label: "Previous tab", chord: "Ctrl+Shift+Tab" },
-        ShortcutEntry { group: "Tabs & splits", label: "Jump to tab 1–9", chord: "Ctrl+1 … Ctrl+9" },
-        ShortcutEntry { group: "Navigation & search", label: "Command palette", chord: "Ctrl+K" },
-        ShortcutEntry { group: "Navigation & search", label: "Command palette", chord: "Ctrl+Shift+K" },
-        ShortcutEntry { group: "Navigation & search", label: "Scrollback search", chord: "Ctrl+Shift+F" },
-        ShortcutEntry { group: "Navigation & search", label: "Files sidebar", chord: "Ctrl+Shift+O" },
-        ShortcutEntry { group: "Navigation & search", label: "Open link or file:line", chord: "Ctrl+Click" },
-        ShortcutEntry { group: "Navigation & search", label: "Toggle sidebar", chord: "Ctrl+Shift+B" },
-        ShortcutEntry { group: "Navigation & search", label: "Focus session search", chord: "Ctrl+Shift+L" },
-        ShortcutEntry { group: "Navigation & search", label: "Next pane", chord: "Alt+→ / Alt+↓" },
-        ShortcutEntry { group: "Navigation & search", label: "Previous pane", chord: "Alt+← / Alt+↑" },
-        ShortcutEntry { group: "Views", label: "Agent usage stats", chord: "Ctrl+Shift+I" },
-        ShortcutEntry { group: "Views", label: "Settings", chord: "Ctrl+," },
-        ShortcutEntry { group: "Other", label: "Pin active session", chord: "Ctrl+Shift+P" },
-        ShortcutEntry { group: "Other", label: "New tab menu", chord: "Ctrl+Shift+N" },
-        ShortcutEntry { group: "Other", label: "Save workspace", chord: "Ctrl+Shift+S" },
-        ShortcutEntry { group: "Other", label: "Zoom in", chord: "Ctrl+=" },
-        ShortcutEntry { group: "Other", label: "Zoom out", chord: "Ctrl+-" },
-        ShortcutEntry { group: "Other", label: "Reset zoom", chord: "Ctrl+0" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::NewSession, chord: "Ctrl+Shift+T" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::CloseTab, chord: "Ctrl+Shift+W" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::SplitVertical, chord: "Ctrl+Shift+D" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::SplitHorizontal, chord: "Ctrl+Shift+E" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::TogglePaneZoom, chord: "Ctrl+Shift+Z" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::RenameTab, chord: "Double-click tab title" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::ReorderTabs, chord: "Drag tab" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::NextTab, chord: "Ctrl+Tab" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::PrevTab, chord: "Ctrl+Shift+Tab" },
+        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::JumpTab, chord: "Ctrl+1 … Ctrl+9" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::CommandPalette, chord: "Ctrl+K" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::CommandPalette, chord: "Ctrl+Shift+K" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::ScrollbackSearch, chord: "Ctrl+Shift+F" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::FilesSidebar, chord: "Ctrl+Shift+O" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::OpenLink, chord: "Ctrl+Click" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::ToggleSidebar, chord: "Ctrl+Shift+B" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::FocusSessionSearch, chord: "Ctrl+Shift+L" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::NextPane, chord: "Alt+→ / Alt+↓" },
+        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::PrevPane, chord: "Alt+← / Alt+↑" },
+        ShortcutEntry { group: StrKey::GroupViews, label: StrKey::AgentUsageStats, chord: "Ctrl+Shift+I" },
+        ShortcutEntry { group: StrKey::GroupViews, label: StrKey::Settings, chord: "Ctrl+," },
+        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::PinActive, chord: "Ctrl+Shift+P" },
+        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::NewTabMenu, chord: "Ctrl+Shift+N" },
+        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::SaveWorkspace, chord: "Ctrl+Shift+S" },
+        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ZoomIn, chord: "Ctrl+=" },
+        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ZoomOut, chord: "Ctrl+-" },
+        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ResetZoom, chord: "Ctrl+0" },
     ];
     ROWS
 }
