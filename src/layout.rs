@@ -96,11 +96,15 @@ impl Tab {
     }
 
     pub fn toggle_pane_zoom(&mut self) {
-        self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane);
+        let pane_count = collect_leaves(&self.layout).len();
+        self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane, pane_count);
     }
 }
 
-pub fn pane_zoom_toggle(current: Option<u64>, focused: u64) -> Option<u64> {
+pub fn pane_zoom_toggle(current: Option<u64>, focused: u64, pane_count: usize) -> Option<u64> {
+    if pane_count <= 1 {
+        return None;
+    }
     if current == Some(focused) {
         None
     } else {
@@ -348,6 +352,9 @@ impl Workspace {
     }
 
     pub fn toggle_pane_zoom_active(&mut self) {
+        if self.showing_home {
+            return;
+        }
         if let Some(tab) = self.active_tab_mut() {
             tab.toggle_pane_zoom();
         }
@@ -718,8 +725,14 @@ mod tests {
 
     #[test]
     fn pane_zoom_toggle_on_and_off() {
-        assert_eq!(pane_zoom_toggle(None, 5), Some(5));
-        assert_eq!(pane_zoom_toggle(Some(5), 5), None);
+        assert_eq!(pane_zoom_toggle(None, 5, 2), Some(5));
+        assert_eq!(pane_zoom_toggle(Some(5), 5, 2), None);
+    }
+
+    #[test]
+    fn single_pane_zoom_toggle_is_no_op() {
+        assert_eq!(pane_zoom_toggle(None, 5, 1), None);
+        assert_eq!(pane_zoom_toggle(Some(5), 5, 1), None);
     }
 
     #[test]

@@ -27,7 +27,8 @@ const SELECTED: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
 const AGENT_BAR: Color32 = Color32::from_rgb(0x89, 0x89, 0x89);
 
 const ROW_H: f32 = 20.5;
-const COL_W: f32 = 54.0;
+const NUM_COL_W: f32 = 58.0;
+const BAR_NUM_GAP: f32 = 10.0;
 const TOP_MODELS: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,12 +200,19 @@ fn family_shares(models: &[ModelRow]) -> Vec<(Family, u64)> {
     out
 }
 
-/// Bar length basis of an agent row: tokens when it has them, else busy seconds.
+/// Token total for bar scaling; rows without positive tokens get no bar.
 fn agent_weight(a: &AgentRow) -> (bool, u64) {
     match a.tokens.as_ref().map(Tokens::total) {
         Some(t) if t > 0 => (true, t),
-        _ => (false, a.busy_secs),
+        _ => (false, 0),
     }
+}
+
+fn agent_bar_frac(has_tokens: bool, weight: u64, max_tokens: u64) -> Option<f32> {
+    if !has_tokens || weight == 0 || max_tokens == 0 {
+        return None;
+    }
+    Some(weight as f32 / max_tokens as f32)
 }
 
 fn is_selected(filter: Option<&AgentFilter>, a: &AgentRow) -> bool {
@@ -231,16 +239,21 @@ struct Cols {
 /// Input / output / time stay a fixed width on the right. Name and bar share the rest.
 fn cols(rect: Rect) -> Cols {
     let right = rect.right() - 2.0;
-    let x = [right - 2.0 * COL_W, right - COL_W, right];
+    let x = [
+        right - 2.0 * NUM_COL_W,
+        right - NUM_COL_W,
+        right,
+    ];
     let name_x = rect.left() + 18.0;
-    let num_left = x[0] - 8.0;
-    let room = (num_left - name_x).max(0.0);
+    let input_left = x[0] - NUM_COL_W;
+    let bar_r = input_left - BAR_NUM_GAP;
+    let room = (bar_r - name_x).max(0.0);
     let bar_l = if room >= 80.0 {
         name_x + (room * 0.45).clamp(40.0, 132.0) + 8.0
     } else {
-        num_left
+        bar_r
     };
-    let bar_r = if bar_l + 12.0 < num_left { num_left } else { bar_l };
+    let bar_r = if bar_l + 12.0 < bar_r { bar_r } else { bar_l };
     Cols { name_x, bar_l, bar_r, x }
 }
 
@@ -259,11 +272,14 @@ fn header_row(ui: &mut Ui, labels: [&str; 3], width: f32) {
 }
 
 fn paint_bar(ui: &Ui, c: &Cols, y: f32, frac: f32, color: Color32) {
+    if frac <= 0.0 {
+        return;
+    }
     let span = c.bar_r - c.bar_l;
     if span < 8.0 {
         return;
     }
-    let w = (frac.clamp(0.0, 1.0) * span).clamp(4.0, span);
+    let w = (frac.clamp(0.0, 1.0) * span).min(span);
     let r = Rect::from_min_size(pos2(c.bar_l, y - 3.0), Vec2::new(w, 6.0));
     ui.painter().rect_filled(r, CornerRadius::same(3), color);
 }
@@ -359,8 +375,15 @@ pub(super) fn draw_agents(
 ) {
     table_title(ui, "AGENTS", "click one to see only its usage", width);
     header_row(ui, ["input", "output", "time"], width);
-    let max_tokens = snap.agents.iter().filter_map(|a| Some(agent_weight(a)).filter(|w| w.0)).map(|w| w.1).max().unwrap_or(1);
-    let max_secs = snap.agents.iter().filter(|a| !agent_weight(a).0).map(|a| a.busy_secs).max().unwrap_or(1);
+    let max_tokens = snap
+        .agents
+        .iter()
+        .filter_map(|a| {
+            let (has, w) = agent_weight(a);
+            has.then_some(w)
+        })
+        .max()
+        .unwrap_or(0);
     for a in &snap.agents {
         let (rect, resp) =
             ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click());
@@ -410,8 +433,7 @@ pub(super) fn draw_agents(
             .text(pos2(name_x, y), Align2::LEFT_CENTER, name, FontId::proportional(12.0), fade(TEXT));
 
         let (has_tokens, w) = agent_weight(a);
-        if w > 0 {
-            let frac = w as f32 / if has_tokens { max_tokens } else { max_secs }.max(1) as f32;
+        if let Some(frac) = agent_bar_frac(has_tokens, w, max_tokens) {
             paint_bar(ui, &c, y, frac, fade(AGENT_BAR));
         }
         let tok = |f: fn(&Tokens) -> u64| {
@@ -515,6 +537,14 @@ mod tests {
     fn shares_group_by_family_and_drop_empty_ones() {
         let models = vec![model("anthropic", "a", 30), model("x", "claude-b", 70), model("google", "g", 0)];
         assert_eq!(family_shares(&models), vec![(Family::Anthropic, 100)]);
+    }
+
+    #[test]
+    fn agent_bar_frac_skips_zero_tokens() {
+        assert_eq!(agent_bar_frac(false, 0, 100), None);
+        assert_eq!(agent_bar_frac(true, 0, 100), None);
+        assert_eq!(agent_bar_frac(true, 50, 0), None);
+        assert_eq!(agent_bar_frac(true, 50, 100), Some(0.5));
     }
 
     #[test]

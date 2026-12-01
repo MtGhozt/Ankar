@@ -476,14 +476,6 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
                     }
                 });
             });
-        ui.add_space(6.0);
-        if ui
-            .add(egui::Button::new(RichText::new("↻").size(14.0).color(MUTED)).frame(false))
-            .on_hover_text("Refresh")
-            .clicked()
-        {
-            panel.loader.request(panel.range, panel.filter_agent.clone(), true);
-        }
         if panel.filter_agent.is_some() {
             ui.add_space(8.0);
             let clear = egui::Button::new(RichText::new("× clear filter").size(11.0).color(MUTED)).frame(false);
@@ -518,9 +510,18 @@ fn draw_header(
             }),
         |ui| {
             ui.spacing_mut().item_spacing = leaf_spacing;
-            let titles = |ui: &mut Ui| {
+            let mut titles = |ui: &mut Ui| {
                 ui.label(RichText::new("Agent usage").size(14.0).color(TEXT));
-                ui.label(RichText::new(sub).size(12.0).color(MUTED));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(sub).size(12.0).color(MUTED));
+                    if ui
+                        .add(egui::Button::new(RichText::new("↻").size(14.0).color(MUTED)).frame(false))
+                        .on_hover_text("Refresh")
+                        .clicked()
+                    {
+                        panel.loader.request(panel.range, panel.filter_agent.clone(), true);
+                    }
+                });
             };
             if stack {
                 ui.set_width(width);

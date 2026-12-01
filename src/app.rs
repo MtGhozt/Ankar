@@ -2023,6 +2023,9 @@ fn render_layout(
     ui.allocate_rect(rect, egui::Sense::hover());
     let focused = tab.focused_pane;
     let mut dirty = false;
+    if crate::layout::collect_leaves(&tab.layout).len() <= 1 {
+        tab.zoomed_pane = None;
+    }
     if let Some(zoom_id) = tab.zoomed_pane {
         render_node_zoomed(
             ui,
