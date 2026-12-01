@@ -446,36 +446,37 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui) -> bool {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         ui.add_space(18.0);
-        Frame::NONE
-            .fill(SEG_BG)
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(2, 2))
-            .show(ui, |ui| {
-                ui.set_min_height(22.0);
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for r in StatsRange::all().into_iter().rev() {
-                        let active = panel.range == r;
-                        let resp = Frame::NONE
-                            .fill(if active { SEG_ACTIVE } else { Color32::TRANSPARENT })
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::symmetric(8, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(r.label())
-                                        .size(12.0)
-                                        .color(if active { TEXT } else { MUTED }),
-                                );
-                            })
-                            .response
-                            .interact(Sense::click());
-                        if resp.clicked() && panel.range != r {
-                            panel.range = r;
-                            panel.loader.request(r, panel.filter_agent.clone(), false);
+        ui.allocate_ui(Vec2::new(0.0, 22.0), |ui| {
+            Frame::NONE
+                .fill(SEG_BG)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(2, 2))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for r in StatsRange::all().into_iter().rev() {
+                            let active = panel.range == r;
+                            let resp = Frame::NONE
+                                .fill(if active { SEG_ACTIVE } else { Color32::TRANSPARENT })
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(Margin::symmetric(8, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(r.label())
+                                            .size(12.0)
+                                            .color(if active { TEXT } else { MUTED }),
+                                    );
+                                })
+                                .response
+                                .interact(Sense::click());
+                            if resp.clicked() && panel.range != r {
+                                panel.range = r;
+                                panel.loader.request(r, panel.filter_agent.clone(), false);
+                            }
                         }
-                    }
+                    });
                 });
-            });
+        });
         if panel.filter_agent.is_some() {
             ui.add_space(8.0);
             let clear = egui::Button::new(RichText::new("× clear filter").size(11.0).color(MUTED)).frame(false);

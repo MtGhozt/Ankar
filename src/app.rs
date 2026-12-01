@@ -744,8 +744,97 @@ impl eframe::App for AnkarApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(ui_theme::BG))
             .show(ui, |ui| {
-                if self.workspace.showing_home {
+                let on_home = self.workspace.showing_home;
+                if on_home && !self.stats.open {
                     crate::home::draw(ui, &mut self.workspace, &self.config, self.settings.open);
+                    return;
+                }
+                if on_home {
+                    let pane_slot = HOME_PANE_TAB;
+                    if std::mem::take(&mut self.stats.just_opened) {
+                        self.files.pane_ratio = 0.5;
+                        self.files.close_pane();
+                        self.changes.close();
+                        self.pane_tab = Some(pane_slot);
+                    }
+                    let esc_pressed =
+                        |ui: &egui::Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                    let stats_esc = self.stats.open
+                        && self.stats.focused
+                        && self.pane_tab == Some(pane_slot)
+                        && esc_pressed(ui)
+                        && self.stats.esc();
+                    if stats_esc {
+                        self.stats.close();
+                        self.pane_tab = None;
+                    }
+                    if !self.stats.open {
+                        self.pane_tab = None;
+                    }
+                    let pane = self.stats.open && self.pane_tab == Some(pane_slot);
+                    let pane_layout = (pane, false);
+                    if pane_layout != self.last_pane_layout {
+                        self.last_pane_layout = pane_layout;
+                        resize_now(&mut self.workspace);
+                    }
+                    let area = ui.available_rect_before_wrap();
+                    let (term_rect, divider, viewer) = if pane {
+                        files::pane_split(area, self.files.pane_ratio, false)
+                    } else {
+                        (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
+                    };
+                    if let Some(term_rect) = term_rect {
+                        if ui.input(|i| {
+                            i.pointer.any_pressed()
+                                && i.pointer.interact_pos().is_some_and(|p| term_rect.contains(p))
+                        }) {
+                            self.stats.focused = false;
+                        }
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
+                        crate::home::draw(
+                            &mut child,
+                            &mut self.workspace,
+                            &self.config,
+                            self.settings.open,
+                        );
+                    }
+                    if !pane {
+                        return;
+                    }
+                    if term_rect.is_some() {
+                        let resp = ui.interact(
+                            divider,
+                            ui.scope_id().with("home_stats_divider"),
+                            egui::Sense::drag(),
+                        );
+                        if resp.hovered() || resp.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        }
+                        if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+                            let ratio = (pos.x - area.left()) / area.width();
+                            let half = files::PANE_DIVIDER * 0.5;
+                            let max_ratio = (1.0
+                                - (crate::stats::STATS_PANE_MIN_W + half) / area.width())
+                                .clamp(0.2, 0.8);
+                            self.files.pane_ratio = ratio.clamp(0.2, max_ratio);
+                        }
+                        if resp.drag_stopped() {
+                            resize_now(&mut self.workspace);
+                        }
+                        let color = if resp.hovered() || resp.dragged() {
+                            ui_theme::DIVIDER_ACTIVE
+                        } else {
+                            ui_theme::BORDER
+                        };
+                        ui.painter().vline(
+                            divider.center().x,
+                            divider.y_range(),
+                            Stroke::new(1.0, color),
+                        );
+                    }
+                    if self.stats.draw_pane(ui, viewer, &self.config, &mut self.logos) {
+                        self.pane_tab = None;
+                    }
                     return;
                 }
                 let active = self.workspace.active_tab;
@@ -782,7 +871,12 @@ impl eframe::App for AnkarApp {
                     && self.pane_tab == Some(active_id)
                     && esc_pressed(ui)
                     && self.stats.esc();
-                if pane_esc || stats_esc || self.pane_tab.is_some_and(|id| !self.workspace.tabs.iter().any(|t| t.id == id)) {
+                if pane_esc
+                    || stats_esc
+                    || self.pane_tab.is_some_and(|id| {
+                        id != HOME_PANE_TAB && !self.workspace.tabs.iter().any(|t| t.id == id)
+                    })
+                {
                     self.files.close_pane();
                     self.changes.close();
                     self.stats.close();
@@ -967,6 +1061,8 @@ fn resize_now(workspace: &mut Workspace) {
 const TAB_WIDTH: f32 = 224.0;
 /// Compact Home chip, drawn before the real tabs. It is not a tab.
 const HOME_TAB_W: f32 = 64.0;
+/// Right-hand pane slot id while Agent usage is open on Home (not a tab id).
+const HOME_PANE_TAB: u64 = u64::MAX;
 /// Tabs shrink down to this when the bar is crowded; beyond that they are clipped.
 const MIN_TAB_WIDTH: f32 = 96.0;
 /// Windows-style caption buttons.
