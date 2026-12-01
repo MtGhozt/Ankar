@@ -15,9 +15,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   text-area size; every query and reply is logged at debug.
 - Cursor shape/colour from DECSCUSR, OSC 12/112, DECTCEM.
 - Box drawing, blocks and braille painted as pixel-snapped geometry; bold never dims.
-- No vertical pane padding: row 0 starts flush under the tab bar or pane header; left and right
-  padding still use the edge cell's background; a first-row pill stays one cell tall (12 px).
-  PTY row count comes from the full content height.
+- 5 px top padding under the tab bar or pane header, filled with the plain terminal background
+  (cell backgrounds do not stretch into that strip). Left and right padding still use the edge
+  cell's background; a first-row pill stays one cell tall (12 px). PTY row count comes from the
+  full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
 - OSC 52 copy (paste from apps is refused); Ctrl+Shift+C/V copy/paste.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
@@ -41,7 +42,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   from `sessions.json` (older saves still load). Fastfetch-style surface, top-left: Braille dragon
   art left, `user@host` and system rows right (cached background read, ↻ refresh; memory and disk
   show used/total with a percent). Eight-by-eight ANSI swatches from the terminal palette. A prompt
-  line under the block: Enter with a command opens a new tab on the default shell profile in the
+  line under the block, baseline-aligned with the `user@host:~$` label: Enter with a command opens
+  a new tab on the default shell profile in the
   active tab's cwd (or `C:\`) and sends the line; Enter on a blank line opens that empty tab only.
   Closing the last terminal tab focuses Home and does not start a shell; a brand-new workspace still
   opens one default shell.
@@ -138,18 +140,23 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
   sidebar toggle at the top-left; 1 px #2E2E2E outline round the window (not when maximized).
-- Right of the tabs: settings (⚙, Ctrl+,), "± +N -N" (in a git repo), inbox, stats, caption
-  buttons.
-- Settings & shortcuts modal (title-bar gear or Ctrl+,): Esc, the header X, or a click outside
-  closes it. Shortcuts tab lists every app chord (filterable). General tab: default shell profile
-  for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml` in
-  Explorer or the built-in viewer (config is TOML, not JSON).
+- Right of the tabs: settings (vector gear, Ctrl+,), "± +N -N" (in a git repo), inbox, stats,
+  caption buttons.
+- Settings & shortcuts modal (title-bar vector gear or Ctrl+,): Esc, the header X, or a click
+  outside closes it. Clickable controls use the pointing-hand cursor. Shortcuts tab lists every app
+  chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
+  config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
+  profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
+  in Explorer or the built-in viewer (config is TOML, not JSON). User-facing chrome — sidebar, tabs,
+  settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
+  follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
+  titles outside those cards (models, tokens by day, heatmap) stay English.
 - Command palette (Ctrl+K or Ctrl+Shift+K): tabs, profiles, launchers, actions, archived sessions,
   "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
   not forwarded to the shell); Ctrl+, is consumed the same way.
 - Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right
-  split pane (same slot as file viewer / changes), including while Home is focused; ranges 7 / 30 /
-  90 / All; one scrollable page.
+  split pane (same slot as file viewer / changes), including while Home is focused; range pills
+  All, 90 days, 30 days, and 7 days stay on one horizontal row; one scrollable page.
   Esc clears an agent filter first, then closes; clickable `esc` chip; Ctrl+Shift+I or the icon
   toggles. The page measures its width once and caps at 1100 px: under 600 px one KPI column,
   under 900 two, otherwise four side by side with the charts. Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap; tables (`stats/tables.rs`):

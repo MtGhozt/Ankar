@@ -7,9 +7,16 @@
   No ConPTY on paint; prompt Enter runs a command in a new default-profile tab or opens an empty tab
   on a blank line. Not in `sessions.json`. Closing the last terminal tab focuses Home; a new
   workspace still starts one shell.
-- Settings & shortcuts: title-bar gear or Ctrl+,. Shortcuts list plus General (default shell, Hack
-  font size, open `%APPDATA%\ankar\config.toml` in Explorer or Ankar viewer). Esc or click outside
-  closes.
+- UI polish: Home prompt baseline lines up with the `user@host:~$` label; 5 px terminal top padding
+  uses the plain background (cell colours do not paint into it); agent-usage range pills
+  (`All`, 90 days, 30 days, 7 days) stay on one row; vector settings gear in the title bar;
+  settings clickable controls show the pointing-hand cursor.
+- Settings & shortcuts: title-bar vector gear or Ctrl+,. Shortcuts list plus General (UI language
+  English / Español, saved as `language` in config.toml; missing key defaults to Español on Spanish
+  Windows locale, else English; default shell, Hack font size, open `%APPDATA%\ankar\config.toml` in
+  Explorer or Ankar viewer). Sidebar, tabs, settings, palette, search, files, and most agent-usage
+  chrome follow the language; chart section titles (models, tokens by day, heatmap) stay English. Esc
+  or click outside closes.
 - Command palette: Ctrl+K in addition to Ctrl+Shift+K; both consumed by Ankar (not forwarded as ^K).
   Ctrl+, consumed before the PTY.
 - Agent usage (Ctrl+Shift+I or tab-bar chart icon) opens the same right-hand pane on Home, not only
