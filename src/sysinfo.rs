@@ -182,9 +182,24 @@ fn gb(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_073_741_824.0)
 }
 
+/// Rounded 0..=100. `None` when the total is zero so the text stays "0.0 / 0.0 GB".
+fn usage_percent(used: u64, total: u64) -> Option<u32> {
+    if total == 0 {
+        return None;
+    }
+    let pct = (used as u128 * 100 + total as u128 / 2) / total as u128;
+    Some(u32::try_from(pct).unwrap_or(100).min(100))
+}
+
 fn format_gb_pair(used: Option<u64>, total: Option<u64>) -> String {
     match (used, total) {
-        (Some(used), Some(total)) => format!("{} / {} GB", gb(used), gb(total)),
+        (Some(used), Some(total)) => {
+            let body = format!("{} / {} GB", gb(used), gb(total));
+            match usage_percent(used, total) {
+                Some(pct) => format!("{body} ({pct}%)"),
+                None => body,
+            }
+        }
         (None, Some(total)) => format!("— / {} GB", gb(total)),
         (Some(used), None) => format!("{} GB", gb(used)),
         (None, None) => DASH.into(),
@@ -611,7 +626,7 @@ mod win {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_display, format_gb_pair, format_uptime};
+    use super::{format_disk, format_display, format_gb_pair, format_uptime, usage_percent};
 
     #[test]
     fn uptime_formats_seconds_minutes_hours_and_days() {
@@ -632,10 +647,26 @@ mod tests {
         let gib = 1024u64 * 1024 * 1024;
         assert_eq!(
             format_gb_pair(Some(gib + gib / 2), Some(2 * gib)),
-            "1.5 / 2.0 GB"
+            "1.5 / 2.0 GB (75%)"
         );
         assert_eq!(format_gb_pair(None, Some(gib)), "— / 1.0 GB");
         assert_eq!(format_gb_pair(Some(gib), None), "1.0 GB");
+    }
+
+    #[test]
+    fn usage_percent_rounds_and_zero_total_stays_blank() {
+        assert_eq!(usage_percent(0, 0), None);
+        assert_eq!(usage_percent(143, 319), Some(45));
+        let gib = 1024u64 * 1024 * 1024;
+        assert_eq!(usage_percent(9 * gib, 20 * gib), Some(45));
+        assert_eq!(
+            format_gb_pair(Some(9 * gib), Some(20 * gib)),
+            "9.0 / 20.0 GB (45%)"
+        );
+        assert_eq!(
+            format_disk(Some(9 * gib), Some(20 * gib)),
+            "C: 9.0 / 20.0 GB (45%)"
+        );
     }
 
     #[test]

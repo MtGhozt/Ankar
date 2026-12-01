@@ -692,9 +692,11 @@ fn apply_text_styles(s: &mut Style) {
     ]);
 }
 
-/// Segoe UI Symbol (~2.5 MB) for emoji the bundled fonts lack (U+2705, U+1F525).
-/// egui parses every face in the chain on the first text, so this stays out of
-/// the chain and is read only when a glyph is actually missing.
+/// Segoe UI Symbol (~2.5 MB) for glyphs the bundled fonts lack (U+2705, U+1F525).
+/// Braille (U+2800..U+28FF) is already in AnkarSymbols, last in the monospace chain
+/// (uniform advance, so the Home dragon stays aligned). This face is loaded from
+/// `%WINDIR%\Fonts\seguisym.ttf` only when a glyph is still missing, behind that
+/// chain. A missing file skips the fallback; egui never parses it for ASCII.
 fn segoe_fallback(request: &egui::FallbackRequest<'_>) -> Option<egui::FontInsert> {
     let c = request.cluster.chars().next()?;
     if c.is_ascii() {
@@ -957,7 +959,7 @@ mod tests {
     #[test]
     fn symbols_font_has_the_missing_glyphs_and_is_last_in_every_text_chain() {
         let font = include_bytes!("../assets/fonts/ankar-symbols.ttf");
-        for c in (0x280B..=0x283C).chain([0x2B1D, 0x21BB, 0x25CF]) {
+        for c in (0x2800..=0x28FF).chain([0x2B1D, 0x21BB, 0x25CF]) {
             assert!(font_has(font, c), "U+{c:04X} missing from ankar-symbols.ttf");
         }
         assert!(!font_has(font, 0x41), "the lookup is not a constant true");
