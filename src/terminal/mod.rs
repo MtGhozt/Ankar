@@ -4,7 +4,7 @@ mod links;
 mod osc;
 mod resize;
 mod search;
-mod theme;
+pub mod theme;
 mod view;
 
 pub use backend::{join_conpty_teardown_workers, visible_grid_dump, TerminalSession};

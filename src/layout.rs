@@ -151,6 +151,8 @@ pub fn reorder_tab(pinned: &[bool], from: usize, to: usize) -> usize {
 pub struct Workspace {
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
+    /// Home sits beside the tabs. It is not a `Tab`, so save, pin, archive, and spawn skip it.
+    pub showing_home: bool,
     pub next_id: u64,
     pub profiles: Vec<ShellProfile>,
     /// Scrollback lines for new sessions (from config; capped in TerminalSession).
@@ -180,6 +182,7 @@ impl Workspace {
         let mut ws = Self {
             tabs,
             active_tab,
+            showing_home: false,
             next_id,
             profiles,
             scrollback_lines,
@@ -272,6 +275,7 @@ impl Workspace {
             zoomed_pane: None,
         });
         self.active_tab = self.tabs.len() - 1;
+        self.showing_home = false;
         self.mark_dirty();
         Ok(tab_id)
     }
@@ -338,6 +342,7 @@ impl Workspace {
             zoomed_pane: None,
         });
         self.active_tab = self.tabs.len() - 1;
+        self.showing_home = false;
         self.mark_dirty();
         Ok(tab_id)
     }
@@ -415,7 +420,7 @@ impl Workspace {
         }
         self.tabs.remove(index);
         if self.tabs.is_empty() {
-            self.active_tab = 0;
+            self.focus_home_if_no_tabs();
         } else if index < self.active_tab {
             self.active_tab -= 1;
         } else if self.active_tab >= self.tabs.len() {
@@ -427,6 +432,24 @@ impl Workspace {
 
     pub fn close_active_tab(&mut self) {
         self.close_tab(self.active_tab);
+    }
+
+    /// Last PTY tab closed: show Home. Does not spawn a shell.
+    pub fn focus_home_if_no_tabs(&mut self) {
+        if self.tabs.is_empty() {
+            self.showing_home = true;
+            self.active_tab = 0;
+        }
+    }
+
+    /// Ctrl+Shift+W. Ignored while Home is focused, so Home cannot be closed.
+    pub fn close_shortcut(&mut self) {
+        if self.showing_home {
+            return;
+        }
+        if self.close_focused_pane() {
+            self.close_active_tab();
+        }
     }
 
     /// Drops unpinned tabs other than the active one. Pinned tabs stay.
@@ -758,6 +781,7 @@ mod tests {
         Workspace {
             tabs,
             active_tab: 0,
+            showing_home: false,
             next_id: 50,
             profiles: Vec::new(),
             scrollback_lines: 10,
@@ -864,5 +888,28 @@ mod tests {
             let split = row.iter().position(|p| !p).unwrap_or(row.len());
             assert!(row[..split].iter().all(|p| *p) && row[split..].iter().all(|p| !*p));
         }
+    }
+
+    #[test]
+    fn home_is_not_a_tab_so_close_and_reorder_cannot_remove_it() {
+        let mut ws = bare(&[("only", false)]);
+        let next = ws.next_id;
+        ws.showing_home = true;
+        // Ctrl+Shift+W. Middle-click and the X only close a tab index; Home has none.
+        ws.close_shortcut();
+        assert_eq!(names(&ws), ["only"]);
+        assert!(ws.showing_home);
+        assert!(ws.tabs.iter().all(|t| t.session_name != "Home"));
+
+        ws.showing_home = false;
+        assert!(ws.close_tab(0));
+        assert!(ws.tabs.is_empty());
+        assert!(ws.showing_home);
+        assert_eq!(ws.next_id, next, "closing the last tab does not spawn a session");
+
+        let mut ws = bare(&[("a", false), ("b", false)]);
+        ws.reorder_tabs(0, 1);
+        assert_eq!(names(&ws), ["b", "a"]);
+        assert!(ws.tabs.iter().all(|t| t.session_name != "Home"));
     }
 }

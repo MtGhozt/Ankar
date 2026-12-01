@@ -11,7 +11,6 @@ static CACHE: Mutex<Option<Snapshot>> = Mutex::new(None);
 /// Display text for one machine. Missing values are "—".
 /// `battery` is `None` when there is no battery, so the row can be skipped.
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Home tab reads the fields; this step only collects them
 pub struct Snapshot {
     pub user_host: String,
     pub os: String,
@@ -64,7 +63,6 @@ pub fn refresh(shell: String) {
 }
 
 /// `None` until the first read finishes.
-#[allow(dead_code)] // Home tab polls this
 pub fn snapshot() -> Option<Snapshot> {
     CACHE.lock().ok().and_then(|slot| slot.clone())
 }

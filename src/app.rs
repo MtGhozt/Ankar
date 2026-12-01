@@ -308,6 +308,7 @@ impl AnkarApp {
             PaletteAction::FocusTab(i) => {
                 if i < self.workspace.tabs.len() {
                     self.workspace.active_tab = i;
+                    self.workspace.showing_home = false;
                 }
             }
             PaletteAction::OpenProfile(id) => {
@@ -547,6 +548,7 @@ impl eframe::App for AnkarApp {
                 if let Some(id) = self.inbox.show(ui.ctx(), clicks.inbox_rect, active_id) {
                     if let Some(i) = self.workspace.tabs.iter().position(|t| t.id == id) {
                         self.workspace.active_tab = i;
+                        self.workspace.showing_home = false;
                     }
                 }
             });
@@ -692,11 +694,17 @@ impl eframe::App for AnkarApp {
             resize_now(&mut self.workspace);
         }
 
-        let shell_tab = self
-            .workspace
-            .active_tab()
-            .filter(|t| t.command.is_none() && t.detected.is_none())
-            .map(|t| t.cwd.clone());
+        if self.workspace.tabs.is_empty() {
+            self.workspace.showing_home = true;
+        }
+        let shell_tab = if self.workspace.showing_home {
+            None
+        } else {
+            self.workspace
+                .active_tab()
+                .filter(|t| t.command.is_none() && t.detected.is_none())
+                .map(|t| t.cwd.clone())
+        };
         if shell_tab.is_some() != self.last_footer_shown {
             self.last_footer_shown = shell_tab.is_some();
             resize_now(&mut self.workspace);
@@ -727,12 +735,8 @@ impl eframe::App for AnkarApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(ui_theme::BG))
             .show(ui, |ui| {
-                if self.workspace.tabs.is_empty() {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(ui_theme::text_sub(
-                            "Open a tab with Ctrl+Shift+T or the + button.",
-                        ));
-                    });
+                if self.workspace.showing_home {
+                    crate::home::draw(ui, &mut self.workspace, &self.config);
                     return;
                 }
                 let active = self.workspace.active_tab;
@@ -927,6 +931,8 @@ fn resize_now(workspace: &mut Workspace) {
 }
 
 const TAB_WIDTH: f32 = 224.0;
+/// Compact Home chip, drawn before the real tabs. It is not a tab.
+const HOME_TAB_W: f32 = 64.0;
 /// Tabs shrink down to this when the bar is crowded; beyond that they are clipped.
 const MIN_TAB_WIDTH: f32 = 96.0;
 /// Windows-style caption buttons.
@@ -1027,6 +1033,7 @@ fn draw_tab_bar(
 
     let mut switch_to = None;
     let mut close_idx = None;
+    let mut home_clicked = false;
     let mut clicks = BarClicks::default();
     let active = workspace.active_tab;
 
@@ -1046,7 +1053,7 @@ fn draw_tab_bar(
     );
     // Toggle and gap before the first tab, then the "+" slot after the last one.
     let fixed_left = slots.tabs_left - content.left() + 13.0 + 28.0;
-    let tab_w = ((left_rect.width() - fixed_left) / workspace.tabs.len().max(1) as f32)
+    let tab_w = ((left_rect.width() - fixed_left - HOME_TAB_W) / workspace.tabs.len().max(1) as f32)
         .clamp(MIN_TAB_WIDTH, TAB_WIDTH);
 
     let edit_store = egui::Id::unique("ankar_tab_title_edit");
@@ -1077,8 +1084,45 @@ fn draw_tab_bar(
         let mut commit: Option<(u64, String)> = None;
         let double_delay = ui.ctx().options(|o| o.input_options.max_double_click_delay as f32);
 
+        let (home_rect, _) =
+            ui.allocate_exact_size(Vec2::new(HOME_TAB_W, content.height()), Sense::hover());
+        let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
+        let home_fill = if workspace.showing_home {
+            ui_theme::ROW_SELECTED
+        } else {
+            ui_theme::BG
+        };
+        ui.painter()
+            .rect_filled(home_rect, CornerRadius::ZERO, home_fill);
+        if home_resp.hovered() && !workspace.showing_home {
+            ui.painter()
+                .rect_filled(home_rect, CornerRadius::ZERO, ui_theme::HOVER);
+        }
+        ui.painter().text(
+            home_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Home",
+            egui::FontId::proportional(ui_theme::SIZE_UI),
+            if workspace.showing_home {
+                ui_theme::TEXT
+            } else {
+                ui_theme::TEXT_MUTED
+            },
+        );
+        // No X and no drag. Middle-click is not a close.
+        if !workspace.tabs.is_empty() && (workspace.showing_home || active != 0) {
+            ui.painter().vline(
+                home_rect.right(),
+                egui::Rangef::new(home_rect.center().y - 7.33, home_rect.center().y + 7.33),
+                Stroke::new(1.0, ui_theme::TAB_SEP),
+            );
+        }
+        if home_resp.clicked() {
+            home_clicked = true;
+        }
+
         for (i, tab) in workspace.tabs.iter().enumerate() {
-            let selected = i == active;
+            let selected = !workspace.showing_home && i == active;
             let (icon, color, logo_key) = crate::logos::agent_visual(tab, config);
             let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 16.0));
             let fill = if selected {
@@ -1369,8 +1413,11 @@ fn draw_tab_bar(
         },
     );
 
-    if let Some(i) = switch_to {
+    if home_clicked {
+        workspace.showing_home = true;
+    } else if let Some(i) = switch_to {
         workspace.active_tab = i;
+        workspace.showing_home = false;
     }
     if let Some(i) = close_idx {
         workspace.close_tab(i);
@@ -1834,8 +1881,8 @@ fn handle_shortcuts(
             log::debug!("Ctrl+Shift+T: new session");
             workspace.new_session(&ctx);
         }
-        if consume_chord(i, cs, Key::W) && workspace.close_focused_pane() {
-            workspace.close_active_tab();
+        if consume_chord(i, cs, Key::W) {
+            workspace.close_shortcut();
         }
         if consume_chord(i, cs, Key::K) {
             palette.open = !palette.open;
@@ -1893,9 +1940,11 @@ fn handle_shortcuts(
         if consume_chord(i, cs, Key::Tab) && !workspace.tabs.is_empty() {
             let n = workspace.tabs.len();
             workspace.active_tab = (workspace.active_tab + n - 1) % n;
+            workspace.showing_home = false;
         }
         if i.consume_key(cmd, Key::Tab) && !workspace.tabs.is_empty() {
             workspace.active_tab = (workspace.active_tab + 1) % workspace.tabs.len();
+            workspace.showing_home = false;
         }
         if i.consume_key(alt, Key::ArrowRight) || i.consume_key(alt, Key::ArrowDown) {
             workspace.focus_next_pane();
@@ -1918,6 +1967,7 @@ fn handle_shortcuts(
                 let idx = (n - 1) as usize;
                 if idx < workspace.tabs.len() {
                     workspace.active_tab = idx;
+                    workspace.showing_home = false;
                 }
             }
         }
@@ -2331,6 +2381,7 @@ mod tests {
             let mut ws = Workspace {
                 tabs: Vec::new(),
                 active_tab: 0,
+                showing_home: false,
                 next_id: 1,
                 profiles: crate::shell::list_profiles(),
                 scrollback_lines: 100,

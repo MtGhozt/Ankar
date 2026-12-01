@@ -813,6 +813,7 @@ pub fn draw(
     }
     if let Some(i) = activate {
         workspace.active_tab = i;
+        workspace.showing_home = false;
     }
     if let Some(i) = close_idx {
         workspace.close_tab(i);
@@ -839,6 +840,7 @@ pub fn draw(
             } else if i < workspace.active_tab {
                 workspace.active_tab = workspace.active_tab.saturating_sub(1);
             }
+            workspace.focus_home_if_no_tabs();
             workspace.mark_dirty();
             let _ = persist::save_workspace(workspace, &sidebar.archived);
             workspace.dirty = false;
@@ -1504,6 +1506,7 @@ mod tests {
         Workspace {
             tabs: Vec::new(),
             active_tab: 0,
+            showing_home: false,
             next_id: 1,
             profiles: Vec::new(),
             scrollback_lines: 100,

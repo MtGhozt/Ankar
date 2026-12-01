@@ -598,6 +598,38 @@ mod tests {
         assert_eq!(tab.bar_title(), "auto");
     }
 
+    #[test]
+    fn old_sessions_json_loads_and_home_is_not_saved() {
+        let old = r#"{
+            "active_tab": 0,
+            "tabs": [{
+                "title": "PowerShell",
+                "profile_id": "pwsh",
+                "cwd": null,
+                "layout": {"Leaf": {"id": 1, "profile_id": "pwsh", "cwd": null, "command": null}},
+                "focused_pane": 1,
+                "command": null,
+                "session_name": "proj",
+                "pinned": false
+            }],
+            "archived": []
+        }"#;
+        let saved: SavedWorkspace = serde_json::from_str(old).expect("old sessions.json");
+        assert_eq!(saved.tabs.len(), 1);
+        let mut next = 1u64;
+        let (tab, _) = restore_tab(&saved.tabs[0], &[], &mut next);
+        assert_eq!(tab.session_name, "proj");
+        assert!(tab.sessions.is_empty(), "loading does not start a console");
+        let round = SavedWorkspace {
+            active_tab: 0,
+            tabs: vec![tab_to_saved(&tab)],
+            archived: vec![],
+        };
+        assert_eq!(round.tabs.len(), 1);
+        let json = serde_json::to_string(&round).unwrap();
+        assert!(!json.contains("Home"));
+    }
+
     fn saved_leaves(node: &SavedLayout) -> Vec<SavedLayout> {
         match node {
             SavedLayout::Leaf { .. } => vec![node.clone()],
