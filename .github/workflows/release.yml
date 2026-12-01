@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Gate
+        shell: pwsh
+        run: |
+          cargo test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      # NSIS is on windows-2022 (NSIS 3.10) but not on windows-latest / windows-2025
+      # (actions/runner-images images/windows/Windows2025-Readme.md, 2026-11-24).
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+
+      - name: Add NSIS to PATH
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files (x86)\NSIS'
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          makensis "/DVERSION=$env:VERSION" "installer\ankar.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+      - name: SHA256SUMS
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $exe = "Ankar-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
+          $line = "$hash  $exe"
+          [System.IO.File]::WriteAllText("$PWD\SHA256SUMS.txt", "$line`n", [System.Text.UTF8Encoding]::new($false))
+
+      - name: Release notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          body=$(mktemp)
+          if ! awk -v ver="$VERSION" '
+            BEGIN { found=0 }
+            $0 ~ "^## " ver "$" { found=1; print; next }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > "$body"; then
+            echo "Missing CHANGELOG.md section ## $VERSION"
+            exit 1
+          fi
+          {
+            cat "$body"
+            echo ""
+            echo "## Instalar"
+            echo "1. Descarga \`Ankar-Setup-${VERSION}.exe\` de esta release."
+            echo "2. Ejecútalo (un clic, sin admin). Instala en %LOCALAPPDATA%\\Programs\\Ankar y crea accesos \"Ankar\" en el Menú Inicio y el escritorio."
+            echo "3. Si SmartScreen avisa: Más información -> Ejecutar de todas formas. El instalador no está firmado."
+          } > release_body.md
+
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Ankar-Setup-${{ steps.ver.outputs.version }}.exe
+            SHA256SUMS.txt
+          body_path: release_body.md
