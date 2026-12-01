@@ -213,3 +213,9 @@ Symptom: Copilot CLI's top tab pills looked taller in Ankar than in Warp, even t
 Root cause: `paint_edge_backgrounds` painted row 0's background runs again in the 12 px `PANE_PAD_Y`, so a colored or inverse pill was 24 px. Half-blocks were already half of the 12 px cell. Row backgrounds were already 12 px and did not overlap. TERM_PROGRAM is Ankar; Copilot did not get a taller style from the env. A headless capture showed a plain `[Current]` line; that was not the colored pill in the screenshot.
 Fix: vertical padding stays the terminal background (`371cbef`). Side padding still uses the edge cell.
 Guard: `edge_cell_background_covers_padding_and_remainder` (pill height is the cell, not cell+pad).
+
+## 2026-11-30 — NSIS missing on `windows-latest`
+Symptom: release workflow could not build the installer on GitHub Actions.
+Root cause: the `windows-latest` image (Windows Server 2025) does not ship NSIS; `windows-2022` does.
+Fix: `.github/workflows/release.yml` installs NSIS with Chocolatey on `windows-latest`.
+Guard: do not assume preinstalled NSIS on CI; match the workflow or pin `windows-2022`.

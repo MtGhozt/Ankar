@@ -13,13 +13,6 @@ Open work, most important first. Remove items when done (and add them to FEATURE
   capped to viewport + 200 lines (`b025bc9`), debug private milestones (`6a36bbd`). Still open:
   release Private MB for 3-tab / 10-tab / stats-open and in-process hidden-tab cost (`docs/ram.md`
   snapshot table); 1-tab idle release measured **89.7 MB** (2026-11-29).
-- Release to main when stable and not crashing: merge `estabilizacion` into `main`, then publish a
-  tagged GitHub Release (for example, `v0.1.0`) with a downloadable Windows installer or zip asset,
-  like Capri-Desktop. The installer must create a Start Menu entry so Ankar appears in Windows
-  search and can be pinned to the taskbar; include the app icon and version info, and ship
-  `conpty.dll` plus `x64\OpenConsole.exe` next to `ankar.exe`. Consider an update check only later
-  and only with the user's approval; Ankar has no network calls by default.
-- Not before the user finishes current university projects/credits.
 
 ## Ideas (not scheduled)
 
