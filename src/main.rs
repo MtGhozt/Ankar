@@ -22,6 +22,7 @@ mod shell;
 mod sidebar;
 mod stats;
 mod status;
+mod sysinfo;
 mod terminal;
 mod ui_theme;
 mod window_watch;

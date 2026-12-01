@@ -82,6 +82,8 @@ impl AnkarApp {
             log::warn!("config load error: {e}");
             (Config::default(), true)
         });
+        // Off the UI thread; the Home tab reads the cache later.
+        crate::sysinfo::start(config.default_shell.clone());
         ui_theme::set_term_font_size(config.font_size);
         log::info!(
             "fonts: terminal {} px, UI {}/{} px, pixels_per_point {}",
