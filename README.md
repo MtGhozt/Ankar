@@ -53,6 +53,10 @@ x64\OpenConsole.exe
 Ship those two files with `ankar.exe`. Ankar logs which ConPTY it uses at startup
 (`ConPTY: ...` in `%APPDATA%\ankar\ankar-log.txt`).
 
+## Dev
+
+After a prompt, Matias runs only `scripts\dev-install.cmd`.
+
 ## Migrating from nacar
 
 On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\nacar` to `%APPDATA%\ankar` if those files do not already exist in the new folder. The old `%APPDATA%\nacar` folder is left in place so you can delete it yourself after confirming the migration.
