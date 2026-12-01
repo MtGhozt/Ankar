@@ -101,6 +101,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     let title = format!("Ankar ({BUILD_MARK})");
+    let window_icon = std::sync::Arc::new(
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/ankar-icon.png"))
+            .context("decode embedded window icon")?,
+    );
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(window_size)
@@ -108,6 +112,7 @@ fn main() -> anyhow::Result<()> {
             // Chromeless: the app draws its own caption bar (see `draw_tab_bar`).
             .with_decorations(false)
             .with_transparent(false)
+            .with_icon(window_icon)
             .with_title(title.clone()),
         // Native monitor DPI (e.g. 1.5 at 150%). Do not set_pixels_per_point.
         renderer: eframe::Renderer::Glow,
