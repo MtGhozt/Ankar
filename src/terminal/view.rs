@@ -1,6 +1,7 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
-use super::resize::DEBOUNCE;
 use super::bindings::{map_key, KeyAction};
+use super::links::{self, LinkAt};
+use super::resize::DEBOUNCE;
 use super::search::{GridHit, TermSearch};
 use crate::ui_theme::{self, PANE_PAD_X};
 use alacritty_terminal::index::{Column, Line, Point};
@@ -13,7 +14,9 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const FONT_FAMILY: egui::FontFamily = egui::FontFamily::Monospace;
@@ -27,6 +30,7 @@ impl TerminalView {
         focused: bool,
         font_size: f32,
         mut search: Option<&mut TermSearch>,
+        open_file: &mut Option<(PathBuf, Option<u32>)>,
     ) -> egui::Response {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -98,6 +102,7 @@ impl TerminalView {
 
         // Pointer reporting must work while hovering, even if another widget owns
         // the keyboard. Keys stay gated on this pane being active and focused.
+        let hover = hover_link(ui, &response, session, content);
         handle_input(
             ui,
             &response,
@@ -105,7 +110,13 @@ impl TerminalView {
             font_size,
             focused && response.has_focus() && !block_keys,
             content,
+            hover.as_ref(),
         );
+        if response.clicked() {
+            if let Some(link) = &hover {
+                activate_link(link, open_file);
+            }
+        }
         let (hits, active) = match search.as_ref() {
             Some(search) if search.is_open() => (search.hits(), search.active()),
             _ => (&[][..], 0),
@@ -121,7 +132,11 @@ impl TerminalView {
             focused,
             hits,
             active,
+            hover.as_ref().map(|link| (link.row, link.start, link.end)),
         );
+        if hover.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
         }
@@ -167,6 +182,102 @@ fn to_content_local(pos: Pos2, content: Rect) -> Vec2 {
     pos - content.min
 }
 
+struct HoverLink {
+    row: u16,
+    start: u16,
+    end: u16,
+    kind: HoverKind,
+}
+
+enum HoverKind {
+    Url(String),
+    File { path: PathBuf, line: Option<u32> },
+}
+
+impl HoverLink {
+    fn covers(&self, col: u16, row: u16) -> bool {
+        row == self.row && col >= self.start && col < self.end
+    }
+}
+
+/// Ctrl held, pointer on one link. Reads that row only; `is_file` runs for that candidate.
+fn hover_link(ui: &Ui, response: &egui::Response, session: &TerminalSession, content: Rect) -> Option<HoverLink> {
+    if !ui.input(|i| i.modifiers.ctrl && !i.modifiers.shift) || !response.hovered() {
+        return None;
+    }
+    let pos = ui.input(|i| i.pointer.hover_pos())?;
+    if !content.contains(pos) {
+        return None;
+    }
+    let local = to_content_local(pos, content);
+    let (col, row) = session.cell_at(local.x, local.y);
+    let text = session.viewport_row(row);
+    let cwd = session.cwd();
+    let hit = links::link_at(&text, col as usize)?;
+    let start = u16::try_from(hit.start()).ok()?;
+    let end = u16::try_from(hit.end()).ok()?;
+    if start >= end {
+        return None;
+    }
+    let kind = match hit {
+        LinkAt::Url(url) => HoverKind::Url(url.url),
+        LinkAt::File { file, .. } => {
+            let path = existing_file(cwd.as_deref(), &file.path)?;
+            HoverKind::File {
+                path,
+                line: file.line,
+            }
+        }
+    };
+    Some(HoverLink {
+        row,
+        start,
+        end,
+        kind,
+    })
+}
+
+fn existing_file(cwd: Option<&Path>, raw: &str) -> Option<PathBuf> {
+    let raw_path = Path::new(raw);
+    let full = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        cwd?.join(raw_path)
+    };
+    cached_is_file(&full).then_some(full)
+}
+
+fn cached_is_file(path: &Path) -> bool {
+    thread_local! {
+        static LAST: RefCell<Option<(PathBuf, bool)>> = const { RefCell::new(None) };
+    }
+    LAST.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((prev, ok)) = slot.as_ref() {
+            if prev.as_path() == path {
+                return *ok;
+            }
+        }
+        // shortcut: last path only, move the pointer to notice a file created under a still cursor
+        let ok = path.is_file();
+        *slot = Some((path.to_path_buf(), ok));
+        ok
+    })
+}
+
+fn activate_link(link: &HoverLink, open_file: &mut Option<(PathBuf, Option<u32>)>) {
+    match &link.kind {
+        HoverKind::Url(url) => {
+            if let Err(e) = crate::procs::explorer().arg(url).spawn() {
+                log::warn!("open {url}: {e}");
+            }
+        }
+        HoverKind::File { path, line } => {
+            *open_file = Some((path.clone(), *line));
+        }
+    }
+}
+
 fn handle_input(
     ui: &Ui,
     response: &egui::Response,
@@ -174,15 +285,17 @@ fn handle_input(
     font_size: f32,
     keyboard_focus: bool,
     content: Rect,
+    link: Option<&HoverLink>,
 ) {
     let modifiers = ui.input(|i| i.modifiers);
     let mode = session.snapshot().mode;
     let mouse_reporting = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
+    let link_click = link.is_some() && response.clicked();
 
     // Pointer always when this pane is the interaction target.
     if mouse_reporting {
-        handle_mouse_report(ui, response, session, content);
-    } else if keyboard_focus || response.clicked() || response.dragged() {
+        handle_mouse_report(ui, response, session, content, link);
+    } else if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
         handle_selection_pointer(ui, response, session, font_size, content);
     }
 
@@ -323,6 +436,7 @@ fn handle_mouse_report(
     response: &egui::Response,
     session: &mut TerminalSession,
     content: Rect,
+    link: Option<&HoverLink>,
 ) {
     if !response.hovered() {
         session.clear_mouse_motion();
@@ -342,6 +456,10 @@ fn handle_mouse_report(
             } if response.rect.contains(pos) => {
                 let local = to_content_local(pos, content);
                 let (col, row) = session.cell_at(local.x, local.y);
+                if button == egui::PointerButton::Primary && link.is_some_and(|l| l.covers(col, row))
+                {
+                    continue;
+                }
                 let btn = match button {
                     egui::PointerButton::Primary => 0,
                     egui::PointerButton::Middle => 1,
@@ -682,6 +800,7 @@ fn paint_grid(
     focused: bool,
     hits: &[Vec<GridHit>],
     active_hit: usize,
+    link: Option<(u16, u16, u16)>,
 ) {
     let colors = session.colors.clone();
     let grid = session.sync();
@@ -804,6 +923,19 @@ fn paint_grid(
             &colors,
             ppp,
         );
+    }
+
+    if let Some((row, start, end)) = link {
+        if (0..grid.size.num_lines).contains(&row) && end > start {
+            let (y, _) = row_span(row as i32);
+            let x = ui_theme::term_col_x(origin.x, start, ppp);
+            let x1 = ui_theme::term_col_x(origin.x, end, ppp);
+            let y2 = y + cell_h - 1.0;
+            shapes.push(Shape::LineSegment {
+                points: [Pos2::new(x, y2), Pos2::new(x1, y2)],
+                stroke: Stroke::new(1.0, ui_theme::ACCENT),
+            });
+        }
     }
 
     painter.extend(shapes);

@@ -802,6 +802,7 @@ impl eframe::App for AnkarApp {
                         self.stats.focused = false;
                     }
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
+                    let mut open_file = None;
                     let ratio_changed =
                         render_layout(
                             &mut child,
@@ -809,7 +810,11 @@ impl eframe::App for AnkarApp {
                             font_size,
                             dim,
                             &mut self.term_search,
+                            &mut open_file,
                         );
+                    if let Some((path, line)) = open_file {
+                        self.files.open_in_pane(ui.ctx(), path, line);
+                    }
                     if ratio_changed {
                         self.workspace.mark_dirty();
                     }
@@ -848,7 +853,7 @@ impl eframe::App for AnkarApp {
                             self.changes.close();
                             self.pane_tab = None;
                         }
-                        Some(ChangesAction::OpenFile(path)) => self.files.open_in_pane(ui.ctx(), path),
+                        Some(ChangesAction::OpenFile(path)) => self.files.open_in_pane(ui.ctx(), path, None),
                         None => {}
                     }
                 } else if self.files.draw_pane(ui, viewer) == files::PaneAction::Close {
@@ -1757,6 +1762,7 @@ fn render_layout(
     font_size: f32,
     dim_inactive: bool,
     search: &mut TermSearch,
+    open_file: &mut Option<(PathBuf, Option<u32>)>,
 ) -> bool {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
@@ -1780,6 +1786,7 @@ fn render_layout(
         dim_inactive,
         &mut dirty,
         search,
+        open_file,
     );
     dirty
 }
@@ -1797,6 +1804,7 @@ fn render_node(
     dim_inactive: bool,
     dirty: &mut bool,
     search: &mut TermSearch,
+    open_file: &mut Option<(PathBuf, Option<u32>)>,
 ) {
     const DIVIDER_HIT: f32 = 5.0;
     match node {
@@ -1816,6 +1824,7 @@ fn render_node(
                         is_focused,
                         font_size,
                         if is_focused { Some(search) } else { None },
+                        open_file,
                     );
                     if response.clicked() {
                         *focused_pane = *id;
@@ -1939,6 +1948,7 @@ fn render_node(
                 dim_inactive,
                 dirty,
                 search,
+                open_file,
             );
             let mut path_second = path.to_vec();
             path_second.push(1);
@@ -1954,6 +1964,7 @@ fn render_node(
                 dim_inactive,
                 dirty,
                 search,
+                open_file,
             );
         }
     }

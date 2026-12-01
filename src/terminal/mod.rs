@@ -1,5 +1,6 @@
 mod backend;
 mod bindings;
+mod links;
 mod osc;
 mod resize;
 mod search;

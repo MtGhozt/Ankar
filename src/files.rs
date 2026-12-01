@@ -91,6 +91,10 @@ pub struct FileViewer {
     pub pane_focused: bool,
     /// A file was picked in the tree this frame: the pane moves to the active tab.
     pub just_opened: bool,
+    /// 1-based line to scroll to once the text is ready.
+    jump_line: Option<u32>,
+    /// 1-based line tinted while this file stays open.
+    highlight_line: Option<u32>,
 }
 
 #[cfg(debug_assertions)]
@@ -323,18 +327,22 @@ impl FileViewer {
             });
 
         if let Some(path) = clicked {
-            self.open_in_pane(ui.ctx(), path);
+            self.open_in_pane(ui.ctx(), path, None);
         }
         spawn
     }
 
-    /// Shows `path` in the viewer pane (tree click, or "Open in viewer" from the changes pane).
-    pub fn open_in_pane(&mut self, ctx: &egui::Context, path: PathBuf) {
+    /// Shows `path` in the viewer pane (tree click, changes pane, or a Ctrl+Click file link).
+    /// `line` is 1-based; `None` opens at the top.
+    pub fn open_in_pane(&mut self, ctx: &egui::Context, path: PathBuf, line: Option<u32>) {
         if !self.pane_open {
             self.pane_ratio = 0.5;
         }
         self.pane_open = true;
         self.just_opened = true;
+        let line = line.filter(|n| *n >= 1);
+        self.jump_line = line;
+        self.highlight_line = line;
         self.open_path(ctx, path);
     }
 
@@ -350,6 +358,12 @@ impl FileViewer {
             return PaneAction::Close;
         };
         let mut action = PaneAction::None;
+        let highlight = self.highlight_line;
+        let jump = if matches!(self.content, FileContent::Ready(_)) {
+            self.jump_line.take()
+        } else {
+            None
+        };
         let bg = ui.interact(rect, ui.scope_id().with("viewer_pane"), Sense::click());
         if bg.clicked() || ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
             self.pane_focused = true;
@@ -407,12 +421,28 @@ impl FileViewer {
                 let font = FontId::monospace(CONTENT_FONT_SIZE);
                 let (row_h, char_w) = child.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
                 let gutter = gutter_digits(text.lines.len()) as f32 * char_w + 14.0;
-                egui::ScrollArea::both()
+                let width = gutter + text.max_cols as f32 * char_w;
+                let mut scroll = egui::ScrollArea::both()
                     .id_salt(("file_content", &path))
-                    .auto_shrink([false, false])
-                    .show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
-                        ui.set_min_width(gutter + text.max_cols as f32 * char_w);
+                    .auto_shrink([false, false]);
+                if let Some(line) = jump {
+                    scroll = scroll.vertical_scroll_offset(line.saturating_sub(1) as f32 * row_h);
+                }
+                scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
+                        ui.set_min_width(width);
                         for (n, line) in text.lines[rows.clone()].iter().enumerate() {
+                            let line_no = (rows.start + n + 1) as u32;
+                            if highlight == Some(line_no) {
+                                let rect = Rect::from_min_size(
+                                    ui.cursor().min,
+                                    Vec2::new(width.max(ui.available_width()), row_h),
+                                );
+                                ui.painter().rect_filled(
+                                    rect,
+                                    0.0,
+                                    ui_theme::ACCENT.gamma_multiply(0.22),
+                                );
+                            }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 let (num, _) = ui.allocate_exact_size(Vec2::new(gutter, row_h), Sense::hover());
@@ -438,6 +468,8 @@ impl FileViewer {
         self.maximized = false;
         self.pane_focused = false;
         self.open_file = None;
+        self.jump_line = None;
+        self.highlight_line = None;
         self.cancel_load();
         self.content = FileContent::Empty;
     }

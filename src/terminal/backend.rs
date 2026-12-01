@@ -880,6 +880,30 @@ impl TerminalSession {
         term.selection_to_string().unwrap_or_default()
     }
 
+    /// One viewport row, one char per column. Wide-char spacers are spaces so a column is a char index.
+    pub(crate) fn viewport_row(&self, row: u16) -> String {
+        if self.size.num_lines == 0 || row >= self.size.num_lines {
+            return String::new();
+        }
+        let term = self.term.lock();
+        let grid = term.grid();
+        let point = viewport_to_point(
+            grid.display_offset(),
+            Point::new(row as usize, Column(0)),
+        );
+        let line = &grid[point.line];
+        let mut out = String::with_capacity(grid.columns());
+        for col in 0..grid.columns() {
+            let cell = &line[Column(col)];
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                out.push(' ');
+            } else {
+                out.push(cell.c);
+            }
+        }
+        out
+    }
+
     /// Cell under local pixel coords (0-based). Used for mouse reporting.
     pub fn cell_at(&self, x: f32, y: f32) -> (u16, u16) {
         let col = ((x / self.size.cell_width).floor() as i32)
