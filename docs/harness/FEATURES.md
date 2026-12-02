@@ -75,10 +75,11 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Restore from `%APPDATA%\ankar\sessions.json`; autosave every 30 s when something changed.
   Saved tab names appear in the bar at once; only the active tab's panes open a ConPTY during
   startup, and other panes spawn on the `ankar-restore` worker after the first frame.
-- `ankar [PATH]`: a directory, or a file's parent, is the initial shell and is focused.
-  Saved tabs, including pins, stay. A missing path is ignored. `--version`/`-V` and
-  `--help`/`-h` attach the parent console (allocate one only if there is no parent),
-  print, and exit 0. A normal launch does not attach a console.
+- CLI: `ankar`, `ankar .`, or `ankar <PATH>` — the initial terminal opens in that directory
+  (a file uses its parent; `\\?\` prefixes are stripped) and that tab is focused. Saved tabs,
+  including pins, stay. An invalid path is logged and ignored. `--version`/`-V` and `--help`/`-h`
+  attach the parent console in release (allocate one only if there is no parent), print, and
+  exit 0. A normal GUI launch does not attach a console.
 - Pins and archives; launchers row and palette entries per agent CLI (PowerShell, cmd, and bash
   each get correct quoting for the launcher command line).
 
@@ -166,6 +167,18 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   under 900 two, otherwise four side by side with the charts. Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap; tables (`stats/tables.rs`):
   MODELS (top 6 + "N more"), AGENTS. Agent row click filters the whole page. Ankar "agent time"
   counts launcher tabs only, keyed by launcher name, using OSC 7501 state when the shell reports it.
+
+## Distribution
+
+- Release profile: `opt-level = 3`, thin LTO, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`.
+- `scripts\build-dist.cmd`: `cargo build --release`, then NSIS on `installer\ankar.nsi`; writes
+  `dist\Ankar-Setup-<version>.exe` and `dist\SHA256SUMS.txt` (requires `makensis` on PATH or under
+  `C:\Program Files (x86)\NSIS\`).
+- Per-user NSIS MUI2 wizard (English / Español): Welcome, License, Components, directory, install,
+  Finish with optional **Launch Ankar**. Default install dir `$LOCALAPPDATA\Ankar`. **Core** (required):
+  `ankar.exe`, vendored ConPTY, Start menu shortcut. Optional: add install folder to user **PATH**,
+  **desktop** shortcut, Explorer folder context **Open in Ankar**. Silent: `Ankar-Setup-<version>.exe /S`.
+  Uninstall removes only the install tree; `%APPDATA%\ankar` config and `sessions.json` stay.
 
 ## Diagnostics
 

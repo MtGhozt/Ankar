@@ -219,3 +219,10 @@ Symptom: release workflow could not build the installer on GitHub Actions.
 Root cause: the `windows-latest` image (Windows Server 2025) does not ship NSIS; `windows-2022` does.
 Fix: `.github/workflows/release.yml` installs NSIS with Chocolatey on `windows-latest`.
 Guard: do not assume preinstalled NSIS on CI; match the workflow or pin `windows-2022`.
+
+## 2026-12-02 — Release `--version` showed no output
+Symptom: `ankar --version` from cmd or PowerShell printed nothing in release builds.
+Root cause: the Windows GUI subsystem starts with no console, so `println!` had nowhere to go.
+Fix: `--version` and `--help` call `AttachConsole(ATTACH_PARENT_PROCESS)` (or allocate a console if
+there is no parent) before printing (95987c6).
+Guard: CLI parse/attach tests; any release-only stdout/stderr needs the same attach path.

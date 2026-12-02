@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- CLI: `ankar`, `ankar .`, and `ankar <path>` open or focus the initial tab in that directory (files
+  use the parent; `\\?\` stripped); invalid paths are logged and ignored; pinned tabs untouched.
+  `--version`/`-V` and `--help`/`-h` attach the parent console in release builds, print, and exit 0.
+- Release profile: `opt-level` 3, thin LTO, single codegen unit, strip symbols, panic abort; LICENSE
+  copyright Matias B (MtGhozt).
+- Installer: NSIS MUI2 per-user wizard (English / Español) with Welcome, License, Components,
+  directory, install, and Finish; optional PATH, desktop shortcut, and Explorer **Open in Ankar**;
+  default `$LOCALAPPDATA\Ankar`; silent `/S`; uninstall leaves `%APPDATA%\ankar` data in place.
+- `scripts\build-dist.cmd` builds release and writes `dist\Ankar-Setup-<version>.exe` plus
+  `dist\SHA256SUMS.txt`.
+
 ## 0.1.1
 
 - Home tab: permanent "Home" chip before pinned tabs (no close, drag, or archive); fastfetch-style

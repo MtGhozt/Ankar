@@ -28,6 +28,20 @@ Coding agents working on this repo start at [`AGENTS.md`](AGENTS.md).
 
 Download `Ankar-Setup-0.1.1.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. There is no auto-update; install a newer release manually when you want one.
 
+The setup wizard (English or Español) installs per-user to `%LOCALAPPDATA%\Ankar` by default. **Core** is required (`ankar.exe`, bundled ConPTY, Start menu shortcut). Optional components: add the install folder to your user **PATH**, a **desktop** shortcut, and an Explorer folder context entry **Open in Ankar**. Finish can launch Ankar. Silent install: `Ankar-Setup-<version>.exe /S`. Uninstall removes the install folder only; settings and sessions under `%APPDATA%\ankar` are kept.
+
+### Command line
+
+```text
+ankar              # default launch (restored tabs, if any)
+ankar .            # initial tab in the current directory
+ankar C:\Projects  # initial tab in that folder (a file opens its parent)
+ankar --version    # print version and exit (release attaches a console to print)
+ankar --help       # usage and exit
+```
+
+Pinned and saved tabs are not cleared when you pass a path. A bad path is logged and ignored.
+
 ## Install / build
 
 Requirements:
@@ -57,6 +71,16 @@ x64\OpenConsole.exe
 
 Ship those two files with `ankar.exe`. Ankar logs which ConPTY it uses at startup
 (`ConPTY: ...` in `%APPDATA%\ankar\ankar-log.txt`).
+
+### Local installer build
+
+With [NSIS](https://nsis.sourceforge.io/) installed (`makensis` on PATH):
+
+```powershell
+scripts\build-dist.cmd
+```
+
+This runs a release build and writes `dist\Ankar-Setup-<version>.exe` and `dist\SHA256SUMS.txt`.
 
 ## Dev
 
