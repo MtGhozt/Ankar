@@ -1,7 +1,10 @@
 # Architecture
 
 One process, one window, egui immediate mode. Every frame `AnkarApp::ui` (src/app.rs) rebuilds
-the whole UI from state; nothing is retained between frames except that state.
+the whole UI from state; nothing is retained between frames except that state. `main` parses
+`ankar [PATH]`, `--version`, and `--help` with `std::env::args_os`. A valid directory is passed
+into `AnkarApp::new`: it is the first shell when nothing was saved, or one extra focused tab
+after pinned and other saved tabs are restored.
 
 ## Threads
 

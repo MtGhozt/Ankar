@@ -75,6 +75,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Restore from `%APPDATA%\ankar\sessions.json`; autosave every 30 s when something changed.
   Saved tab names appear in the bar at once; only the active tab's panes open a ConPTY during
   startup, and other panes spawn on the `ankar-restore` worker after the first frame.
+- `ankar [PATH]`: a directory, or a file's parent, is the initial shell and is focused.
+  Saved tabs, including pins, stay. A missing path is ignored. `--version`/`-V` and
+  `--help`/`-h` attach the parent console (allocate one only if there is no parent),
+  print, and exit 0. A normal launch does not attach a console.
 - Pins and archives; launchers row and palette entries per agent CLI (PowerShell, cmd, and bash
   each get correct quoting for the launcher command line).
 

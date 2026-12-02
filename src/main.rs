@@ -32,24 +32,212 @@ mod ui_theme;
 mod window_watch;
 
 use anyhow::Context;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// Bumped whenever we need Matias to confirm he's running a fresh binary.
 const BUILD_MARK: &str = "r15";
 
-/// Parse `--window-size WxH` (logical px) for midterm acceptance screenshots.
-fn parse_window_size(args: &[String]) -> Option<[f32; 2]> {
-    let mut iter = args.iter();
+/// What `ankar` was asked to do. `Run.dir` is the raw positional path, not yet resolved.
+#[derive(Debug, PartialEq)]
+enum Cli {
+    Version,
+    Help,
+    Run {
+        window_size: Option<[f32; 2]>,
+        dir: Option<PathBuf>,
+    },
+}
+
+/// `args` is `std::env::args_os()` without argv0.
+fn parse_cli<I, S>(args: I) -> Cli
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut window_size = None;
+    let mut dir = None;
+    let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
-        if let Some(rest) = arg.strip_prefix("--window-size=") {
-            return parse_wh(rest);
+        let arg = arg.as_ref();
+        if arg == "--version" || arg == "-V" {
+            return Cli::Version;
+        }
+        if arg == "--help" || arg == "-h" {
+            return Cli::Help;
+        }
+        let text = arg.to_string_lossy();
+        if let Some(rest) = text.strip_prefix("--window-size=") {
+            window_size = parse_wh(rest);
+            continue;
         }
         if arg == "--window-size" {
             if let Some(val) = iter.next() {
-                return parse_wh(val);
+                window_size = parse_wh(&val.as_ref().to_string_lossy());
+            }
+            continue;
+        }
+        if text.starts_with('-') {
+            continue;
+        }
+        if dir.is_none() {
+            dir = Some(PathBuf::from(arg));
+        }
+    }
+    Cli::Run { window_size, dir }
+}
+
+fn version_text() -> String {
+    format!("Ankar {}", env!("CARGO_PKG_VERSION"))
+}
+
+fn help_text() -> String {
+    format!(
+        "{}\n\nUsage: ankar [PATH]\n\n  PATH            Open the initial terminal here (a file uses its parent)\n  --version, -V   Print version and exit\n  --help, -h      Show this help\n",
+        version_text()
+    )
+}
+
+/// Release builds are a GUI subsystem, so they start with no console. `--version` and
+/// `--help` attach the parent console (or allocate one if there is no parent) and only
+/// then print. A normal launch never calls this.
+fn print_and_exit(text: &str) -> ! {
+    attach_parent_console();
+    println!("{text}");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    std::process::exit(0);
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
+
+/// Bind stdout/stderr to the parent console so `println!` is visible from a shell.
+/// A redirected pipe or file is left alone. No-op when a console is already attached
+/// (debug builds). Does nothing for a normal GUI launch — only `print_and_exit` calls it.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::ffi::c_void;
+
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const FILE_TYPE_DISK: u32 = 1;
+    const FILE_TYPE_PIPE: u32 = 3;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const OPEN_EXISTING: u32 = 3;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dwProcessId: u32) -> i32;
+        fn AllocConsole() -> i32;
+        fn GetConsoleWindow() -> *mut c_void;
+        fn GetStdHandle(nStdHandle: u32) -> *mut c_void;
+        fn SetStdHandle(nStdHandle: u32, hHandle: *mut c_void) -> i32;
+        fn GetFileType(hFile: *mut c_void) -> u32;
+        fn CreateFileW(
+            lpFileName: *const u16,
+            dwDesiredAccess: u32,
+            dwShareMode: u32,
+            lpSecurityAttributes: *mut c_void,
+            dwCreationDisposition: u32,
+            dwFlagsAndAttributes: u32,
+            hTemplateFile: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    unsafe {
+        if !GetConsoleWindow().is_null() {
+            return;
+        }
+        let existing = GetStdHandle(STD_OUTPUT_HANDLE);
+        if !existing.is_null() && existing as isize != INVALID_HANDLE_VALUE {
+            let kind = GetFileType(existing);
+            if kind == FILE_TYPE_DISK || kind == FILE_TYPE_PIPE {
+                return;
+            }
+        }
+        let attached = AttachConsole(ATTACH_PARENT_PROCESS) != 0;
+        if !attached && AllocConsole() == 0 {
+            return;
+        }
+        let name: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
+        for slot in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let handle = CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            if !handle.is_null() && handle as isize != INVALID_HANDLE_VALUE {
+                SetStdHandle(slot, handle);
             }
         }
     }
-    None
+}
+
+/// Drop the `\\?\` verbatim prefix `fs::canonicalize` adds on Windows.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.as_os_str().to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest.to_string());
+    }
+    path.to_path_buf()
+}
+
+/// Join `raw` with `current_dir` when it is relative, then canonicalize.
+/// A file becomes its parent. Missing paths yield `None` (caller keeps the default).
+fn resolve_launch_dir(raw: &Path, current_dir: &Path) -> Option<PathBuf> {
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        current_dir.join(raw)
+    };
+    if !joined.exists() {
+        return None;
+    }
+    let dir = if joined.is_file() {
+        joined.parent()?.to_path_buf()
+    } else if joined.is_dir() {
+        joined
+    } else {
+        return None;
+    };
+    let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let stripped = strip_verbatim_prefix(&canon);
+    stripped.is_dir().then_some(stripped)
+}
+
+fn launch_dir_from_cli(raw: Option<&Path>) -> Option<PathBuf> {
+    let raw = raw?;
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(e) => {
+            log::warn!("current directory unavailable ({e}); ignoring launch path");
+            return None;
+        }
+    };
+    match resolve_launch_dir(raw, &cwd) {
+        Some(dir) => {
+            log::info!("launch directory {}", dir.display());
+            Some(dir)
+        }
+        None => {
+            log::warn!(
+                "launch path {} is not a usable directory; starting as usual",
+                raw.display()
+            );
+            None
+        }
+    }
 }
 
 fn parse_wh(s: &str) -> Option<[f32; 2]> {
@@ -64,6 +252,13 @@ fn parse_wh(s: &str) -> Option<[f32; 2]> {
 }
 
 fn main() -> anyhow::Result<()> {
+    let cli = parse_cli(std::env::args_os().skip(1));
+    let (window_override, raw_dir) = match cli {
+        Cli::Version => print_and_exit(&version_text()),
+        Cli::Help => print_and_exit(&help_text()),
+        Cli::Run { window_size, dir } => (window_size, dir),
+    };
+
     if let Err(err) = config::migrate_legacy_dir() {
         eprintln!("legacy config migration failed: {err}");
     }
@@ -83,15 +278,14 @@ fn main() -> anyhow::Result<()> {
         log::info!("config {}", path.display());
     }
 
-    let args: Vec<String> = std::env::args().collect();
-
-    let window_size = match parse_window_size(&args) {
+    let window_size = match window_override {
         Some(size) => {
             log::info!("window size override: {}x{} logical px", size[0], size[1]);
             size
         }
         None => [1100.0, 700.0],
     };
+    let launch_dir = launch_dir_from_cli(raw_dir.as_deref());
 
     let version = env!("CARGO_PKG_VERSION");
     let exe = std::env::current_exe().ok();
@@ -127,9 +321,84 @@ fn main() -> anyhow::Result<()> {
     let run = eframe::run_native(
         &title,
         native_options,
-        Box::new(|cc| Ok(Box::new(app::AnkarApp::new(cc)?))),
+        Box::new(move |cc| Ok(Box::new(app::AnkarApp::new(cc, launch_dir)?))),
     );
     terminal::join_conpty_teardown_workers();
     run.map_err(|e| anyhow::anyhow!("eframe failed: {e}"))
         .context("failed to start Ankar")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_and_help_flags_exit_before_a_path() {
+        assert_eq!(parse_cli(["--version"]), Cli::Version);
+        assert_eq!(parse_cli(["-V"]), Cli::Version);
+        assert_eq!(parse_cli(["--help"]), Cli::Help);
+        assert_eq!(parse_cli(["-h", r"C:\work"]), Cli::Help);
+        assert_eq!(version_text(), format!("Ankar {}", env!("CARGO_PKG_VERSION")));
+        let help = help_text();
+        assert!(help.contains("ankar [PATH]"), "{help}");
+        assert!(help.contains("--version"), "{help}");
+        assert!(help.contains("--help"), "{help}");
+    }
+
+    #[test]
+    fn a_positional_directory_is_kept_and_window_size_still_parses() {
+        match parse_cli(["--window-size", "800x600", r"C:\work"]) {
+            Cli::Run {
+                window_size: Some(size),
+                dir: Some(dir),
+            } => {
+                assert_eq!(size, [800.0, 600.0]);
+                assert_eq!(dir, PathBuf::from(r"C:\work"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped_including_unc() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\C:\foo\bar")),
+            PathBuf::from(r"C:\foo\bar")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\UNC\server\share\dir")),
+            PathBuf::from(r"\\server\share\dir")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"C:\plain")),
+            PathBuf::from(r"C:\plain")
+        );
+    }
+
+    #[test]
+    fn resolve_uses_the_directory_or_a_files_parent_without_a_verbatim_prefix() {
+        let root = std::env::temp_dir().join(format!("ankar-cli-{}", std::process::id()));
+        let sub = root.join("sub");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("note.txt");
+        std::fs::write(&file, b"x").unwrap();
+
+        let resolved = resolve_launch_dir(Path::new("sub"), &root).unwrap();
+        let expect = strip_verbatim_prefix(&std::fs::canonicalize(&sub).unwrap());
+        assert_eq!(resolved, expect);
+        assert!(
+            !resolved.to_string_lossy().starts_with(r"\\?\"),
+            "{resolved:?}"
+        );
+
+        let from_file = resolve_launch_dir(&file, &root).unwrap();
+        assert_eq!(from_file, expect);
+
+        let relative_file = resolve_launch_dir(Path::new(r"sub\note.txt"), &root).unwrap();
+        assert_eq!(relative_file, expect);
+
+        assert!(resolve_launch_dir(Path::new("missing-ankar-dir"), &root).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

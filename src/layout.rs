@@ -169,14 +169,18 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// `initial_cwd` is the first shell's directory when nothing was restored.
+    /// The bool is true when saved tabs were loaded (pinned tabs included).
     pub fn new(
         ctx: &Context,
         scrollback_lines: usize,
         default_shell: &str,
+        initial_cwd: Option<PathBuf>,
     ) -> anyhow::Result<(
         Self,
         Vec<crate::persist::ArchivedSession>,
         Vec<crate::persist::DeferredSpawn>,
+        bool,
     )> {
         let profiles = crate::shell::list_profiles();
         let (tabs, active_tab, archived, next_id, corrupt, deferred) =
@@ -184,6 +188,7 @@ impl Workspace {
                 log::warn!("session restore failed: {e}");
                 (Vec::new(), 0, Vec::new(), 1, false, Vec::new())
             });
+        let had_saved_tabs = !tabs.is_empty();
         let mut ws = Self {
             tabs,
             active_tab,
@@ -197,7 +202,7 @@ impl Workspace {
         };
         if ws.tabs.is_empty() {
             let profile = ws.profile_by_id(default_shell);
-            ws.open_tab(ctx, &profile, None)?;
+            ws.open_tab(ctx, &profile, initial_cwd)?;
             // Opening the first tab after a corrupt load should not force a save
             // of an empty replacement until the user makes a real change — but we
             // do need a working tab. Keep skip_save_until_dirty if corrupt.
@@ -205,7 +210,7 @@ impl Workspace {
                 ws.dirty = false;
             }
         }
-        Ok((ws, archived, deferred))
+        Ok((ws, archived, deferred, had_saved_tabs))
     }
 
     /// A console that finished spawning off the UI thread. A tab or pane the user already

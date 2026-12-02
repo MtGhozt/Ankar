@@ -80,7 +80,7 @@ struct RestoredPane {
 }
 
 impl AnkarApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
+    pub fn new(cc: &eframe::CreationContext<'_>, launch_dir: Option<PathBuf>) -> anyhow::Result<Self> {
         ui_theme::apply(&cc.egui_ctx);
         let (config, config_load_failed) = Config::load_or_create().unwrap_or_else(|e| {
             log::warn!("config load error: {e}");
@@ -96,10 +96,23 @@ impl AnkarApp {
             ui_theme::SIZE_UI_SMALL,
             cc.egui_ctx.pixels_per_point()
         );
-        let (mut workspace, archived, deferred_spawns) =
-            Workspace::new(&cc.egui_ctx, config.scrollback_lines, &config.default_shell)?;
+        let (mut workspace, archived, deferred_spawns, had_saved_tabs) = Workspace::new(
+            &cc.egui_ctx,
+            config.scrollback_lines,
+            &config.default_shell,
+            launch_dir.clone(),
+        )?;
         crate::layout::apply_config_pins(&mut workspace.tabs, &config.pinned_sessions);
         workspace.group_pinned_left();
+        // Saved tabs (pinned included) stay. The launch directory is an extra focused tab.
+        if had_saved_tabs {
+            if let Some(dir) = launch_dir {
+                let profile = workspace.profile_by_id(&config.default_shell);
+                if let Err(e) = workspace.open_tab(&cc.egui_ctx, &profile, Some(dir)) {
+                    log::warn!("launch directory tab failed: {e}");
+                }
+            }
+        }
         let ankar_stats = Arc::new(Mutex::new(AnkarStatsStore::default()));
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
