@@ -30,12 +30,23 @@ update check (Settings toggle).
 | `src/layout.rs` | `Workspace`, `Tab`, split tree, where a new session starts |
 | `src/status.rs`, `src/procs.rs` | Working/Waiting/Finished; process snapshot (agents, busy shells) |
 | `src/persist.rs` | `sessions.json`, project keys (git root else cwd) |
-| `src/config.rs` | `%APPDATA%\ankar\config.toml` |
-| `src/logging.rs` | `%APPDATA%\ankar\ankar-log.txt`, ConPTY dll lookup |
+| `src/config.rs` | `config.toml` under `%APPDATA%\ankar` (release) or `Ankar-dev` (debug) |
+| `src/logging.rs` | `ankar-log.txt` in that folder; ConPTY dll lookup |
+| `src/settings.rs`, `src/shortcuts.rs` | settings modal (Ctrl+,); shortcut reference table |
+| `src/shell.rs`, `src/launchers.rs` | shell profiles, spawn quoting; sidebar launcher row |
+| `src/home.rs`, `src/sysinfo.rs` | Home tab surface; cached CPU/RAM/disk for Home |
+| `src/i18n.rs` | UI strings (English / Español) |
+| `src/update.rs`, `src/winpath.rs` | optional GitHub update check and installer; installer `--path-add` / `--path-remove` |
+| `src/notify.rs` | Windows toasts when unfocused |
+| `src/logos.rs` | branding glyphs in chrome |
 | `src/palette.rs` | command palette (Ctrl+Shift+K) |
 | `src/color_check.rs` | framebuffer read-back of known colours (palette debug command) |
 | `src/terminal/backend.rs` | `TerminalSession`: PTY, event thread, query replies, snapshot |
 | `src/terminal/osc.rs` | raw-byte scanner: OSC 7501/7/12, XTVERSION, query logging |
+| `src/terminal/safe.rs` | paste sanitizer, OSC title/notice caps, link allowlists |
+| `src/terminal/links.rs` | URL/file link detection in the grid |
+| `src/terminal/search.rs` | in-pane scrollback search |
+| `src/terminal/bindings.rs` | key/modifier routing for the terminal view |
 | `src/terminal/view.rs` | grid painting, box drawing, cursor, keyboard and mouse input |
 | `src/terminal/resize.rs` | resize debounce and the held frame after a resize |
 | `src/terminal/theme.rs`, `src/ui_theme.rs` | terminal palette; UI colours, fonts, icons |

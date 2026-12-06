@@ -25,7 +25,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
   Files sidebar moved to Ctrl+Shift+O.
 - Ctrl held: pointer and underline on `http(s)` URLs and on existing local files (`file:line`
-  or `file:line:col`, relative to the pane cwd). The tooltip shows the full target. Ctrl+Click
+  or `file:line:col`, relative to the pane cwd). The tooltip sits beside the hovered row and shows
+  the full target. Ctrl+Click
   opens only `http://` and `https://` in the browser, and only an existing local file in the
   viewer. Other schemes (`file:`, `javascript:`, `ms-*:`, `cmd:`, `powershell:`), UNC paths,
   and any target with whitespace or control characters are not links. No link if the path has

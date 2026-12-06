@@ -2,53 +2,45 @@
 
 Open work, most important first. Remove items when done (and add them to FEATURES.md).
 
-## Later (after stabilization)
+## Done (0.1.1–0.1.2)
 
-- Full optimization pass: keep Ankar's own private memory as low as possible with many tabs and
-  processes open. Done: font fallback on demand and font atlas cap 2048 (`2477b35`), hidden-tab grid
-  capped to viewport + 200 lines (`b025bc9`), debug private milestones (`6a36bbd`). Still open:
-  release Private MB for 3-tab / 10-tab / stats-open and in-process hidden-tab cost (`docs/ram.md`
+- Per-user NSIS installer (English / Español), `scripts\build-dist.cmd`, SHA256SUMS.
+- CLI: `ankar [PATH]`, `--version`, `--help`.
+- Optional GitHub update check, tab-bar pill, **Update & Restart** (WinHTTP download, CNG SHA-256, `/S /RELAUNCH`, temp cleanup).
+- Installer PATH via `ankar --path-add` / `--path-remove` (long PATH safe; `PathComponent` for silent updates).
+- Paste / OSC / Ctrl+Click hardening; broken `config.toml` left on disk with a toast.
+- Shell prompt reports cwd (tab, sidebar, footer follow `cd` without `$PROFILE` edits).
+- Home tab, UI language (en/es), debug `%APPDATA%\Ankar-dev`.
+
+## Verify by eye (written, never seen running)
+
+- **Update & Restart:** install a real build from 0.1.2, ship 0.1.3 on GitHub, run through download, hash check, `/S /RELAUNCH`, and session restore.
+- Explorer folder context **Open in Ankar** after install with that component enabled.
+- Silent uninstall: `Ankar-Setup-<version>.exe /S` install, then uninstall from Settings — install tree removed; `%APPDATA%\ankar` kept.
+
+## QoL and accessibility
+
+- Home prompt: spacing/layout gap called out in design review.
+- Agent usage stats: map the on-screen `esc` chip to `x` close like other panes.
+- Spanish UI: agent-usage chart section titles outside translated cards (models, tokens by day, heatmap).
+- Font zoom: `Ctrl+=` / `Ctrl+-` / `Ctrl+0` discoverability and tooltips.
+- Restore window size and position across sessions.
+- Tooltips that include the matching keyboard shortcut.
+- Visible keyboard focus ring on the tab bar.
+
+## RAM, size, and architecture audit
+
+- Release Private MB for 3-tab / 10-tab / stats-open and in-process hidden-tab cost (`docs/ram.md`
   snapshot table); 1-tab idle release measured **89.7 MB** (2026-11-29).
+- Viewer pane as a real layout leaf (splits the focused pane, not the whole tab); persist its ratio.
+
+## Authenticode / SignPath
+
+- Signed installer so SmartScreen stops warning on first run.
 
 ## Ideas (not scheduled)
 
 - Warp-style command blocks (the input history).
-
-## Verify by eye (written, never seen running)
-
-- Scrollback search bar: chip styling, Aa toggle, match count, Enter / Shift+Enter highlights.
-- Ctrl held in a pane: pointer and underline on links; Ctrl+Click URL in browser; Ctrl+Click
-  `file:line` opens viewer scrolled to that line.
-- Pane zoom: Ctrl+Shift+Z or palette; ZOOM chip; cleared by split, focus change, or close.
-- Tab bar: double-click rename field; drag reorder and drop line inside pinned or unpinned group.
-- WSL tab or Files spawn: shell lands in `/mnt/<drive>/…`, not the raw `C:\` path.
-- Copilot pills and Junie dark with the vendored ConPTY (only the startup log was checked).
-- Sessions: Idle (no dot) -> Working -> Waiting in the real sidebar; the folder button.
-- Footer chips (branch icon, +N/-N colours) and the cd picker: arrows, Enter, filter, Esc.
-- Changes pane: cards, diff colours, file column, Commit/Push/Create PR, revert, Discard all.
-- Notifications inbox panel; "± +N -N" and inbox icons in the tab bar.
-- Window pops: when one happens, read the `window t+…` lines in the log.
-- Sidebar at 180, 309 and 420 px; viewer pane, its ⋮ menu, Esc; zoom toast.
-- "Debug: check colors" log shows exact matches.
-- Stats (prompt 08): opens in <100 ms with skeleton; five quick range changes end on the last;
-  scroll to bottom — no misdrawn charts; Esc / `esc` chip close; keys while the pane is focused
-  stay out of the terminal and return after close; no red egui ID-clash text in debug; agent click
-  filters the whole page; RAM open/closed per `docs/ram.md` § Stats page (08); layout at full
-  width, ~740 px, and ~450 px (KPI, charts, tables keep width; header and range selector do not
-  overlap; min pane ~420 px; compare `docs/design/midterm-spec/ref/midu-stats.jpg` where useful).
-- Stats AGENTS: one row per tool (OpenCode modes rolled up; no `powershell.exe -nol...` rows, no
-  tab titles); tooltip draws above the rows.
-- Stats AGENT TIME: not `0.0 h` with every row `1m`; sub-minute time shows seconds; Junie tokens
-  from `%USERPROFILE%\.junie\sessions\*\summary.json` when that file exists.
-- Stats MODELS legend: not "Other 100%" for known families (Anthropic, OpenAI, Google, xAI,
-  DeepSeek, Moonshot, Qwen, MiniMax, Mistral, Meta, Z.ai, OpenCode Zen free for `*-free`).
-- Terminal cell row: glyphs centered in the cell (OpenCode "+ New session" pill has equal space
-  above and below); Hack and Cascadia Mono compute to 14 px at 12 px and 15 px at 13 px (line gap
-  0), shorter than the 16–17 px Windows Terminal figure; win metrics would be 16–17 and are not
-  used; log once: `cell metrics:` in ankar-log.txt.
-- ConPTY: closing a tab or quitting does not leave OpenConsole.exe / "Console Window and PTY Host"
-  behind; the stats pane shows Ankar private bytes and console-host count (sampled via
-  `procs::private_bytes_mb` while the pane is open; see `docs/ram.md`).
 
 ## Leftovers
 
@@ -60,8 +52,6 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
 - RAM: release 1-tab idle in `docs/ram.md` snapshot; 3-tab, 10-tab, stats-open, and §07 B–E still unmeasured.
-- Viewer pane as a real layout leaf, so it splits the focused pane, not the whole tab area;
-  persist its ratio.
 - Esc focus: clicking the viewer does not take keyboard focus from the terminal.
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
 - Group keys are case-sensitive now; collapsed groups saved in lowercase need re-collapsing.

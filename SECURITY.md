@@ -2,6 +2,11 @@
 
 ## Supported versions
 
+| Version | Supported |
+|---|---|
+| 0.1.2 | yes |
+| earlier | no |
+
 Security fixes go into the latest release. Older installers are not patched in place.
 
 ## Reporting a vulnerability
@@ -12,7 +17,7 @@ Use a [GitHub private security advisory](https://github.com/MtGhozt/Ankar/securi
 
 Ankar is a local Windows terminal. It has no accounts and sends no telemetry.
 
-The only network call is an optional check for a newer release on GitHub. It stays off unless you turn it on. That check is not in the app yet; this is the intended behaviour.
+The only network use is an optional check for a newer release on GitHub (`check_updates` in Settings, default on). Turning it off avoids outbound traffic except when you run **Check for updates now** or **Update & Restart**.
 
 Usage stats read local agent metadata only (OpenCode, Cursor, Junie, and Ankar's own launcher timings). They are read-only. They never open credential files (`auth.json`, `cli-config.json`, Cursor's `store.db`) and never read prompt or message text.
 

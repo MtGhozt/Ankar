@@ -27,7 +27,7 @@ Coding agents working on this repo start at [`AGENTS.md`](AGENTS.md).
 
 ## Install
 
-Download `Ankar-Setup-0.1.1.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. With **Check for updates** on in Settings (default), Ankar can notice a newer release and install it via **Update & Restart** from the tab-bar pill; you can still install from Releases anytime.
+Download `Ankar-Setup-0.1.2.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. With **Check for updates** on in Settings (default), Ankar can notice a newer release and install it via **Update & Restart** from the tab-bar pill; you can still install from Releases anytime.
 
 The setup wizard (English or Español) installs per-user to `%LOCALAPPDATA%\Ankar` by default. **Core** is required (`ankar.exe`, bundled ConPTY, Start menu shortcut). Optional components: add the install folder to your user **PATH**, a **desktop** shortcut, and an Explorer folder context entry **Open in Ankar**. Finish can launch Ankar. Silent install: `Ankar-Setup-<version>.exe /S`. Uninstall removes the install folder only; settings and sessions under `%APPDATA%\ankar` are kept.
 

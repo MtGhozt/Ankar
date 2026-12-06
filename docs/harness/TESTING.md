@@ -11,6 +11,8 @@ cargo test
 Run all three before every code commit. `cargo test` is a debug build: egui/epaint debug
 asserts only fire there, so a release-only check is not enough.
 
+As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
+
 ## What to test, and how
 
 - Bugs start with a failing test that reproduces the report. Run it red, then fix.
@@ -70,6 +72,13 @@ Use these, and say in the report what was not verified by eye:
   RUST_LOG) for PTY queries/replies; `ankar=trace` adds every key pressed with Ctrl.
 - Palette → "Debug: check colors (log)": logs painted vs read-back pixels.
 - `docs/ram.md` for memory, read with `Get-Process ankar`.
+
+## Debug-only helpers
+
+- **App data:** debug builds read and write `%APPDATA%\Ankar-dev` (config, sessions, logs,
+  `update.json`); release uses `%APPDATA%\ankar`. The tab bar shows a **DEV** label in debug.
+- **Fake update version:** debug builds only — `$env:ANKAR_UPDATE_FAKE_VERSION="0.9.9"; cargo run`
+  makes the update checker treat that semver as the latest release (UI/check paths without GitHub).
 
 ## Tooling gotchas
 

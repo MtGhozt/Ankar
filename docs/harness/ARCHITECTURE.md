@@ -38,7 +38,12 @@ Term events  -> event thread -> replies written back to the PTY (logged at debug
 UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) -> paint_grid
 ```
 
-- OSC titles (256) and notice bodies (512) drop control characters before the sidebar or inbox.
+- OSC titles (`TITLE_MAX` 256) and notice bodies (`NOTICE_MAX` 512) pass through
+  `terminal/safe.rs` control-character stripping before the sidebar or inbox.
+- User paste: optional multiline confirm; `sanitize_paste` drops C0 except tab/newlines before the PTY.
+  OSC 52 writes are capped (`OSC52_MAX`); clipboard reads from the program are refused.
+- Ctrl+Click links: `terminal/links.rs` finds targets; `safe.rs` / `browser_url_allowed` allow only
+  `http`/`https` URLs and existing local paths. Other schemes, UNC, and controls in the target are rejected.
 - `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
 - Scrollback search (`terminal/search.rs`) scans the session's grid in place and keeps
   match positions only. It scrolls with `scroll_display`, not a second resize path.
@@ -90,10 +95,30 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 | File | Writer | Notes |
 |---|---|---|
-| `%APPDATA%\ankar\config.toml` | `Config::save` | temp file then rename (same as `sessions.json`); a parse error keeps the file, uses defaults, and toasts the first error line |
-| `%APPDATA%\ankar\sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit |
-| `%APPDATA%\ankar\ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
-| `%APPDATA%\ankar\update.json` | `update` | last GitHub check (unix time) and the version hidden by Later |
+| `%APPDATA%\ankar\config.toml` (release) or `%APPDATA%\Ankar-dev\config.toml` (debug) | `Config::save` | temp file then rename (same as `sessions.json`); a parse error keeps the file, uses defaults, and toasts the first error line |
+| same folder `sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit; Home is not stored |
+| same folder `ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
+| same folder `update.json` | `update` | last GitHub check (unix time) and the version hidden by Later |
+
+`config::app_data_folder_name()` picks `ankar` vs `Ankar-dev` from `cfg!(debug_assertions)`.
+
+## Home and i18n
+
+- `home.rs` paints the permanent Home chip (no ConPTY). Prompt submit opens a new default-shell tab
+  in the active tab's cwd and optionally sends the line; `sysinfo.rs` loads CPU/RAM/disk on a thread.
+- `i18n.rs` resolves `Key` strings from `language` in config (en/es). Charts in agent usage keep some
+  English section titles outside the translated cards.
+
+## Updates and PATH
+
+- `update::UpdateState`: when `check_updates` is on, at most one GitHub latest-release GET per day
+  (`ankar-update` thread, WinHTTP, 10 s timeout). A newer tag shows the tab-bar pill; download runs on
+  `ankar-update-dl`. Release assets: `SHA256SUMS.txt` and `Ankar-Setup-<version>.exe`. The installer
+  hash is checked with CNG SHA-256 before run. Progress UI; then `/S /RELAUNCH` on the saved installer
+  and quit (shells confirm first). Startup calls `cleanup_stale_downloads` under `%TEMP%\ankar-update`.
+  Debug only: `ANKAR_UPDATE_FAKE_VERSION` can pretend a newer semver for UI tests.
+- `winpath.rs`: hidden `ankar --path-add <dir>` / `--path-remove <dir>` edits the user PATH without
+  NSIS's 1024-character cap; the installer uses these and records `PathComponent` for silent updates.
 
 ## Groups
 
