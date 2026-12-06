@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fixed: installer could wipe the user PATH when it was longer than 1024 characters.
 - Security: multiline paste confirmation and paste sanitization; OSC 52 read denied and writes capped;
   Ctrl+Click limited to `http`/`https` and existing local files; OSC/window titles sanitized; spawn
   paths and launcher commands quoted so folder names cannot chain shell commands; broken `config.toml`

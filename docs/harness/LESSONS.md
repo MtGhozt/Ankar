@@ -229,8 +229,10 @@ Guard: CLI parse/attach tests; any release-only stdout/stderr needs the same att
 
 ## 2026-12-05 — Installer truncated the user PATH
 Symptom: a long user PATH became only the install directory after installing Ankar.
-Root cause: NSIS `ReadRegStr` stops at `NSIS_MAX_STRLEN` (1024) and the script wrote that short string back.
+Root cause: NSIS caps strings at `NSIS_MAX_STRLEN` (1024); `ReadRegStr` on PATH returns a truncated
+value and writing it back wipes the rest.
 Fix: hidden `ankar.exe --path-add <dir>` and `--path-remove <dir>` (not in `--help`) edit
 `HKCU\Environment\Path` with a dynamic buffer, keep `REG_SZ`/`REG_EXPAND_SZ`, and broadcast
-`WM_SETTINGCHANGE`. The installer must call these instead of NSIS registry strings.
-Guard: `winpath` tests (long value, no duplicate, remove one entry, `%USERPROFILE%` kept, never drop entries).
+`WM_SETTINGCHANGE`.
+Guard: never edit user PATH with NSIS string/registry ops; the installer calls those helpers only.
+`winpath` tests: long value, no duplicate, remove one entry, `%USERPROFILE%` kept, never drop entries.
