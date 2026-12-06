@@ -277,6 +277,23 @@ fn parse_wh(s: &str) -> Option<[f32; 2]> {
     }
 }
 
+/// Shell icons are shown at 256 px or smaller. The file is 1024² RGBA (~4 MB).
+fn window_icon() -> anyhow::Result<std::sync::Arc<egui::IconData>> {
+    let image = image::load_from_memory_with_format(
+        include_bytes!("../assets/ankar-icon.png"),
+        image::ImageFormat::Png,
+    )
+    .context("decode embedded window icon")?
+    .into_rgba8();
+    let image = image::imageops::resize(&image, 256, 256, image::imageops::FilterType::Lanczos3);
+    let (width, height) = image.dimensions();
+    Ok(std::sync::Arc::new(egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }))
+}
+
 fn finish_path(result: Result<(), String>) -> ! {
     if let Err(err) = result {
         eprintln!("ankar: {err}");
@@ -318,6 +335,8 @@ fn main() -> anyhow::Result<()> {
     if let Ok(path) = config::Config::config_path() {
         log::info!("config {}", path.display());
     }
+    #[cfg(debug_assertions)]
+    procs::memlog("process start");
 
     let window_size = match window_override {
         Some(size) => {
@@ -341,10 +360,11 @@ fn main() -> anyhow::Result<()> {
     }
 
     let title = format!("Ankar ({BUILD_MARK})");
-    let window_icon = std::sync::Arc::new(
-        eframe::icon_data::from_png_bytes(include_bytes!("../assets/ankar-icon.png"))
-            .context("decode embedded window icon")?,
-    );
+    #[cfg(debug_assertions)]
+    procs::memlog("before icon");
+    let window_icon = window_icon()?;
+    #[cfg(debug_assertions)]
+    procs::memlog("before window");
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(window_size)

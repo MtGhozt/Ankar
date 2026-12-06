@@ -192,3 +192,35 @@ Same counter as the baseline: `Get-Process` `TotalProcessorTime` over 10 s, 16 l
 | Minimized | 0% / 0% | 0% / 0% |
 
 The focused after sample was held in the foreground for 14 of 20 half-second checks (141 ms of CPU). That is the git refresh, which still runs every 5 s while the window is focused. Unfocused and minimized were under one scheduler quantum in 10 s (reported 0 ms). A debug build logged 76 frames in the first 10 s (startup tooltips) and 0 frames in the next 10 s. The terminal cursor style is still `blinking: false`, so a focused idle terminal does not pay a blink timer.
+
+## Startup checkpoints 2026-12-06 (prompt 43)
+
+Where the Home-only ~80 MB goes. Debug `ANKAR_MEMLOG=1`, `--window-size=1280x800`. Private MB from `PrivateUsage` (integer). GPU: NVIDIA GeForce RTX 4060. Ankar-dev restored a shell (`first pty` before app init), so this is not the Home-only protocol. "Before" is the full-size window icon; "After" decodes it at 256 px.
+
+| Checkpoint | Before | After |
+|---|---:|---:|
+| process start | 2 | 2 |
+| before icon | 2 | 2 |
+| before window | 6 | 2 |
+| window / GL context | 70 | 66 |
+| fonts loaded | 70 | 66 |
+| Home sysinfo | 70 | 66 |
+| app init | 74 | 69 |
+| first frame | 81 | 77 |
+| idle 30 s | 80 | 76 |
+
+Suspects, after the first frame:
+
+| Suspect | Measured |
+|---|---|
+| Font atlas | 2048×32, fill 0.01, **0.25 MB**. Faces: AnkarIcons, AnkarSymbols, Hack, Inter, InterMedium, egui-icons. No Ubuntu-Light, no emoji. Segoe fallback not loaded. |
+| egui textures | 9 textures, **0.26 MB** (the atlas plus eight 18×18 logos) |
+| syntect / stats | not loaded |
+| Home sysinfo | same private MB as "fonts loaded" |
+| Window icon | `ankar-icon.png` is 1024×1024. RGBA is 4 MB, kept on the window icon. |
+| Threads | 14 threads at the GL checkpoint, 21 at idle. The 64 MB step is not stacks. |
+| Embedded files | fonts and PNGs on disk are under 1 MB together, except the two 1024² PNGs (icon 76 KB, `ankar.png` not decoded at startup) |
+
+The step from "before window" (2 MB) to "GL context" (66 MB) is the glow window on this NVIDIA driver: about **64 MB**. Turning accesskit off was already tried (Experiments, above) and did not move private bytes. No further cut there.
+
+Decoding the window icon at 256 px (shell icons are not shown larger) drops about **4 MB**. Debug idle 80 → 76. Release, same restored session and window size, ~8 s: **87.6 → 83.9** private (WS 81.1 → 77.2). Home-only and 3-tab were not driven again; the icon cost is in the process either way. Not verified by eye. Release `ankar.exe` is 12,701,696 bytes.

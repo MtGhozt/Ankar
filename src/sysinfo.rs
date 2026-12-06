@@ -55,6 +55,8 @@ pub fn refresh(shell: String) {
             if let Ok(mut slot) = CACHE.lock() {
                 *slot = Some(snap);
             }
+            #[cfg(debug_assertions)]
+            crate::procs::memlog("home sysinfo");
         });
     if let Err(err) = spawned {
         BUSY.store(false, Ordering::Release);

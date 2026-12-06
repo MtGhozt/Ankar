@@ -94,6 +94,8 @@ impl AnkarApp {
         launch_dir: Option<PathBuf>,
         restore_window: bool,
     ) -> anyhow::Result<Self> {
+        #[cfg(debug_assertions)]
+        crate::procs::memlog("gl context");
         ui_theme::apply(&cc.egui_ctx);
         let (config, config_error) = Config::load_or_create().unwrap_or_else(|e| {
             log::warn!("config load error: {e}");
@@ -137,6 +139,8 @@ impl AnkarApp {
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
         let window_geom = if restore_window { place_saved_window(cc) } else { None };
+        #[cfg(debug_assertions)]
+        crate::procs::memlog("app init");
         Ok(Self {
             workspace,
             config,
@@ -447,6 +451,37 @@ impl AnkarApp {
     }
 }
 
+#[cfg(debug_assertions)]
+fn log_startup_textures(ctx: &egui::Context) {
+    if std::env::var_os("ANKAR_MEMLOG").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+    let (w, h, fill, faces) = ctx.fonts(|f| {
+        let [w, h] = f.font_image_size();
+        let faces: Vec<&str> = f.definitions().font_data.keys().map(String::as_str).collect();
+        (w, h, f.font_atlas_fill_ratio(), faces.join(" "))
+    });
+    log::info!("mem font atlas: {w}x{h} fill {fill:.2} faces {faces}");
+    let tex = ctx.tex_manager();
+    let tex = tex.read();
+    let mut total = 0usize;
+    for (_, meta) in tex.allocated() {
+        total += meta.bytes_used();
+        log::info!(
+            "mem tex: {} {}x{} {:.2} MB",
+            meta.name,
+            meta.size[0],
+            meta.size[1],
+            meta.bytes_used() as f64 / (1024.0 * 1024.0)
+        );
+    }
+    log::info!(
+        "mem egui textures: {} totalling {:.2} MB",
+        tex.num_allocated(),
+        total as f64 / (1024.0 * 1024.0)
+    );
+}
+
 impl eframe::App for AnkarApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         // shortcut: 2048 is egui's default atlas side; GL_MAX_TEXTURE_SIZE (16384) makes a 2 MB strip for 12 px glyphs. Raise it if the atlas fill ratio stays high.
@@ -479,6 +514,13 @@ impl eframe::App for AnkarApp {
                 crate::procs::memlog("first frame");
                 if !self.files.syntect_loaded() {
                     crate::procs::memlog("syntect: not loaded");
+                }
+                if std::env::var_os("ANKAR_MEMLOG").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                    log_startup_textures(ui.ctx());
+                    let _ = std::thread::Builder::new().name("ankar-mem-idle".into()).spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        crate::procs::memlog("idle 30s");
+                    });
                 }
             }
         }
