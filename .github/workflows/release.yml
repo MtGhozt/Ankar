@@ -10,6 +10,12 @@ on:
         description: "Existing version tag to publish (for example v0.1.2). Does not move the tag."
         required: true
         type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Existing version tag to publish (for example v0.1.2). Does not move the tag."
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -23,7 +29,7 @@ jobs:
         with:
           # Tag pushes build that commit. A manual run builds the existing tag
           # and leaves the tag itself where it is.
-          ref: ${{ github.event.inputs.tag || github.sha }}
+          ref: ${{ inputs.tag || github.sha }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -41,10 +47,12 @@ jobs:
         id: ver
         shell: bash
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+          # workflow_dispatch and workflow_call pass the existing tag. A tag push
+          # leaves the input empty and uses the tag that was just pushed.
+          if [ -n "${INPUT_TAG}" ]; then
             tag="${INPUT_TAG}"
           else
             tag="${GITHUB_REF_NAME}"

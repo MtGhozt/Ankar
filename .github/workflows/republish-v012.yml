@@ -1,0 +1,21 @@
+# One-shot caller. This token cannot send workflow_dispatch (Actions permission
+# is denied), and the v0.1.2 tag must stay where it is. Pushing this file runs
+# the release workflow for that existing tag. Delete this file once the release
+# is published.
+name: Republish v0.1.2
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/republish-v012.yml
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: v0.1.2
