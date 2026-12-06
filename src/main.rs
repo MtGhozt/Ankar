@@ -31,6 +31,7 @@ mod terminal;
 mod ui_theme;
 mod update;
 mod window_watch;
+mod winpath;
 
 use anyhow::Context;
 use std::ffi::OsStr;
@@ -48,6 +49,10 @@ enum Cli {
         window_size: Option<[f32; 2]>,
         dir: Option<PathBuf>,
     },
+    /// Hidden installer helpers. Not listed in `--help`.
+    PathAdd(String),
+    PathRemove(String),
+    Fail(&'static str),
 }
 
 /// `args` is `std::env::args_os()` without argv0.
@@ -77,6 +82,25 @@ where
                 window_size = parse_wh(&val.as_ref().to_string_lossy());
             }
             continue;
+        }
+        if arg == "--path-add" || arg == "--path-remove" {
+            let adding = arg == "--path-add";
+            let Some(dir) = iter.next() else {
+                return Cli::Fail(if adding {
+                    "--path-add needs a directory"
+                } else {
+                    "--path-remove needs a directory"
+                });
+            };
+            let dir = dir.as_ref().to_string_lossy().into_owned();
+            if dir.is_empty() {
+                return Cli::Fail("directory is empty");
+            }
+            return if adding {
+                Cli::PathAdd(dir)
+            } else {
+                Cli::PathRemove(dir)
+            };
         }
         if text.starts_with('-') {
             continue;
@@ -252,11 +276,25 @@ fn parse_wh(s: &str) -> Option<[f32; 2]> {
     }
 }
 
+fn finish_path(result: Result<(), String>) -> ! {
+    if let Err(err) = result {
+        eprintln!("ankar: {err}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = parse_cli(std::env::args_os().skip(1));
     let (window_override, raw_dir) = match cli {
         Cli::Version => print_and_exit(&version_text()),
         Cli::Help => print_and_exit(&help_text()),
+        Cli::PathAdd(dir) => finish_path(winpath::add_user_path(&dir)),
+        Cli::PathRemove(dir) => finish_path(winpath::remove_user_path(&dir)),
+        Cli::Fail(msg) => {
+            eprintln!("ankar: {msg}");
+            std::process::exit(1);
+        }
         Cli::Run { window_size, dir } => (window_size, dir),
     };
 

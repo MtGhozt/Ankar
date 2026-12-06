@@ -226,3 +226,11 @@ Root cause: the Windows GUI subsystem starts with no console, so `println!` had 
 Fix: `--version` and `--help` call `AttachConsole(ATTACH_PARENT_PROCESS)` (or allocate a console if
 there is no parent) before printing (95987c6).
 Guard: CLI parse/attach tests; any release-only stdout/stderr needs the same attach path.
+
+## 2026-12-05 — Installer truncated the user PATH
+Symptom: a long user PATH became only the install directory after installing Ankar.
+Root cause: NSIS `ReadRegStr` stops at `NSIS_MAX_STRLEN` (1024) and the script wrote that short string back.
+Fix: hidden `ankar.exe --path-add <dir>` and `--path-remove <dir>` (not in `--help`) edit
+`HKCU\Environment\Path` with a dynamic buffer, keep `REG_SZ`/`REG_EXPAND_SZ`, and broadcast
+`WM_SETTINGCHANGE`. The installer must call these instead of NSIS registry strings.
+Guard: `winpath` tests (long value, no duplicate, remove one entry, `%USERPROFILE%` kept, never drop entries).
