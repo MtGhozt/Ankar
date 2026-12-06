@@ -29,6 +29,7 @@ mod status;
 mod sysinfo;
 mod terminal;
 mod ui_theme;
+mod update;
 mod window_watch;
 
 use anyhow::Context;

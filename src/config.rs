@@ -98,6 +98,9 @@ pub struct Config {
     /// OSC 52 may write the clipboard (capped). Reads from the program are always refused.
     #[serde(default = "default_true")]
     pub osc52_write: bool,
+    /// HTTPS GET of the GitHub releases API at startup, at most once a day.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
     /// Collapsed project group keys in the sidebar.
     #[serde(default)]
     pub collapsed_groups: Vec<String>,
@@ -144,6 +147,7 @@ impl Default for Config {
             dim_inactive_panes: true,
             confirm_multiline_paste: true,
             osc52_write: true,
+            check_updates: true,
             collapsed_groups: Vec::new(),
             log_level: "info".into(),
             config_version: CONFIG_VERSION,
@@ -408,6 +412,9 @@ confirm_multiline_paste = {confirm_multiline_paste}
 # OSC 52 clipboard write from the program (reads are always refused), capped at 1 MB
 osc52_write = {osc52_write}
 
+# Check GitHub for a newer release at most once a day (no telemetry)
+check_updates = {check_updates}
+
 # Log filter for %APPDATA%\ankar\ankar-log.txt (RUST_LOG overrides): error | warn | info | debug | ankar=debug
 log_level = "{log_level}"
 
@@ -445,6 +452,7 @@ color = "#8A8A8A"
             dim_inactive_panes = self.dim_inactive_panes,
             confirm_multiline_paste = self.confirm_multiline_paste,
             osc52_write = self.osc52_write,
+            check_updates = self.check_updates,
             log_level = self.log_level,
             config_version = self.config_version,
         );

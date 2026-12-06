@@ -20,6 +20,7 @@ after pinned and other saved tabs are restored.
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
 | `ankar-stats` | `stats::loader` | stats snapshot (`compute` on a background thread) |
 | `ankar-restore` | `AnkarApp::pump_deferred_sessions` | spawns deferred restored panes after the first frame |
+| `ankar-update` | `update::UpdateState` | one HTTPS GET of the GitHub latest-release API; 10 s timeouts |
 | unnamed | `handoff_conpty_teardown` | ConPTY teardown worker (`conpty_teardown_worker`) |
 | unnamed | `stats::panel` | private-bytes sample (`private_bytes_mb`, console-host count) while the stats pane is open |
 
@@ -92,6 +93,7 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 | `%APPDATA%\ankar\config.toml` | `Config::save` | temp file then rename (same as `sessions.json`); a parse error keeps the file, uses defaults, and toasts the first error line |
 | `%APPDATA%\ankar\sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit |
 | `%APPDATA%\ankar\ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
+| `%APPDATA%\ankar\update.json` | `update` | last GitHub check (unix time) and the version hidden by Later |
 
 ## Groups
 

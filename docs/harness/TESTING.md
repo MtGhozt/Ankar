@@ -23,6 +23,7 @@ asserts only fire there, so a release-only check is not enough.
   `files::tree_menu_labels`, `files::tree_menu_cwd`,
   `window_watch::changes/layout_untrusted`,
   `procs::has_foreground_child`, `layout::new_session_cwd`, `config::migrate`,
+  `update::version_is_newer`, `update::parse_latest`, `update::check_is_due`,
   `search::find_matches/wrap_step`).
 - Panels that are hard to click headlessly (changes pane, inbox): render a few frames with
   `run_ui` and fake state so egui's debug asserts (id clashes, layout) still run.

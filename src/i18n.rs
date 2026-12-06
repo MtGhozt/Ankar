@@ -162,6 +162,17 @@ pub enum Key {
     DontAskAgain,
     UpdatedAgo,
     ConfigParse,
+    CheckUpdatesStartup,
+    CheckUpdatesNow,
+    UpdateChecking,
+    UpdateUpToDate,
+    UpdateAvailable,
+    UpdatePill,
+    ReleaseNotes,
+    UpdateRestart,
+    Later,
+    UpdateComingSoon,
+    UpdateCheckFailed,
 }
 
 #[cfg(test)]
@@ -287,6 +298,17 @@ const ALL: &[Key] = &[
     Key::DontAskAgain,
     Key::UpdatedAgo,
     Key::ConfigParse,
+    Key::CheckUpdatesStartup,
+    Key::CheckUpdatesNow,
+    Key::UpdateChecking,
+    Key::UpdateUpToDate,
+    Key::UpdateAvailable,
+    Key::UpdatePill,
+    Key::ReleaseNotes,
+    Key::UpdateRestart,
+    Key::Later,
+    Key::UpdateComingSoon,
+    Key::UpdateCheckFailed,
 ];
 
 impl Key {
@@ -457,6 +479,26 @@ fn row(key: Key) -> (&'static str, &'static str) {
             "Could not read config.toml: {line}",
             "No se pudo leer config.toml: {line}",
         ),
+        Key::CheckUpdatesStartup => (
+            "Check for updates on startup (contacts GitHub only)",
+            "Buscar actualizaciones al iniciar (solo contacta a GitHub)",
+        ),
+        Key::CheckUpdatesNow => ("Check for updates now", "Buscar actualizaciones ahora"),
+        Key::UpdateChecking => ("Checking…", "Buscando…"),
+        Key::UpdateUpToDate => ("You're up to date", "Estás al día"),
+        Key::UpdateAvailable => (
+            "Update available: v{version}",
+            "Actualización disponible: v{version}",
+        ),
+        Key::UpdatePill => ("Update v{version}", "Actualización v{version}"),
+        Key::ReleaseNotes => ("Release notes", "Notas de la versión"),
+        Key::UpdateRestart => ("Update & Restart", "Actualizar y reiniciar"),
+        Key::Later => ("Later", "Más tarde"),
+        Key::UpdateComingSoon => ("Coming soon", "Próximamente"),
+        Key::UpdateCheckFailed => (
+            "Could not check for updates: {detail}",
+            "No se pudo buscar actualizaciones: {detail}",
+        ),
     }
 }
 
@@ -495,7 +537,7 @@ mod tests {
     #[test]
     fn every_key_has_en_and_es() {
         assert_eq!(
-            Key::ConfigParse as usize + 1,
+            Key::UpdateCheckFailed as usize + 1,
             Key::all().len(),
             "Key::all must list every variant"
         );

@@ -73,6 +73,7 @@ pub struct AnkarApp {
     restore_rx: Option<std::sync::mpsc::Receiver<RestoredPane>>,
     /// The first frame only paints. The worker starts on the next one.
     saw_first_frame: bool,
+    updates: crate::update::UpdateState,
 }
 
 struct RestoredPane {
@@ -161,6 +162,7 @@ impl AnkarApp {
             deferred_spawns,
             restore_rx: None,
             saw_first_frame: false,
+            updates: crate::update::UpdateState::load(),
         })
     }
 
@@ -426,6 +428,7 @@ impl eframe::App for AnkarApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.updates.tick(ui.ctx(), self.config.check_updates);
         // Second entry: the first frame has already been painted.
         #[cfg(debug_assertions)]
         {
@@ -564,7 +567,11 @@ impl eframe::App for AnkarApp {
                     &mut self.show_profile_menu,
                     &self.config,
                     &mut self.logos,
-                    BarRight { changes: changes.map(|c| (c, changes_shown)), inbox_open: self.inbox.is_open() },
+                    BarRight {
+                        changes: changes.map(|c| (c, changes_shown)),
+                        inbox_open: self.inbox.is_open(),
+                        updates: &mut self.updates,
+                    },
                 );
                 if clicks.stats {
                     self.stats.toggle();
@@ -585,6 +592,7 @@ impl eframe::App for AnkarApp {
                     }
                 }
             });
+        self.updates.draw_popover(ui, self.config.language);
 
         // Manual panel widths — egui's built-in SidePanel resize fought PanelState
         // and bounced on release. We own the width via exact_size + drag handles.
@@ -1019,6 +1027,7 @@ impl eframe::App for AnkarApp {
             &self.workspace.profiles,
             &config_path,
             !self.config_load_failed,
+            &mut self.updates,
         ) {
             match action {
                 SettingsAction::OpenConfigInExplorer => {
@@ -1170,9 +1179,9 @@ fn draw_tab_bar(
     show_menu: &mut bool,
     config: &Config,
     logos: &mut LogoAtlas,
-    right: BarRight,
+    right: BarRight<'_>,
 ) -> BarClicks {
-    let BarRight { changes, inbox_open } = right;
+    let BarRight { changes, inbox_open, updates } = right;
     let bar_rect = ui.max_rect();
     // Registered first, so every control added later wins the pointer; what is left of the
     // bar is the window's drag handle (double click toggles maximize).
@@ -1199,10 +1208,11 @@ fn draw_tab_bar(
     let content = slots.content;
     let changes_label = changes.map(|((added, removed), open)| (changes::bar_label(ui, added, removed), open));
     let changes_w = changes_label.as_ref().map_or(0.0, |(g, _)| g.size().x + 32.0 + 6.0);
+    let pill_w = updates.pill_width(ui, config.language);
     // The right icons get their own slot; tabs shrink and are clipped to what is left, so
     // they can never slide under the icons and steal their hover.
     let right_rect = egui::Rect::from_min_max(
-        egui::pos2(content.right() - RIGHT_ICONS_W - INBOX_W - changes_w, content.top()),
+        egui::pos2(content.right() - RIGHT_ICONS_W - INBOX_W - changes_w - pill_w, content.top()),
         content.max,
     );
     let left_rect = egui::Rect::from_min_max(
@@ -1576,6 +1586,7 @@ fn draw_tab_bar(
                 ui.add_space(6.0);
                 clicks.changes = changes::bar_button(ui, galley, open).clicked();
             }
+            updates.draw_bar_pill(ui, config.language);
         },
     );
 
@@ -1593,9 +1604,10 @@ fn draw_tab_bar(
 
 /// State of the right-hand tab-bar buttons: the repo's (+N, -N) and whether the changes pane
 /// shows here (`None` outside a git repo), and whether the inbox is open.
-struct BarRight {
+struct BarRight<'a> {
     changes: Option<((u32, u32), bool)>,
     inbox_open: bool,
+    updates: &'a mut crate::update::UpdateState,
 }
 
 /// Right-hand tab-bar buttons clicked this frame.

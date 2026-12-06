@@ -46,6 +46,7 @@ impl SettingsModal {
         profiles: &[ShellProfile],
         config_path: &std::path::Path,
         can_save: bool,
+        updates: &mut crate::update::UpdateState,
     ) -> Option<SettingsAction> {
         if !self.open {
             return None;
@@ -115,6 +116,7 @@ impl SettingsModal {
                                             config_path,
                                             can_save,
                                             &mut self.dirty,
+                                            updates,
                                         );
                                     }
                                 });
@@ -234,6 +236,7 @@ fn draw_general(
     config_path: &std::path::Path,
     can_save: bool,
     dirty: &mut bool,
+    updates: &mut crate::update::UpdateState,
 ) -> Option<SettingsAction> {
     let mut action = None;
     let lang = config.language;
@@ -292,6 +295,16 @@ fn draw_general(
             *dirty = true;
         }
     });
+    ui.add_space(12.0);
+    let mut check_updates = config.check_updates;
+    let toggle = ui.checkbox(&mut check_updates, t(lang, Key::CheckUpdatesStartup));
+    pointing_hand_on_hover(ui, &toggle);
+    if toggle.changed() {
+        config.check_updates = check_updates;
+        *dirty = true;
+    }
+    ui.add_space(6.0);
+    updates.draw_settings(ui, lang);
     ui.add_space(12.0);
     ui.label(ui_theme::text_sub(t(lang, Key::ConfigFile)));
     ui.horizontal_wrapped(|ui| {
