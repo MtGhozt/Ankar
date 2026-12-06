@@ -85,7 +85,6 @@ impl ShellKind {
 pub struct ShellProfile {
     pub id: String,
     pub name: String,
-    #[allow(dead_code)]
     pub kind: ShellKind,
     pub program: String,
     pub args: Vec<String>,

@@ -18,7 +18,8 @@ update check (Settings toggle).
 | Path | What lives there |
 |---|---|
 | `src/main.rs` | entry point, logging setup, window options, build mark |
-| `src/app.rs` | `AnkarApp`: frame loop, tab bar, panels, shortcuts, splits, viewer pane, zoom |
+| `src/app.rs` | `AnkarApp`: frame loop, panels, shortcuts, splits, viewer pane, zoom |
+| `src/tab_bar.rs` | tab strip, caption buttons, chromeless edge resize |
 | `src/sidebar.rs` | Sessions list (groups, rows, filters, search) and the Sessions/Files switch |
 | `src/files.rs` | file tree (browse only) and the read-only viewer pane |
 | `src/footer.rs`, `src/gitinfo.rs` | shell footer chips; git branch, changed files, +/- counts |

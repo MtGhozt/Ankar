@@ -24,6 +24,7 @@ mod persist;
 mod procs;
 mod shell;
 mod sidebar;
+mod tab_bar;
 mod stats;
 mod status;
 mod sysinfo;

@@ -78,8 +78,9 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 ## Layout and panels (top to bottom, left to right)
 
-- Top: full-width tab bar (`Panel::top`, declared before the sidebar, 37 px): toggle at
-  top-left (`strip_slots`), tabs, then "± +N -N", inbox, stats, caption buttons.
+- Top: full-width tab bar (`tab_bar::draw_tab_bar`, hosted by `Panel::top` in `app`, declared
+  before the sidebar, 37 px): toggle at top-left (`strip_slots`), tabs, then "± +N -N", inbox,
+  stats, caption buttons.
 - Left: sidebar (`Panel::left`, width 180..420, persisted): Sessions/Files switch row, then
   the list or the file tree.
 - Bottom: shell footer (39 px) only when the active tab is a plain shell; the cd picker
