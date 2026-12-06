@@ -177,6 +177,15 @@ impl OscScanner {
                         }
                     }
                 }
+            } else if let Some(rest) = self.buf.strip_prefix(b"9;9;") {
+                // Windows Terminal cwd. Same rule: the path may contain `;`.
+                if let Ok(payload) = std::str::from_utf8(rest) {
+                    if let Some(path) = parse_osc99(payload) {
+                        if let Ok(mut guard) = self.cwd.lock() {
+                            *guard = Some(path);
+                        }
+                    }
+                }
             }
         }
         Mode::Ground
@@ -200,6 +209,24 @@ fn parse_osc7(payload: &str) -> Option<PathBuf> {
         decoded
     };
     Some(PathBuf::from(path))
+}
+
+/// OSC `9;9;<path>` (Windows Terminal). Quotes around the path are optional.
+fn parse_osc99(payload: &str) -> Option<PathBuf> {
+    let trimmed = payload.trim().trim_matches('"').trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let abs = trimmed.starts_with(['/', '\\'])
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'));
+    if !abs {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
 }
 
 fn is_local_host(host: &str) -> bool {
@@ -433,6 +460,30 @@ mod tests {
             Some(PathBuf::from("C:/trunc"))
         );
         assert_eq!(scan_cwd(&[b"\x1b]2;C:\\not-osc7\x07"]), None);
+        assert_eq!(
+            scan_cwd(&[b"\x1b]7;file://localhost/C:/Users/Mat%C3%ADas/a%20b%26c\x07"]),
+            Some(PathBuf::from("C:/Users/Matías/a b&c"))
+        );
+    }
+
+    #[test]
+    fn osc99_windows_paths_set_cwd_and_are_not_notices() {
+        let path = "C:\\Program Files\\A & B\\Matías";
+        let info = Arc::new(Mutex::new(AgentInfo::default()));
+        let cwd = Arc::new(Mutex::new(None));
+        let mut scanner = OscScanner::new(info.clone(), cwd.clone());
+        let mut bytes = b"\x1b]9;9;".to_vec();
+        bytes.extend(path.as_bytes());
+        bytes.push(0x07);
+        scanner.feed(&bytes);
+        assert_eq!(cwd.lock().unwrap().as_deref(), Some(std::path::Path::new(path)));
+        assert!(info.lock().unwrap().notice.is_none());
+        assert_eq!(
+            scan_cwd(&[b"\x1b]9;9;\"C:\\Users\\Mat\xc3\xadas\"\x07"]),
+            Some(PathBuf::from("C:\\Users\\Matías"))
+        );
+        assert_eq!(scan_cwd(&[b"\x1b]9;9;not-absolute\x07"]), None);
+        assert_eq!(scan_cwd(&[b"\x1b]9;9;", b"C:\\a;b\x07"]), Some(PathBuf::from("C:\\a;b")));
     }
 
     #[test]

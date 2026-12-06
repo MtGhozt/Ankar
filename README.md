@@ -167,7 +167,7 @@ Bundled fonts under `assets/fonts/` — Inter (OFL-1.1) and Lucide icon subset (
 
 ## Colored paths in the prompt
 
-Ankar does **not** rewrite your prompt. Use a prompt engine inside the shell:
+Ankar wraps the shell prompt only to report the working directory. The text you see still comes from your prompt engine:
 
 ### oh-my-posh (PowerShell)
 
@@ -188,20 +188,9 @@ Invoke-Expression (&starship init powershell)
 
 Pick a theme that colors the cwd segment; alacritty_terminal already renders the ANSI colors Ankar receives.
 
-## Shell integration (opcional)
+## Shell integration
 
-Para que el visor de archivos siga los `cd` en PowerShell, agregá esto al final de `$PROFILE` (editándolo con el editor, p. ej. `cursor $PROFILE`, nunca con `Set-Content`), y **después** del init de oh-my-posh o starship si se usa:
-
-```powershell
-$__ankarPrompt = $function:prompt
-function prompt {
-  $loc = $executionContext.SessionState.Path.CurrentLocation
-  if ($loc.Provider.Name -eq 'FileSystem') { $Host.UI.RawUI.WindowTitle = $loc.ProviderPath }
-  & $__ankarPrompt
-}
-```
-
-(ConPTY traduce el cambio de título a OSC 0/2, y alacritty lo entrega como `Event::Title`.) Ankar no modifica el prompt por su cuenta.
+PowerShell, Command Prompt, and WSL bash report the directory on each prompt (OSC 7, OSC 9;9, and the window title). The tab, sidebar, and footer follow `cd` without a `$PROFILE` edit. A `$PROFILE` that also sets `WindowTitle` still works; Ankar wraps that prompt instead of replacing it.
 
 ## Privacy
 

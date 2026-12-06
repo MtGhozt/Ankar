@@ -109,10 +109,10 @@ pub(crate) fn sanitize_osc_text(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// OSC 9 message, or OSC 777 `notify`. ConPTY progress (`9;4`) is not a notice.
+/// OSC 9 message, or OSC 777 `notify`. ConPTY progress (`9;4`) and cwd (`9;9`) are not notices.
 pub(crate) fn osc_notification(payload: &str) -> Option<String> {
     if let Some(rest) = payload.strip_prefix("9;") {
-        if rest.starts_with("4;") {
+        if rest.starts_with("4;") || rest.starts_with("9;") {
             return None;
         }
         let text = sanitize_osc_text(rest, NOTICE_MAX);
@@ -204,6 +204,7 @@ mod tests {
         assert_eq!(sanitize_osc_text(&"y".repeat(600), NOTICE_MAX).chars().count(), NOTICE_MAX);
         assert_eq!(osc_notification("9;hello\x1b world").as_deref(), Some("hello world"));
         assert_eq!(osc_notification("9;4;1;50"), None);
+        assert_eq!(osc_notification(r"9;9;C:\Users\Matías\a & b"), None);
         let body = format!("777;notify;Title;{}", "z".repeat(600));
         assert_eq!(osc_notification(&body).unwrap().chars().count(), NOTICE_MAX);
         assert_eq!(

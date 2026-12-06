@@ -91,6 +91,59 @@ pub struct ShellProfile {
     pub args: Vec<String>,
 }
 
+/// One argv after `-Command`. No embedded `"` or newline, so Windows argv quoting and
+/// Windows PowerShell 5.1's quote strip leave `$` and the OSC bytes intact.
+const POWERSHELL_CWD_HOOK: &str = "$global:__ankarPrompt=$function:prompt; function global:prompt { $text = if ($global:__ankarPrompt) { & $global:__ankarPrompt }; $loc = $executionContext.SessionState.Path.CurrentLocation; if ($loc.Provider.Name -eq 'FileSystem') { $p = $loc.ProviderPath; $e = [char]27; $g = [char]7; $u = ([uri]$p).AbsoluteUri; try { [Console]::Write(('{0}]9;9;{1}{2}{0}]7;{3}{2}' -f $e, $p, $g, $u)); $Host.UI.RawUI.WindowTitle = $p } catch { } }; $text }";
+
+/// Bash runs this before each prompt. `printf` interprets `\033` in the format string.
+const WSL_CWD_HOOK: &str = r#"printf '\033]9;9;%s\007' "$PWD"; printf '\033]0;%s\007' "$PWD""#;
+
+pub fn powershell_args() -> Vec<String> {
+    vec![
+        "-NoLogo".into(),
+        "-NoExit".into(),
+        "-Command".into(),
+        POWERSHELL_CWD_HOOK.into(),
+    ]
+}
+
+/// cmd `PROMPT` value. `$E` is ESC; `$P` is the cwd. Prepended so a custom prompt still shows.
+pub fn cmd_prompt(existing: Option<&str>) -> String {
+    let base = existing.unwrap_or("").trim();
+    if base.contains("]9;9;") {
+        return base.to_string();
+    }
+    let base = if base.is_empty() { "$P$G" } else { base };
+    format!("$E]9;9;$P$E\\$E]0;$P$E\\{base}")
+}
+
+/// Keeps a distro's login shell. `WSLENV` is what lets the variable cross into Linux.
+/// shortcut: a bashrc that assigns `PROMPT_COMMAND` wins; wrap after rc if that shows up.
+pub fn wsl_prompt_command(existing: Option<&str>) -> String {
+    let base = existing.unwrap_or("").trim();
+    if base.contains("]9;9;") {
+        return base.to_string();
+    }
+    if base.is_empty() {
+        WSL_CWD_HOOK.to_string()
+    } else {
+        format!("{WSL_CWD_HOOK}; {base}")
+    }
+}
+
+pub fn wslenv_with_prompt(existing: Option<&str>) -> String {
+    let existing = existing.unwrap_or("");
+    let listed = existing.split(':').any(|entry| entry.split('/').next() == Some("PROMPT_COMMAND"));
+    if listed {
+        return existing.to_string();
+    }
+    if existing.is_empty() {
+        "PROMPT_COMMAND".into()
+    } else {
+        format!("{existing}:PROMPT_COMMAND")
+    }
+}
+
 impl ShellProfile {
     pub fn powershell() -> Self {
         let candidates = [
@@ -107,7 +160,7 @@ impl ShellProfile {
             name: "PowerShell".into(),
             kind: ShellKind::PowerShell,
             program,
-            args: vec!["-NoLogo".into()],
+            args: powershell_args(),
         }
     }
 
@@ -187,6 +240,12 @@ pub fn is_wsl_program(program: &str) -> bool {
         .rsplit(['\\', '/'])
         .next()
         .is_some_and(|name| name.eq_ignore_ascii_case("wsl.exe") || name.eq_ignore_ascii_case("wsl"))
+}
+
+pub fn is_cmd_program(program: &str) -> bool {
+    program.rsplit(['\\', '/']).next().is_some_and(|name| {
+        name.eq_ignore_ascii_case("cmd.exe") || name.eq_ignore_ascii_case("cmd")
+    })
 }
 
 fn translate_cwd_for_wsl(cwd: Option<PathBuf>) -> Option<PathBuf> {
@@ -340,6 +399,48 @@ mod tests {
         let profile = ShellProfile::wsl(Some(nasty.into()));
         assert_eq!(profile.program, "wsl.exe");
         assert_eq!(profile.args, vec!["-d".to_string(), nasty.to_string()]);
+    }
+
+    #[test]
+    fn wsl_prompt_command_keeps_pwd_and_does_not_touch_distro_args() {
+        let hook = super::wsl_prompt_command(None);
+        assert!(hook.contains(r"'\033]9;9;%s\007'"), "{hook}");
+        assert!(hook.contains(r#""$PWD""#), "{hook}");
+        assert!(!hook.contains('^'));
+        assert_eq!(super::wsl_prompt_command(Some("date")), format!("{hook}; date"));
+        assert_eq!(super::wsl_prompt_command(Some(&hook)), hook);
+        assert_eq!(super::wslenv_with_prompt(None), "PROMPT_COMMAND");
+        assert_eq!(super::wslenv_with_prompt(Some("USERPROFILE/up")), "USERPROFILE/up:PROMPT_COMMAND");
+        assert_eq!(super::wslenv_with_prompt(Some("PROMPT_COMMAND/u")), "PROMPT_COMMAND/u");
+    }
+
+    #[test]
+    fn powershell_cwd_hook_keeps_dollar_and_osc_bytes() {
+        let args = ShellProfile::powershell().args;
+        assert_eq!(&args[..3], ["-NoLogo", "-NoExit", "-Command"]);
+        let script = &args[3];
+        // No `"` and no `\`: Rust's Windows argv quoter only adds one pair of quotes,
+        // and PowerShell 5.1 strips that pair. `$` is not escaped.
+        assert!(!script.contains(['"', '\\']), "{script}");
+        assert!(!script.contains('\n'), "{script}");
+        assert!(script.contains("$p"), "{script}");
+        assert!(script.contains("]9;9;"), "{script}");
+        assert!(script.contains("]7;"), "{script}");
+        assert!(!script.starts_with('\''), "single-quoting the -Command text would not run it");
+        let quoted = format!("\"{script}\"");
+        assert!(quoted.contains("$p") && quoted.contains("]9;9;") && quoted.contains("]7;"));
+        assert_eq!(&quoted[1..quoted.len() - 1], script);
+        assert_ne!(script, &ShellKind::quote_powershell_literal(script));
+    }
+
+    #[test]
+    fn cmd_prompt_emits_osc_without_cmd_quoting() {
+        let prompt = super::cmd_prompt(None);
+        assert_eq!(prompt, "$E]9;9;$P$E\\$E]0;$P$E\\$P$G");
+        assert!(!prompt.contains('"') && !prompt.contains('^'));
+        assert_eq!(super::cmd_prompt(Some("$P]_")), "$E]9;9;$P$E\\$E]0;$P$E\\$P]_");
+        assert_eq!(super::cmd_prompt(Some(&prompt)), prompt);
+        assert_ne!(prompt, ShellKind::quote_cmd_literal(&prompt));
     }
 
     #[test]

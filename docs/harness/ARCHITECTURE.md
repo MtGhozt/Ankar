@@ -32,7 +32,7 @@ agent info, last output time, exit code, clipboard, window size).
 ## Terminal data flow
 
 ```
-ConPTY bytes -> OscTap::reader (osc.rs scanner: OSC 7501 agent state, OSC 7 cwd,
+ConPTY bytes -> OscTap::reader (osc.rs scanner: OSC 7501 agent state, OSC 7 / 9;9 cwd,
              -> alacritty Term   OSC 9/777 notices, OSC 12 log, CSI >q XTVERSION, query log)
 Term events  -> event thread -> replies written back to the PTY (logged at debug)
 UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) -> paint_grid

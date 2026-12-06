@@ -371,7 +371,7 @@ impl TerminalSession {
     ) -> anyhow::Result<Self> {
         // Merged into the inherited environment by alacritty_terminal. TUIs (OpenCode) only
         // enable truecolor and OSC color queries when TERM is a real xterm-style value.
-        let env = HashMap::from([
+        let mut env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
             // Dark-background hint (foreground 15, background 0) for apps that cannot query it.
@@ -379,6 +379,26 @@ impl TerminalSession {
             ("TERM_PROGRAM".to_owned(), "Ankar".to_owned()),
             ("TERM_PROGRAM_VERSION".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
         ]);
+        // cmd has no prompt function. PROMPT is expanded by cmd.exe itself; ConPTY just
+        // hosts the process, so `$E]9;9;$P` reaches the OSC scanner (and OSC 0 the title).
+        if crate::shell::is_cmd_program(program) {
+            let existing = std::env::var("PROMPT").ok();
+            env.insert(
+                "PROMPT".to_owned(),
+                crate::shell::cmd_prompt(existing.as_deref()),
+            );
+        } else if crate::shell::is_wsl_program(program) {
+            let existing = std::env::var("PROMPT_COMMAND").ok();
+            env.insert(
+                "PROMPT_COMMAND".to_owned(),
+                crate::shell::wsl_prompt_command(existing.as_deref()),
+            );
+            let wslenv = std::env::var("WSLENV").ok();
+            env.insert(
+                "WSLENV".to_owned(),
+                crate::shell::wslenv_with_prompt(wslenv.as_deref()),
+            );
+        }
         let pty_config = tty::Options {
             shell: Some(tty::Shell::new(program.to_string(), args.to_vec())),
             working_directory: cwd.clone(),
