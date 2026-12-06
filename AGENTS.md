@@ -1,12 +1,13 @@
 # Ankar: agent guide
 
 Ankar is a Windows desktop terminal written in Rust: eframe/egui 0.37 (glow), alacritty_terminal
-0.26, ConPTY. No accounts, no telemetry, no network, no in-app AI.
+0.26, ConPTY. No accounts, no telemetry, no in-app AI. At runtime it may do one optional GitHub
+update check (Settings toggle).
 
 ## Before starting
 
-1. Read this file, then `docs/harness/LESSONS.md` (workflow) and skim `docs/harness/ERRORS.md`
-   (known product bugs).
+1. Read `docs/harness/LESSONS.md`, then search `docs/harness/ERRORS.md` for the symptom or area
+   you will touch. Read this file next.
 2. Skim `docs/harness/ARCHITECTURE.md` for the modules you will touch.
 3. Check `docs/harness/FEATURES.md` so you do not rebuild or break something that exists.
 4. Read `docs/harness/TESTING.md`: the gate, headless egui tests, what cannot be tested.
@@ -47,7 +48,8 @@ Ankar is a Windows desktop terminal written in Rust: eframe/egui 0.37 (glow), al
 
 - The stack is fixed: eframe/egui 0.37 with glow, alacritty_terminal 0.26, ConPTY. Ask Matias
   before adding a crate.
-- No network (at runtime or while working), no telemetry, no in-app AI.
+- Runtime may do one optional GitHub update check (Settings). Agents must not use network while
+  working or add telemetry, extra network calls, or in-app AI.
 - Warp (github.com/warpdotdev/warp) is AGPL: copy ideas, never code.
 - RAM: `ankar.exe` stays under 100 MB Private Bytes with 3 tabs (`docs/ram.md`). Heavy state
   (syntect, file text, hidden tabs' cells) is dropped when not visible.
@@ -73,10 +75,13 @@ Ankar is a Windows desktop terminal written in Rust: eframe/egui 0.37 (glow), al
    ~10 lines: what changed, files, commit hash, gate result, anything blocked. No diffs, no logs
    pasted back.
 3. **Read narrow.** Find code with `rg -n` and read only the line range needed. Never read a
-   whole file over ~300 lines. Don't re-read a file you just edited.
-4. **Quiet commands.** Iterate with `cargo check -q`. Gate once per step, at the end, quiet:
-   `cargo build --release -q`, `cargo clippy --all-targets -q -- -D warnings`, `cargo test -q`.
-   On failure, look only at the first error, not the full output.
+   whole file over ~300 lines. Don't re-read a file you just edited or a large file you already
+   read in this chat.
+4. **Quiet commands.** Iterate with `cargo check -q`. Run the full gate once per step, at the end
+   (quiet:
+   `cargo build --release -q`, `cargo clippy --all-targets -q -- -D warnings`, `cargo test -q`),
+   plus once after a fix attempt — not more. On failure, look only at the first error, not the
+   full output.
 5. **No extra work.** No tests beyond what the prompt asks for (no smoke tests, no headless
    render tests unless requested). No "let me verify the binary / double-check the commit"
    passes: if `git commit` exits 0 and the gate passed, move on.
@@ -84,6 +89,15 @@ Ankar is a Windows desktop terminal written in Rust: eframe/egui 0.37 (glow), al
    hash + one sentence) plus open issues.
 7. **One chat per 2–3 steps** if subagents aren't available: Matias opens a new chat with "do
    steps X–Y of NN-*.md, read AGENTS.md first".
+
+## Loop and token guard
+
+- **Loop guard:** if the same gate failure or the same bug survives two fix attempts with the
+  same approach, STOP. Do not try a third variation. In the final report, note what was tried,
+  what failed, your best hypothesis, and ask.
+- **When a step finishes:** if you fixed a bug, add or update `docs/harness/ERRORS.md` in the
+  same commit as the fix. If you wasted effort (loop, wrong model or tool, repeated reads, a rule
+  you broke), add `docs/harness/LESSONS.md`.
 
 ## Gate (every code commit)
 
@@ -107,8 +121,6 @@ All three green. `cargo test` runs in debug, where egui's debug asserts fire.
 
 ## After every task
 
-- Add a `docs/harness/LESSONS.md` entry for workflow mistakes; add `docs/harness/ERRORS.md` for
-  user-visible bugs that cost time.
 - Update `FEATURES.md` for new or changed behaviour, `ROADMAP.md` for what is left,
   `ARCHITECTURE.md` when a module or data flow changes, `TESTING.md` for new test patterns.
 - Keep each file within its line budget: replace stale lines instead of appending forever.

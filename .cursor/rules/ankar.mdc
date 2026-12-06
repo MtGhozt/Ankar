@@ -3,6 +3,13 @@ description: Ankar repo rules (pointer to AGENTS.md)
 alwaysApply: true
 ---
 
-All rules for this repo live in `AGENTS.md` at the repository root. Read it before any change,
-then `docs/harness/LESSONS.md`. Follow the Token budget section in AGENTS.md. The gate (release
-build, clippy with -D warnings, tests) must pass before every commit.
+All rules for this repo live in `AGENTS.md` at the repository root. Before any change: read
+`docs/harness/LESSONS.md`, search `docs/harness/ERRORS.md` for the symptom or area you touch, then
+read `AGENTS.md`. Follow the Token budget section there.
+
+**Loop guard:** same gate failure or bug after two fix attempts with the same approach — STOP;
+report what was tried, what failed, best hypothesis, and ask. Do not re-read large files already
+read in this chat; run the full gate once per step (plus once after a fix). Bug fix →
+`docs/harness/ERRORS.md` in the same commit; wasted effort → `docs/harness/LESSONS.md`.
+
+The gate (release build, clippy with -D warnings, tests) must pass before every code commit.
