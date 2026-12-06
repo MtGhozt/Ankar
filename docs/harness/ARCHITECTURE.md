@@ -32,11 +32,12 @@ agent info, last output time, exit code, clipboard, window size).
 
 ```
 ConPTY bytes -> OscTap::reader (osc.rs scanner: OSC 7501 agent state, OSC 7 cwd,
-             -> alacritty Term   OSC 12 log, CSI >q XTVERSION reply, query debug log)
+             -> alacritty Term   OSC 9/777 notices, OSC 12 log, CSI >q XTVERSION, query log)
 Term events  -> event thread -> replies written back to the PTY (logged at debug)
 UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) -> paint_grid
 ```
 
+- OSC titles (256) and notice bodies (512) drop control characters before the sidebar or inbox.
 - `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
 - Scrollback search (`terminal/search.rs`) scans the session's grid in place and keeps
   match positions only. It scrolls with `scroll_display`, not a second resize path.

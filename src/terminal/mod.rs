@@ -3,6 +3,7 @@ mod bindings;
 mod links;
 mod osc;
 mod resize;
+mod safe;
 mod search;
 pub mod theme;
 mod view;

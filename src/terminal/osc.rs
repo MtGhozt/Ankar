@@ -27,6 +27,8 @@ pub struct AgentInfo {
     pub title: Option<String>,
     /// When the last report arrived; a `Working` that stays silent for too long is stale.
     pub updated: Option<Instant>,
+    /// OSC 9 / 777 text, already sanitized. Taken once by the status tick.
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +150,13 @@ impl OscScanner {
             log::debug!("pty query: OSC {}", String::from_utf8_lossy(&self.buf));
         }
         if !self.overflow {
+            if let Ok(payload) = std::str::from_utf8(&self.buf) {
+                if let Some(text) = super::safe::osc_notification(payload) {
+                    if let Ok(mut info) = self.info.lock() {
+                        info.notice = Some(text);
+                    }
+                }
+            }
             if let Some(rest) = self.buf.strip_prefix(b"7501;") {
                 if let Ok(report) = std::str::from_utf8(rest) {
                     if let Ok(mut info) = self.info.lock() {
@@ -244,13 +253,23 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
             Some(("state", "working")) => state = Some(AgentState::Working),
             Some(("state", "clear")) => state = Some(AgentState::Clear),
             Some(("id", v)) => id = Some(v.to_owned()),
-            Some(("title", v)) => title = decode_base64(v),
+            Some(("title", v)) => {
+                title = decode_base64(v)
+                    .map(|t| super::safe::sanitize_osc_text(&t, super::safe::TITLE_MAX))
+                    .filter(|t| !t.is_empty())
+            }
             _ => {}
         }
     }
     match state {
         Some(AgentState::Clear) => {
-            *info = AgentInfo { state, updated: Some(Instant::now()), ..AgentInfo::default() }
+            let notice = info.notice.take();
+            *info = AgentInfo {
+                state,
+                updated: Some(Instant::now()),
+                notice,
+                ..AgentInfo::default()
+            };
         }
         Some(_) => {
             info.updated = Some(Instant::now());

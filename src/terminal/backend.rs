@@ -502,7 +502,8 @@ impl TerminalSession {
                             }
                         }
                         Event::Title(t) => {
-                            if let Some(path) = parse_cwd_title(t) {
+                            let t = super::safe::sanitize_osc_text(t, super::safe::TITLE_MAX);
+                            if let Some(path) = parse_cwd_title(&t) {
                                 if let Ok(mut guard) = cwd_flag.lock() {
                                     *guard = Some(path);
                                 }
@@ -537,13 +538,19 @@ impl TerminalSession {
                             }
                         }
                         Event::ClipboardStore(_, text) => {
-                            if let Ok(mut g) = clipboard_flag.lock() {
-                                *g = Some(text.clone());
+                            if text.len() <= super::safe::OSC52_MAX {
+                                if let Ok(mut g) = clipboard_flag.lock() {
+                                    *g = Some(text.clone());
+                                }
+                            } else {
+                                log::debug!("osc52 store dropped ({} bytes)", text.len());
                             }
                             ctx.request_repaint();
                         }
                         // OSC 52 paste is ignored on purpose: no program may read the clipboard.
-                        // Event::ClipboardLoad(..) => {}
+                        Event::ClipboardLoad(..) => {
+                            log::debug!("osc52 load denied");
+                        }
                         _ => {
                             if visible_flag.load(Ordering::Relaxed) {
                                 ctx.request_repaint_after(Duration::from_millis(8));
@@ -705,6 +712,11 @@ impl TerminalSession {
 
     pub fn agent(&self) -> AgentInfo {
         self.agent.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// OSC 9 / 777 body, once. Already stripped of control characters.
+    pub fn take_notice(&self) -> Option<String> {
+        self.agent.lock().ok().and_then(|mut g| g.notice.take())
     }
 
     pub fn exit_code(&self) -> Option<i32> {

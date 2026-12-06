@@ -2,8 +2,9 @@ use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
 use super::bindings::{map_key, KeyAction};
 use super::links::{self, LinkAt};
 use super::resize::DEBOUNCE;
+use super::safe;
 use super::search::{GridHit, TermSearch};
-use crate::i18n::{t, Key, Language};
+use crate::i18n::{fill, t, Key, Language};
 use crate::shortcuts::is_app_chord;
 use crate::ui_theme::{self, PANE_PAD_X, PANE_PAD_TOP};
 use alacritty_terminal::index::{Column, Line, Point};
@@ -26,6 +27,7 @@ const FONT_FAMILY: egui::FontFamily = egui::FontFamily::Monospace;
 pub struct TerminalView;
 
 impl TerminalView {
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         ui: &mut Ui,
         session: &mut TerminalSession,
@@ -34,12 +36,15 @@ impl TerminalView {
         mut search: Option<&mut TermSearch>,
         open_file: &mut Option<(PathBuf, Option<u32>)>,
         lang: Language,
+        config: &mut crate::config::Config,
     ) -> egui::Response {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
         let ppp = ui.ctx().pixels_per_point();
         if let Some(text) = session.take_clipboard() {
-            ui.ctx().copy_text(text);
+            if config.osc52_write {
+                ui.ctx().copy_text(text);
+            }
         }
 
         // Hack at the configured size. Cell size is the font's advance and line box.
@@ -114,7 +119,9 @@ impl TerminalView {
             focused && response.has_focus() && !block_keys,
             content,
             hover.as_ref(),
+            config.confirm_multiline_paste,
         );
+        finish_paste_confirm(ui, session, lang, config);
         if response.clicked() {
             if let Some(link) = &hover {
                 activate_link(link, open_file);
@@ -137,8 +144,9 @@ impl TerminalView {
             active,
             hover.as_ref().map(|link| (link.row, link.start, link.end)),
         );
-        if hover.is_some() {
+        if let Some(link) = &hover {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            response.clone().on_hover_text(link_tip(link));
         }
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
@@ -223,9 +231,20 @@ fn hover_link(ui: &Ui, response: &egui::Response, session: &TerminalSession, con
         return None;
     }
     let kind = match hit {
-        LinkAt::Url(url) => HoverKind::Url(url.url),
+        LinkAt::Url(url) => {
+            if !safe::browser_url_allowed(&url.url) {
+                return None;
+            }
+            HoverKind::Url(url.url)
+        }
         LinkAt::File { file, .. } => {
+            if !safe::local_file_allowed(&file.path) {
+                return None;
+            }
             let path = existing_file(cwd.as_deref(), &file.path)?;
+            if !safe::openable_local_file(&path) {
+                return None;
+            }
             HoverKind::File {
                 path,
                 line: file.line,
@@ -268,19 +287,200 @@ fn cached_is_file(path: &Path) -> bool {
     })
 }
 
+fn link_tip(link: &HoverLink) -> String {
+    match &link.kind {
+        HoverKind::Url(url) => url.clone(),
+        HoverKind::File { path, line } => match line {
+            Some(n) => format!("{}:{n}", path.display()),
+            None => path.display().to_string(),
+        },
+    }
+}
+
 fn activate_link(link: &HoverLink, open_file: &mut Option<(PathBuf, Option<u32>)>) {
     match &link.kind {
         HoverKind::Url(url) => {
+            if !safe::browser_url_allowed(url) {
+                return;
+            }
             if let Err(e) = crate::procs::explorer().arg(url).spawn() {
                 log::warn!("open {url}: {e}");
             }
         }
         HoverKind::File { path, line } => {
-            *open_file = Some((path.clone(), *line));
+            if safe::openable_local_file(path) && path.is_file() {
+                *open_file = Some((path.clone(), *line));
+            }
         }
     }
 }
 
+#[derive(Clone)]
+struct PendingPaste {
+    text: String,
+    dont_ask: bool,
+}
+
+fn paste_store(session_id: u64) -> egui::Id {
+    egui::Id::unique(("ankar_multiline_paste", session_id))
+}
+
+fn offer_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, text: &str, confirm: bool) {
+    let clean = safe::sanitize_paste(text);
+    if clean.is_empty() {
+        return;
+    }
+    if confirm && safe::paste_is_multiline(&clean) {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                paste_store(session.id()),
+                PendingPaste {
+                    text: clean,
+                    dont_ask: false,
+                },
+            );
+        });
+    } else {
+        commit_paste(session, mode, &clean);
+    }
+}
+
+fn commit_paste(session: &mut TerminalSession, mode: TermMode, text: &str) {
+    if mode.contains(TermMode::BRACKETED_PASTE) {
+        let mut buf = b"\x1b[200~".to_vec();
+        buf.extend(text.as_bytes());
+        buf.extend_from_slice(b"\x1b[201~");
+        session.write(buf);
+    } else {
+        let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+        session.write(normalized.into_bytes());
+    }
+}
+
+fn paste_preview(text: &str, max_lines: usize, max_chars: usize) -> String {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\n' || c == '\r' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            lines.push(std::mem::take(&mut cur));
+            if lines.len() == max_lines {
+                break;
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if lines.len() < max_lines && !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            let mut s: String = line.chars().take(max_chars).collect();
+            if line.chars().nth(max_chars).is_some() {
+                s.push('…');
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+enum PasteChoice {
+    Open,
+    Commit,
+    Drop,
+}
+
+fn finish_paste_confirm(
+    ui: &mut Ui,
+    session: &mut TerminalSession,
+    lang: Language,
+    config: &mut crate::config::Config,
+) {
+    let id = paste_store(session.id());
+    let Some(mut pending) = ui.ctx().data(|d| d.get_temp::<PendingPaste>(id)) else {
+        return;
+    };
+    let choice = show_paste_confirm(ui.ctx(), session.id(), lang, &mut pending);
+    match choice {
+        PasteChoice::Open => {
+            ui.ctx().data_mut(|d| d.insert_temp(id, pending));
+        }
+        PasteChoice::Commit => {
+            if pending.dont_ask {
+                config.confirm_multiline_paste = false;
+                let _ = config.save();
+            }
+            let mode = session.snapshot().mode;
+            commit_paste(session, mode, &pending.text);
+            ui.ctx().data_mut(|d| d.remove::<PendingPaste>(id));
+        }
+        PasteChoice::Drop => {
+            ui.ctx().data_mut(|d| d.remove::<PendingPaste>(id));
+        }
+    }
+}
+
+fn show_paste_confirm(
+    ctx: &egui::Context,
+    session_id: u64,
+    lang: Language,
+    pending: &mut PendingPaste,
+) -> PasteChoice {
+    let mut choice = PasteChoice::Open;
+    let n = safe::paste_line_count(&pending.text).to_string();
+    let heading = fill(lang, Key::PasteLines, "{n}", &n);
+    let preview = paste_preview(&pending.text, 3, 72);
+    egui::Window::new(heading.clone())
+        .id(egui::Id::unique(("ankar_paste_dialog", session_id)))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .order(egui::Order::Foreground)
+        .frame(
+            egui::Frame::NONE
+                .fill(ui_theme::SURFACE_2)
+                .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
+                .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
+                .inner_margin(12.0),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.label(ui_theme::text_title(heading));
+            if !preview.is_empty() {
+                ui.add_space(6.0);
+                ui.label(ui_theme::text_sub(preview));
+            }
+            ui.add_space(8.0);
+            ui.checkbox(&mut pending.dont_ask, t(lang, Key::DontAskAgain));
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::Button::new(ui_theme::text_kbd(t(lang, Key::Paste))).frame(false))
+                    .clicked()
+                {
+                    choice = PasteChoice::Commit;
+                }
+                if ui
+                    .add(egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false))
+                    .clicked()
+                {
+                    choice = PasteChoice::Drop;
+                }
+            });
+        });
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        choice = PasteChoice::Drop;
+    }
+    choice
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_input(
     ui: &Ui,
     response: &egui::Response,
@@ -289,17 +489,23 @@ fn handle_input(
     keyboard_focus: bool,
     content: Rect,
     link: Option<&HoverLink>,
+    confirm_multiline: bool,
 ) {
+    let paste_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
     let modifiers = ui.input(|i| i.modifiers);
     let mode = session.snapshot().mode;
     let mouse_reporting = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
     let link_click = link.is_some() && response.clicked();
 
-    // Pointer always when this pane is the interaction target.
-    if mouse_reporting {
-        handle_mouse_report(ui, response, session, content, link);
-    } else if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
-        handle_selection_pointer(ui, response, session, font_size, content);
+    // Pointer always when this pane is the interaction target, unless paste confirm is up.
+    if !paste_open {
+        if mouse_reporting {
+            handle_mouse_report(ui, response, session, content, link);
+        } else if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
+            handle_selection_pointer(ui, response, session, font_size, content);
+        }
     }
 
     if !keyboard_focus {
@@ -310,6 +516,8 @@ fn handle_input(
 
     for event in events {
         match event {
+            egui::Event::Paste(text) => offer_paste(ui, session, mode, &text, confirm_multiline),
+            _ if paste_open => {}
             egui::Event::Text(text) => {
                 if modifiers.ctrl || modifiers.command {
                     continue;
@@ -320,17 +528,6 @@ fn handle_input(
                     session.write(buf);
                 } else {
                     session.write(text.into_bytes());
-                }
-            }
-            egui::Event::Paste(text) => {
-                if mode.contains(TermMode::BRACKETED_PASTE) {
-                    let mut buf = b"\x1b[200~".to_vec();
-                    buf.extend(text.as_bytes());
-                    buf.extend_from_slice(b"\x1b[201~");
-                    session.write(buf);
-                } else {
-                    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-                    session.write(normalized.into_bytes());
                 }
             }
             egui::Event::Copy => {

@@ -76,6 +76,9 @@ impl StatusTracker {
                 if let Some(a) = session.activity() {
                     activity = Some(a);
                 }
+                if let Some(body) = session.take_notice() {
+                    inbox.push(Kind::Done, tab.id, &tab.session_name, body);
+                }
                 if session.is_exited() {
                     if exit_code.is_none() {
                         exit_code = session.exit_code();

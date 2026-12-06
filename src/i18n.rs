@@ -156,6 +156,10 @@ pub enum Key {
     AllTime,
     Today,
     ClearFilter,
+    PasteLines,
+    Paste,
+    Cancel,
+    DontAskAgain,
     UpdatedAgo,
 }
 
@@ -276,6 +280,10 @@ const ALL: &[Key] = &[
     Key::AllTime,
     Key::Today,
     Key::ClearFilter,
+    Key::PasteLines,
+    Key::Paste,
+    Key::Cancel,
+    Key::DontAskAgain,
     Key::UpdatedAgo,
 ];
 
@@ -438,6 +446,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::AllTime => ("all time", "todo el tiempo"),
         Key::Today => ("today", "hoy"),
         Key::ClearFilter => ("clear filter", "quitar filtro"),
+        Key::PasteLines => ("Paste {n} lines?", "¿Pegar {n} líneas?"),
+        Key::Paste => ("Paste", "Pegar"),
+        Key::Cancel => ("Cancel", "Cancelar"),
+        Key::DontAskAgain => ("Don't ask again", "No volver a preguntar"),
         Key::UpdatedAgo => ("Updated {n}s ago", "Actualizado hace {n} s"),
     }
 }

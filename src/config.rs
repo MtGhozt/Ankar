@@ -92,6 +92,12 @@ pub struct Config {
     /// Dim unfocused split panes with a translucent overlay.
     #[serde(default = "default_true")]
     pub dim_inactive_panes: bool,
+    /// Ask before a paste that contains a newline. "Don't ask again" sets this false.
+    #[serde(default = "default_true")]
+    pub confirm_multiline_paste: bool,
+    /// OSC 52 may write the clipboard (capped). Reads from the program are always refused.
+    #[serde(default = "default_true")]
+    pub osc52_write: bool,
     /// Collapsed project group keys in the sidebar.
     #[serde(default)]
     pub collapsed_groups: Vec<String>,
@@ -136,6 +142,8 @@ impl Default for Config {
             scrollback_lines: default_scrollback_lines(),
             sidebar_width: default_sidebar_width(),
             dim_inactive_panes: true,
+            confirm_multiline_paste: true,
+            osc52_write: true,
             collapsed_groups: Vec::new(),
             log_level: "info".into(),
             config_version: CONFIG_VERSION,
@@ -380,6 +388,12 @@ sidebar_width = {sidebar_width}
 # Dim unfocused split panes
 dim_inactive_panes = {dim_inactive_panes}
 
+# Ask before pasting text that contains a newline
+confirm_multiline_paste = {confirm_multiline_paste}
+
+# OSC 52 clipboard write from the program (reads are always refused), capped at 1 MB
+osc52_write = {osc52_write}
+
 # Log filter for %APPDATA%\ankar\ankar-log.txt (RUST_LOG overrides): error | warn | info | debug | ankar=debug
 log_level = "{log_level}"
 
@@ -415,6 +429,8 @@ color = "#8A8A8A"
             scrollback_lines = self.scrollback_lines,
             sidebar_width = self.sidebar_width,
             dim_inactive_panes = self.dim_inactive_panes,
+            confirm_multiline_paste = self.confirm_multiline_paste,
+            osc52_write = self.osc52_write,
             log_level = self.log_level,
             config_version = self.config_version,
         );

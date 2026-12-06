@@ -929,6 +929,7 @@ impl eframe::App for AnkarApp {
                     }
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
                     let mut open_file = None;
+                    let ui_lang = self.config.language;
                     let ratio_changed =
                         render_layout(
                             &mut child,
@@ -937,7 +938,8 @@ impl eframe::App for AnkarApp {
                             dim,
                             &mut self.term_search,
                             &mut open_file,
-                            self.config.language,
+                            ui_lang,
+                            &mut self.config,
                         );
                     if let Some((path, line)) = open_file {
                         self.files.open_in_pane(ui.ctx(), path, line);
@@ -2184,6 +2186,7 @@ fn paint_pane_zoom_chip(ui: &egui::Ui, pane_rect: egui::Rect) -> bool {
 }
 
 /// Returns true if a split ratio changed (caller should mark workspace dirty).
+#[allow(clippy::too_many_arguments)]
 fn render_layout(
     ui: &mut egui::Ui,
     tab: &mut crate::layout::Tab,
@@ -2192,6 +2195,7 @@ fn render_layout(
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
+    config: &mut crate::config::Config,
 ) -> bool {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
@@ -2214,6 +2218,7 @@ fn render_layout(
             search,
             open_file,
             lang,
+            config,
         );
         if paint_pane_zoom_chip(ui, rect) {
             tab.zoomed_pane = None;
@@ -2241,6 +2246,7 @@ fn render_layout(
             open_file,
             zoomed_pane,
             lang,
+            config,
         );
     }
     dirty
@@ -2260,6 +2266,7 @@ fn render_node_zoomed(
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
+    config: &mut crate::config::Config,
 ) {
     match node {
         LayoutNode::Leaf(id) => {
@@ -2282,6 +2289,7 @@ fn render_node_zoomed(
                         if is_focused { Some(search) } else { None },
                         open_file,
                         lang,
+                        config,
                     );
                     if response.clicked() {
                         *focused_pane = *id;
@@ -2306,6 +2314,7 @@ fn render_node_zoomed(
                 search,
                 open_file,
                 lang,
+                config,
             );
             render_node_zoomed(
                 ui,
@@ -2320,6 +2329,7 @@ fn render_node_zoomed(
                 search,
                 open_file,
                 lang,
+                config,
             );
         }
     }
@@ -2341,6 +2351,7 @@ fn render_node(
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     zoomed_pane: &mut Option<u64>,
     lang: crate::i18n::Language,
+    config: &mut crate::config::Config,
 ) {
     const DIVIDER_HIT: f32 = 5.0;
     match node {
@@ -2362,6 +2373,7 @@ fn render_node(
                         if is_focused { Some(search) } else { None },
                         open_file,
                         lang,
+                        config,
                     );
                     if response.clicked() {
                         let old = *focused_pane;
@@ -2493,6 +2505,7 @@ fn render_node(
                 open_file,
                 zoomed_pane,
                 lang,
+                config,
             );
             let mut path_second = path.to_vec();
             path_second.push(1);
@@ -2511,6 +2524,7 @@ fn render_node(
             open_file,
             zoomed_pane,
             lang,
+            config,
         );
     }
 }

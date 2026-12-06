@@ -20,14 +20,16 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   cell's background; a first-row pill stays one cell tall (12 px). PTY row count comes from the
   full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
-- OSC 52 copy (paste from apps is refused); Ctrl+Shift+C/V copy/paste.
+- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first (`confirm_multiline_paste`, default on). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
   Files sidebar moved to Ctrl+Shift+O.
-- Ctrl held: pointer and underline on `http(s)` URLs and on existing file paths (`file:line`
-  or `file:line:col`, relative to the pane cwd). Ctrl+Click URL opens in the default browser;
-  Ctrl+Click file opens the built-in viewer at that line. No link if the path has spaces, a bare
-  `file.rs` has no slash or drive letter, or a URL ends in `)`.
+- Ctrl held: pointer and underline on `http(s)` URLs and on existing local files (`file:line`
+  or `file:line:col`, relative to the pane cwd). The tooltip shows the full target. Ctrl+Click
+  opens only `http://` and `https://` in the browser, and only an existing local file in the
+  viewer. Other schemes (`file:`, `javascript:`, `ms-*:`, `cmd:`, `powershell:`), UNC paths,
+  and any target with whitespace or control characters are not links. No link if the path has
+  spaces, a bare `file.rs` has no slash or drive letter, or a URL ends in `)`.
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
 - Zoom: Ctrl+= / Ctrl+- / Ctrl+0, 8..24 px, "12 px" toast for a second; size persisted.
 - Resize: 80 ms debounce, grid and PTY together, last frame held until the app redraws;

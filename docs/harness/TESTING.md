@@ -16,7 +16,7 @@ asserts only fire there, so a release-only check is not enough.
 - Bugs start with a failing test that reproduces the report. Run it red, then fix.
 - Keep logic in pure functions and test those: layout maths (`sidebar::row_layout`,
   `files::pane_split`, `app::strip_slots`, `ui_theme::cell_size`, `resize::hold_frame`),
-  parsers (`osc`, `gitinfo::parse_head/parse_porcelain_z/parse_numstat_z`,
+  parsers (`osc`, `terminal::safe` paste/link/title filters, `gitinfo::parse_head/parse_porcelain_z/parse_numstat_z`,
   `changes::parse_unified/compare_url`),   decisions (`status::next_status`, `stats::panel::stats_layout`,
   `dir_picker::session_key_action`, `dir_picker::new_session_cwd`,
   `dir_picker::visible_rows/step`, `dir_picker::dir_picker_popup_geom`,
