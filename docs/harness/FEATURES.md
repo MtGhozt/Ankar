@@ -36,6 +36,17 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   minimized or tiny transient frames never resize; a DPI change applies at once.
 - Hidden tabs keep the last screen plus 200 lines of scrollback. Older lines are dropped
   and stay dropped; showing the tab again lets new output fill the configured scrollback.
+- OSC 0/2 window titles, OSC 9/777 notices, and related OSC text are length-capped and stripped of
+  C0 controls before they reach the tab bar or toasts.
+
+## Security
+
+- Paste, OSC 52, and Ctrl+Click behaviour is summarized under Terminal above; policy detail in
+  `SECURITY.md` at the repo root.
+- Spawn and git paths use separate arguments or shell quoting so a project or folder name with `&`,
+  `|`, or similar cannot start a second command.
+- `config.toml` that fails to parse is not overwritten; Ankar runs on defaults and shows the parse
+  error in a toast.
 
 ## Tabs, panes and sessions
 
@@ -154,10 +165,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
-  in Explorer or the built-in viewer (config is TOML, not JSON). General also has
-  `check_updates` (default true): at most one HTTPS GET per day to the GitHub latest-release
-  API, plus "Check for updates now". A newer release shows an `Update vX.Y.Z` pill; Later hides
-  that version. Update & Restart downloads `SHA256SUMS.txt` and `Ankar-Setup-<version>.exe` over HTTPS from GitHub hosts, checks SHA-256, shows progress, runs the installer `/S /RELAUNCH`, and quits. Open terminals ask first; saved sessions come back after the update. Startup deletes leftover files in `%TEMP%\ankar-update`. A file that does not parse is left untouched; Ankar uses defaults and shows the error in a toast. User-facing chrome — sidebar, tabs,
+  in Explorer or the built-in viewer (config is TOML, not JSON). General: `check_updates` (default
+  true) — at most one HTTPS GET per day to GitHub's latest-release API, plus **Check for updates
+  now**. A newer tag shows an **Update vX.Y.Z** pill; **Later** hides that version until the next
+  tag. **Update & Restart** fetches `SHA256SUMS.txt` and `Ankar-Setup-<version>.exe`, verifies
+  SHA-256, shows progress, runs `/S /RELAUNCH`, and quits (open shells confirm first; sessions
+  restore after relaunch). Startup removes stale files under `%TEMP%\ankar-update`. User-facing chrome — sidebar, tabs,
   settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
   follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
   titles outside those cards (models, tokens by day, heatmap) stay English.

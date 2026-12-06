@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Security: multiline paste confirmation and paste sanitization; OSC 52 read denied and writes capped;
+  Ctrl+Click limited to `http`/`https` and existing local files; OSC/window titles sanitized; spawn
+  paths and launcher commands quoted so folder names cannot chain shell commands; broken `config.toml`
+  left on disk with defaults plus an in-app error toast.
+- Updates: optional GitHub latest-release check (daily throttle, **Check for updates now**, Settings
+  `check_updates`); **Update & Restart** downloads the release installer and `SHA256SUMS.txt`,
+  verifies SHA-256, runs silent `/S /RELAUNCH`, and cleans `%TEMP%\ankar-update` on startup.
 - CLI: `ankar`, `ankar .`, and `ankar <path>` open or focus the initial tab in that directory (files
   use the parent; `\\?\` stripped); invalid paths are logged and ignored; pinned tabs untouched.
   `--version`/`-V` and `--help`/`-h` attach the parent console in release builds, print, and exit 0.

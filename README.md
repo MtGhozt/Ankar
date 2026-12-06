@@ -17,7 +17,8 @@ Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini
 - Command palette (`Ctrl+K` or `Ctrl+Shift+K`); settings modal (title-bar gear or `Ctrl+,`)
 - Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path
 - Tab bar: double-click to rename; drag to reorder within pinned or unpinned groups
-- Zero network calls from the app itself
+- Safe paste: multiline paste asks first; control characters stripped before the shell sees text
+- Optional **Update & Restart** when a newer release is on GitHub (SHA-256–verified installer; Settings can disable update checks)
 - Fonts: Inter (UI) + Lucide subset (icons) — see `assets/fonts/LICENSES.md`
 
 ## Agents
@@ -26,7 +27,7 @@ Coding agents working on this repo start at [`AGENTS.md`](AGENTS.md).
 
 ## Install
 
-Download `Ankar-Setup-0.1.1.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. There is no auto-update; install a newer release manually when you want one.
+Download `Ankar-Setup-0.1.1.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. With **Check for updates** on in Settings (default), Ankar can notice a newer release and install it via **Update & Restart** from the tab-bar pill; you can still install from Releases anytime.
 
 The setup wizard (English or Español) installs per-user to `%LOCALAPPDATA%\Ankar` by default. **Core** is required (`ankar.exe`, bundled ConPTY, Start menu shortcut). Optional components: add the install folder to your user **PATH**, a **desktop** shortcut, and an Explorer folder context entry **Open in Ankar**. Finish can launch Ankar. Silent install: `Ankar-Setup-<version>.exe /S`. Uninstall removes the install folder only; settings and sessions under `%APPDATA%\ankar` are kept.
 
@@ -204,8 +205,9 @@ function prompt {
 
 ## Privacy
 
-- No analytics, no accounts, no cloud sync
-- No HTTP client in the dependency set used by the app
+- No telemetry, analytics, accounts, or cloud sync
+- The only network use is an **optional** GitHub update check (`check_updates` in Settings, default on): at most one HTTPS request per day to the latest-release API, plus **Check for updates now** and the HTTPS downloads when you choose **Update & Restart**. Turn it off for fully offline use.
+- Paste, OSC 52 clipboard writes, Ctrl+Click links, and spawn quoting are constrained; see [`SECURITY.md`](SECURITY.md).
 - Notifications are local Windows toasts only
 
 ## License
