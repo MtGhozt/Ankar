@@ -194,8 +194,11 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   `C:\Program Files (x86)\NSIS\`).
 - Per-user NSIS MUI2 wizard (English / Español): Welcome, License, Components, directory, install,
   Finish with optional **Launch Ankar**. Default install dir `$LOCALAPPDATA\Ankar`. **Core** (required):
-  `ankar.exe`, vendored ConPTY, Start menu shortcut. Optional: add install folder to user **PATH**,
+  `ankar.exe`, vendored ConPTY, Start menu shortcut. Optional: add install folder to user **PATH**
+  (`ankar.exe --path-add` / `--path-remove`; choice stored as uninstall `PathComponent`),
   **desktop** shortcut, Explorer folder context **Open in Ankar**. Silent: `Ankar-Setup-<version>.exe /S`.
+  A silent update adds PATH only when `PathComponent` is 1; an older install with no flag is left unchanged.
+  Unchecking PATH on an interactive reinstall removes that folder from PATH.
   Before copying files the installer waits up to 10 s for `ankar.exe` to unlock. `/S /RELAUNCH` does not force-kill Ankar (the app exits itself) and starts `$INSTDIR\ankar.exe` after a successful silent install. Uninstall removes only the install tree; `%APPDATA%\ankar` config and `sessions.json` stay.
 
 ## Diagnostics

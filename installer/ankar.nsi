@@ -10,7 +10,6 @@ Unicode true
 !endif
 
 !include "MUI2.nsh"
-!include "WinMessages.nsh"
 !include "FileFunc.nsh"
 !insertmacro GetParameters
 !insertmacro GetOptions
@@ -75,6 +74,8 @@ LangString ANKAR_FINISH_RUN ${LANG_ENGLISH} "Launch Ankar"
 LangString ANKAR_FINISH_RUN ${LANG_SPANISH} "Iniciar Ankar"
 LangString ANKAR_UNCONFIRM ${LANG_ENGLISH} "Ankar will be removed for this user. Settings and sessions in %APPDATA%\Ankar are kept."
 LangString ANKAR_UNCONFIRM ${LANG_SPANISH} "Ankar se quitará de este usuario. La configuración y las sesiones en %APPDATA%\Ankar se conservan."
+LangString ANKAR_PATH_FAIL ${LANG_ENGLISH} "Could not add Ankar to PATH. Your PATH was not changed."
+LangString ANKAR_PATH_FAIL ${LANG_SPANISH} "No se pudo agregar Ankar al PATH. El PATH no se modificó."
 
 Var AnkarPathOn
 Var AnkarDesktopOn
@@ -107,7 +108,15 @@ SectionEnd
 
 Section "$(ANKAR_SEC_PATH)" SecPath
   StrCpy $AnkarPathOn "1"
-  Call AddInstDirToPath
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "PathComponent" 1
+  ClearErrors
+  ExecWait '"$INSTDIR\ankar.exe" --path-add "$INSTDIR"' $0
+  IfErrors secpath_fail
+  IntCmp $0 0 secpath_ok
+secpath_fail:
+  IfSilent secpath_ok
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(ANKAR_PATH_FAIL)" /SD IDOK
+secpath_ok:
 SectionEnd
 
 Section "$(ANKAR_SEC_DESKTOP)" SecDesktop
@@ -121,8 +130,11 @@ Section "$(ANKAR_SEC_EXPLORER)" SecExplorer
 SectionEnd
 
 Section "-AnkarOptionalOff"
-  StrCmp $AnkarPathOn "1" +2
-    Call RemoveInstDirFromPath
+  StrCmp $AnkarPathOn "1" opt_path_done
+  IfSilent opt_path_done
+    ExecWait '"$INSTDIR\ankar.exe" --path-remove "$INSTDIR"' $0
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "PathComponent" 0
+opt_path_done:
   StrCmp $AnkarDesktopOn "1" +2
     Delete "$DESKTOP\Ankar.lnk"
   StrCmp $AnkarExplorerOn "1" +2
@@ -144,7 +156,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Ankar.lnk"
   Delete "$DESKTOP\Ankar.lnk"
   Call un.RemoveExplorerMenu
-  Call un.RemoveInstDirFromPath
+  ExecWait '"$INSTDIR\ankar.exe" --path-remove "$INSTDIR"' $0
 
   Delete "$INSTDIR\x64\OpenConsole.exe"
   RMDir "$INSTDIR\x64"
@@ -162,6 +174,22 @@ Function .onInit
   SetShellVarContext current
   !insertmacro MUI_LANGDLL_DISPLAY
   Call CloseRunningAnkar
+  ; Silent update: add PATH only when this install recorded the component.
+  ; A prior install with no flag leaves PATH alone. A fresh silent install keeps the default.
+  IfSilent oninit_silent oninit_done
+oninit_silent:
+  ClearErrors
+  ReadRegDWORD $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "PathComponent"
+  IfErrors oninit_legacy
+  IntCmp $0 1 oninit_done
+  Goto oninit_unselect
+oninit_legacy:
+  ClearErrors
+  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "InstallLocation"
+  IfErrors oninit_done
+oninit_unselect:
+  !insertmacro UnselectSection ${SecPath}
+oninit_done:
 FunctionEnd
 
 Function un.onInit
@@ -229,135 +257,3 @@ FunctionEnd
 !macroend
 !insertmacro ANKAR_REMOVE_EXPLORER ""
 !insertmacro ANKAR_REMOVE_EXPLORER "un."
-
-Function AddInstDirToPath
-  StrCpy $3 "$INSTDIR"
-  StrCpy $5 $3 1 -1
-  StrCmp $5 "\" 0 add_read
-  StrCpy $3 $3 -1
-
-add_read:
-  ClearErrors
-  ReadRegStr $0 HKCU "Environment" "Path"
-  IfErrors add_write_new
-  StrCpy $1 "$0"
-  StrCmp $0 "" add_write_new
-
-  StrCpy $5 $0 1 -1
-  StrCmp $5 ";" add_scan_ready
-  StrCpy $0 "$0;"
-
-add_scan_ready:
-add_loop:
-  StrCmp $0 "" add_append
-  StrCpy $2 ""
-  StrCpy $6 0
-add_scan:
-  StrCpy $5 $0 1 $6
-  StrCmp $5 "" add_append
-  StrCmp $5 ";" add_cut
-  StrCpy $2 "$2$5"
-  IntOp $6 $6 + 1
-  Goto add_scan
-add_cut:
-  IntOp $6 $6 + 1
-  StrCpy $0 $0 "" $6
-  StrCmp $2 "" add_loop
-  StrCpy $7 "$2"
-  StrCpy $5 $7 1 -1
-  StrCmp $5 "\" 0 add_cmp
-  StrCpy $7 $7 -1
-add_cmp:
-  System::Call 'kernel32::lstrcmpiW(w r7, w r3) i.r5'
-  StrCmp $5 0 add_end add_loop
-
-add_append:
-  StrCpy $5 $1 1 -1
-  StrCmp $5 ";" 0 add_join
-  StrCpy $1 $1 -1
-add_join:
-  StrCmp $1 "" add_write_new
-  ClearErrors
-  WriteRegExpandStr HKCU "Environment" "Path" "$1;$3"
-  Goto add_broadcast
-
-add_write_new:
-  ClearErrors
-  WriteRegExpandStr HKCU "Environment" "Path" "$3"
-
-add_broadcast:
-  System::Call 'user32::SendMessageTimeoutW(i 0xffff, i ${WM_SETTINGCHANGE}, i 0, w "Environment", i 2, i 5000, *i.r5)'
-
-add_end:
-FunctionEnd
-
-!macro ANKAR_REMOVE_PATH UN
-Function ${UN}RemoveInstDirFromPath
-  StrCpy $3 "$INSTDIR"
-  StrCpy $5 $3 1 -1
-  StrCmp $5 "\" 0 rm_read
-  StrCpy $3 $3 -1
-
-rm_read:
-  ClearErrors
-  ReadRegStr $0 HKCU "Environment" "Path"
-  IfErrors rm_end
-  StrCmp $0 "" rm_end
-
-  StrCpy $5 $0 1 -1
-  StrCmp $5 ";" rm_scan_ready
-  StrCpy $0 "$0;"
-
-rm_scan_ready:
-  StrCpy $1 ""
-  StrCpy $4 "0"
-
-rm_loop:
-  StrCmp $0 "" rm_write
-  StrCpy $2 ""
-  StrCpy $6 0
-rm_scan:
-  StrCpy $5 $0 1 $6
-  StrCmp $5 "" rm_write
-  StrCmp $5 ";" rm_cut
-  StrCpy $2 "$2$5"
-  IntOp $6 $6 + 1
-  Goto rm_scan
-rm_cut:
-  IntOp $6 $6 + 1
-  StrCpy $0 $0 "" $6
-  StrCmp $2 "" rm_loop
-  StrCpy $7 "$2"
-  StrCpy $5 $7 1 -1
-  StrCmp $5 "\" 0 rm_cmp
-  StrCpy $7 $7 -1
-rm_cmp:
-  System::Call 'kernel32::lstrcmpiW(w r7, w r3) i.r5'
-  StrCmp $5 0 rm_drop rm_keep
-rm_drop:
-  StrCpy $4 "1"
-  Goto rm_loop
-rm_keep:
-  StrCmp $1 "" 0 rm_join
-  StrCpy $1 "$2"
-  Goto rm_loop
-rm_join:
-  StrCpy $1 "$1;$2"
-  Goto rm_loop
-
-rm_write:
-  StrCmp $4 "1" rm_apply rm_end
-rm_apply:
-  StrCmp $1 "" 0 rm_set
-  DeleteRegValue HKCU "Environment" "Path"
-  Goto rm_broadcast
-rm_set:
-  ClearErrors
-  WriteRegExpandStr HKCU "Environment" "Path" "$1"
-rm_broadcast:
-  System::Call 'user32::SendMessageTimeoutW(i 0xffff, i ${WM_SETTINGCHANGE}, i 0, w "Environment", i 2, i 5000, *i.r5)'
-rm_end:
-FunctionEnd
-!macroend
-!insertmacro ANKAR_REMOVE_PATH ""
-!insertmacro ANKAR_REMOVE_PATH "un."
