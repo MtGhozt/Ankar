@@ -23,8 +23,6 @@ pub(super) const MUTED: Color32 = Color32::from_rgb(0x83, 0x83, 0x83);
 pub(super) const TEXT: Color32 = Color32::from_rgb(0xE7, 0xE7, 0xE7);
 const SEG_BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x10);
 const SEG_ACTIVE: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
-const ESC_BG: Color32 = Color32::from_rgb(0x0E, 0x0E, 0x0E);
-const ESC_BORDER: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x1E);
 const BADGE_POS_FG: Color32 = Color32::from_rgb(0x5B, 0xAF, 0x78);
 const BADGE_POS_BG: Color32 = Color32::from_rgb(0x0D, 0x2D, 0x15);
 const BADGE_NEG_FG: Color32 = Color32::from_rgb(0xE5, 0x69, 0x5B);
@@ -199,13 +197,15 @@ impl StatsPanel {
 
         let mut draw_page = |ui: &mut Ui| {
             let missing = self.snapshot.is_none();
+            let loading = missing || self.loader.is_loading();
             let range = self.range;
+            let lang = config.language;
             let snap = self.snapshot.clone().unwrap_or(StatsSnapshot {
                 range,
                 ..StatsSnapshot::default()
             });
             let sub = if missing {
-                "…".to_string()
+                range.label(config.language).to_string()
             } else {
                 range_subtitle(config.language, &snap.range_label)
             };
@@ -228,8 +228,8 @@ impl StatsPanel {
                 plan.columns,
                 20,
                 leaf_spacing,
-                |ui, w| charts::draw_tokens_by_day(ui, &snap, w),
-                |ui, w| charts::draw_heatmap(ui, &snap, w),
+                |ui, w| charts::draw_tokens_by_day(ui, &snap, w, lang),
+                |ui, w| charts::draw_heatmap(ui, &snap, w, lang),
             );
 
             ui.add_space(14.0);
@@ -243,8 +243,8 @@ impl StatsPanel {
                 plan.columns,
                 21,
                 leaf_spacing,
-                |ui, w| tables::draw_models(ui, &snap, w),
-                |ui, w| tables::draw_agents(ui, &snap, filter, config, logos, w),
+                |ui, w| tables::draw_models(ui, &snap, w, lang, loading),
+                |ui, w| tables::draw_agents(ui, &snap, filter, config, logos, w, loading),
             );
             if self.filter_agent != filter_before {
                 self.loader.request(self.range, self.filter_agent.clone(), false);
@@ -467,29 +467,28 @@ fn range_subtitle(lang: Language, label: &str) -> String {
     }
 }
 
+fn paint_stats_close(p: &egui::Painter, c: egui::Pos2, color: Color32) {
+    let s = Stroke::new(1.4, color);
+    let d = |x: f32, y: f32| c + Vec2::new(x, y);
+    p.line_segment([d(-5.0, -5.0), d(5.0, 5.0)], s);
+    p.line_segment([d(-5.0, 5.0), d(5.0, -5.0)], s);
+}
+
 fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool {
     let mut close = false;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let (esc_rect, esc_resp) = ui.allocate_exact_size(Vec2::new(29.0, 17.0), Sense::click());
-        let painter = ui.painter();
-        painter.rect_filled(esc_rect, CornerRadius::same(4), ESC_BG);
-        painter.rect_stroke(
-            esc_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, ESC_BORDER),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            esc_rect.center(),
-            Align2::CENTER_CENTER,
-            "esc",
-            FontId::proportional(11.0),
-            MUTED,
-        );
-        close = esc_resp.clicked();
-        if esc_resp.hovered() {
+        let (close_rect, close_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+        if close_resp.hovered() {
+            ui.painter().rect_filled(
+                close_rect,
+                CornerRadius::same(4),
+                Color32::from_rgb(0x1A, 0x1A, 0x1A),
+            );
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
+        paint_stats_close(ui.painter(), close_rect.center(), MUTED);
+        close = close_resp.clicked();
+        close_resp.on_hover_text(t(lang, Key::CloseEsc));
         ui.add_space(18.0);
         let strip_w = range_strip_width(ui, lang);
         ui.allocate_ui(Vec2::new(strip_w, 22.0), |ui| {

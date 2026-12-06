@@ -4,6 +4,7 @@ use super::format::{format_hours_short, format_tokens, format_with_commas};
 use super::panel::{MUTED, TEXT};
 use super::{AgentFilter, AgentRow, ModelRow, Source, StatsSnapshot, Tokens};
 use crate::config::Config;
+use crate::i18n::{self, Key, Language};
 use crate::logos::{self, LogoAtlas};
 use crate::ui_theme;
 use egui::{pos2, Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Sense, Ui, Vec2};
@@ -30,6 +31,30 @@ const ROW_H: f32 = 20.5;
 const NUM_COL_W: f32 = 58.0;
 const BAR_NUM_GAP: f32 = 10.0;
 const TOP_MODELS: usize = 6;
+/// Placeholder agent rows while the snapshot is loading (stable pane height).
+const LOAD_AGENT_ROWS: usize = 5;
+
+fn model_cols(lang: Language) -> [&'static str; 3] {
+    [
+        i18n::t(lang, Key::StatsColInput),
+        i18n::t(lang, Key::StatsColOutput),
+        i18n::t(lang, Key::StatsColTasks),
+    ]
+}
+
+fn agent_cols(lang: Language) -> [&'static str; 3] {
+    [
+        i18n::t(lang, Key::StatsColInput),
+        i18n::t(lang, Key::StatsColOutput),
+        i18n::t(lang, Key::StatsColTime),
+    ]
+}
+
+fn placeholder_rows(ui: &mut Ui, width: f32, n: usize) {
+    for _ in 0..n {
+        ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Family {
@@ -291,8 +316,14 @@ fn paint_numbers(ui: &Ui, c: &Cols, y: f32, vals: [String; 3], color: Color32) {
     }
 }
 
-pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32) {
-    table_title(ui, "MODELS", &format!("{} models", snap.models.len()), width);
+pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: Language, loading: bool) {
+    let right = i18n::fill(
+        lang,
+        Key::StatsModelsCount,
+        "{n}",
+        &snap.models.len().to_string(),
+    );
+    table_title(ui, i18n::t(lang, Key::StatsModels), &right, width);
 
     // Stacked provider bar (4 px, radius 2) and its legend.
     let shares = family_shares(&snap.models);
@@ -335,7 +366,11 @@ pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32) {
     }
     ui.add_space(6.0);
 
-    header_row(ui, ["input", "output", "tasks"], width);
+    header_row(ui, model_cols(lang), width);
+    if loading && snap.models.is_empty() {
+        placeholder_rows(ui, width, TOP_MODELS);
+        return;
+    }
     let (rows, more) = top_with_rest(&snap.models, TOP_MODELS);
     let max = rows.iter().map(|m| m.tokens.total()).max().unwrap_or(0).max(1);
     for (m, is_more) in rows.iter().map(|m| (m, false)).chain(more.iter().map(|m| (m, true))) {
@@ -372,9 +407,19 @@ pub(super) fn draw_agents(
     config: &Config,
     logos: &mut LogoAtlas,
     width: f32,
+    loading: bool,
 ) {
-    table_title(ui, "AGENTS", "click one to see only its usage", width);
-    header_row(ui, ["input", "output", "time"], width);
+    table_title(
+        ui,
+        i18n::t(config.language, Key::StatsAgents),
+        i18n::t(config.language, Key::StatsAgentsHint),
+        width,
+    );
+    header_row(ui, agent_cols(config.language), width);
+    if loading && snap.agents.is_empty() {
+        placeholder_rows(ui, width, LOAD_AGENT_ROWS);
+        return;
+    }
     let max_tokens = snap
         .agents
         .iter()

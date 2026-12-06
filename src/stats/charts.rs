@@ -3,10 +3,8 @@
 use super::format::format_tokens;
 use super::panel::{ordered_range_days, BAR_IN, BAR_OUT, CARD_BORDER, MUTED};
 use super::{DayBucket, StatsSnapshot};
+use crate::i18n::{self, Key, Language};
 use egui::{pos2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, Ui, Vec2};
-
-const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const DAY_INITIALS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 
 /// Tokens chart: plot height, the label column on the left, the date row below.
 const PLOT_H: f32 = 118.0;
@@ -89,7 +87,7 @@ fn section_title(ui: &mut Ui, title: &str, right: &str, width: f32) {
     ui.add_space(8.0);
 }
 
-pub(super) fn draw_tokens_by_day(ui: &mut Ui, snap: &StatsSnapshot, width: f32) {
+pub(super) fn draw_tokens_by_day(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: Language) {
     let days_with = snap.days.iter().filter(|d| d.input + d.output > 0).count();
     let ordered: Vec<String> = match snap.range.days() {
         Some(d) => ordered_range_days(d as usize),
@@ -98,16 +96,16 @@ pub(super) fn draw_tokens_by_day(ui: &mut Ui, snap: &StatsSnapshot, width: f32) 
     let avg = (snap.tokens.input + snap.tokens.output)
         .checked_div(days_with as u64)
         .unwrap_or(0);
-    section_title(
-        ui,
-        "TOKENS BY DAY",
-        &format!(
-            "{days_with} of {} days with agents · {}/day",
-            ordered.len().max(days_with),
-            format_tokens(avg)
-        ),
-        width,
+    let right = i18n::fill_many(
+        lang,
+        Key::StatsTokensDaySummary,
+        &[
+            ("{active}", &days_with.to_string()),
+            ("{total}", &ordered.len().max(days_with).to_string()),
+            ("{avg}", &format_tokens(avg)),
+        ],
     );
+    section_title(ui, i18n::t(lang, Key::StatsTokensByDay), &right, width);
 
     let slots = day_slots(&ordered, &snap.days);
     let (rect, resp) = ui.allocate_exact_size(
@@ -201,14 +199,21 @@ pub(super) fn draw_tokens_by_day(ui: &mut Ui, snap: &StatsSnapshot, width: f32) 
     }
 }
 
-pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32) {
+pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: Language) {
     let (best_wd, best_h, best_n) = peak_activity(&snap.activity);
     let right = if best_n > 0 {
-        format!("most active {} {best_h:02} h", DAY_NAMES[best_wd])
+        i18n::fill_many(
+            lang,
+            Key::StatsMostActive,
+            &[
+                ("{day}", i18n::weekday_short(lang, best_wd)),
+                ("{hour}", &format!("{best_h:02}")),
+            ],
+        )
     } else {
         String::new()
     };
-    section_title(ui, "WHEN THEY WORK", &right, width);
+    section_title(ui, i18n::t(lang, Key::StatsWhenTheyWork), &right, width);
 
     let cell_w = ((width - HEAT_LABEL_W - 23.0 * CELL_GAP) / 24.0).clamp(3.0, 15.5);
     let grid_h = 7.0 * (CELL_H + CELL_GAP) - CELL_GAP;
@@ -225,10 +230,11 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32) {
     let painter = ui.painter();
     for (wd, row) in snap.activity.iter().enumerate() {
         let y = origin.y + wd as f32 * (CELL_H + CELL_GAP);
+        let initial = i18n::weekday_short(lang, wd).chars().next().unwrap_or('?');
         painter.text(
             pos2(rect.left(), y + CELL_H * 0.5),
             Align2::LEFT_CENTER,
-            DAY_INITIALS[wd],
+            initial.to_string(),
             FontId::proportional(10.0),
             MUTED,
         );
@@ -254,16 +260,30 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32) {
     // Legend: less ■■■■■ more
     let ly = rect.bottom() - LEGEND_H * 0.5;
     let font = FontId::proportional(10.0);
-    let mut x = painter.text(pos2(rect.right(), ly), Align2::RIGHT_CENTER, "more", font.clone(), MUTED).left() - 4.0;
+    let more = i18n::t(lang, Key::StatsMore);
+    let mut x = painter
+        .text(pos2(rect.right(), ly), Align2::RIGHT_CENTER, more, font.clone(), MUTED)
+        .left()
+        - 4.0;
     for level in (0..5u8).rev() {
         let sq = Rect::from_center_size(pos2(x - 5.0, ly), Vec2::splat(10.0));
         painter.rect_filled(sq, CornerRadius::same(2), heat_color(level));
         x -= 12.0;
     }
-    painter.text(pos2(x - 2.0, ly), Align2::RIGHT_CENTER, "less", font, MUTED);
+    painter.text(
+        pos2(x - 2.0, ly),
+        Align2::RIGHT_CENTER,
+        i18n::t(lang, Key::StatsLess),
+        font,
+        MUTED,
+    );
 
     if let Some((wd, h)) = hovered {
-        resp.on_hover_text_at_pointer(format!("{} {h:02}:00 · {} events", DAY_NAMES[wd], snap.activity[wd][h]));
+        resp.on_hover_text_at_pointer(format!(
+            "{} {h:02}:00 · {} events",
+            i18n::weekday_short(lang, wd),
+            snap.activity[wd][h]
+        ));
     }
 }
 

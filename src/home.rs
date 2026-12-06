@@ -194,7 +194,9 @@ fn prompt_line(
     size: f32,
     pause_prompt_focus: bool,
 ) {
-    ui.horizontal_centered(|ui| {
+    ui.with_layout(
+        egui::Layout::left_to_right(egui::Align::Center).with_main_justify(false),
+        |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         line_label(ui, host, size, PROMPT);
         line_label(ui, ":~$ ", size, crate::ui_theme::TEXT_MUTED);
@@ -204,6 +206,7 @@ fn prompt_line(
         let width = if width.is_finite() { width.max(40.0) } else { 240.0 };
         let font = egui::FontId::new(size, egui::FontFamily::Monospace);
         let row_h = ui.fonts_mut(|f| f.row_height(&font));
+        ui.set_height(row_h);
         let resp = ui.add_sized(
             egui::vec2(width, row_h),
             egui::TextEdit::singleline(&mut line)

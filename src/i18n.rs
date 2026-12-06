@@ -178,6 +178,21 @@ pub enum Key {
     UpdateBadHost,
     UpdateFailed,
     UpdateCheckFailed,
+    CloseEsc,
+    StatsTokensByDay,
+    StatsWhenTheyWork,
+    StatsModels,
+    StatsAgents,
+    StatsAgentsHint,
+    StatsModelsCount,
+    StatsTokensDaySummary,
+    StatsMostActive,
+    StatsLess,
+    StatsMore,
+    StatsColInput,
+    StatsColOutput,
+    StatsColTasks,
+    StatsColTime,
 }
 
 #[cfg(test)]
@@ -319,6 +334,21 @@ const ALL: &[Key] = &[
     Key::UpdateBadHost,
     Key::UpdateFailed,
     Key::UpdateCheckFailed,
+    Key::CloseEsc,
+    Key::StatsTokensByDay,
+    Key::StatsWhenTheyWork,
+    Key::StatsModels,
+    Key::StatsAgents,
+    Key::StatsAgentsHint,
+    Key::StatsModelsCount,
+    Key::StatsTokensDaySummary,
+    Key::StatsMostActive,
+    Key::StatsLess,
+    Key::StatsMore,
+    Key::StatsColInput,
+    Key::StatsColOutput,
+    Key::StatsColTasks,
+    Key::StatsColTime,
 ];
 
 impl Key {
@@ -339,6 +369,26 @@ pub fn t(lang: Language, key: Key) -> &'static str {
 /// One `{token}` replacement. The template stays in the string table.
 pub fn fill(lang: Language, key: Key, token: &str, value: &str) -> String {
     t(lang, key).replace(token, value)
+}
+
+/// Fill several `{name}` placeholders in one string (order does not matter).
+pub fn fill_many(lang: Language, key: Key, pairs: &[(&str, &str)]) -> String {
+    let mut s = t(lang, key).to_string();
+    for (token, value) in pairs {
+        s = s.replace(token, value);
+    }
+    s
+}
+
+/// Mon..Sun short name for stats heatmap copy.
+pub fn weekday_short(lang: Language, mon0: usize) -> &'static str {
+    const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const ES: [&str; 7] = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+    let i = mon0.min(6);
+    match lang {
+        Language::En => EN[i],
+        Language::Es => ES[i],
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -526,6 +576,27 @@ fn row(key: Key) -> (&'static str, &'static str) {
             "Could not check for updates: {detail}",
             "No se pudo buscar actualizaciones: {detail}",
         ),
+        Key::CloseEsc => ("Close (Esc)", "Cerrar (Esc)"),
+        Key::StatsTokensByDay => ("TOKENS BY DAY", "TOKENS POR DÍA"),
+        Key::StatsWhenTheyWork => ("WHEN THEY WORK", "CUÁNDO TRABAJAN"),
+        Key::StatsModels => ("MODELS", "MODELOS"),
+        Key::StatsAgents => ("AGENTS", "AGENTES"),
+        Key::StatsAgentsHint => (
+            "click one to see only its usage",
+            "pulsa uno para ver solo su uso",
+        ),
+        Key::StatsModelsCount => ("{n} models", "{n} modelos"),
+        Key::StatsTokensDaySummary => (
+            "{active} of {total} days with agents · {avg}/day",
+            "{active} de {total} días con agentes · {avg}/día",
+        ),
+        Key::StatsMostActive => ("most active {day} {hour} h", "más activo {day} {hour} h"),
+        Key::StatsLess => ("less", "menos"),
+        Key::StatsMore => ("more", "más"),
+        Key::StatsColInput => ("input", "entrada"),
+        Key::StatsColOutput => ("output", "salida"),
+        Key::StatsColTasks => ("tasks", "tareas"),
+        Key::StatsColTime => ("time", "tiempo"),
     }
 }
 
@@ -564,7 +635,7 @@ mod tests {
     #[test]
     fn every_key_has_en_and_es() {
         assert_eq!(
-            Key::UpdateCheckFailed as usize + 1,
+            Key::StatsColTime as usize + 1,
             Key::all().len(),
             "Key::all must list every variant"
         );

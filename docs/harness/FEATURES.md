@@ -175,14 +175,15 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   restore after relaunch). Startup removes stale files under `%TEMP%\ankar-update`. User-facing chrome — sidebar, tabs,
   settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
   follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
-  titles outside those cards (models, tokens by day, heatmap) stay English.
+  titles and table column headers follow the UI language too.
 - Command palette (Ctrl+K or Ctrl+Shift+K): tabs, profiles, launchers, actions, archived sessions,
   "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
   not forwarded to the shell); Ctrl+, is consumed the same way.
 - Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right
   split pane (same slot as file viewer / changes), including while Home is focused; range pills
   All, 90 days, 30 days, and 7 days stay on one horizontal row; one scrollable page.
-  Esc clears an agent filter first, then closes; clickable `esc` chip; Ctrl+Shift+I or the icon
+  Esc clears an agent filter first, then closes; vector × close control (tooltip Close (Esc));
+  Ctrl+Shift+I or the icon
   toggles. The page measures its width once and caps at 1100 px: under 600 px one KPI column,
   under 900 two, otherwise four side by side with the charts. Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap; tables (`stats/tables.rs`):
   MODELS (top 6 + "N more"), AGENTS. Agent row click filters the whole page. Ankar "agent time"
