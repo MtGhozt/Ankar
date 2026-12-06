@@ -28,8 +28,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Bare relative names may carry `:line` or `:line:col`; quoted `"path with spaces"` tokens count
   too. URLs drop trailing `)`, `]`, `;`, `,`, `.` when brackets/parens stay balanced
   (Wikipedia-style). Tooltip beside the hovered row shows the resolved target. Ctrl+Click opens
-  only `http`/`https` in the browser and only an existing local file in the viewer. Other schemes,
-  UNC paths, and controls in the target are rejected (`terminal/links.rs` unit tests).
+  only `http`/`https` in the browser and only an existing local file in the viewer. Normal URLs
+  open at once; punycode, non-ASCII or IP hosts, and URLs with `user@` credentials ask once with
+  the host shown (`terminal/links.rs` deceptive-host tests). Other schemes, UNC paths, and controls
+  in the target are rejected (`terminal/links.rs` unit tests).
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
 - Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px, "12 px" toast for a second;
   `font_size` in config.toml (debounced after wheel, immediate on keyboard reset).
@@ -131,8 +133,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Header: path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X.
 - Esc closes it when the last click was in the viewer.
 - syntect highlighting and file reads off the UI thread; line numbers; 256 KB / 5000 lines cap.
-  After colouring, the syntax set and theme are dropped on the worker thread (each open reloads
-  them; large files save ~4.5 MB private — `docs/ram.md`).
+  `file:line` links scroll the target line to about the upper third and fade a gray row highlight
+  over ~1.5 s. After colouring, the syntax set and theme are dropped on the worker thread (each
+  open reloads them; large files save ~4.5 MB private — `docs/ram.md`).
 
 ## Shell footer
 

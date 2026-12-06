@@ -308,6 +308,71 @@ fn is_trail(c: char) -> bool {
     matches!(c, '.' | ',' | ')' | ']' | '\'' | '"')
 }
 
+/// When `Some`, opening the URL in a browser should show a confirmation naming this host.
+pub(crate) fn deceptive_url_host(url: &str) -> Option<String> {
+    let (authority, has_userinfo) = parse_url_authority(url)?;
+    let host = authority_host(authority)?;
+    if has_userinfo || host_looks_deceptive(&host) {
+        Some(host)
+    } else {
+        None
+    }
+}
+
+fn parse_url_authority(url: &str) -> Option<(&str, bool)> {
+    let rest = url.split_once("://")?.1;
+    if rest.is_empty() {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    (!authority.is_empty()).then_some((authority, authority.contains('@')))
+}
+
+fn authority_host(authority: &str) -> Option<String> {
+    let host_port = authority.rsplit('@').next()?;
+    if let Some(inner) = host_port
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        return (!inner.is_empty()).then(|| inner.to_string());
+    }
+    let host = host_port.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+fn host_looks_deceptive(host: &str) -> bool {
+    if host.to_ascii_lowercase().contains("xn--") {
+        return true;
+    }
+    if !host.is_ascii() {
+        return true;
+    }
+    looks_like_ipv4(host) || looks_like_ipv6(host)
+}
+
+fn looks_like_ipv4(host: &str) -> bool {
+    let parts = host.split('.');
+    let mut count = 0usize;
+    for part in parts {
+        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(n) = part.parse::<u16>() else {
+            return false;
+        };
+        if n > 255 {
+            return false;
+        }
+        count += 1;
+    }
+    count == 4
+}
+
+fn looks_like_ipv6(host: &str) -> bool {
+    host.contains(':')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +542,48 @@ mod tests {
             other => panic!("expected file, got {other:?}"),
         }
         assert!(link_at(wrapped, 0).is_none());
+    }
+
+    #[test]
+    fn echo_double_quoted_path_with_spaces() {
+        let line = r#""C:\Temp\Carpeta Con Espacios\algo.txt""#;
+        let col = line.find('C').unwrap();
+        match link_at(line, col) {
+            Some(LinkAt::File { file, start, end }) => {
+                assert_eq!(file.path, r"C:\Temp\Carpeta Con Espacios\algo.txt");
+                assert_eq!(start, 1);
+                assert_eq!(end, 38);
+                assert!(file.line.is_none());
+            }
+            other => panic!("expected file link, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn deceptive_url_hosts() {
+        assert_eq!(
+            deceptive_url_host("https://example.com/a").as_deref(),
+            None
+        );
+        assert_eq!(
+            deceptive_url_host("http://127.0.0.1/x").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(
+            deceptive_url_host("https://[::1]/x").as_deref(),
+            Some("::1")
+        );
+        assert_eq!(
+            deceptive_url_host("https://xn--fo-fka.example").as_deref(),
+            Some("xn--fo-fka.example")
+        );
+        assert_eq!(
+            deceptive_url_host("https://münchen.example/x").as_deref(),
+            Some("münchen.example")
+        );
+        assert_eq!(
+            deceptive_url_host("https://user:pass@example.com/x").as_deref(),
+            Some("example.com")
+        );
     }
 }

@@ -72,6 +72,8 @@ pub struct FileViewer {
     jump_line: Option<u32>,
     /// 1-based line tinted while this file stays open.
     highlight_line: Option<u32>,
+    /// `input.time` when the jump highlight should finish fading out.
+    highlight_deadline: f64,
 }
 
 #[cfg(debug_assertions)]
@@ -310,6 +312,9 @@ impl FileViewer {
         let line = line.filter(|n| *n >= 1);
         self.jump_line = line;
         self.highlight_line = line;
+        self.highlight_deadline = line
+            .map(|_| ctx.input(|i| i.time) + 1.5)
+            .unwrap_or(0.0);
         self.open_path(ctx, path);
     }
 
@@ -389,29 +394,48 @@ impl FileViewer {
                 let (row_h, char_w) = child.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
                 let gutter = gutter_digits(text.lines.len()) as f32 * char_w + 14.0;
                 let width = gutter + text.max_cols as f32 * char_w;
+                let now = ui.input(|i| i.time);
+                let highlight_line = highlight.filter(|_| {
+                    self.highlight_deadline > 0.0 && now < self.highlight_deadline + 0.05
+                });
+                if self.highlight_deadline > 0.0 && now >= self.highlight_deadline {
+                    self.highlight_line = None;
+                    self.highlight_deadline = 0.0;
+                } else if highlight_line.is_some() {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(32));
+                }
+                let highlight_alpha = highlight_line.map(|_| {
+                    let left = (self.highlight_deadline - now).max(0.0);
+                    (left / 1.5).clamp(0.0, 1.0) as f32
+                });
                 let mut scroll = egui::ScrollArea::both()
                     .id_salt(("file_content", &path))
                     .auto_shrink([false, false]);
                 if let Some(line) = jump {
-                    scroll = scroll.vertical_scroll_offset(line.saturating_sub(1) as f32 * row_h);
+                    let view_h = body.height().max(row_h);
+                    let target = line.saturating_sub(1) as f32 * row_h - view_h / 3.0;
+                    scroll = scroll.vertical_scroll_offset(target.max(0.0));
                 }
                 scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
                         ui.set_min_width(width);
                         for (n, line) in text.lines[rows.clone()].iter().enumerate() {
                             let line_no = (rows.start + n + 1) as u32;
-                            if highlight == Some(line_no) {
-                                let rect = Rect::from_min_size(
-                                    ui.cursor().min,
-                                    Vec2::new(width.max(ui.available_width()), row_h),
-                                );
-                                ui.painter().rect_filled(
-                                    rect,
-                                    0.0,
-                                    ui_theme::ACCENT.gamma_multiply(0.22),
-                                );
-                            }
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
+                                let row_w = width.max(ui.available_width());
+                                if highlight_line == Some(line_no) {
+                                    if let Some(alpha) = highlight_alpha {
+                                        let row_rect = Rect::from_min_size(
+                                            ui.cursor().min,
+                                            Vec2::new(row_w, row_h),
+                                        );
+                                        ui.painter().rect_filled(
+                                            row_rect,
+                                            0.0,
+                                            ui_theme::ROW_HOVER.gamma_multiply(0.85 * alpha),
+                                        );
+                                    }
+                                }
                                 let (num, _) = ui.allocate_exact_size(Vec2::new(gutter, row_h), Sense::hover());
                                 ui.painter().text(
                                     egui::pos2(num.right() - 10.0, num.center().y),
@@ -437,6 +461,7 @@ impl FileViewer {
         self.open_file = None;
         self.jump_line = None;
         self.highlight_line = None;
+        self.highlight_deadline = 0.0;
         self.cancel_load();
         self.content = FileContent::Empty;
     }

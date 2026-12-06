@@ -251,3 +251,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** No idle timer. Shell children are watched with a job completion port; the UI repaints only when a shell's child or detected agent changed. Git polls on its own thread only while the window is focused, and repaints only when the branch or file list changed. A minimized frame returns before drawing. Home polls only while the first read or a manual refresh is in flight.
 
 **If it comes back:** Unfocused CPU near 1% of one core with a quiet prompt. Debug log `repaint: N frames in 10s` (Ankar-dev `ankar-log.txt`). Grep `request_repaint_after` for a timer that is always armed.
+
+## 2026-12-06 — Quoted paths with spaces were not links
+
+**Symptom:** PowerShell printed `"C:\Temp\Carpeta Con Espacios\algo.txt"` for an existing file; Ctrl+Click did nothing.
+
+**Cause:** `link_at` stripped quotes and parsed the path, but `local_file_allowed` rejected any token containing whitespace.
+
+**Fix:** Allow spaces in tokens that look like disk paths (`terminal/safe.rs`). Quoted-path unit test in `terminal/links.rs`.
+
+**If it comes back:** Hover/click dead on quoted spaced paths; `local_file_allowed` vs `parse_file_path_token(..., true)`.

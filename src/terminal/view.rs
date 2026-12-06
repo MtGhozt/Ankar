@@ -68,8 +68,13 @@ impl TerminalView {
         let paste_open = ui
             .ctx()
             .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
+        let external_url_open = ui.ctx().data(|d| {
+            d.get_temp::<PendingExternalUrl>(external_url_store(session.id()))
+                .is_some()
+        });
         // Opening the bar (or the field already owning keys) must not feed this frame to the PTY.
         let block_keys = paste_open
+            || external_url_open
             || (search_open
                 && (search.as_ref().is_some_and(|s| s.focus_pending())
                     || ui.memory(|m| m.has_focus(search_edit_id()))));
@@ -126,9 +131,10 @@ impl TerminalView {
             config.confirm_multiline_paste,
         );
         finish_paste_confirm(ui, session, lang, config);
+        finish_external_url_confirm(ui, session, lang);
         if response.clicked() {
             if let Some(link) = &hover {
-                activate_link(link, open_file);
+                activate_link(ui.ctx(), session.id(), link, open_file);
             }
         }
         let (hits, active) = match search.as_ref() {
@@ -347,14 +353,30 @@ fn paint_link_tooltip(ui: &Ui, response: &egui::Response, link: &HoverLink, cont
         });
 }
 
-fn activate_link(link: &HoverLink, open_file: &mut Option<(PathBuf, Option<u32>)>) {
+fn activate_link(
+    ctx: &egui::Context,
+    session_id: u64,
+    link: &HoverLink,
+    open_file: &mut Option<(PathBuf, Option<u32>)>,
+) {
     match &link.kind {
         HoverKind::Url(url) => {
             if !safe::browser_url_allowed(url) {
                 return;
             }
-            if let Err(e) = crate::procs::explorer().arg(url).spawn() {
-                log::warn!("open {url}: {e}");
+            if let Some(host) = links::deceptive_url_host(url) {
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        external_url_store(session_id),
+                        PendingExternalUrl {
+                            url: url.clone(),
+                            host,
+                            focus_pending: true,
+                        },
+                    );
+                });
+            } else {
+                open_url_in_browser(url);
             }
         }
         HoverKind::File { path, line } => {
@@ -363,6 +385,100 @@ fn activate_link(link: &HoverLink, open_file: &mut Option<(PathBuf, Option<u32>)
             }
         }
     }
+}
+
+fn open_url_in_browser(url: &str) {
+    if let Err(e) = crate::procs::explorer().arg(url).spawn() {
+        log::warn!("open {url}: {e}");
+    }
+}
+
+fn external_url_store(session_id: u64) -> egui::Id {
+    egui::Id::unique(("ankar_external_url", session_id))
+}
+
+#[derive(Clone)]
+struct PendingExternalUrl {
+    url: String,
+    host: String,
+    focus_pending: bool,
+}
+
+enum ExternalUrlChoice {
+    Open,
+    Go,
+    Cancel,
+}
+
+fn finish_external_url_confirm(ui: &mut Ui, session: &mut TerminalSession, lang: Language) {
+    let id = external_url_store(session.id());
+    let Some(mut pending) = ui.ctx().data(|d| d.get_temp::<PendingExternalUrl>(id)) else {
+        return;
+    };
+    let choice = show_external_url_confirm(ui.ctx(), session.id(), lang, &mut pending);
+    match choice {
+        ExternalUrlChoice::Open => {
+            ui.ctx().data_mut(|d| d.insert_temp(id, pending));
+        }
+        ExternalUrlChoice::Go => {
+            open_url_in_browser(&pending.url);
+            ui.ctx().data_mut(|d| d.remove::<PendingExternalUrl>(id));
+        }
+        ExternalUrlChoice::Cancel => {
+            ui.ctx().data_mut(|d| d.remove::<PendingExternalUrl>(id));
+        }
+    }
+}
+
+fn show_external_url_confirm(
+    ctx: &egui::Context,
+    session_id: u64,
+    lang: Language,
+    pending: &mut PendingExternalUrl,
+) -> ExternalUrlChoice {
+    let mut choice = ExternalUrlChoice::Open;
+    egui::Window::new(t(lang, Key::OpenLink))
+        .id(egui::Id::unique(("ankar_external_url_dialog", session_id)))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .order(egui::Order::Foreground)
+        .frame(
+            egui::Frame::NONE
+                .fill(ui_theme::SURFACE_2)
+                .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
+                .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
+                .inner_margin(12.0),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(ui_theme::text_title(pending.host.clone()));
+            ui.add_space(4.0);
+            ui.label(ui_theme::text_sub(pending.url.clone()));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let open_btn = ui.add(
+                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Open))).frame(false),
+                );
+                if pending.focus_pending {
+                    open_btn.request_focus();
+                    pending.focus_pending = false;
+                }
+                ui_theme::paint_focus_if_keyboard(ui.painter(), &open_btn);
+                let cancel_btn = ui.add(
+                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false),
+                );
+                ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if open_btn.clicked() || (enter && open_btn.has_focus()) {
+                    choice = ExternalUrlChoice::Go;
+                } else if cancel_btn.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    choice = ExternalUrlChoice::Cancel;
+                }
+            });
+        });
+    choice
 }
 
 #[derive(Clone)]

@@ -64,7 +64,10 @@ pub(crate) fn browser_url_allowed(url: &str) -> bool {
 
 /// A terminal token that may be opened as a local file. Schemes and UNC paths are not.
 pub(crate) fn local_file_allowed(raw: &str) -> bool {
-    if raw.is_empty() || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if raw.is_empty() || raw.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    if raw.chars().any(char::is_whitespace) && !local_path_may_contain_spaces(raw) {
         return false;
     }
     if raw.contains("://") || raw.starts_with('\\') || raw.starts_with("//") {
@@ -79,6 +82,17 @@ pub(crate) fn local_file_allowed(raw: &str) -> bool {
         }
     }
     true
+}
+
+/// Windows drive paths and anything with a path separator may include spaces.
+fn local_path_may_contain_spaces(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    (b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && matches!(b.get(2), Some(b'\\' | b'/')))
+        || raw.contains('\\')
+        || raw.contains('/')
 }
 
 /// Resolved path is a local disk file, not `\\server\...` or a device path.
@@ -175,6 +189,9 @@ mod tests {
         }
         assert!(local_file_allowed(r"src\main.rs"));
         assert!(local_file_allowed(r"C:\Programacion\Terminal\Cargo.toml"));
+        assert!(local_file_allowed(
+            r"C:\Temp\Carpeta Con Espacios\algo.txt"
+        ));
         assert!(local_file_allowed("./a.ts"));
         for rejected in [
             r"\\server\share\a.txt",
