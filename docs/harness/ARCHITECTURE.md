@@ -138,4 +138,4 @@ cwd of every tab each frame, and the group follows.
 ## Memory
 
 See `docs/ram.md`. Main costs: egui/glow base (~78 MB), scrollback grids (default 2000
-lines), syntect (only while the tree or the viewer is shown).
+lines), syntect (loaded on the highlight thread and dropped before the coloured lines are kept).

@@ -164,3 +164,19 @@ Enabled features (`cargo tree -e features`). Ankar's `Cargo.toml` asks for synte
 - image 0.25.10: png, and bmp (not requested in Ankar's `Cargo.toml`)
 - notify-rust 4.19.0: default, async, serde, z, zbus
 - windows-sys 0.61.2: default, Wdk (Foundation, Storage, FileSystem), and Win32 Foundation, Globalization, Gdi, Dwm, WinHttp, WinSock, Cryptography, FileSystem, Com, Console, DataExchange, ToolHelp, IO, JobObjects, LibraryLoader, Memory, Ole, Pipes, Power, ProcessStatus, Registry, SystemInformation, Threading, WindowsProgramming, HiDpi, Input, KeyboardAndMouse, Shell, WindowsAndMessaging
+
+## After (syntax set dropped once the file is coloured)
+
+Same method as the 2026-12-06 baseline (`--window-size=1280x800`, ~30 s idle, `ankar.exe` Private / WS). The syntax set and theme are loaded on the highlight thread and freed before the coloured lines are kept. `ankar.exe` is still 12,688,384 bytes. Not verified by eye.
+
+| Scenario | Before Private | After Private | After WS |
+|---|---:|---:|---:|
+| Home only | 80.5 | 80.3 | 83.3 |
+| 1 PowerShell tab | 83.6 | 83.4 | 80.0 |
+| 3 PowerShell tabs | 96.3 | 95.5 | 83.2 |
+| 3 tabs + Files + `large.rs` | 110.9 | 106.4 | 95.4 |
+
+Notes:
+
+- Viewer settled about **4.5 MB** lower (110.9 → 106.4; a first pass was 107.1). Same-run jump was 95.1 → 106.4 (+11.3) versus 96.6 → 110.9 (+14.3) before. A one-tab reading of 91.3 did not repeat (next sample 83.4).
+- Home and idle tabs are unchanged. Each file open loads the syntax set again (it is no longer kept for the next file).

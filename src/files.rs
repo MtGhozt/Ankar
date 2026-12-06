@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{Style as SynStyle, Theme, ThemeSet};
+use syntect::highlighting::{Style as SynStyle, ThemeSet};
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
@@ -24,27 +24,6 @@ struct DirEntryInfo {
     is_dir: bool,
     /// Gitignored or conventionally ignored: still listed, painted italic and muted.
     ignored: bool,
-}
-
-struct Syntect {
-    syntax_set: SyntaxSet,
-    theme: Theme,
-}
-
-impl Syntect {
-    fn load() -> Self {
-        let syntax_set = SyntaxSet::load_defaults_newlines();
-        let mut ts = ThemeSet::load_defaults();
-        let theme = ts
-            .themes
-            .remove("base16-ocean.dark")
-            .or_else(|| ts.themes.into_values().next())
-            .expect("syntect theme");
-        let loaded = Self { syntax_set, theme };
-        #[cfg(debug_assertions)]
-        crate::procs::memlog("syntect");
-        loaded
-    }
 }
 
 struct HighlightedText {
@@ -63,7 +42,6 @@ enum FileContent {
 
 struct LoadResult {
     generation: u64,
-    syntect: Arc<Syntect>,
     content: FileContent,
 }
 
@@ -76,8 +54,6 @@ pub struct FileViewer {
     files_panel_visible: bool,
     pub open_file: Option<PathBuf>,
     content: FileContent,
-    /// Heavy (>10 MB); dropped whenever the panel is hidden.
-    syntect: Option<Arc<Syntect>>,
     /// Bumped on every load so results for a file the user already left are dropped.
     generation: u64,
     load_rx: Option<Receiver<LoadResult>>,
@@ -100,8 +76,9 @@ pub struct FileViewer {
 
 #[cfg(debug_assertions)]
 impl FileViewer {
+    /// Syntaxes are loaded on the highlight thread and dropped before the lines are sent.
     pub fn syntect_loaded(&self) -> bool {
-        self.syntect.is_some()
+        false
     }
 }
 
@@ -131,13 +108,12 @@ impl FileViewer {
         }
     }
 
-    /// Free syntect and the highlighted lines while neither the tree nor the pane is shown.
+    /// Free the highlighted lines while neither the tree nor the pane is shown.
     pub fn release(&mut self) {
         if self.pane_open {
             return;
         }
-        if self.syntect.is_none()
-            && self.load_rx.is_none()
+        if self.load_rx.is_none()
             && matches!(self.content, FileContent::Empty)
             && self.dir_cache.is_empty()
         {
@@ -146,7 +122,6 @@ impl FileViewer {
         // Re-read directories when the panel opens again.
         self.dir_cache.clear();
         self.cancel_load();
-        self.syntect = None;
         if let FileContent::Ready(text) = &mut self.content {
             text.lines.clear();
             text.lines.shrink_to_fit();
@@ -166,24 +141,15 @@ impl FileViewer {
         self.load_rx = Some(rx);
         self.content = FileContent::Loading;
         self.open_file = Some(path.clone());
-        let syntect = self.syntect.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let syntect = syntect.unwrap_or_else(|| Arc::new(Syntect::load()));
             let content = match read_file_capped(&path) {
                 Ok((text, truncated)) => {
-                    FileContent::Ready(highlight_lines(&syntect, &path, &text, truncated))
+                    FileContent::Ready(highlight_lines(&path, &text, truncated))
                 }
                 Err(e) => FileContent::Error(format!("Failed to read file: {e}")),
             };
-            if tx
-                .send(LoadResult {
-                    generation,
-                    syntect,
-                    content,
-                })
-                .is_ok()
-            {
+            if tx.send(LoadResult { generation, content }).is_ok() {
                 ctx.request_repaint();
             }
         });
@@ -197,7 +163,6 @@ impl FileViewer {
             Ok(result) => {
                 self.load_rx = None;
                 if result.generation == self.generation {
-                    self.syntect = Some(result.syntect);
                     self.content = result.content;
                 }
             }
@@ -853,13 +818,21 @@ fn draw_tree(
     }
 }
 
-fn highlight_lines(syntect: &Syntect, path: &Path, text: &str, truncated: bool) -> HighlightedText {
-    let ss = &syntect.syntax_set;
+fn highlight_lines(path: &Path, text: &str, truncated: bool) -> HighlightedText {
+    // The full syntax set is only needed while colouring. Drop it before the lines are kept.
+    let ss = SyntaxSet::load_defaults_newlines();
+    let theme = {
+        let mut ts = ThemeSet::load_defaults();
+        ts.themes
+            .remove("base16-ocean.dark")
+            .or_else(|| ts.themes.into_values().next())
+            .expect("syntect theme")
+    };
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let syntax = ss
         .find_syntax_by_extension(ext)
         .unwrap_or_else(|| ss.find_syntax_plain_text());
-    let mut h = HighlightLines::new(syntax, &syntect.theme);
+    let mut h = HighlightLines::new(syntax, &theme);
     let font = FontId::monospace(CONTENT_FONT_SIZE);
     let format = |color| TextFormat {
         font_id: font.clone(),
@@ -875,7 +848,7 @@ fn highlight_lines(syntect: &Syntect, path: &Path, text: &str, truncated: bool) 
             break;
         }
         let mut job = LayoutJob::default();
-        match h.highlight_line(line, ss) {
+        match h.highlight_line(line, &ss) {
             Ok(ranges) => {
                 for (style, piece) in ranges {
                     let piece = piece.trim_end_matches(['\n', '\r']);
