@@ -88,3 +88,9 @@ Subagents do not run `cargo fmt` on the repo. Touch only files listed in the ste
 The release workflow could not build the installer because Windows Server 2025 images do not ship NSIS.
 
 Do not assume preinstalled NSIS on CI; match `.github/workflows/release.yml` (Chocolatey install) or pin `windows-2022`.
+
+## 2026-12-06 — PowerShell `[void]` ate the measurement
+
+A RAM script printed its table with `Write-Output` from a function, then called that function as `[void](Measure-Idle ...)`. `[void]` drops the whole success stream, so the numbers never showed and the scenarios had to be measured again.
+
+Print results with `Write-Host`, or let the function's output reach the caller. Do not wrap the call in `[void]` if that output is the result.

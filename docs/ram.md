@@ -127,3 +127,40 @@ Notes:
 - Not comparable to the <100 MB goal or section 07's 3-tab method (here: 5 tabs, not 3 PowerShell).
 - Open and closed-again were not measured in the stabilization session (GUI driving was blocked in the Cursor sandbox).
 - Matias should run the 3-tab method: closed → open 30 days → closed again (~10 s idle before each read). Target: closed-again within 3–5 MB of the first closed reading; closed < 100 MB Private.
+
+## Baseline 2026-12-06 (prompt 42)
+
+Ankar **0.1.2** (build mark **r15**). Release `ankar.exe` only (`PrivateMemorySize64` / `WorkingSet64`), not the process tree. `cargo build --release`, window `--window-size=1280x800` (client 1280×800, `pixels_per_point` 1). Installed config for the run: font 13 px, scrollback 2000, sidebar 311. `check_updates` was set false so this process did not call GitHub, then the file was restored. Tab scenarios used a non-git temp directory. ~30 s idle after the shell count matched, then one reading. Child `powershell.exe` / `OpenConsole.exe` were counted and are not in these numbers.
+
+| Scenario | ankar Private | ankar WS | shells |
+|---|---:|---:|---:|
+| Home only (no PTY; the auto shell's tab was closed) | 80.5 | 82.7 | 0 |
+| 1 PowerShell tab | 83.6 | 79.9 | 1 |
+| 3 PowerShell tabs | 96.3 | 85.4 | 3 |
+| 10 PowerShell tabs | 141.2 | 100.6 | 10 |
+| 3 tabs + Agent usage | 105.4 | 93.2 | 3 |
+| 3 tabs + Files + `large.rs` in the viewer | 110.9 | 99.3 | 3 |
+
+Notes:
+
+- 3 tabs are under 100 MB Private. 10 tabs are not (141.2 Private; WS 100.6, so a lot of that private memory was not resident).
+- Agent usage: the chart icon was clicked (logical 1097,18). Private went 95.3 → 106.0 at once, then 105.4 after the idle. About +9 MB vs 3 tabs idle. Not verified by eye.
+- Files: the Files icon was clicked, then a sidebar row. Private jumped +15.1 MB (96.6 → 111.7) and settled at 110.9. `large.rs` is 294,786 bytes; the viewer reads at most 256 KiB. The jump matches syntect plus the file text. Not verified by eye. Files sidebar before that click was 96.6, the same band as 3 tabs idle.
+- Idle CPU is `TotalProcessorTime` over 10 s, on a 16-logical-processor machine. Percent of one core, then of the whole machine: Home focused 0.8% / 0.05% (an earlier Home sample was 6.4% / 0.4% and did not repeat). Home with Ankar not in the foreground: 1.3% / 0.08%. 1 tab focused 0.8% / 0.05% (same on a second sample). 1 tab not in the foreground: 0.6% / 0.04%. That is not a 60 fps spin. Not verified by eye.
+- Repaint, from code, not from a frame counter (the log only records focus/size/DPI changes): every frame schedules another after 1 s (`app.rs`). Home adds a 300 ms poll while it is open. The cursor style is `blinking: false`. A visible row requests 100 ms only while that session is Active; an idle prompt is Waiting, so the spinner stays stopped. Stats requests 100 ms only while its loader is still loading.
+
+Binary and crates (same build):
+
+| Item | Value |
+|---|---|
+| `ankar.exe` | 12,688,384 bytes (12.1 MiB) |
+| Installer | not in the repo or the build output |
+
+`cargo tree -e normal --depth 1`: alacritty_terminal 0.26.0, anyhow 1.0.104, dirs 6.0.0, eframe 0.37.0, egui 0.37.0, env_logger 0.11.12, image 0.25.10, jiff 1.0.2, log 0.4.35, notify-rust 4.19.0, polling 3.11.0, rusqlite 0.37.0, serde 1.0.229, serde_json 1.0.154, syntect 5.3.0, toml 0.8.23, windows-sys 0.61.2.
+
+Enabled features (`cargo tree -e features`). Ankar's `Cargo.toml` asks for syntect `default-fancy`, image `png`, notify-rust defaults, and the Win32 features listed there. The unified tree also turns on:
+
+- syntect 5.3.0: bincode, default-fancy, default-syntaxes, default-themes, dump-create, dump-load, fancy-regex, flate2, fnv, html, parsing, plist, plist-load, regex-fancy, regex-syntax, yaml-load, yaml-rust
+- image 0.25.10: png, and bmp (not requested in Ankar's `Cargo.toml`)
+- notify-rust 4.19.0: default, async, serde, z, zbus
+- windows-sys 0.61.2: default, Wdk (Foundation, Storage, FileSystem), and Win32 Foundation, Globalization, Gdi, Dwm, WinHttp, WinSock, Cryptography, FileSystem, Com, Console, DataExchange, ToolHelp, IO, JobObjects, LibraryLoader, Memory, Ole, Pipes, Power, ProcessStatus, Registry, SystemInformation, Threading, WindowsProgramming, HiDpi, Input, KeyboardAndMouse, Shell, WindowsAndMessaging
