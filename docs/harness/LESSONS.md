@@ -240,5 +240,5 @@ Guard: never edit user PATH with NSIS string/registry ops; the installer calls t
 ## 2026-12-06 — Release installer could not open its output file
 Symptom: the v0.1.2 release workflow passed the gate, then makensis aborted with "Can't open output file" for `dist\Ankar-Setup-0.1.2.exe`. v0.1.1 had published.
 Root cause: v0.1.2 moved `OutFile` from the repo root to `..\dist\`, and `dist` is gitignored. makensis does not create that directory. The workflow still hashed and uploaded `Ankar-Setup-*.exe` from the repo root.
-Fix: `.github/workflows/release.yml` creates `dist` before makensis, passes `/INPUTCHARSET UTF8` (same as `scripts\build-dist.cmd`), and publishes `dist\Ankar-Setup-<version>.exe` plus `dist\SHA256SUMS.txt`. `workflow_dispatch` takes an existing tag and does not move it.
+Fix: `.github/workflows/release.yml` creates `dist` before makensis, passes `/INPUTCHARSET UTF8` (same as `scripts\build-dist.cmd`), and publishes `dist\Ankar-Setup-<version>.exe` plus `dist\SHA256SUMS.txt` (`aeef86c`). `workflow_dispatch` or `workflow_call` takes an existing tag and does not move it.
 Guard: keep the `New-Item dist` step in front of makensis. Do not point `OutFile` at a directory the workflow does not create.
