@@ -107,6 +107,7 @@ On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\
 | `Ctrl+Shift+F` | Search scrollback in the focused pane |
 | `Ctrl+Shift+O` | Show Files sidebar |
 | `Ctrl+Shift+Z` | Toggle pane zoom (focused split fills tab) |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Terminal font size up / down / reset (12 px); also `Ctrl` + mouse wheel |
 | `Ctrl+Click` | Open link URL in browser or `file:line` in viewer (hold Ctrl first) |
 | `Ctrl+Shift+I` | Agent usage stats (local-only) |
 | `Ctrl+Shift+L` | Focus session search in sidebar |

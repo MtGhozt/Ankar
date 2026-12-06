@@ -12,18 +12,24 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Shell prompt reports cwd (tab, sidebar, footer follow `cd` without `$PROFILE` edits).
 - Home tab, UI language (en/es), debug `%APPDATA%\Ankar-dev`.
 
+## Done (0.1.3)
+
+- Home prompt spacing/layout gap (design review).
+- Agent usage × close (like viewer/changes); loading skeletons instead of a blank page.
+- Agent-usage chart section titles and table headers follow UI language.
+- Icon tooltips with matching keyboard shortcut (EN/ES).
+- Modal focus: Tab ring, Enter, Esc in Settings, palette, multiline-paste confirm, update popover; terminal Tab unchanged.
+- Terminal font zoom (Ctrl+=/-/0, Ctrl+wheel, persist); window restore via `window.json`.
+
 ## Verify by eye (written, never seen running)
 
 - **Update & Restart:** install a real build from 0.1.2, ship 0.1.3 on GitHub, run through download, hash check, `/S /RELAUNCH`, and session restore.
 - Explorer folder context **Open in Ankar** after install with that component enabled.
 - Silent uninstall: `Ankar-Setup-<version>.exe /S` install, then uninstall from Settings — install tree removed; `%APPDATA%\ankar` kept.
+- **0.1.3 QoL / a11y:** Home prompt spacing, stats × and load placeholders, tooltip chords, modal focus rings, font zoom toast, window restore on a second monitor — not verified in prompt 40.
 
 ## QoL and accessibility
 
-- Home prompt: spacing/layout gap called out in design review.
-- Agent usage stats: map the on-screen `esc` chip to `x` close like other panes.
-- Spanish UI: agent-usage chart section titles outside translated cards (models, tokens by day, heatmap).
-- Tooltips that include the matching keyboard shortcut.
 - Visible keyboard focus ring on the tab bar.
 
 ## RAM, size, and architecture audit

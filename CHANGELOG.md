@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+QoL and accessibility (0.1.3):
+
+- Home prompt row spacing aligned with the fastfetch block above it.
+- Agent usage: vector × close (tooltip **Close (Esc)**); skeleton KPIs, charts, and tables while data loads.
+- UI language: agent-usage chart section titles and table headers follow English / Español (not fixed English).
+- Terminal font size: **Ctrl+=** / **Ctrl+-** / **Ctrl+0** and **Ctrl+wheel**, 8–32 px Hack, debounced save to `config.toml`.
+- Window outer position, inner size, scale, and maximized flag restore from `window.json` on exit; off-screen rects open centered on the primary monitor.
+- Icon-only chrome tooltips name the action and chord when one exists (EN/ES). Settings, palette, multiline-paste confirm, and update popover: **Tab** focus ring, **Enter** activates, **Esc** closes; **Tab** in a focused terminal still goes to the shell.
+
 ## 0.1.2
 
 - Fixed: installer could wipe the user PATH when it was longer than 1024 characters.
