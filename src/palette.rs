@@ -38,6 +38,8 @@ pub struct CommandPalette {
     pub open: bool,
     pub query: String,
     pub selected: usize,
+    /// Request the query field once when the palette opens (not every frame).
+    pub focus_search: bool,
 }
 
 impl CommandPalette {
@@ -83,7 +85,10 @@ impl CommandPalette {
                                     .hint_text(t(config.language, Key::SearchPlaceholder))
                                     .text_color(ui_theme::TEXT),
                             );
-                            resp.request_focus();
+                            if self.focus_search {
+                                resp.request_focus();
+                                self.focus_search = false;
+                            }
                         });
                         let (sep, _) =
                             ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
@@ -181,7 +186,19 @@ impl CommandPalette {
                                     if resp.hovered() {
                                         self.selected = flat_i;
                                     }
-                                    if resp.clicked() {
+                                    if flat_i == self.selected {
+                                        ui.painter().rect_stroke(
+                                            resp.rect,
+                                            CornerRadius::same(ui_theme::RADIUS_ROW),
+                                            Stroke::new(1.5, ui_theme::ACCENT),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+                                    if resp.clicked()
+                                        || (ui_theme::keyboard_focused(&resp)
+                                            && ui.input(|i| i.key_pressed(EKey::Enter)))
+                                    {
                                         action = Some(item.action.clone());
                                         self.open = false;
                                         self.query.clear();

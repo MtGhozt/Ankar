@@ -65,10 +65,14 @@ impl TerminalView {
         }
 
         let search_open = search.as_ref().is_some_and(|s| s.is_open());
+        let paste_open = ui
+            .ctx()
+            .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
         // Opening the bar (or the field already owning keys) must not feed this frame to the PTY.
-        let block_keys = search_open
-            && (search.as_ref().is_some_and(|s| s.focus_pending())
-                || ui.memory(|m| m.has_focus(search_edit_id())));
+        let block_keys = paste_open
+            || (search_open
+                && (search.as_ref().is_some_and(|s| s.focus_pending())
+                    || ui.memory(|m| m.has_focus(search_edit_id()))));
 
         // Only take focus on click/drag — never every frame, or sidebar search
         // and other TextEdits can never keep the keyboard.
@@ -366,6 +370,7 @@ fn activate_link(link: &HoverLink, open_file: &mut Option<(PathBuf, Option<u32>)
 struct PendingPaste {
     text: String,
     dont_ask: bool,
+    focus_pending: bool,
 }
 
 fn paste_store(session_id: u64) -> egui::Id {
@@ -384,6 +389,7 @@ fn offer_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, text: &st
                 PendingPaste {
                     text: clean,
                     dont_ask: false,
+                    focus_pending: true,
                 },
             );
         });
@@ -507,15 +513,23 @@ fn show_paste_confirm(
             ui.add_space(8.0);
             ui.checkbox(&mut pending.dont_ask, t(lang, Key::DontAskAgain));
             ui.horizontal(|ui| {
-                if ui
-                    .add(egui::Button::new(ui_theme::text_kbd(t(lang, Key::Paste))).frame(false))
-                    .clicked()
-                {
-                    choice = PasteChoice::Commit;
+                let paste_btn = ui.add(
+                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Paste))).frame(false),
+                );
+                if pending.focus_pending {
+                    paste_btn.request_focus();
+                    pending.focus_pending = false;
                 }
-                if ui
-                    .add(egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false))
-                    .clicked()
+                ui_theme::paint_focus_if_keyboard(ui.painter(), &paste_btn);
+                let cancel_btn = ui.add(
+                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false),
+                );
+                ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if paste_btn.clicked() || (ui_theme::keyboard_focused(&paste_btn) && enter) {
+                    choice = PasteChoice::Commit;
+                } else if cancel_btn.clicked()
+                    || (ui_theme::keyboard_focused(&cancel_btn) && enter)
                 {
                     choice = PasteChoice::Drop;
                 }
@@ -596,6 +610,9 @@ fn handle_input(
                 modifiers,
                 ..
             } => {
+                if paste_open {
+                    continue;
+                }
                 if key == egui::Key::Enter && session.suppress_enter() {
                     if !pressed {
                         session.clear_suppress_enter();

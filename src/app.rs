@@ -1708,12 +1708,14 @@ fn draw_tab_bar(
                 clicks.stats = true;
             }
             ui.add_space(6.0);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+            let (rect, mut resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
             if resp.hovered() || inbox_open {
                 ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
             }
             crate::inbox::paint_inbox_icon(ui.painter(), rect.center(), ui_theme::TEXT_MUTED);
-            clicks.inbox = resp.on_hover_text(t(config.language, Msg::Notifications)).clicked();
+            resp = resp.on_hover_text(t(config.language, Msg::Notifications));
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+            clicks.inbox = resp.clicked();
             clicks.inbox_rect = rect;
             if let Some((galley, open)) = changes_label {
                 ui.add_space(6.0);
@@ -1946,6 +1948,7 @@ fn icon_square(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Response {
         egui::FontId::new(14.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
         ui_theme::TEXT_MUTED,
     );
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
 }
 
@@ -2070,6 +2073,7 @@ fn settings_title_icon(ui: &mut egui::Ui, tip: &str) -> egui::Response {
             .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
     }
     paint_settings_gear(ui.painter(), rect.center(), ui_theme::TEXT_MUTED);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
 }
 
@@ -2099,6 +2103,7 @@ fn tab_bar_right_icon(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Respons
         egui::FontId::new(18.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
         ui_theme::TEXT_MUTED,
     );
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
 }
 
@@ -2289,7 +2294,10 @@ fn handle_shortcuts(
         }
         if consume_chord(i, cs, Key::K) || consume_chord(i, cmd, Key::K) {
             palette.open = !palette.open;
-            if !palette.open {
+            if palette.open {
+                palette.focus_search = true;
+                palette.selected = 0;
+            } else {
                 palette.query.clear();
             }
         }

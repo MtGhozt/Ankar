@@ -1,8 +1,8 @@
 //! Midterm UI tokens.
 
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText,
-    Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Visuals,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Rect,
+    Response, RichText, Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Visuals,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -639,6 +639,26 @@ pub fn popup_shadow() -> Shadow {
     }
 }
 
+/// True when the widget is focused via Tab or already has keyboard focus.
+pub fn keyboard_focused(resp: &Response) -> bool {
+    resp.has_focus() || resp.highlighted()
+}
+
+pub fn paint_focus_ring(painter: &Painter, rect: Rect) {
+    painter.rect_stroke(
+        rect.expand(2.0),
+        CornerRadius::same(RADIUS_KBD),
+        Stroke::new(1.5, ACCENT),
+        egui::StrokeKind::Outside,
+    );
+}
+
+pub fn paint_focus_if_keyboard(painter: &Painter, resp: &Response) {
+    if keyboard_focused(resp) {
+        paint_focus_ring(painter, resp.rect);
+    }
+}
+
 /// Force dark theme and register Inter + icon fonts.
 /// Does **not** call `set_pixels_per_point` — eframe keeps the monitor's native DPI.
 pub fn apply(ctx: &Context) {
@@ -836,7 +856,7 @@ fn visuals() -> Visuals {
 
     w.active.bg_fill = PRESSED;
     w.active.weak_bg_fill = PRESSED;
-    w.active.bg_stroke = Stroke::NONE;
+    w.active.bg_stroke = Stroke::new(1.5, ACCENT);
     w.active.fg_stroke = Stroke::new(1.0, TEXT);
 
     w.open.bg_fill = SURFACE_2;

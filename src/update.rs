@@ -245,7 +245,8 @@ impl UpdateState {
         let dl_error = self.dl_error.clone();
         let busy = self.dl_rx.is_some();
         let version = self.visible_version().unwrap_or("").to_string();
-        let area = egui::Area::new(ui.scope_id().with("ankar_update_popover"))
+        let popover_id = ui.scope_id().with("ankar_update_popover");
+        let area = egui::Area::new(popover_id)
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(egui::pos2(anchor.right(), anchor.bottom() + 4.0))
@@ -286,10 +287,16 @@ impl UpdateState {
                             ui.add_space(4.0);
                             let go = ui.button(t(lang, Key::UpdateRestart));
                             hand(ui, &go);
-                            confirmed = go.clicked();
+                            crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &go);
+                            confirmed = go.clicked()
+                                || (crate::ui_theme::keyboard_focused(&go)
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                             let cancel = ui.button(t(lang, Key::Cancel));
                             hand(ui, &cancel);
-                            cancelled = cancel.clicked();
+                            crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel);
+                            cancelled = cancel.clicked()
+                                || (crate::ui_theme::keyboard_focused(&cancel)
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                         } else if busy || progress.is_some() {
                             ui.add_space(4.0);
                             let verifying = progress.as_ref().is_some_and(|p| p.verifying);
@@ -314,10 +321,16 @@ impl UpdateState {
                             }
                             let go = ui.button(t(lang, Key::UpdateRestart));
                             hand(ui, &go);
-                            restart = go.clicked();
+                            crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &go);
+                            restart = go.clicked()
+                                || (crate::ui_theme::keyboard_focused(&go)
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                             let wait = ui.button(t(lang, Key::Later));
                             hand(ui, &wait);
-                            later = wait.clicked();
+                            crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &wait);
+                            later = wait.clicked()
+                                || (crate::ui_theme::keyboard_focused(&wait)
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                         }
                     })
                     .response
@@ -325,6 +338,10 @@ impl UpdateState {
             })
             .response
             .rect;
+
+        if self.block_outside {
+            ui.memory_mut(|m| m.request_focus(popover_id));
+        }
 
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             close = true;

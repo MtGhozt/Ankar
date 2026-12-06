@@ -80,12 +80,15 @@ impl SettingsModal {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let close = ui.small_button(ui_theme::icon(
-                                            Icon::X,
-                                            14.0,
-                                            ui_theme::TEXT_MUTED,
-                                        ));
+                                        let close = ui
+                                            .small_button(ui_theme::icon(
+                                                Icon::X,
+                                                14.0,
+                                                ui_theme::TEXT_MUTED,
+                                            ))
+                                            .on_hover_text(t(config.language, Key::CloseEsc));
                                         pointing_hand_on_hover(ui, &close);
+                                        ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
                                         if close.clicked() {
                                             self.close();
                                         }
@@ -125,6 +128,10 @@ impl SettingsModal {
             })
             .response
             .rect;
+
+        if block_outside {
+            ui.memory_mut(|m| m.request_focus(modal_id));
+        }
 
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) {
             self.close();
@@ -167,7 +174,9 @@ fn tab_chip(ui: &mut Ui, label: &str, active: bool, on_click: impl FnOnce()) {
         .response
         .interact(Sense::click());
     pointing_hand_on_hover(ui, &resp);
-    if resp.clicked() {
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    let enter = ui.input(|i| i.key_pressed(EKey::Enter));
+    if resp.clicked() || (ui_theme::keyboard_focused(&resp) && enter) {
         on_click();
     }
 }

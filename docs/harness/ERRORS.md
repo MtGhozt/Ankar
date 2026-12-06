@@ -212,6 +212,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** Tooltips far from the link; `terminal/view.rs` link hover tooltip placement.
 
+## 2026-12-06 — Tab reached the PTY during paste confirm
+
+**Symptom:** With the multiline paste dialog open, Tab was still delivered to the shell.
+
+**Cause:** `handle_input` did not skip key events while paste confirmation was pending.
+
+**Fix:** Block terminal key routing and focus-lock Tab while the paste dialog is open (`terminal/view.rs`).
+
+**If it comes back:** Tab changes shell focus with paste confirm visible; `finish_paste_confirm` / `handle_input`.
+
 ## 2026-12-05 — Debug and installed Ankar shared app data
 
 **Symptom:** Running `cargo run` while an installed Ankar was in use clobbered or mixed config, sessions, and logs under the same folder.

@@ -163,6 +163,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
   sidebar toggle at the top-left; 1 px #2E2E2E outline round the window (not when maximized).
+  Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
+  Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus
+  (accent ring), Enter activates the focused control, Esc closes. Tab in a focused terminal
+  still goes to the shell.
 - Right of the tabs: settings (vector gear, Ctrl+,), "± +N -N" (in a git repo), inbox, stats,
   caption buttons. Debug builds show a small **DEV** label on the bar and store config, sessions,
   logs, and update state under `%APPDATA%\Ankar-dev` instead of `%APPDATA%\ankar`.

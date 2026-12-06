@@ -114,11 +114,13 @@ pub fn sidebar_toggle(ui: &mut Ui, rect: Rect, open: bool, lang: crate::i18n::La
         FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
         Color32::WHITE,
     );
-    resp.on_hover_text(if open {
+    let tip = if open {
         t(lang, Key::HideSidebarChord)
     } else {
         t(lang, Key::ShowSidebarChord)
-    })
+    };
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    resp.on_hover_text(tip)
 }
 
 pub struct SidebarState {
@@ -229,6 +231,7 @@ pub fn draw(
             FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
             if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
         );
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
         if resp.clicked() {
             sidebar.view = view;
         }
@@ -241,7 +244,7 @@ pub fn draw(
         );
         let close = ui
             .interact(close_rect, ui.scope_id().with("files_close"), Sense::click())
-            .on_hover_text(t(config.language, Key::HideSidebar));
+            .on_hover_text(t(config.language, Key::HideSidebarChord));
         if close.hovered() {
             painter.rect_filled(close_rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
         }
@@ -252,6 +255,7 @@ pub fn draw(
             FontId::new(12.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
             ui_theme::TEXT_MUTED,
         );
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
         if close.clicked() {
             sidebar.show = false;
         }
@@ -293,6 +297,7 @@ pub fn draw(
             FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
             ui_theme::TEXT,
         );
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &folder);
         if folder.clicked() {
             toggle_session_folder_picker = true;
         }
@@ -629,6 +634,7 @@ pub fn draw(
             let resp = ui
                 .interact(btn_rect, ui.scope_id().with(&launcher.name), Sense::click())
                 .on_hover_text(hover);
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
             if resp.hovered() {
                 ui.painter().rect_filled(
                     btn_rect.expand(2.0),
@@ -705,6 +711,8 @@ pub fn draw(
                 );
             }
         }
+        let arch_resp = arch_resp.on_hover_text(t(config.language, Key::Archived));
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &arch_resp);
         if arch_resp.clicked() {
             sidebar.show_archived = !sidebar.show_archived;
         }
@@ -1281,8 +1289,19 @@ fn draw_session_row(
     if row_hovered {
         let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
         let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, title_y), Vec2::splat(18.0));
-        let a = ui.interact(archive_r, ui.scope_id().with(("arch", idx)), Sense::click());
-        let p = ui.interact(pin_r, ui.scope_id().with(("pin", idx)), Sense::click());
+        let pin_tip = if tab.pinned {
+            t(config.language, Key::Unpin)
+        } else {
+            t(config.language, Key::Pin)
+        };
+        let a = ui
+            .interact(archive_r, ui.scope_id().with(("arch", idx)), Sense::click())
+            .on_hover_text(t(config.language, Key::Archive));
+        let p = ui
+            .interact(pin_r, ui.scope_id().with(("pin", idx)), Sense::click())
+            .on_hover_text(pin_tip);
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &a);
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &p);
         if a.clicked() {
             *archive_idx = Some(idx);
         }
