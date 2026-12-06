@@ -157,7 +157,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   in Explorer or the built-in viewer (config is TOML, not JSON). General also has
   `check_updates` (default true): at most one HTTPS GET per day to the GitHub latest-release
   API, plus "Check for updates now". A newer release shows an `Update vX.Y.Z` pill; Later hides
-  that version. Update & Restart is a stub until the installer step. A file that does not parse is left untouched; Ankar uses defaults and shows the error in a toast. User-facing chrome — sidebar, tabs,
+  that version. Update & Restart downloads `SHA256SUMS.txt` and `Ankar-Setup-<version>.exe` over HTTPS from GitHub hosts, checks SHA-256, shows progress, runs the installer `/S /RELAUNCH`, and quits. Open terminals ask first; saved sessions come back after the update. Startup deletes leftover files in `%TEMP%\ankar-update`. A file that does not parse is left untouched; Ankar uses defaults and shows the error in a toast. User-facing chrome — sidebar, tabs,
   settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
   follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
   titles outside those cards (models, tokens by day, heatmap) stay English.
@@ -183,7 +183,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Finish with optional **Launch Ankar**. Default install dir `$LOCALAPPDATA\Ankar`. **Core** (required):
   `ankar.exe`, vendored ConPTY, Start menu shortcut. Optional: add install folder to user **PATH**,
   **desktop** shortcut, Explorer folder context **Open in Ankar**. Silent: `Ankar-Setup-<version>.exe /S`.
-  Uninstall removes only the install tree; `%APPDATA%\ankar` config and `sessions.json` stay.
+  Before copying files the installer waits up to 10 s for `ankar.exe` to unlock. `/S /RELAUNCH` does not force-kill Ankar (the app exits itself) and starts `$INSTDIR\ankar.exe` after a successful silent install. Uninstall removes only the install tree; `%APPDATA%\ankar` config and `sessions.json` stay.
 
 ## Diagnostics
 

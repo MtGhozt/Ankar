@@ -20,11 +20,11 @@ after pinned and other saved tabs are restored.
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
 | `ankar-stats` | `stats::loader` | stats snapshot (`compute` on a background thread) |
 | `ankar-restore` | `AnkarApp::pump_deferred_sessions` | spawns deferred restored panes after the first frame |
-| `ankar-update` | `update::UpdateState` | one HTTPS GET of the GitHub latest-release API; 10 s timeouts |
+| `ankar-update` | `update::UpdateState` | HTTPS GET of the GitHub latest-release API (10 s); a second thread downloads the installer |
 | unnamed | `handoff_conpty_teardown` | ConPTY teardown worker (`conpty_teardown_worker`) |
 | unnamed | `stats::panel` | private-bytes sample (`private_bytes_mb`, console-host count) while the stats pane is open |
 
-No host-pid list. `conpty_teardown_worker` sends shutdown, then joins the PTY thread (2 s cap) so that thread's `Pty` drop calls `ClosePseudoConsole` while the output reader is still alive. `procs::arm_child_job` keeps a process job that kills anything left on exit; explorer is the only breakaway launch.
+No host-pid list. `conpty_teardown_worker` sends shutdown, then joins the PTY thread (2 s cap) so that thread's `Pty` drop calls `ClosePseudoConsole` while the output reader is still alive. `procs::arm_child_job` keeps a process job that kills anything left on exit; explorer and the update installer break away so they outlive Ankar.
 
 Shared state between threads is `Arc<Mutex<..>>` / atomics owned by `TerminalSession` (cwd,
 agent info, last output time, exit code, clipboard, window size).

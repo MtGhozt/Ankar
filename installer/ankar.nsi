@@ -11,6 +11,9 @@ Unicode true
 
 !include "MUI2.nsh"
 !include "WinMessages.nsh"
+!include "FileFunc.nsh"
+!insertmacro GetParameters
+!insertmacro GetOptions
 
 Name "Ankar"
 OutFile "..\dist\Ankar-Setup-${VERSION}.exe"
@@ -166,15 +169,48 @@ Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
 FunctionEnd
 
-!macro ANKAR_CLOSE UN
-Function ${UN}CloseRunningAnkar
+; /RELAUNCH: Ankar exits itself so sessions save. Otherwise force-close, then wait
+; until ankar.exe is not locked (up to ~10 s) before the copy.
+Function CloseRunningAnkar
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RELAUNCH" $R1
+  IfErrors close_kill close_wait
+close_kill:
+  nsExec::ExecToStack 'taskkill /F /IM ankar.exe'
+  Pop $0
+  Pop $1
+close_wait:
+  IfFileExists "$INSTDIR\ankar.exe" 0 close_done
+  StrCpy $R8 0
+close_try:
+  ClearErrors
+  FileOpen $R9 "$INSTDIR\ankar.exe" a
+  IfErrors close_sleep
+  FileClose $R9
+  Goto close_done
+close_sleep:
+  IntCmp $R8 50 close_done
+  Sleep 200
+  IntOp $R8 $R8 + 1
+  Goto close_try
+close_done:
+FunctionEnd
+
+Function un.CloseRunningAnkar
   nsExec::ExecToStack 'taskkill /F /IM ankar.exe'
   Pop $0
   Pop $1
 FunctionEnd
-!macroend
-!insertmacro ANKAR_CLOSE ""
-!insertmacro ANKAR_CLOSE "un."
+
+Function .onInstSuccess
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RELAUNCH" $R1
+  IfErrors relaunch_done
+  Exec '"$INSTDIR\ankar.exe"'
+relaunch_done:
+FunctionEnd
 
 Function WriteExplorerMenu
   WriteRegStr HKCU "Software\Classes\Directory\shell\Ankar" "" "$(ANKAR_CTX)"

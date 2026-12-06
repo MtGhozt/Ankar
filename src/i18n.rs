@@ -171,7 +171,12 @@ pub enum Key {
     ReleaseNotes,
     UpdateRestart,
     Later,
-    UpdateComingSoon,
+    UpdateCloseTerminals,
+    UpdateDownloading,
+    UpdateVerifying,
+    UpdateHashMismatch,
+    UpdateBadHost,
+    UpdateFailed,
     UpdateCheckFailed,
 }
 
@@ -307,7 +312,12 @@ const ALL: &[Key] = &[
     Key::ReleaseNotes,
     Key::UpdateRestart,
     Key::Later,
-    Key::UpdateComingSoon,
+    Key::UpdateCloseTerminals,
+    Key::UpdateDownloading,
+    Key::UpdateVerifying,
+    Key::UpdateHashMismatch,
+    Key::UpdateBadHost,
+    Key::UpdateFailed,
     Key::UpdateCheckFailed,
 ];
 
@@ -494,7 +504,24 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::ReleaseNotes => ("Release notes", "Notas de la versión"),
         Key::UpdateRestart => ("Update & Restart", "Actualizar y reiniciar"),
         Key::Later => ("Later", "Más tarde"),
-        Key::UpdateComingSoon => ("Coming soon", "Próximamente"),
+        Key::UpdateCloseTerminals => (
+            "Ankar will close {n} terminals and reopen them after updating.",
+            "Ankar cerrará {n} terminales y las volverá a abrir después de actualizar.",
+        ),
+        Key::UpdateDownloading => ("Downloading…", "Descargando…"),
+        Key::UpdateVerifying => ("Checking the download…", "Comprobando la descarga…"),
+        Key::UpdateHashMismatch => (
+            "The installer did not match SHA256SUMS. It was deleted and will not run.",
+            "El instalador no coincide con SHA256SUMS. Se eliminó y no se ejecutará.",
+        ),
+        Key::UpdateBadHost => (
+            "The download was redirected to a host that is not allowed.",
+            "La descarga se redirigió a un servidor que no está permitido.",
+        ),
+        Key::UpdateFailed => (
+            "Update failed: {detail}",
+            "La actualización falló: {detail}",
+        ),
         Key::UpdateCheckFailed => (
             "Could not check for updates: {detail}",
             "No se pudo buscar actualizaciones: {detail}",

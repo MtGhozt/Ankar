@@ -1,5 +1,5 @@
-//! GitHub release check. One HTTPS GET, no other network, no identifiers.
-//! Download and install are Step 4 (`begin_update_and_restart`).
+//! GitHub release check and verified installer download. HTTPS only, no identifiers.
+//! Redirects are accepted only for the GitHub hosts in `parse_download_url`.
 
 use crate::i18n::{self, t, Key, Language};
 use egui::{CornerRadius, CursorIcon, Sense, Stroke, Ui, Vec2};
@@ -13,7 +13,11 @@ const HOST: &str = "api.github.com";
 const PATH: &str = "/repos/MtGhozt/Ankar/releases/latest";
 pub(crate) const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
 const TIMEOUT_MS: i32 = 10_000;
+const DOWNLOAD_TIMEOUT_MS: i32 = 30_000;
 const MAX_BODY: usize = 512 * 1024;
+const MAX_INSTALLER: u64 = 100 * 1024 * 1024;
+const MAX_SUMS: u64 = 1024 * 1024;
+const MAX_REDIRECTS: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
@@ -55,6 +59,25 @@ enum Phase {
     Failed(String),
 }
 
+#[derive(Clone)]
+struct Progress {
+    got: u64,
+    total: Option<u64>,
+    verifying: bool,
+}
+
+#[derive(Clone)]
+enum DlFail {
+    Hash,
+    Host,
+    Other(String),
+}
+
+enum DlMsg {
+    Progress(Progress),
+    Done(Result<std::path::PathBuf, DlFail>),
+}
+
 pub struct UpdateState {
     disk: Disk,
     phase: Phase,
@@ -63,7 +86,11 @@ pub struct UpdateState {
     popover: bool,
     block_outside: bool,
     anchor: egui::Rect,
-    coming_soon: bool,
+    confirm_n: Option<u32>,
+    progress: Option<Progress>,
+    dl_rx: Option<Receiver<DlMsg>>,
+    dl_error: Option<DlFail>,
+    quit: bool,
 }
 
 impl UpdateState {
@@ -76,13 +103,18 @@ impl UpdateState {
             popover: false,
             block_outside: false,
             anchor: egui::Rect::NOTHING,
-            coming_soon: false,
+            confirm_n: None,
+            progress: None,
+            dl_rx: None,
+            dl_error: None,
+            quit: false,
         }
     }
 
     /// Startup check, at most once per process and once per 24 h. Never blocks.
     pub fn tick(&mut self, ctx: &egui::Context, check_on_startup: bool) {
         self.poll();
+        self.poll_download();
         if self.auto_done {
             return;
         }
@@ -97,9 +129,24 @@ impl UpdateState {
         self.spawn(ctx);
     }
 
-    /// Step 4 replaces this body: download the setup exe, check SHA256SUMS, install, restart.
-    pub fn begin_update_and_restart(&mut self) {
-        self.coming_soon = true;
+    /// Download the setup exe, check SHA256SUMS, then launch it and quit.
+    /// `running` terminals ask for confirmation before anything is downloaded.
+    pub fn begin_update_and_restart(&mut self, ctx: &egui::Context, running: u32) {
+        if self.dl_rx.is_some() {
+            return;
+        }
+        self.dl_error = None;
+        if running > 0 {
+            self.confirm_n = Some(running);
+            return;
+        }
+        self.start_download(ctx);
+    }
+
+    pub fn take_quit(&mut self) -> bool {
+        let quit = self.quit;
+        self.quit = false;
+        quit
     }
 
     pub fn draw_settings(&mut self, ui: &mut Ui, lang: Language) {
@@ -178,12 +225,11 @@ impl UpdateState {
         if resp.clicked() {
             self.popover = !self.popover;
             self.block_outside = self.popover;
-            self.coming_soon = false;
         }
         self.anchor = rect;
     }
 
-    pub fn draw_popover(&mut self, ui: &mut Ui, lang: Language) {
+    pub fn draw_popover(&mut self, ui: &mut Ui, lang: Language, running: u32) {
         if !self.popover || self.visible_version().is_none() {
             return;
         }
@@ -192,7 +238,12 @@ impl UpdateState {
         let mut later = false;
         let mut notes = false;
         let mut restart = false;
-        let coming = self.coming_soon;
+        let mut confirmed = false;
+        let mut cancelled = false;
+        let confirm_n = self.confirm_n;
+        let progress = self.progress.clone();
+        let dl_error = self.dl_error.clone();
+        let busy = self.dl_rx.is_some();
         let version = self.visible_version().unwrap_or("").to_string();
         let area = egui::Area::new(ui.scope_id().with("ankar_update_popover"))
             .order(egui::Order::Foreground)
@@ -224,15 +275,49 @@ impl UpdateState {
                         );
                         hand(ui, &link);
                         notes = link.clicked();
-                        let go = ui.button(t(lang, Key::UpdateRestart));
-                        hand(ui, &go);
-                        restart = go.clicked();
-                        let wait = ui.button(t(lang, Key::Later));
-                        hand(ui, &wait);
-                        later = wait.clicked();
-                        if coming {
+                        if let Some(n) = confirm_n {
                             ui.add_space(4.0);
-                            ui.label(crate::ui_theme::text_sub(t(lang, Key::UpdateComingSoon)));
+                            ui.label(i18n::fill(
+                                lang,
+                                Key::UpdateCloseTerminals,
+                                "{n}",
+                                &n.to_string(),
+                            ));
+                            ui.add_space(4.0);
+                            let go = ui.button(t(lang, Key::UpdateRestart));
+                            hand(ui, &go);
+                            confirmed = go.clicked();
+                            let cancel = ui.button(t(lang, Key::Cancel));
+                            hand(ui, &cancel);
+                            cancelled = cancel.clicked();
+                        } else if busy || progress.is_some() {
+                            ui.add_space(4.0);
+                            let verifying = progress.as_ref().is_some_and(|p| p.verifying);
+                            ui.label(crate::ui_theme::text_sub(t(
+                                lang,
+                                if verifying { Key::UpdateVerifying } else { Key::UpdateDownloading },
+                            )));
+                            if let Some(p) = progress.as_ref().filter(|p| !p.verifying) {
+                                if let Some(total) = p.total.filter(|t| *t > 0) {
+                                    let frac = (p.got as f32 / total as f32).clamp(0.0, 1.0);
+                                    ui.add(
+                                        egui::ProgressBar::new(frac)
+                                            .fill(crate::ui_theme::ACCENT)
+                                            .show_percentage(),
+                                    );
+                                }
+                            }
+                        } else {
+                            if let Some(err) = &dl_error {
+                                ui.add_space(4.0);
+                                ui.label(crate::ui_theme::text_sub(dl_fail_line(lang, err)));
+                            }
+                            let go = ui.button(t(lang, Key::UpdateRestart));
+                            hand(ui, &go);
+                            restart = go.clicked();
+                            let wait = ui.button(t(lang, Key::Later));
+                            hand(ui, &wait);
+                            later = wait.clicked();
                         }
                     })
                     .response
@@ -256,8 +341,13 @@ impl UpdateState {
         if notes {
             self.open_notes();
         }
-        if restart {
-            self.begin_update_and_restart();
+        if confirmed {
+            self.confirm_n = None;
+            self.start_download(ui.ctx());
+        } else if cancelled {
+            self.confirm_n = None;
+        } else if restart {
+            self.begin_update_and_restart(ui.ctx(), running);
         }
         if later {
             self.later();
@@ -281,7 +371,8 @@ impl UpdateState {
             save_disk(&self.disk);
         }
         self.popover = false;
-        self.coming_soon = false;
+        self.confirm_n = None;
+        self.dl_error = None;
     }
 
     fn open_notes(&self) {
@@ -328,7 +419,8 @@ impl UpdateState {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         self.phase = Phase::Checking;
-        self.coming_soon = false;
+        self.confirm_n = None;
+        self.dl_error = None;
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("ankar-update".into())
@@ -340,6 +432,80 @@ impl UpdateState {
         if let Err(e) = spawned {
             self.rx = None;
             self.phase = Phase::Failed(e.to_string());
+        }
+    }
+
+    fn start_download(&mut self, ctx: &egui::Context) {
+        if self.dl_rx.is_some() {
+            return;
+        }
+        let Phase::Available(offer) = &self.phase else {
+            return;
+        };
+        if offer.setup_url.is_none() || offer.sums_url.is_none() {
+            self.dl_error = Some(DlFail::Other("release has no installer".into()));
+            return;
+        }
+        let offer = offer.clone();
+        self.dl_error = None;
+        self.confirm_n = None;
+        self.progress = Some(Progress { got: 0, total: None, verifying: false });
+        let (tx, rx) = mpsc::channel();
+        self.dl_rx = Some(rx);
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ankar-update-dl".into())
+            .spawn(move || {
+                let result = run_download(&offer, &tx, &ctx);
+                let _ = tx.send(DlMsg::Done(result));
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            self.dl_rx = None;
+            self.progress = None;
+            self.dl_error = Some(DlFail::Other(e.to_string()));
+        }
+    }
+
+    fn poll_download(&mut self) {
+        let Some(rx) = &self.dl_rx else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok(DlMsg::Progress(progress)) => self.progress = Some(progress),
+                Ok(DlMsg::Done(result)) => {
+                    self.dl_rx = None;
+                    self.progress = None;
+                    match result {
+                        Ok(path) => match spawn_installer(&path) {
+                            Ok(()) => {
+                                log::info!("update installer launched");
+                                self.quit = true;
+                            }
+                            Err(detail) => {
+                                log::warn!("update installer: {detail}");
+                                self.dl_error = Some(DlFail::Other(detail));
+                                self.popover = true;
+                            }
+                        },
+                        Err(err) => {
+                            log::warn!("update download failed");
+                            self.dl_error = Some(err);
+                            self.popover = true;
+                        }
+                    }
+                    return;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.dl_rx = None;
+                    self.progress = None;
+                    self.dl_error = Some(DlFail::Other("download stopped".into()));
+                    self.popover = true;
+                    return;
+                }
+            }
         }
     }
 }
@@ -688,6 +854,583 @@ fn https_get_latest() -> Result<String, String> {
     Err("update check is Windows-only".into())
 }
 
+fn dl_fail_line(lang: Language, err: &DlFail) -> String {
+    match err {
+        DlFail::Hash => t(lang, Key::UpdateHashMismatch).to_string(),
+        DlFail::Host => t(lang, Key::UpdateBadHost).to_string(),
+        DlFail::Other(detail) => i18n::fill(lang, Key::UpdateFailed, "{detail}", detail),
+    }
+}
+
+pub fn cleanup_stale_downloads() {
+    let dir = std::env::temp_dir().join("ankar-update");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let result = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(e) = result {
+            log::warn!("update cleanup {}: {e}", path.display());
+        }
+    }
+}
+
+/// First hop and every redirect. HTTPS only, no userinfo, port 443, exact host.
+pub(crate) fn parse_download_url(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("https://")?;
+    if rest.starts_with('[') {
+        return None;
+    }
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, path)) => (authority, format!("/{path}")),
+        None => (rest, "/".to_string()),
+    };
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return None;
+    }
+    let host = if let Some((host, port)) = authority.rsplit_once(':') {
+        if port != "443" {
+            return None;
+        }
+        host
+    } else {
+        authority
+    };
+    redirect_host_allowed(host).then(|| (host.to_string(), path))
+}
+
+pub(crate) fn redirect_host_allowed(host: &str) -> bool {
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "github.com" | "objects.githubusercontent.com" | "release-assets.githubusercontent.com"
+    )
+}
+
+/// `SHA256SUMS.txt`: 64 hex digits, then the file name (`*` marks binary mode).
+pub(crate) fn sums_line_hash(text: &str, filename: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        let Some(name) = parts.next() else { continue };
+        if parts.next().is_some() || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let name = name.strip_prefix('*').unwrap_or(name);
+        if name == filename {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+pub(crate) fn hash_matches(expected_hex: &str, digest: &[u8; 32]) -> bool {
+    if expected_hex.len() != 64 {
+        return false;
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut got = [0u8; 64];
+    for (i, byte) in digest.iter().enumerate() {
+        got[i * 2] = HEX[(byte >> 4) as usize];
+        got[i * 2 + 1] = HEX[(byte & 0xf) as usize];
+    }
+    expected_hex.as_bytes().eq_ignore_ascii_case(&got)
+}
+
+fn run_download(offer: &Offer, tx: &std::sync::mpsc::Sender<DlMsg>, ctx: &egui::Context) -> Result<std::path::PathBuf, DlFail> {
+    #[cfg(windows)]
+    {
+        run_download_windows(offer, tx, ctx)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (offer, tx, ctx);
+        Err(DlFail::Other("update install is Windows-only".into()))
+    }
+}
+
+fn spawn_installer(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+        let mut cmd = std::process::Command::new(path);
+        cmd.args(["/S", "/RELAUNCH"]);
+        cmd.stdin(std::process::Stdio::null());
+        cmd.stdout(std::process::Stdio::null());
+        cmd.stderr(std::process::Stdio::null());
+        // The child job kills whatever is still in it when Ankar exits.
+        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
+        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("update install is Windows-only".into())
+    }
+}
+
+#[cfg(windows)]
+fn run_download_windows(
+    offer: &Offer,
+    tx: &std::sync::mpsc::Sender<DlMsg>,
+    ctx: &egui::Context,
+) -> Result<std::path::PathBuf, DlFail> {
+    let setup_url = offer.setup_url.as_deref().ok_or_else(|| DlFail::Other("release has no installer".into()))?;
+    let sums_url = offer.sums_url.as_deref().ok_or_else(|| DlFail::Other("release has no installer".into()))?;
+    let name = format!("Ankar-Setup-{}.exe", offer.version);
+    let dir = std::env::temp_dir().join("ankar-update");
+    std::fs::create_dir_all(&dir).map_err(|e| DlFail::Other(e.to_string()))?;
+    let sums = https_download_vec(sums_url, MAX_SUMS).map_err(net_fail)?;
+    let text = String::from_utf8(sums).map_err(|_| DlFail::Other("SHA256SUMS was not text".into()))?;
+    let expected = sums_line_hash(&text, &name).ok_or_else(|| DlFail::Other("SHA256SUMS has no matching line".into()))?;
+    let path = dir.join(&name);
+    let _ = std::fs::remove_file(&path);
+    let fetched = https_download_file(setup_url, &path, MAX_INSTALLER, |got, total| {
+        let _ = tx.send(DlMsg::Progress(Progress { got, total, verifying: false }));
+        ctx.request_repaint();
+    });
+    if let Err(err) = fetched {
+        let _ = std::fs::remove_file(&path);
+        return Err(net_fail(err));
+    }
+    let _ = tx.send(DlMsg::Progress(Progress { got: 0, total: None, verifying: true }));
+    ctx.request_repaint();
+    let digest = match sha256_file(&path) {
+        Ok(digest) => digest,
+        Err(detail) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(DlFail::Other(detail));
+        }
+    };
+    if !hash_matches(&expected, &digest) {
+        let _ = std::fs::remove_file(&path);
+        return Err(DlFail::Hash);
+    }
+    Ok(path)
+}
+
+fn net_fail(err: NetErr) -> DlFail {
+    match err {
+        NetErr::Host => DlFail::Host,
+        NetErr::Other(detail) => DlFail::Other(detail),
+    }
+}
+
+enum NetErr {
+    Host,
+    Other(String),
+}
+
+#[cfg(windows)]
+fn https_download_vec(url: &str, max: u64) -> Result<Vec<u8>, NetErr> {
+    let mut body = Vec::new();
+    https_fetch(
+        url,
+        max,
+        &mut |chunk: &[u8]| {
+            body.extend_from_slice(chunk);
+            Ok(())
+        },
+        &mut |_, _| {},
+    )?;
+    Ok(body)
+}
+
+#[cfg(windows)]
+fn https_download_file(
+    url: &str,
+    path: &std::path::Path,
+    max: u64,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), NetErr> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path).map_err(|e| NetErr::Other(e.to_string()))?;
+    https_fetch(
+        url,
+        max,
+        &mut |chunk: &[u8]| file.write_all(chunk).map_err(|e| e.to_string()),
+        &mut progress,
+    )?;
+    file.sync_all().map_err(|e| NetErr::Other(e.to_string()))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn https_fetch(
+    url: &str,
+    max: u64,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), NetErr> {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Networking::WinHttp::{
+        WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+        WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+        WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, ERROR_WINHTTP_TIMEOUT,
+        INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_FLAG_SECURE,
+        WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_SECURE_PROTOCOLS,
+        WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
+    };
+
+    struct Internet(*mut core::ffi::c_void);
+    impl Drop for Internet {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { WinHttpCloseHandle(self.0) };
+            }
+        }
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn fail(what: &str) -> NetErr {
+        let code = unsafe { GetLastError() };
+        if code == ERROR_WINHTTP_TIMEOUT {
+            NetErr::Other("timed out".into())
+        } else {
+            NetErr::Other(format!("{what} ({code})"))
+        }
+    }
+
+    fn query_status(request: *mut core::ffi::c_void) -> Result<u32, NetErr> {
+        let mut status = 0u32;
+        let mut len = 4u32;
+        let ok = unsafe {
+            WinHttpQueryHeaders(
+                request,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                ptr::null(),
+                &mut status as *mut u32 as *mut _,
+                &mut len,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(fail("could not read the HTTP status"));
+        }
+        Ok(status)
+    }
+
+    fn query_wide(request: *mut core::ffi::c_void, info: u32) -> Option<String> {
+        let mut buf = [0u16; 4096];
+        let mut len = (buf.len() * 2) as u32;
+        let ok = unsafe {
+            WinHttpQueryHeaders(
+                request,
+                info,
+                ptr::null(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let nchars = (len as usize / 2).min(buf.len());
+        let text = String::from_utf16_lossy(&buf[..nchars]);
+        let text = text.trim_end_matches('\0').trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    // SAFETY: WinHTTP handles are closed on drop. Wide strings are null-terminated and live for
+    // the call. Read buffers are sized to the count WinHTTP just reported. Redirects are not
+    // followed by WinHTTP; each hop is checked against the host allowlist first.
+    unsafe {
+        let ua = wide(&format!("Ankar/{CURRENT}"));
+        let mut raw = WinHttpOpen(
+            ua.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            ptr::null(),
+            ptr::null(),
+            0,
+        );
+        if raw.is_null() {
+            raw = WinHttpOpen(ua.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, ptr::null(), ptr::null(), 0);
+        }
+        if raw.is_null() {
+            return Err(fail("could not open WinHTTP"));
+        }
+        let session = Internet(raw);
+        if WinHttpSetTimeouts(session.0, DOWNLOAD_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS) == 0 {
+            return Err(fail("could not set timeouts"));
+        }
+        let both = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        if WinHttpSetOption(
+            session.0 as *const _,
+            WINHTTP_OPTION_SECURE_PROTOCOLS,
+            &both as *const u32 as *const _,
+            4,
+        ) == 0
+        {
+            let tls12 = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+            let _ = WinHttpSetOption(
+                session.0 as *const _,
+                WINHTTP_OPTION_SECURE_PROTOCOLS,
+                &tls12 as *const u32 as *const _,
+                4,
+            );
+        }
+
+        let mut current = url.to_string();
+        for hop in 0..=MAX_REDIRECTS {
+            let Some((host, path)) = parse_download_url(&current) else {
+                log::warn!("update download blocked a non-allowlisted host");
+                return Err(NetErr::Host);
+            };
+            let host_w = wide(&host);
+            let connect = Internet(WinHttpConnect(
+                session.0,
+                host_w.as_ptr(),
+                INTERNET_DEFAULT_HTTPS_PORT,
+                0,
+            ));
+            if connect.0.is_null() {
+                return Err(fail("could not connect"));
+            }
+            let path_w = wide(&path);
+            let verb = wide("GET");
+            let request = Internet(WinHttpOpenRequest(
+                connect.0,
+                verb.as_ptr(),
+                path_w.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            ));
+            if request.0.is_null() {
+                return Err(fail("could not open the request"));
+            }
+            let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            if WinHttpSetOption(
+                request.0 as *const _,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                &never as *const u32 as *const _,
+                4,
+            ) == 0
+            {
+                return Err(fail("could not disable redirects"));
+            }
+            let headers = wide(&format!("User-Agent: Ankar/{CURRENT}\r\n"));
+            if WinHttpAddRequestHeaders(
+                request.0,
+                headers.as_ptr(),
+                u32::MAX,
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+            ) == 0
+            {
+                return Err(fail("could not set headers"));
+            }
+            if WinHttpSendRequest(request.0, ptr::null(), 0, ptr::null(), 0, 0, 0) == 0 {
+                return Err(fail("could not send the request"));
+            }
+            if WinHttpReceiveResponse(request.0, ptr::null_mut()) == 0 {
+                return Err(fail("could not read the response"));
+            }
+            let status = query_status(request.0)?;
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                if hop == MAX_REDIRECTS {
+                    return Err(NetErr::Other("too many redirects".into()));
+                }
+                let loc = query_wide(request.0, WINHTTP_QUERY_LOCATION).ok_or_else(|| NetErr::Other("redirect had no location".into()))?;
+                current = resolve_redirect(&host, &loc);
+                continue;
+            }
+            if status != 200 {
+                return Err(NetErr::Other(format!("download returned HTTP {status}")));
+            }
+            let announced = query_wide(request.0, WINHTTP_QUERY_CONTENT_LENGTH).and_then(|s| s.parse::<u64>().ok());
+            if announced.is_some_and(|n| n > max) {
+                return Err(NetErr::Other("download is larger than the limit".into()));
+            }
+            let mut got = 0u64;
+            let mut reported = 0u64;
+            loop {
+                let mut avail = 0u32;
+                if WinHttpQueryDataAvailable(request.0, &mut avail) == 0 {
+                    return Err(fail("could not read the body"));
+                }
+                if avail == 0 {
+                    break;
+                }
+                let room = max.saturating_sub(got);
+                if room == 0 {
+                    return Err(NetErr::Other("download is larger than the limit".into()));
+                }
+                let want = usize::try_from(avail).unwrap_or(room as usize).min(room as usize).min(64 * 1024);
+                let mut buf = vec![0u8; want];
+                let mut read = 0u32;
+                if WinHttpReadData(request.0, buf.as_mut_ptr().cast(), u32::try_from(want).unwrap_or(0), &mut read) == 0 {
+                    return Err(fail("could not read the body"));
+                }
+                let n = usize::try_from(read).unwrap_or(0).min(buf.len());
+                if n == 0 {
+                    break;
+                }
+                sink(&buf[..n]).map_err(NetErr::Other)?;
+                got += n as u64;
+                if reported == 0 || got.saturating_sub(reported) >= 256 * 1024 {
+                    reported = got;
+                    progress(got, announced);
+                }
+            }
+            progress(got, announced.or(Some(got)));
+            return Ok(());
+        }
+        Err(NetErr::Other("too many redirects".into()))
+    }
+}
+
+fn resolve_redirect(current_host: &str, location: &str) -> String {
+    let loc = location.trim();
+    if loc.starts_with("https://") || loc.starts_with("http://") {
+        loc.to_string()
+    } else if let Some(path) = loc.strip_prefix('/') {
+        format!("https://{current_host}/{path}")
+    } else {
+        loc.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn sha256_file(path: &std::path::Path) -> Result<[u8; 32], String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::open()?;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n])?;
+    }
+    hasher.finish()
+}
+
+#[cfg(all(windows, test))]
+fn sha256_bytes(data: &[u8]) -> Result<[u8; 32], String> {
+    let mut hasher = Sha256::open()?;
+    hasher.update(data)?;
+    hasher.finish()
+}
+
+#[cfg(windows)]
+struct Sha256 {
+    alg: windows_sys::Win32::Security::Cryptography::BCRYPT_ALG_HANDLE,
+    hash: windows_sys::Win32::Security::Cryptography::BCRYPT_HASH_HANDLE,
+    // CNG writes through this buffer for the life of `hash`. It must not move or drop early.
+    #[allow(dead_code)]
+    object: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl Sha256 {
+    fn open() -> Result<Self, String> {
+        use std::ptr;
+        use windows_sys::Win32::Security::Cryptography::{
+            BCryptCreateHash, BCryptOpenAlgorithmProvider, BCRYPT_HASH_LENGTH,
+            BCRYPT_OBJECT_LENGTH, BCRYPT_SHA256_ALGORITHM,
+        };
+        unsafe {
+            let mut alg = ptr::null_mut();
+            let status = BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_SHA256_ALGORITHM, ptr::null(), 0);
+            if status < 0 {
+                return Err(format!("could not open SHA-256 ({status})"));
+            }
+            let obj_len = bcrypt_u32(alg, BCRYPT_OBJECT_LENGTH)?;
+            let hash_len = bcrypt_u32(alg, BCRYPT_HASH_LENGTH)?;
+            if obj_len == 0 || obj_len > 4096 || hash_len != 32 {
+                let _ = windows_sys::Win32::Security::Cryptography::BCryptCloseAlgorithmProvider(alg, 0);
+                return Err("unexpected SHA-256 sizes".into());
+            }
+            let mut object = vec![0u8; obj_len as usize];
+            let mut hash = ptr::null_mut();
+            let status = BCryptCreateHash(alg, &mut hash, object.as_mut_ptr(), obj_len, ptr::null(), 0, 0);
+            if status < 0 {
+                let _ = windows_sys::Win32::Security::Cryptography::BCryptCloseAlgorithmProvider(alg, 0);
+                return Err(format!("could not create SHA-256 ({status})"));
+            }
+            Ok(Self { alg, hash, object })
+        }
+    }
+
+    fn update(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let status = unsafe {
+            windows_sys::Win32::Security::Cryptography::BCryptHashData(
+                self.hash,
+                data.as_ptr(),
+                u32::try_from(data.len()).unwrap_or(u32::MAX),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(format!("could not hash ({status})"));
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<[u8; 32], String> {
+        let mut out = [0u8; 32];
+        let status = unsafe {
+            windows_sys::Win32::Security::Cryptography::BCryptFinishHash(self.hash, out.as_mut_ptr(), 32, 0)
+        };
+        if status < 0 {
+            return Err(format!("could not finish SHA-256 ({status})"));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Security::Cryptography::{BCryptCloseAlgorithmProvider, BCryptDestroyHash};
+        unsafe {
+            if !self.hash.is_null() {
+                BCryptDestroyHash(self.hash);
+            }
+            if !self.alg.is_null() {
+                BCryptCloseAlgorithmProvider(self.alg, 0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn bcrypt_u32(
+    handle: windows_sys::Win32::Security::Cryptography::BCRYPT_HANDLE,
+    property: windows_sys::core::PCWSTR,
+) -> Result<u32, String> {
+    use windows_sys::Win32::Security::Cryptography::BCryptGetProperty;
+    let mut value = 0u32;
+    let mut cb = 0u32;
+    let status = unsafe { BCryptGetProperty(handle, property, &mut value as *mut u32 as *mut u8, 4, &mut cb, 0) };
+    if status < 0 {
+        return Err(format!("could not read a hash property ({status})"));
+    }
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,5 +1496,68 @@ mod tests {
         assert!(check_is_due(Some(t - CHECK_INTERVAL_SECS), t));
         assert!(check_is_due(Some(t - CHECK_INTERVAL_SECS - 5), t));
         assert!(!check_is_due(Some(t + 60), t));
+    }
+
+    #[test]
+    fn sha256sums_line_matches_the_installer_name() {
+        let text = "\
+# comment
+not-a-hash
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Ankar-Setup-1.2.3.exe
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff *other.exe
+";
+        assert_eq!(
+            sums_line_hash(text, "Ankar-Setup-1.2.3.exe").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+        assert!(sums_line_hash(text, "missing.exe").is_none());
+        let star = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA *Ankar-Setup-1.2.3.exe\n";
+        assert_eq!(
+            sums_line_hash(star, "Ankar-Setup-1.2.3.exe").as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert!(sums_line_hash(star, "Ankar-Setup-1.2.3.exe\n").is_none());
+    }
+
+    #[test]
+    fn redirect_host_allowlist() {
+        assert!(parse_download_url("https://github.com/MtGhozt/Ankar/releases/download/v1/Ankar-Setup-1.exe").is_some());
+        assert!(parse_download_url("https://objects.githubusercontent.com/a/b").is_some());
+        assert!(parse_download_url("https://release-assets.githubusercontent.com/a").is_some());
+        assert!(parse_download_url("https://GitHub.com/a").is_some());
+        assert!(parse_download_url("https://github.com:443/a").is_some());
+        assert!(parse_download_url("http://github.com/a").is_none());
+        assert!(parse_download_url("https://github.com:8443/a").is_none());
+        assert!(parse_download_url("https://api.github.com/repos").is_none());
+        assert!(parse_download_url("https://evil.com/a").is_none());
+        assert!(parse_download_url("https://github.com.evil.com/a").is_none());
+        assert!(parse_download_url("https://user@github.com/a").is_none());
+        assert!(parse_download_url("https://objects.githubusercontent.com.evil.com/a").is_none());
+        assert!(parse_download_url("https://release-assets.githubusercontent.com.evil.com/a").is_none());
+    }
+
+    #[test]
+    fn hash_comparison_rejects_a_different_digest() {
+        let digest = [
+            0xab, 0xcd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11,
+        ];
+        let hex = "abcd000000000000000000000000000000000000000000000000000000000011";
+        assert!(hash_matches(hex, &digest));
+        assert!(hash_matches(&hex.to_ascii_uppercase(), &digest));
+        let mut bad = digest;
+        bad[0] ^= 1;
+        assert!(!hash_matches(hex, &bad));
+        assert!(!hash_matches("abcd", &digest));
+        assert!(!hash_matches("", &digest));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bcrypt_sha256_of_abc() {
+        let got = sha256_bytes(b"abc").unwrap();
+        assert!(hash_matches(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            &got
+        ));
     }
 }

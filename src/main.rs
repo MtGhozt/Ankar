@@ -274,6 +274,7 @@ fn main() -> anyhow::Result<()> {
             log::warn!("no log file ({err}); logging to stderr only");
         }
     }
+    update::cleanup_stale_downloads();
     procs::arm_child_job();
     if let Ok(path) = config::Config::config_path() {
         log::info!("config {}", path.display());

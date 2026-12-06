@@ -429,6 +429,9 @@ impl eframe::App for AnkarApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.updates.tick(ui.ctx(), self.config.check_updates);
+        if self.updates.take_quit() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // Second entry: the first frame has already been painted.
         #[cfg(debug_assertions)]
         {
@@ -592,7 +595,7 @@ impl eframe::App for AnkarApp {
                     }
                 }
             });
-        self.updates.draw_popover(ui, self.config.language);
+        self.updates.draw_popover(ui, self.config.language, running_terminals(&self.workspace));
 
         // Manual panel widths — egui's built-in SidePanel resize fought PanelState
         // and bounced on release. We own the width via exact_size + drag handles.
@@ -1063,6 +1066,15 @@ impl eframe::App for AnkarApp {
             let _ = self.config.save();
         }
     }
+}
+
+fn running_terminals(workspace: &Workspace) -> u32 {
+    workspace
+        .tabs
+        .iter()
+        .flat_map(|tab| tab.sessions.values())
+        .filter(|session| !session.is_exited())
+        .count() as u32
 }
 
 /// Directories for the "+" menu: the Files root, open tab cwds, then home.
