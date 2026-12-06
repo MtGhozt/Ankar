@@ -15,7 +15,7 @@ use alacritty_terminal::vte::ansi::CursorShape;
 use egui::epaint::RectShape;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Ui, Vec2,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -146,7 +146,7 @@ impl TerminalView {
         );
         if let Some(link) = &hover {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            response.clone().on_hover_text(link_tip(link));
+            paint_link_tooltip(ui, &response, link, content);
         }
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
@@ -295,6 +295,53 @@ fn link_tip(link: &HoverLink) -> String {
             None => path.display().to_string(),
         },
     }
+}
+
+/// Ctrl+click link tip below the hovered row (above when clipped).
+fn paint_link_tooltip(ui: &Ui, response: &egui::Response, link: &HoverLink, content: Rect) {
+    let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let ppp = ui.ctx().pixels_per_point();
+    let text = link_tip(link);
+    let tooltip_width = ui.style().spacing.tooltip_width;
+    let font_id = TextStyle::Body.resolve(ui.style());
+    let text_size = ui
+        .painter()
+        .layout(
+            text.clone(),
+            font_id,
+            ui.style().visuals.text_color(),
+            tooltip_width,
+        )
+        .size();
+    let frame = egui::Frame::popup(ui.style());
+    let outer = text_size + frame.total_margin().sum();
+    let gap = 4.0;
+    let row = i32::from(link.row);
+    let row_top = ui_theme::term_row_top(content.min.y, row, ppp);
+    let row_bottom = ui_theme::term_row_top(content.min.y, row + 1, ppp);
+    let fits_below = row_bottom + gap + outer.y <= content.max.y;
+    let anchor_x = pointer
+        .x
+        .clamp(content.min.x, (content.max.x - outer.x).max(content.min.x));
+    let (pivot, anchor_y) = if fits_below {
+        (Align2::LEFT_TOP, row_bottom + gap)
+    } else {
+        (Align2::LEFT_BOTTOM, row_top - gap)
+    };
+    egui::Area::new(response.id.with("link_tip"))
+        .order(egui::Order::Tooltip)
+        .pivot(pivot)
+        .fixed_pos(Pos2::new(anchor_x, anchor_y))
+        .constrain_to(content)
+        .interactable(false)
+        .show(ui.ctx(), |tip_ui| {
+            tip_ui.set_max_width(tooltip_width);
+            frame.show(tip_ui, |tip_ui| {
+                tip_ui.label(text);
+            });
+        });
 }
 
 fn activate_link(link: &HoverLink, open_file: &mut Option<(PathBuf, Option<u32>)>) {
