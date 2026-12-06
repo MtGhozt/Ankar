@@ -525,71 +525,111 @@ pub fn draw(
         }
     }
 
-    egui::ScrollArea::vertical()
-        .id_salt("sidebar_sessions")
-        .max_height(scroll_h)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            if !pinned.is_empty() {
-                draw_group_header(ui, t(config.language, Key::Pinned), false, false, || {});
-                for i in &pinned {
-                    draw_session_row(
-                        ui,
-                        workspace,
-                        config,
-                        sidebar,
-                        logos,
-                        *i,
-                        &mut activate,
-                        &mut archive_idx,
-                        &mut close_idx,
-                        &mut toggle_pin_session,
-                        &mut start_rename,
-                    );
-                }
-            }
+    let list_rect = Rect::from_min_max(
+        egui::pos2(sidebar_rect.left(), filter_bottom_y),
+        egui::pos2(sidebar_rect.right(), divider_launcher_y),
+    );
+    let slide = ui.ctx().animate_bool_with_time_and_easing(
+        search_field_id().with("archived_slide"),
+        sidebar.show_archived,
+        0.15,
+        egui::emath::easing::cubic_out,
+    );
+    if (sidebar.show_archived || slide > 0.0)
+        && ui
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        sidebar.show_archived = false;
+    }
 
-            let mut keys: Vec<String> = groups.keys().cloned().collect();
-            keys.sort_by(|a, b| {
-                let ap = config.pinned_projects.iter().any(|p| p == a);
-                let bp = config.pinned_projects.iter().any(|p| p == b);
-                match (ap, bp) {
-                    (true, false) => std::cmp::Ordering::Less,
-                    (false, true) => std::cmp::Ordering::Greater,
-                    _ => a.cmp(b),
+    let _ = ui.allocate_exact_size(Vec2::new(list_rect.width(), scroll_h), Sense::hover());
+    let shift = slide * list_rect.height();
+    let sessions_rect = list_rect.translate(Vec2::new(0.0, -shift));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(sessions_rect), |ui| {
+        ui.set_clip_rect(list_rect);
+        egui::ScrollArea::vertical()
+            .id_salt("sidebar_sessions")
+            .max_height(list_rect.height())
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if !pinned.is_empty() {
+                    draw_group_header(ui, t(config.language, Key::Pinned), false, false, || {});
+                    for i in &pinned {
+                        draw_session_row(
+                            ui,
+                            workspace,
+                            config,
+                            sidebar,
+                            logos,
+                            *i,
+                            &mut activate,
+                            &mut archive_idx,
+                            &mut close_idx,
+                            &mut toggle_pin_session,
+                            &mut start_rename,
+                        );
+                    }
+                }
+
+                let mut keys: Vec<String> = groups.keys().cloned().collect();
+                keys.sort_by(|a, b| {
+                    let ap = config.pinned_projects.iter().any(|p| p == a);
+                    let bp = config.pinned_projects.iter().any(|p| p == b);
+                    match (ap, bp) {
+                        (true, false) => std::cmp::Ordering::Less,
+                        (false, true) => std::cmp::Ordering::Greater,
+                        _ => a.cmp(b),
+                    }
+                });
+
+                for key in keys {
+                    let indices = groups.get(&key).cloned().unwrap_or_default();
+                    let display = key.clone();
+                    let collapsed = config.collapsed_groups.iter().any(|g| g == &key);
+                    let key_clone = key.clone();
+                    draw_group_header(ui, &display, collapsed, true, || {
+                        toggle_group = Some(key_clone.clone());
+                    });
+                    if collapsed {
+                        continue;
+                    }
+                    let mut ordered = indices;
+                    ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
+                    for i in ordered {
+                        draw_session_row(
+                            ui,
+                            workspace,
+                            config,
+                            sidebar,
+                            logos,
+                            i,
+                            &mut activate,
+                            &mut archive_idx,
+                            &mut close_idx,
+                            &mut toggle_pin_session,
+                            &mut start_rename,
+                        );
+                    }
                 }
             });
+    });
 
-            for key in keys {
-                let indices = groups.get(&key).cloned().unwrap_or_default();
-                let display = key.clone();
-                let collapsed = config.collapsed_groups.iter().any(|g| g == &key);
-                let key_clone = key.clone();
-                draw_group_header(ui, &display, collapsed, true, || {
-                    toggle_group = Some(key_clone.clone());
-                });
-                if collapsed {
-                    continue;
-                }
-                let mut ordered = indices;
-                ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
-                for i in ordered {
-                    draw_session_row(
-                        ui,
-                        workspace,
-                        config,
-                        sidebar,
-                        logos,
-                        i,
-                        &mut activate,
-                        &mut archive_idx,
-                        &mut close_idx,
-                        &mut toggle_pin_session,
-                        &mut start_rename,
-                    );
-                }
-            }
-        });
+    if slide > 0.0 {
+        let drawer_h = slide * list_rect.height();
+        let drawer_rect = Rect::from_min_max(
+            egui::pos2(list_rect.left(), list_rect.bottom() - drawer_h),
+            list_rect.right_bottom(),
+        );
+        draw_archived_drawer(
+            ui,
+            drawer_rect,
+            list_rect,
+            sidebar,
+            config,
+            &mut restore,
+            &mut forget,
+        );
+    }
 
     // --- Footer (absolute y from sidebar_rect) ---
     painter.hline(
@@ -717,78 +757,6 @@ pub fn draw(
             sidebar.show_archived = !sidebar.show_archived;
         }
     });
-
-    if sidebar.show_archived {
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            sidebar.show_archived = false;
-        }
-        let max_h = sidebar_rect.height() * 0.6;
-        let arch_count = sidebar.archived.len();
-        let list_h = ((arch_count as f32 * 28.0) + 8.0).min(max_h).max(if arch_count > 0 { 40.0 } else { 0.0 });
-        egui::Area::new(egui::Id::unique("sidebar_archived_overlay"))
-            .order(egui::Order::Foreground)
-            .pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(egui::pos2(sidebar_rect.left(), divider_archived_y))
-            .show(ui.ctx(), |ui| {
-                Frame::NONE
-                    .fill(ui_theme::SIDEBAR_BG)
-                    .stroke(Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER))
-                    .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                    .shadow(ui_theme::popup_shadow())
-                    .inner_margin(Margin::symmetric(0, 4))
-                    .show(ui, |ui| {
-                        ui.set_width(sidebar_rect.width());
-                        egui::ScrollArea::vertical()
-                            .id_salt("sidebar_archived")
-                            .max_height(list_h)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                for i in 0..sidebar.archived.len() {
-                                    let name = ellipsize(
-                                        ui,
-                                        &sidebar.archived[i].name,
-                                        FontId::new(ui_theme::SIZE_SUB, FontFamily::Proportional),
-                                        (ui.available_width() - 90.0).max(40.0),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        ui.label(ui_theme::text_sub(name));
-                                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                            if sidebar.confirm_delete == Some(i) {
-                                                if ui
-                                                    .add(egui::Button::new(ui_theme::text_kbd(t(config.language, Key::Yes))).frame(false))
-                                                    .clicked()
-                                                {
-                                                    forget = Some(i);
-                                                    sidebar.confirm_delete = None;
-                                                }
-                                                if ui
-                                                    .add(egui::Button::new(ui_theme::text_kbd(t(config.language, Key::No))).frame(false))
-                                                    .clicked()
-                                                {
-                                                    sidebar.confirm_delete = None;
-                                                }
-                                                ui.label(ui_theme::text_kbd(t(config.language, Key::DeleteAsk)));
-                                            } else {
-                                                if icon_btn(ui, Icon::Trash2, ui_theme::TEXT_MUTED, 20.0)
-                                                    .on_hover_text(t(config.language, Key::Delete))
-                                                    .clicked()
-                                                {
-                                                    sidebar.confirm_delete = Some(i);
-                                                }
-                                                if icon_btn(ui, Icon::ArchiveRestore, ui_theme::TEXT_MUTED, 20.0)
-                                                    .on_hover_text(t(config.language, Key::Restore))
-                                                    .clicked()
-                                                {
-                                                    restore = Some(i);
-                                                }
-                                            }
-                                        });
-                                    });
-                                }
-                            });
-                    });
-            });
-    }
 
     // --- Apply deferred actions ---
     if let Some(key) = toggle_group {
@@ -1081,6 +1049,221 @@ fn draw_filter_bar(
             }
         }
     }
+}
+
+fn draw_archived_drawer(
+    ui: &mut Ui,
+    drawer_rect: Rect,
+    clip_rect: Rect,
+    sidebar: &mut SidebarState,
+    config: &Config,
+    restore: &mut Option<usize>,
+    forget: &mut Option<usize>,
+) {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(drawer_rect), |ui| {
+        ui.set_clip_rect(clip_rect);
+        ui.painter().rect_filled(drawer_rect, CornerRadius::ZERO, ui_theme::SIDEBAR_BG);
+        const HEADER_H: f32 = 34.0;
+        let (header_rect, _) =
+            ui.allocate_exact_size(Vec2::new(drawer_rect.width(), HEADER_H), Sense::hover());
+        let arch_count = sidebar.archived.len();
+        let heading = i18n::fill(
+            config.language,
+            Key::ArchivedHeading,
+            "{n}",
+            &arch_count.to_string(),
+        );
+        let painter = ui.painter();
+        let y_mid = header_rect.center().y;
+        painter.text(
+            egui::pos2(header_rect.left() + 13.33, y_mid),
+            Align2::LEFT_CENTER,
+            heading,
+            FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+            ui_theme::TEXT,
+        );
+        let close_rect = Rect::from_center_size(
+            egui::pos2(header_rect.right() - 16.0, y_mid),
+            Vec2::splat(22.0),
+        );
+        let close = ui
+            .interact(
+                close_rect,
+                ui.scope_id().with("archived_drawer_close"),
+                Sense::click(),
+            )
+            .on_hover_text(t(config.language, Key::CloseEsc));
+        if close.hovered() {
+            painter.rect_filled(
+                close_rect,
+                CornerRadius::same(ui_theme::RADIUS_KBD),
+                ui_theme::ROW_HOVER,
+            );
+        }
+        painter.text(
+            close_rect.center(),
+            Align2::CENTER_CENTER,
+            Icon::ChevronDown.codepoint().to_string(),
+            FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            ui_theme::TEXT_MUTED,
+        );
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
+        if close.clicked() {
+            sidebar.show_archived = false;
+        }
+        painter.hline(
+            header_rect.x_range(),
+            header_rect.bottom() - 0.5,
+            Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
+        );
+
+        let body_h = (drawer_rect.bottom() - header_rect.bottom()).max(0.0);
+        if arch_count == 0 {
+            let (empty_rect, _) =
+                ui.allocate_exact_size(Vec2::new(drawer_rect.width(), body_h.max(ROW_H)), Sense::hover());
+            ui.painter().text(
+                empty_rect.center(),
+                Align2::CENTER_CENTER,
+                t(config.language, Key::NoArchivedSessions),
+                FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+                ui_theme::TEXT_MUTED,
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("sidebar_archived")
+            .max_height(body_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for i in 0..arch_count {
+                    draw_archived_row(ui, sidebar, config, i, restore, forget);
+                }
+            });
+    });
+}
+
+fn draw_archived_row(
+    ui: &mut Ui,
+    sidebar: &mut SidebarState,
+    config: &Config,
+    idx: usize,
+    restore: &mut Option<usize>,
+    forget: &mut Option<usize>,
+) {
+    let Some(arch) = sidebar.archived.get(idx) else {
+        return;
+    };
+    let full = ui.available_rect_before_wrap();
+    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::hover());
+    let row_hovered = ui.rect_contains_pointer(row_rect);
+    let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let l = row_layout(row_rect, 48.0);
+    let title_y = l.title_y;
+    let text_left = row_rect.left() + 42.67;
+    let title_end = if row_hovered {
+        l.pin_x - 13.0
+    } else {
+        row_rect.right() - 14.0
+    };
+    let text_w = (title_end - text_left).max(40.0);
+    let restore_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
+    let trash_r = Rect::from_center_size(egui::pos2(l.pin_x, title_y), Vec2::splat(18.0));
+
+    {
+        let painter = ui.painter();
+        let bg = Rect::from_min_max(
+            egui::pos2(row_rect.left() + 6.0, row_rect.top() + 1.0),
+            egui::pos2(row_rect.right() - 2.0, row_rect.bottom() - 1.0),
+        );
+        if row_hovered {
+            painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
+        }
+        painter.text(
+            egui::pos2(row_rect.left() + 24.0, row_rect.center().y),
+            Align2::CENTER_CENTER,
+            Icon::Archive.codepoint().to_string(),
+            FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            ui_theme::TEXT_MUTED,
+        );
+        let title = ellipsize(ui, &arch.name, title_font.clone(), text_w);
+        painter.text(
+            egui::pos2(text_left, title_y),
+            Align2::LEFT_CENTER,
+            title,
+            title_font,
+            ui_theme::TEXT,
+        );
+        if row_hovered || sidebar.confirm_delete == Some(idx) {
+            if sidebar.confirm_delete == Some(idx) {
+                let kbd = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+                painter.text(
+                    restore_r.center(),
+                    Align2::CENTER_CENTER,
+                    t(config.language, Key::Yes),
+                    kbd.clone(),
+                    ui_theme::TEXT,
+                );
+                painter.text(
+                    trash_r.center(),
+                    Align2::CENTER_CENTER,
+                    t(config.language, Key::No),
+                    kbd.clone(),
+                    ui_theme::TEXT,
+                );
+                painter.text(
+                    egui::pos2(trash_r.left() - 8.0, title_y),
+                    Align2::RIGHT_CENTER,
+                    t(config.language, Key::DeleteAsk),
+                    kbd,
+                    ui_theme::TEXT_MUTED,
+                );
+            } else {
+                painter.text(
+                    restore_r.center(),
+                    Align2::CENTER_CENTER,
+                    Icon::ArchiveRestore.codepoint().to_string(),
+                    FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                    ui_theme::TEXT_MUTED,
+                );
+                painter.text(
+                    trash_r.center(),
+                    Align2::CENTER_CENTER,
+                    Icon::Trash2.codepoint().to_string(),
+                    FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                    ui_theme::TEXT_MUTED,
+                );
+            }
+        }
+    }
+
+    if row_hovered || sidebar.confirm_delete == Some(idx) {
+        let sid = ui.scope_id().with(("arch_row", idx));
+        if sidebar.confirm_delete == Some(idx) {
+            if ui.interact(restore_r, sid.with("yes"), Sense::click()).clicked() {
+                *forget = Some(idx);
+                sidebar.confirm_delete = None;
+            }
+            if ui.interact(trash_r, sid.with("no"), Sense::click()).clicked() {
+                sidebar.confirm_delete = None;
+            }
+        } else {
+            let restore_btn = ui
+                .interact(restore_r, sid.with("restore"), Sense::click())
+                .on_hover_text(t(config.language, Key::Restore));
+            let trash_btn = ui
+                .interact(trash_r, sid.with("trash"), Sense::click())
+                .on_hover_text(t(config.language, Key::Delete));
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &restore_btn);
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &trash_btn);
+            if restore_btn.clicked() {
+                *restore = Some(idx);
+            }
+            if trash_btn.clicked() {
+                sidebar.confirm_delete = Some(idx);
+            }
+        }
+    }
+    let _ = resp;
 }
 
 fn draw_group_header(
@@ -1442,25 +1625,6 @@ fn paint_status_badge(ui: &Ui, center: egui::Pos2, status: SessionStatus) {
     }
 }
 
-fn icon_btn(ui: &mut Ui, kind: Icon, color: Color32, size: f32) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(ui_theme::RADIUS_KBD),
-            ui_theme::PRESSED,
-        );
-    }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        kind.codepoint().to_string(),
-        egui::FontId::new(size * 0.55, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
-        color,
-    );
-    resp
-}
-
 fn relative_time(d: Duration) -> String {
     let secs = d.as_secs();
     if secs < 60 {
@@ -1620,6 +1784,46 @@ mod tests {
         click(&ctx, &mut sidebar, egui::pos2(360.0 - 18.0, row_mid));
         assert!(!sidebar.show, "X hides the sidebar like the toggle");
         assert_eq!(sidebar.view, SidebarView::Files, "the view is kept for next time");
+    }
+
+    #[test]
+    fn archived_drawer_toggles_and_lists_rows() {
+        let ctx = egui::Context::default();
+        let mut sidebar = SidebarState::default();
+        sidebar.archived.push(ArchivedSession {
+            name: "Saved agent".into(),
+            profile_id: "pwsh".into(),
+            cwd: None,
+            command: None,
+            program: None,
+            args: Vec::new(),
+        });
+        frame(&ctx, &mut sidebar, Vec::new());
+        assert!(!sidebar.show_archived);
+
+        let arch_bar_y = 700.0 - 46.0 + 14.0;
+        click(&ctx, &mut sidebar, egui::pos2(100.0, arch_bar_y));
+        assert!(sidebar.show_archived);
+        for _ in 0..8 {
+            frame(&ctx, &mut sidebar, Vec::new());
+        }
+
+        let list_top = SWITCH_ROW_H + 113.33;
+        let header_mid_y = list_top + 17.0;
+        let close_x = 360.0 - 16.0;
+        click(&ctx, &mut sidebar, egui::pos2(close_x, header_mid_y));
+        assert!(!sidebar.show_archived);
+
+        sidebar.show_archived = true;
+        for _ in 0..8 {
+            frame(&ctx, &mut sidebar, Vec::new());
+        }
+        let row_rect =
+            Rect::from_min_size(egui::pos2(0.0, list_top + 34.0), Vec2::new(360.0, ROW_H));
+        let l = row_layout(row_rect, 48.0);
+        click(&ctx, &mut sidebar, egui::pos2(l.archive_x, l.title_y));
+        frame(&ctx, &mut sidebar, Vec::new());
+        assert!(sidebar.archived.is_empty(), "restore removes the archived row");
     }
 
     #[test]

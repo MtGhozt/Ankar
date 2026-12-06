@@ -118,7 +118,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Open"; spawn via
   `open_tab` / `run_launcher` (WSL default profiles use `/mnt/<drive>/…`; PowerShell, cmd, and
   launchers keep the Windows path); the Files X hides the whole sidebar.
-- Archived (N): scrollable overlay upward over the sidebar (max about 60% of sidebar height).
+- Archived (N): slide-up drawer over the sessions list (filters to launchers); Esc or chevron closes.
   Esc or the header closes it. Launcher icons show their name on hover.
 
 ## File viewer
