@@ -212,6 +212,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** Tooltips far from the link; `terminal/view.rs` link hover tooltip placement.
 
+## 2026-12-06 — Stats heatmap scaled text and legend on wide cards
+
+**Symptom:** On wide stats panels the **When they work** heatmap grew huge; day letters, hour ticks, and the less/more legend used scaled fonts and broke the size rhythm of other cards.
+
+**Cause:** Prompt 41 sized cells up to 26 px and multiplied label and legend metrics by `cell / 12`.
+
+**Fix:** Clamp cells to 9–14 px with fixed UI fonts; center the label+grid block in the card; anchor the legend to the grid’s right edge (`stats/charts.rs`).
+
+**If it comes back:** Oversized heatmap labels; `heatmap_layout` / `draw_heatmap`; `stats::charts::tests::heatmap_cell_size_scales_with_width_and_clamps`.
+
 ## 2026-12-06 — Tab reached the PTY during paste confirm
 
 **Symptom:** With the multiline paste dialog open, Tab was still delivered to the shell.

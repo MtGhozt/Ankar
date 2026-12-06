@@ -200,7 +200,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   archived drawer, settings, agent usage, etc.) use thin floating scroll bars (4 px, 7 px on hover,
   dim dormant handle, right content margin); the terminal grid does not.
   Charts (`stats/charts.rs`): tokens by day, **When they work** 7×24 heatmap with square cells that
-  scale with card width (10–26 px); tables (`stats/tables.rs`):
+  scale with card width (9–14 px cells, fixed 9–10 px labels); tables (`stats/tables.rs`):
   MODELS (top 6 + "N more"), AGENTS. Agent row click filters the whole page. Ankar "agent time"
   counts launcher tabs only, keyed by launcher name, using OSC 7501 state when the shell reports it.
 

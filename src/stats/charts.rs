@@ -16,53 +16,48 @@ const ZERO_FRAC: f32 = 0.6;
 /// Old fixed layout used as the ratio reference for scaling.
 const HEAT_REF_CELL: f32 = 12.0;
 const HEAT_REF_GAP: f32 = 2.0;
-const HEAT_REF_LABEL_W: f32 = 14.0;
-const HEAT_REF_HOURS_H: f32 = 14.0;
-const HEAT_REF_LEGEND_H: f32 = 16.0;
-const HEAT_CELL_MIN: f32 = 10.0;
-const HEAT_CELL_MAX: f32 = 26.0;
+const HEAT_CELL_MIN: f32 = 9.0;
+const HEAT_CELL_MAX: f32 = 14.0;
+const HEAT_LABEL_W: f32 = 14.0;
+const HEAT_HOURS_H: f32 = 14.0;
+const HEAT_LEGEND_H: f32 = 16.0;
+const HEAT_DAY_FONT: f32 = 10.0;
+const HEAT_HOUR_FONT: f32 = 9.0;
+const HEAT_LEGEND_FONT: f32 = 10.0;
+const HEAT_LEGEND_SQ: f32 = 10.0;
+const HEAT_LEGEND_STEP: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HeatmapLayout {
     cell: f32,
     gap: f32,
     label_w: f32,
+    grid_w: f32,
+    block_w: f32,
     grid_h: f32,
     hours_h: f32,
     legend_h: f32,
     total_h: f32,
-    day_font: f32,
-    hour_font: f32,
-    legend_font: f32,
-    legend_sq: f32,
-    legend_step: f32,
 }
 
 fn heatmap_layout(width: f32) -> HeatmapLayout {
     let width = width.max(0.0);
     let gap_ratio = HEAT_REF_GAP / HEAT_REF_CELL;
-    let label_ratio = HEAT_REF_LABEL_W / HEAT_REF_CELL;
-    let denom = label_ratio + 24.0 + 23.0 * gap_ratio;
-    let cell = (width / denom).clamp(HEAT_CELL_MIN, HEAT_CELL_MAX);
-    let gap = (cell * gap_ratio).max(1.0);
-    let label_w = cell * label_ratio;
+    let denom = 24.0 + 23.0 * gap_ratio;
+    let cell = ((width - HEAT_LABEL_W) / denom).clamp(HEAT_CELL_MIN, HEAT_CELL_MAX);
+    let gap = (cell * gap_ratio).clamp(2.0, 3.0);
+    let grid_w = 24.0 * cell + 23.0 * gap;
     let grid_h = 7.0 * (cell + gap) - gap;
-    let hours_h = cell * (HEAT_REF_HOURS_H / HEAT_REF_CELL);
-    let legend_h = cell * (HEAT_REF_LEGEND_H / HEAT_REF_CELL);
-    let scale = cell / HEAT_REF_CELL;
     HeatmapLayout {
         cell,
         gap,
-        label_w,
+        label_w: HEAT_LABEL_W,
+        grid_w,
+        block_w: grid_w,
         grid_h,
-        hours_h,
-        legend_h,
-        total_h: grid_h + hours_h + legend_h,
-        day_font: 10.0 * scale,
-        hour_font: 9.0 * scale,
-        legend_font: 10.0 * scale,
-        legend_sq: 10.0 * scale,
-        legend_step: 12.0 * scale,
+        hours_h: HEAT_HOURS_H,
+        legend_h: HEAT_LEGEND_H,
+        total_h: grid_h + HEAT_HOURS_H + HEAT_LEGEND_H,
     }
 }
 
@@ -272,7 +267,10 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
 
     let lay = heatmap_layout(width);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, lay.total_h), Sense::hover());
-    let origin = pos2(rect.left() + lay.label_w, rect.top());
+    let content_w = lay.label_w + lay.grid_w;
+    let block_left = rect.left() + (width - content_w) * 0.5;
+    let origin = pos2(block_left + lay.label_w, rect.top());
+    let grid_right = origin.x + lay.grid_w;
     let max = snap.activity.iter().flat_map(|r| r.iter()).copied().max().unwrap_or(0);
     let hovered = resp
         .hover_pos()
@@ -284,10 +282,10 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
         let y = origin.y + wd as f32 * (lay.cell + lay.gap);
         let initial = i18n::weekday_short(lang, wd).chars().next().unwrap_or('?');
         painter.text(
-            pos2(rect.left(), y + lay.cell * 0.5),
+            pos2(block_left, y + lay.cell * 0.5),
             Align2::LEFT_CENTER,
             initial.to_string(),
-            FontId::proportional(lay.day_font),
+            FontId::proportional(HEAT_DAY_FONT),
             MUTED,
         );
         for (h, &n) in row.iter().enumerate() {
@@ -307,24 +305,24 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
             ),
             Align2::LEFT_TOP,
             h.to_string(),
-            FontId::proportional(lay.hour_font),
+            FontId::proportional(HEAT_HOUR_FONT),
             MUTED,
         );
     }
 
-    // Legend: less ■■■■■ more (bottom-right)
-    let ly = rect.bottom() - lay.legend_h * 0.5;
-    let font = FontId::proportional(lay.legend_font);
+    // Legend: less ■■■■■ more (under grid, grid-right aligned)
+    let ly = origin.y + lay.grid_h + lay.hours_h + lay.legend_h * 0.5;
+    let font = FontId::proportional(HEAT_LEGEND_FONT);
     let more = i18n::t(lang, Key::StatsMore);
-    let half_sq = lay.legend_sq * 0.5;
+    let half_sq = HEAT_LEGEND_SQ * 0.5;
     let mut x = painter
-        .text(pos2(rect.right(), ly), Align2::RIGHT_CENTER, more, font.clone(), MUTED)
+        .text(pos2(grid_right, ly), Align2::RIGHT_CENTER, more, font.clone(), MUTED)
         .left()
         - lay.gap;
     for level in (0..5u8).rev() {
-        let sq = Rect::from_center_size(pos2(x - half_sq, ly), Vec2::splat(lay.legend_sq));
+        let sq = Rect::from_center_size(pos2(x - half_sq, ly), Vec2::splat(HEAT_LEGEND_SQ));
         painter.rect_filled(sq, CornerRadius::same(corner), heat_color(level));
-        x -= lay.legend_step;
+        x -= HEAT_LEGEND_STEP;
     }
     painter.text(
         pos2(x - lay.gap, ly),
@@ -354,7 +352,16 @@ mod tests {
         let mid = heatmap_layout(400.0).cell;
         assert!((mid - 13.8).abs() < 0.5, "mid width cell was {mid}");
         let layout = heatmap_layout(400.0);
-        assert!((layout.cell - layout.gap * (HEAT_REF_CELL / HEAT_REF_GAP)).abs() < 0.01);
+        assert!((layout.gap - 2.0).abs() <= 3.0);
+        assert!(layout.gap >= 2.0 && layout.gap <= 3.0);
+    }
+
+    #[test]
+    fn heatmap_block_width_matches_grid_width() {
+        let lay = heatmap_layout(520.0);
+        let grid_w = 24.0 * lay.cell + 23.0 * lay.gap;
+        assert!((lay.block_w - grid_w).abs() < 0.01);
+        assert!((lay.grid_w - grid_w).abs() < 0.01);
     }
 
     #[test]
