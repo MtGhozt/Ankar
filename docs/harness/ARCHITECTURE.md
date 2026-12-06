@@ -15,7 +15,8 @@ after pinned and other saved tabs are restored.
 | `ankar-pty-<id>` loop | alacritty `EventLoop` | reads ConPTY through `OscTap`, feeds `Term` |
 | `ankar-pty-<id>` events | `TerminalSession::spawn` | answers queries (`PtyWrite`, colours, size), flags bell/exit/output |
 | file load | `FileViewer::open_path` | read capped file, syntect highlight, send `LoadResult` |
-| `ankar-git` | `changes::GitWatch::refresh` | `.git/HEAD`, `git status -z` + `git diff --numstat -z HEAD`, every 5 s |
+| `ankar-git` | `changes::GitWatch::refresh` | `.git/HEAD`, `git status -z` + `git diff --numstat -z HEAD`, every 5 s while the window is focused; repaint only when the result changes |
+| `ankar-procs` | `procs::ensure_watcher` | job completion port; one Toolhelp snapshot when a shell child starts or exits |
 | `ankar-git-diff` | `ChangesPane::ensure_diffs` | one `git diff HEAD -- <file>` per file while the pane is open |
 | `ankar-git-job` | `ChangesPane::start` | commit, push, open PR URL, revert, discard all |
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
@@ -70,9 +71,9 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 ## Session status
 
-- `procs::probe` (once a second, one Toolhelp32 snapshot): every tab learns `busy_child`
-  (shell has a child other than conhost/OpenConsole); the active plain tab learns which agent
-  runs in it (`detected`), which renames it.
+- `procs::probe` runs when the job port reports a new or exited process that is not Ankar's own
+  helper (`git`, OpenConsole): every tab learns `busy_child` (shell has a child other than
+  conhost/OpenConsole); the active plain tab learns which agent runs in it (`detected`).
 - `StatusTracker::tick` per frame builds `Signals` (exited, OSC 7501 report, `guess_busy`,
   Enter since the last change via `last_submit`) and `next_status(prev, signals)` decides:
   Idle -> Working -> Waiting -> Working…, Finished on exit. Agent work over 30 s that ends

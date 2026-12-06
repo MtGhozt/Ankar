@@ -81,6 +81,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Plain shells take the name/icon of the agent running inside them (process snapshot).
 - Status: Idle (no dot) until the first work; Working while an agent reports it (OSC 7501)
   or, after Enter, while a child prints; Waiting once that work stops; Finished on exit.
+  An unfocused or minimized window does not schedule redraws. While it is focused, git still
+  refreshes every 5 s and repaints only if the branch or file list changed. The terminal cursor
+  does not blink. Sidebar ages ("12s") advance on the next redraw.
 - A pane whose process exited is dimmed with "Process exited (code N) - Enter to restart";
   Enter starts that same program again.
   Toasts only for long agent work that ends while unfocused (off by default).

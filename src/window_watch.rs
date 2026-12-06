@@ -3,7 +3,32 @@
 //! millisecond timestamp. A frame that cannot be a real layout (minimized, or smaller than the
 //! window's minimum size) must not resize the terminals: the last good frame stays.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+
+static MINIMIZED: AtomicBool = AtomicBool::new(false);
+static FOCUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_minimized() -> bool {
+    MINIMIZED.load(Ordering::Relaxed)
+}
+
+pub fn is_focused() -> bool {
+    FOCUSED.load(Ordering::Relaxed)
+}
+
+/// A worker may wake the UI. A minimized window stays asleep; the next real frame reads the new state.
+pub fn wake(ctx: &egui::Context) {
+    if !is_minimized() {
+        ctx.request_repaint();
+    }
+}
+
+pub fn wake_after(ctx: &egui::Context, after: std::time::Duration) {
+    if !is_minimized() {
+        ctx.request_repaint_after(after);
+    }
+}
 
 /// `with_min_inner_size` in `main.rs` is 640 x 400; anything well below it is a transient.
 const MIN_REAL_W: f32 = 600.0;
@@ -80,6 +105,8 @@ impl WindowWatch {
     /// Logs what changed since last frame; returns this frame's facts and whether the DPI moved.
     pub fn frame(&mut self, ctx: &egui::Context) -> (WindowFacts, bool) {
         let now = WindowFacts::read(ctx);
+        MINIMIZED.store(now.minimized, Ordering::Relaxed);
+        FOCUSED.store(now.focused, Ordering::Relaxed);
         let prev = self.prev.replace(now).unwrap_or(now);
         let lines = changes(&prev, &now);
         if !lines.is_empty() {
@@ -87,6 +114,45 @@ impl WindowWatch {
             log::info!("window t+{}ms: {}{held}", self.started.elapsed().as_millis(), lines.join(", "));
         }
         (now, prev.ppp != now.ppp)
+    }
+}
+
+/// Debug builds: one log line every 10 s with how many frames ran and which call sites asked for them.
+#[cfg(debug_assertions)]
+pub fn log_repaint_tick(ctx: &egui::Context) {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    struct Bucket {
+        frames: u32,
+        causes: BTreeMap<String, u32>,
+    }
+    static BUCKET: Mutex<Bucket> = Mutex::new(Bucket { frames: 0, causes: BTreeMap::new() });
+    static FLUSH: AtomicBool = AtomicBool::new(false);
+    if !FLUSH.swap(true, Ordering::Relaxed) {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(10));
+            let Ok(mut bucket) = BUCKET.lock() else { continue };
+            let summary: Vec<String> = bucket.causes.iter().map(|(k, n)| format!("{k} x{n}")).collect();
+            let why = if summary.is_empty() {
+                "no requested cause".to_string()
+            } else {
+                summary.join(", ")
+            };
+            log::info!("repaint: {} frames in 10s ({why})", bucket.frames);
+            *bucket = Bucket { frames: 0, causes: BTreeMap::new() };
+        });
+    }
+    let Ok(mut bucket) = BUCKET.lock() else { return };
+    bucket.frames += 1;
+    for cause in ctx.repaint_causes() {
+        let file = cause.file.rsplit(['\\', '/']).next().unwrap_or(cause.file);
+        let key = if cause.reason.is_empty() {
+            format!("{file}:{}", cause.line)
+        } else {
+            format!("{file}:{} {}", cause.line, cause.reason)
+        };
+        *bucket.causes.entry(key).or_insert(0) += 1;
     }
 }
 

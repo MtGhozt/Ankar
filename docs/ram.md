@@ -180,3 +180,15 @@ Notes:
 
 - Viewer settled about **4.5 MB** lower (110.9 → 106.4; a first pass was 107.1). Same-run jump was 95.1 → 106.4 (+11.3) versus 96.6 → 110.9 (+14.3) before. A one-tab reading of 91.3 did not repeat (next sample 83.4).
 - Home and idle tabs are unchanged. Each file open loads the syntax set again (it is no longer kept for the next file).
+
+## Idle CPU 2026-12-06 (prompt 43)
+
+Same counter as the baseline: `Get-Process` `TotalProcessorTime` over 10 s, 16 logical processors. Percent of one core, then of the machine. Restored session (one PowerShell in this repo), `--window-size=1280x800`. Before is `target\release\ankar.exe` from before this change. After is the release build that waits on the job port. Not verified by eye.
+
+| State | Before | After |
+|---|---|---|
+| Focused | 0.94% / 0.059% | 1.41% / 0.088% |
+| Unfocused | 1.41% / 0.088% | 0% / 0% |
+| Minimized | 0% / 0% | 0% / 0% |
+
+The focused after sample was held in the foreground for 14 of 20 half-second checks (141 ms of CPU). That is the git refresh, which still runs every 5 s while the window is focused. Unfocused and minimized were under one scheduler quantum in 10 s (reported 0 ms). A debug build logged 76 frames in the first 10 s (startup tooltips) and 0 frames in the next 10 s. The terminal cursor style is still `blinking: false`, so a focused idle terminal does not pay a blink timer.

@@ -2,6 +2,9 @@
 
 use crate::layout::Workspace;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
 
 /// (executable stem, launcher name shown for the session).
 /// shortcut: matches the exe name only, so CLIs run through a node shim (`claude.cmd` ->
@@ -71,6 +74,19 @@ extern "system" {
         attrs: *const core::ffi::c_void,
         name: *const u16,
     ) -> windows_sys::Win32::Foundation::HANDLE;
+    fn CreateIoCompletionPort(
+        file: windows_sys::Win32::Foundation::HANDLE,
+        existing: windows_sys::Win32::Foundation::HANDLE,
+        key: usize,
+        threads: u32,
+    ) -> windows_sys::Win32::Foundation::HANDLE;
+    fn GetQueuedCompletionStatus(
+        port: windows_sys::Win32::Foundation::HANDLE,
+        bytes: *mut u32,
+        key: *mut usize,
+        overlapped: *mut *mut core::ffi::c_void,
+        millis: u32,
+    ) -> i32;
 }
 
 #[cfg(windows)]
@@ -230,6 +246,268 @@ pub fn has_foreground_child(shell_pid: u32, procs: &[ProcEntry]) -> bool {
     procs.iter().any(|p| {
         p.ppid == shell_pid && p.pid != shell_pid && !HOSTS.contains(&p.exe.to_ascii_lowercase().as_str())
     })
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Interest {
+    shells: Vec<u32>,
+    /// Shell pids of the active plain tab (agent name detection).
+    agents: Vec<u32>,
+}
+
+static INTEREST: Mutex<Interest> = Mutex::new(Interest { shells: Vec::new(), agents: Vec::new() });
+static DIRTY: AtomicBool = AtomicBool::new(false);
+static WATCHER: AtomicBool = AtomicBool::new(false);
+/// Pids Ankar itself spawned (git, OpenConsole). Their start/exit is not a shell child.
+static HELPERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Pids the once-a-second worker compares. The UI thread publishes; the worker never touches `Workspace`.
+pub fn publish_interest(workspace: &Workspace) {
+    let active = workspace.active_tab;
+    let mut shells = Vec::new();
+    let mut agents = Vec::new();
+    for (i, tab) in workspace.tabs.iter().enumerate() {
+        let plain = tab.command.is_none();
+        for session in tab.sessions.values() {
+            if session.is_exited() {
+                continue;
+            }
+            let Some(pid) = session.shell_pid() else { continue };
+            shells.push(pid);
+            if i == active && plain {
+                agents.push(pid);
+            }
+        }
+    }
+    shells.sort_unstable();
+    shells.dedup();
+    agents.sort_unstable();
+    agents.dedup();
+    let next = Interest { shells, agents };
+    if let Ok(mut slot) = INTEREST.lock() {
+        if *slot != next {
+            *slot = next;
+        }
+    }
+}
+
+/// Watches shell children. Wakes the UI only when a child or detected agent changed.
+/// A full Toolhelp snapshot is about 10 ms, so the idle wait is a job completion port
+/// (process start/exit). The 1 s poll runs only when that port could not be armed.
+pub fn ensure_watcher(ctx: &egui::Context) {
+    if WATCHER.load(Ordering::Acquire) || WATCHER.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let ctx = ctx.clone();
+    let spawned = std::thread::Builder::new().name("ankar-procs".into()).spawn(move || {
+        let mut last = String::new();
+        note_if_changed(&ctx, &mut last);
+        #[cfg(windows)]
+        if let Some(port) = job_completion_port() {
+            log::info!("process watch: job port");
+            loop {
+                match wait_job(port) {
+                    JobWait::Process(pid) => {
+                        if !helper_process(pid) {
+                            note_if_changed(&ctx, &mut last);
+                        }
+                    }
+                    JobWait::Other => {}
+                    JobWait::Dead => {
+                        log::warn!(
+                            "process watch: completion port wait failed ({})",
+                            std::io::Error::last_os_error()
+                        );
+                        break;
+                    }
+                }
+            }
+        } else {
+            log::info!("process watch: 1s poll");
+        }
+        #[cfg(not(windows))]
+        log::info!("process watch: 1s poll");
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if crate::window_watch::is_minimized() {
+                continue;
+            }
+            note_if_changed(&ctx, &mut last);
+        }
+    });
+    if spawned.is_err() {
+        WATCHER.store(false, Ordering::Release);
+    }
+}
+
+fn note_if_changed(ctx: &egui::Context, last: &mut String) {
+    let interest = INTEREST.lock().map(|g| g.clone()).unwrap_or_default();
+    let fp = if interest.shells.is_empty() {
+        String::new()
+    } else {
+        fingerprint(&interest, &snapshot())
+    };
+    if fp != *last {
+        *last = fp;
+        DIRTY.store(true, Ordering::Release);
+        crate::window_watch::wake(ctx);
+    }
+}
+
+#[cfg(windows)]
+enum JobWait {
+    Process(u32),
+    Other,
+    Dead,
+}
+
+/// `NEW_PROCESS` / `EXIT_PROCESS` / `ABNORMAL_EXIT_PROCESS`. Not exported by windows-sys 0.61.
+#[cfg(windows)]
+const JOB_PROCESS_EVENT: &[u32] = &[6, 7, 8];
+
+#[cfg(windows)]
+fn job_completion_port() -> Option<windows_sys::Win32::Foundation::HANDLE> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        SetInformationJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JobObjectAssociateCompletionPortInformation,
+    };
+    let job = CHILD_JOB.load(Ordering::Relaxed);
+    if job.is_null() {
+        return None;
+    }
+    // SAFETY: a new completion port, then one SetInformationJobObject on the job we created.
+    // The port stays open for the process lifetime.
+    unsafe {
+        let invalid = -1isize as windows_sys::Win32::Foundation::HANDLE;
+        let port = CreateIoCompletionPort(invalid, std::ptr::null_mut(), 0, 1);
+        if port.is_null() || port == invalid {
+            return None;
+        }
+        let info = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
+            CompletionKey: std::ptr::null_mut(),
+            CompletionPort: port,
+        };
+        if SetInformationJobObject(
+            job,
+            JobObjectAssociateCompletionPortInformation,
+            &info as *const JOBOBJECT_ASSOCIATE_COMPLETION_PORT as *const core::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_ASSOCIATE_COMPLETION_PORT>() as u32,
+        ) == 0
+        {
+            CloseHandle(port);
+            return None;
+        }
+        Some(port)
+    }
+}
+
+#[cfg(windows)]
+fn wait_job(port: windows_sys::Win32::Foundation::HANDLE) -> JobWait {
+    let mut bytes = 0u32;
+    let mut key = 0usize;
+    let mut overlapped = std::ptr::null_mut();
+    // SAFETY: `port` is the completion port from `job_completion_port`. The job posts the
+    // message id in `bytes` and the pid in `overlapped`; neither is a real pointer we dereference.
+    let ok = unsafe { GetQueuedCompletionStatus(port, &mut bytes, &mut key, &mut overlapped, u32::MAX) };
+    let _ = key;
+    if ok == 0 {
+        return JobWait::Dead;
+    }
+    if JOB_PROCESS_EVENT.contains(&bytes) {
+        JobWait::Process(overlapped as usize as u32)
+    } else {
+        JobWait::Other
+    }
+}
+
+/// True for a process Ankar spawned (our `git`, OpenConsole). One OpenProcess, not a full snapshot.
+#[cfg(windows)]
+fn helper_process(pid: u32) -> bool {
+    match parent_pid(pid) {
+        Some(parent) if parent == std::process::id() => {
+            let _ = HELPERS.lock().map(|mut set| {
+                if !set.contains(&pid) {
+                    set.push(pid);
+                }
+            });
+            true
+        }
+        Some(_) => false,
+        None => HELPERS.lock().map(|mut set| {
+            let before = set.len();
+            set.retain(|id| *id != pid);
+            set.len() != before
+        }).unwrap_or(false),
+    }
+}
+
+#[cfg(windows)]
+fn parent_pid(pid: u32) -> Option<u32> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::OpenProcess;
+    const QUERY: u32 = 0x1000; // PROCESS_QUERY_LIMITED_INFORMATION
+    #[repr(C)]
+    struct Basic {
+        reserved1: *mut core::ffi::c_void,
+        peb: *mut core::ffi::c_void,
+        reserved2: [*mut core::ffi::c_void; 2],
+        pid: usize,
+        parent: usize,
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            process: windows_sys::Win32::Foundation::HANDLE,
+            class: u32,
+            info: *mut Basic,
+            len: u32,
+            ret: *mut u32,
+        ) -> i32;
+    }
+    // SAFETY: query-only handle, closed on every path. We only read `parent`.
+    unsafe {
+        let handle = OpenProcess(QUERY, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut info = Basic {
+            reserved1: std::ptr::null_mut(),
+            peb: std::ptr::null_mut(),
+            reserved2: [std::ptr::null_mut(); 2],
+            pid: 0,
+            parent: 0,
+        };
+        let mut len = 0u32;
+        let status = NtQueryInformationProcess(
+            handle,
+            0,
+            &mut info,
+            std::mem::size_of::<Basic>() as u32,
+            &mut len,
+        );
+        CloseHandle(handle);
+        if status != 0 {
+            return None;
+        }
+        Some(info.parent as u32)
+    }
+}
+
+pub fn take_dirty() -> bool {
+    DIRTY.swap(false, Ordering::AcqRel)
+}
+
+fn fingerprint(interest: &Interest, procs: &[ProcEntry]) -> String {
+    let mut fp = String::new();
+    for pid in &interest.shells {
+        fp.push(if has_foreground_child(*pid, procs) { '1' } else { '0' });
+    }
+    fp.push(';');
+    for pid in &interest.agents {
+        fp.push_str(agent_under(*pid, procs).unwrap_or(""));
+        fp.push(',');
+    }
+    fp
 }
 
 /// One snapshot per probe. Every tab learns whether its shell runs a command (`busy_child`).

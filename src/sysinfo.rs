@@ -62,6 +62,11 @@ pub fn refresh(shell: String) {
     }
 }
 
+/// True while a read is in flight (first load or the Home refresh button).
+pub fn busy() -> bool {
+    BUSY.load(Ordering::Acquire)
+}
+
 /// `None` until the first read finishes.
 pub fn snapshot() -> Option<Snapshot> {
     CACHE.lock().ok().and_then(|slot| slot.clone())

@@ -40,8 +40,6 @@ pub struct AnkarApp {
     /// Sidebar visibility last frame, to spot the discrete layout jump.
     last_sidebar_show: bool,
     status: StatusTracker,
-    /// Last foreground-process probe (at most one per second).
-    last_probe: std::time::Instant,
     palette: CommandPalette,
     settings: SettingsModal,
     files: FileViewer,
@@ -152,7 +150,6 @@ impl AnkarApp {
             show_profile_menu: false,
             last_sidebar_show: true,
             status: StatusTracker::default(),
-            last_probe: std::time::Instant::now(),
             palette: CommandPalette::default(),
             settings: SettingsModal::default(),
             files: FileViewer::default(),
@@ -465,6 +462,8 @@ impl eframe::App for AnkarApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(debug_assertions)]
+        crate::window_watch::log_repaint_tick(ui.ctx());
         self.updates.tick(ui.ctx(), self.config.check_updates);
         if self.updates.take_quit() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -490,7 +489,12 @@ impl eframe::App for AnkarApp {
         }
         let (window, dpi_changed) = self.window.frame(ui.ctx());
         crate::terminal::hold_layout(window.layout_untrusted());
-        if dpi_changed {
+        crate::procs::publish_interest(&self.workspace);
+        crate::procs::ensure_watcher(ui.ctx());
+        if crate::procs::take_dirty() {
+            crate::procs::probe(&mut self.workspace);
+        }
+        if !window.minimized && dpi_changed {
             // New cell metrics: apply the new grid at once instead of painting the old one
             // at the new scale for a debounce.
             resize_now(&mut self.workspace);
@@ -501,12 +505,10 @@ impl eframe::App for AnkarApp {
         if let Ok(mut store) = self.ankar_stats.lock() {
             store.tick(&self.workspace);
         }
-        if self.last_probe.elapsed() >= Duration::from_secs(1) {
-            self.last_probe = std::time::Instant::now();
-            crate::procs::probe(&mut self.workspace);
+        // Minimized: do not draw. Drawing is what schedules the next frame (spinners, blink).
+        if window.minimized {
+            return;
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
 
         if self.workspace.dirty
             && self.workspace.last_autosave.elapsed() >= Duration::from_secs(30)

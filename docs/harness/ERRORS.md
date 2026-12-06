@@ -241,3 +241,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Debug builds use an Ankar-dev app data dir and a DEV tab bar label (`2a2ca2b`).
 
 **If it comes back:** Installed settings change after a local `cargo run`; check app data root in `main.rs` / config path for debug vs release.
+
+## 2026-12-06 — Idle window kept scheduling frames
+
+**Symptom:** With nothing typing, Ankar still used about 1% of one core while unfocused (about 0.8% while focused). Minimized was already near 0% because the OS stopped delivering the timer.
+
+**Cause:** Every frame called `request_repaint_after(1s)` so the UI could run `procs::probe` and start the next git poll. Home added a 300 ms poll even though the machine snapshot does not change until refresh. A full Toolhelp snapshot is about 10 ms, so one of those a second is the whole idle cost. Debug repaint log: after startup, 0 frames in the next 10 s.
+
+**Fix:** No idle timer. Shell children are watched with a job completion port; the UI repaints only when a shell's child or detected agent changed. Git polls on its own thread only while the window is focused, and repaints only when the branch or file list changed. A minimized frame returns before drawing. Home polls only while the first read or a manual refresh is in flight.
+
+**If it comes back:** Unfocused CPU near 1% of one core with a quiet prompt. Debug log `repaint: N frames in 10s` (Ankar-dev `ankar-log.txt`). Grep `request_repaint_after` for a timer that is always armed.

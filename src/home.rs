@@ -80,9 +80,6 @@ pub fn draw(
 ) {
     ui.painter()
         .rect_filled(ui.max_rect(), CornerRadius::ZERO, HOME_BG);
-    // shortcut: the sysinfo thread cannot wake egui, so Home polls while it is open.
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(300));
 
     let snap = crate::sysinfo::snapshot();
     let host = snap
@@ -123,6 +120,10 @@ pub fn draw(
             });
             prompt_line(ui, workspace, &host, size, pause_prompt_focus);
         });
+    // The cache does not change again until a refresh finishes. Poll only then.
+    if snap.is_none() || crate::sysinfo::busy() {
+        crate::window_watch::wake_after(ui.ctx(), std::time::Duration::from_millis(300));
+    }
 }
 
 fn fetch_header(ui: &mut egui::Ui, host: &str, size: f32) {

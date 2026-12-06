@@ -481,7 +481,7 @@ impl TerminalSession {
                                 code,
                             );
                             exited_flag.store(true, Ordering::SeqCst);
-                            ctx.request_repaint();
+                            crate::window_watch::wake(&ctx);
                             break;
                         }
                         Event::ChildExit(status) => {
@@ -500,7 +500,7 @@ impl TerminalSession {
                                 code,
                             );
                             exited_flag.store(true, Ordering::SeqCst);
-                            ctx.request_repaint();
+                            crate::window_watch::wake(&ctx);
                             break;
                         }
                         Event::PtyWrite(data) => {
@@ -510,7 +510,7 @@ impl TerminalSession {
                         Event::Bell => {
                             bell_flag.store(true, Ordering::SeqCst);
                             if visible_flag.load(Ordering::Relaxed) {
-                                ctx.request_repaint();
+                                crate::window_watch::wake(&ctx);
                             }
                         }
                         Event::Wakeup => {
@@ -518,7 +518,7 @@ impl TerminalSession {
                                 *t = Instant::now();
                             }
                             if visible_flag.load(Ordering::Relaxed) {
-                                ctx.request_repaint_after(Duration::from_millis(8));
+                                crate::window_watch::wake_after(&ctx, Duration::from_millis(8));
                             }
                         }
                         Event::Title(t) => {
@@ -535,7 +535,7 @@ impl TerminalSession {
                                     }
                                 }
                             }
-                            ctx.request_repaint();
+                            crate::window_watch::wake(&ctx);
                         }
                         Event::ColorRequest(index, format) => {
                             // An OSC 12 query must answer with the colour the app set, not the default.
@@ -565,7 +565,7 @@ impl TerminalSession {
                             } else {
                                 log::debug!("osc52 store dropped ({} bytes)", text.len());
                             }
-                            ctx.request_repaint();
+                            crate::window_watch::wake(&ctx);
                         }
                         // OSC 52 paste is ignored on purpose: no program may read the clipboard.
                         Event::ClipboardLoad(..) => {
@@ -573,7 +573,7 @@ impl TerminalSession {
                         }
                         _ => {
                             if visible_flag.load(Ordering::Relaxed) {
-                                ctx.request_repaint_after(Duration::from_millis(8));
+                                crate::window_watch::wake_after(&ctx, Duration::from_millis(8));
                             }
                         }
                     }
