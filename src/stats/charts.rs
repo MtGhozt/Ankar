@@ -13,11 +13,66 @@ const DATES_H: f32 = 16.0;
 /// The zero line sits at 60 % of the plot: input goes up, output goes down.
 const ZERO_FRAC: f32 = 0.6;
 
-const HEAT_LABEL_W: f32 = 14.0;
-const CELL_H: f32 = 12.0;
-const CELL_GAP: f32 = 2.0;
-const HOURS_H: f32 = 14.0;
-const LEGEND_H: f32 = 16.0;
+/// Old fixed layout used as the ratio reference for scaling.
+const HEAT_REF_CELL: f32 = 12.0;
+const HEAT_REF_GAP: f32 = 2.0;
+const HEAT_REF_LABEL_W: f32 = 14.0;
+const HEAT_REF_HOURS_H: f32 = 14.0;
+const HEAT_REF_LEGEND_H: f32 = 16.0;
+const HEAT_CELL_MIN: f32 = 10.0;
+const HEAT_CELL_MAX: f32 = 26.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeatmapLayout {
+    cell: f32,
+    gap: f32,
+    label_w: f32,
+    grid_h: f32,
+    hours_h: f32,
+    legend_h: f32,
+    total_h: f32,
+    day_font: f32,
+    hour_font: f32,
+    legend_font: f32,
+    legend_sq: f32,
+    legend_step: f32,
+}
+
+fn heatmap_layout(width: f32) -> HeatmapLayout {
+    let width = width.max(0.0);
+    let gap_ratio = HEAT_REF_GAP / HEAT_REF_CELL;
+    let label_ratio = HEAT_REF_LABEL_W / HEAT_REF_CELL;
+    let denom = label_ratio + 24.0 + 23.0 * gap_ratio;
+    let cell = (width / denom).clamp(HEAT_CELL_MIN, HEAT_CELL_MAX);
+    let gap = (cell * gap_ratio).max(1.0);
+    let label_w = cell * label_ratio;
+    let grid_h = 7.0 * (cell + gap) - gap;
+    let hours_h = cell * (HEAT_REF_HOURS_H / HEAT_REF_CELL);
+    let legend_h = cell * (HEAT_REF_LEGEND_H / HEAT_REF_CELL);
+    let scale = cell / HEAT_REF_CELL;
+    HeatmapLayout {
+        cell,
+        gap,
+        label_w,
+        grid_h,
+        hours_h,
+        legend_h,
+        total_h: grid_h + hours_h + legend_h,
+        day_font: 10.0 * scale,
+        hour_font: 9.0 * scale,
+        legend_font: 10.0 * scale,
+        legend_sq: 10.0 * scale,
+        legend_step: 12.0 * scale,
+    }
+}
+
+pub(super) fn tokens_card_min_h() -> f32 {
+    16.0 + 8.0 + PLOT_H + DATES_H
+}
+
+pub(super) fn heatmap_card_min_h(width: f32) -> f32 {
+    16.0 + 8.0 + heatmap_layout(width).total_h
+}
 
 /// One `(day, input, output)` per slot of `ordered`; days without data are zeros.
 fn day_slots(ordered: &[String], days: &[DayBucket]) -> Vec<(String, u64, u64)> {
@@ -215,63 +270,64 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
     };
     section_title(ui, i18n::t(lang, Key::StatsWhenTheyWork), &right, width);
 
-    let cell_w = ((width - HEAT_LABEL_W - 23.0 * CELL_GAP) / 24.0).clamp(3.0, 15.5);
-    let grid_h = 7.0 * (CELL_H + CELL_GAP) - CELL_GAP;
-    let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(width, grid_h + HOURS_H + LEGEND_H),
-        Sense::hover(),
-    );
-    let origin = pos2(rect.left() + HEAT_LABEL_W, rect.top());
+    let lay = heatmap_layout(width);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, lay.total_h), Sense::hover());
+    let origin = pos2(rect.left() + lay.label_w, rect.top());
     let max = snap.activity.iter().flat_map(|r| r.iter()).copied().max().unwrap_or(0);
     let hovered = resp
         .hover_pos()
-        .and_then(|p| heat_cell_at(p.x - origin.x, p.y - origin.y, cell_w, CELL_H, CELL_GAP));
+        .and_then(|p| heat_cell_at(p.x - origin.x, p.y - origin.y, lay.cell, lay.cell, lay.gap));
 
+    let corner = ((lay.cell * 0.17).round() as u8).max(1);
     let painter = ui.painter();
     for (wd, row) in snap.activity.iter().enumerate() {
-        let y = origin.y + wd as f32 * (CELL_H + CELL_GAP);
+        let y = origin.y + wd as f32 * (lay.cell + lay.gap);
         let initial = i18n::weekday_short(lang, wd).chars().next().unwrap_or('?');
         painter.text(
-            pos2(rect.left(), y + CELL_H * 0.5),
+            pos2(rect.left(), y + lay.cell * 0.5),
             Align2::LEFT_CENTER,
             initial.to_string(),
-            FontId::proportional(10.0),
+            FontId::proportional(lay.day_font),
             MUTED,
         );
         for (h, &n) in row.iter().enumerate() {
-            let x = origin.x + h as f32 * (cell_w + CELL_GAP);
-            let r = Rect::from_min_size(pos2(x, y), Vec2::new(cell_w, CELL_H));
-            painter.rect_filled(r, CornerRadius::same(2), heat_color(heat_level(n, max)));
+            let x = origin.x + h as f32 * (lay.cell + lay.gap);
+            let r = Rect::from_min_size(pos2(x, y), Vec2::splat(lay.cell));
+            painter.rect_filled(r, CornerRadius::same(corner), heat_color(heat_level(n, max)));
             if hovered == Some((wd, h)) {
-                painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, MUTED), egui::StrokeKind::Inside);
+                painter.rect_stroke(r, CornerRadius::same(corner), Stroke::new(1.0, MUTED), egui::StrokeKind::Inside);
             }
         }
     }
     for h in [0usize, 6, 12, 18] {
         painter.text(
-            pos2(origin.x + h as f32 * (cell_w + CELL_GAP), origin.y + grid_h + 2.0),
+            pos2(
+                origin.x + h as f32 * (lay.cell + lay.gap),
+                origin.y + lay.grid_h + 2.0,
+            ),
             Align2::LEFT_TOP,
             h.to_string(),
-            FontId::proportional(9.0),
+            FontId::proportional(lay.hour_font),
             MUTED,
         );
     }
 
-    // Legend: less ■■■■■ more
-    let ly = rect.bottom() - LEGEND_H * 0.5;
-    let font = FontId::proportional(10.0);
+    // Legend: less ■■■■■ more (bottom-right)
+    let ly = rect.bottom() - lay.legend_h * 0.5;
+    let font = FontId::proportional(lay.legend_font);
     let more = i18n::t(lang, Key::StatsMore);
+    let half_sq = lay.legend_sq * 0.5;
     let mut x = painter
         .text(pos2(rect.right(), ly), Align2::RIGHT_CENTER, more, font.clone(), MUTED)
         .left()
-        - 4.0;
+        - lay.gap;
     for level in (0..5u8).rev() {
-        let sq = Rect::from_center_size(pos2(x - 5.0, ly), Vec2::splat(10.0));
-        painter.rect_filled(sq, CornerRadius::same(2), heat_color(level));
-        x -= 12.0;
+        let sq = Rect::from_center_size(pos2(x - half_sq, ly), Vec2::splat(lay.legend_sq));
+        painter.rect_filled(sq, CornerRadius::same(corner), heat_color(level));
+        x -= lay.legend_step;
     }
     painter.text(
-        pos2(x - 2.0, ly),
+        pos2(x - lay.gap, ly),
         Align2::RIGHT_CENTER,
         i18n::t(lang, Key::StatsLess),
         font,
@@ -290,6 +346,16 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heatmap_cell_size_scales_with_width_and_clamps() {
+        assert_eq!(heatmap_layout(80.0).cell, HEAT_CELL_MIN);
+        assert_eq!(heatmap_layout(2_000.0).cell, HEAT_CELL_MAX);
+        let mid = heatmap_layout(400.0).cell;
+        assert!((mid - 13.8).abs() < 0.5, "mid width cell was {mid}");
+        let layout = heatmap_layout(400.0);
+        assert!((layout.cell - layout.gap * (HEAT_REF_CELL / HEAT_REF_GAP)).abs() < 0.01);
+    }
 
     #[test]
     fn heat_level_buckets() {

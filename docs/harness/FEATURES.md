@@ -194,7 +194,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Ctrl+Shift+I or the icon
   toggles. While metadata loads, KPIs, charts, and MODELS/AGENTS tables draw skeleton placeholders
   (not a blank page). The page measures its width once and caps at 1100 px: under 600 px one KPI column,
-  under 900 two, otherwise four side by side with the charts. Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap; tables (`stats/tables.rs`):
+  under 900 two, otherwise four side by side with the charts. UI scroll areas (stats, sidebar lists,
+  settings, etc.) use thin floating scroll bars with right content margin; the terminal grid does not.
+  Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap whose cells scale with card width (10–26 px,
+  square); tables (`stats/tables.rs`):
   MODELS (top 6 + "N more"), AGENTS. Agent row click filters the whole page. Ankar "agent time"
   counts launcher tabs only, keyed by launcher name, using OSC 7501 state when the shell reports it.
 

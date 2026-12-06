@@ -696,11 +696,31 @@ pub fn apply(ctx: &Context) {
     }
 }
 
+/// Thin floating scroll bars for UI lists (not the terminal grid).
+pub fn scroll_style() -> egui::style::ScrollStyle {
+    use egui::Margin;
+    let mut s = egui::style::ScrollStyle::thin();
+    s.floating_width = 4.0;
+    s.bar_width = 7.0;
+    s.foreground_color = false;
+    s.content_margin = Margin {
+        right: 10,
+        ..Margin::ZERO
+    };
+    s.dormant_handle_opacity = 0.35;
+    s.active_handle_opacity = 0.5;
+    s.interact_handle_opacity = 0.7;
+    s.dormant_background_opacity = 0.0;
+    s.active_background_opacity = 0.15;
+    s.interact_background_opacity = 0.25;
+    s
+}
+
 fn apply_spacing(s: &mut Style) {
     s.spacing.item_spacing = egui::vec2(6.0, 3.0);
     s.spacing.button_padding = egui::vec2(8.0, 4.0);
     s.spacing.interact_size.y = 26.0;
-    s.spacing.scroll = egui::style::ScrollStyle::floating();
+    s.spacing.scroll = scroll_style();
 }
 
 fn apply_text_styles(s: &mut Style) {

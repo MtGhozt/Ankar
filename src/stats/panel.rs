@@ -222,9 +222,13 @@ impl StatsPanel {
             ui.add_space(14.0);
 
             // No snapshot yet: `snap` is an empty skeleton, never a blank page.
+            let chart_min_h = [
+                charts::tokens_card_min_h(),
+                charts::heatmap_card_min_h((plan.columns[1] - BOX_PAD).max(0.0)),
+            ];
             boxes(
                 ui,
-                200.0,
+                chart_min_h,
                 plan.columns,
                 20,
                 leaf_spacing,
@@ -239,7 +243,7 @@ impl StatsPanel {
             let filter = &mut self.filter_agent;
             boxes(
                 ui,
-                180.0,
+                [180.0, 180.0],
                 plan.columns,
                 21,
                 leaf_spacing,
@@ -727,7 +731,7 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
 /// Two bordered boxes. Equal `columns` stack; unequal columns sit on one row.
 fn boxes(
     ui: &mut Ui,
-    min_h: f32,
+    min_h: [f32; 2],
     columns: [f32; 2],
     salt: usize,
     leaf_spacing: Vec2,
@@ -740,17 +744,17 @@ fn boxes(
         place_row(ui, salt, &columns, GAP, leaf_spacing, |ui, w, i| {
             if i == 0 {
                 if let Some(add) = left.take() {
-                    boxed(ui, w, min_h, add);
+                    boxed(ui, w, min_h[0], add);
                 }
             } else if let Some(add) = right.take() {
-                boxed(ui, w, min_h, add);
+                boxed(ui, w, min_h[1], add);
             }
         });
         return;
     }
-    boxed(ui, columns[0], min_h, left);
+    boxed(ui, columns[0], min_h[0], left);
     ui.add_space(GAP);
-    boxed(ui, columns[1], min_h, right);
+    boxed(ui, columns[1], min_h[1], right);
 }
 
 /// A bordered box `outer_w` wide in total; `add` receives the inner content width.
