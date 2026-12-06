@@ -5,7 +5,8 @@ Ankar is a Windows desktop terminal written in Rust: eframe/egui 0.37 (glow), al
 
 ## Before starting
 
-1. Read this file, then `docs/harness/LESSONS.md` (mistakes not to repeat).
+1. Read this file, then `docs/harness/LESSONS.md` (workflow) and skim `docs/harness/ERRORS.md`
+   (known product bugs).
 2. Skim `docs/harness/ARCHITECTURE.md` for the modules you will touch.
 3. Check `docs/harness/FEATURES.md` so you do not rebuild or break something that exists.
 4. Read `docs/harness/TESTING.md`: the gate, headless egui tests, what cannot be tested.
@@ -106,7 +107,8 @@ All three green. `cargo test` runs in debug, where egui's debug asserts fire.
 
 ## After every task
 
-- Add a `docs/harness/LESSONS.md` entry for any mistake that cost time.
+- Add a `docs/harness/LESSONS.md` entry for workflow mistakes; add `docs/harness/ERRORS.md` for
+  user-visible bugs that cost time.
 - Update `FEATURES.md` for new or changed behaviour, `ROADMAP.md` for what is left,
   `ARCHITECTURE.md` when a module or data flow changes, `TESTING.md` for new test patterns.
 - Keep each file within its line budget: replace stale lines instead of appending forever.

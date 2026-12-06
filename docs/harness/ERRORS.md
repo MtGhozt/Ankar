@@ -1,0 +1,223 @@
+# Error journal
+
+Product bugs and regressions. Newest last. Agents add an entry when a user-visible mistake cost time; process lessons stay in `LESSONS.md`.
+
+## 2026-11-24 — Staircase output after a resize
+
+**Symptom:** TUIs drew diagonal "staircase" text after the window or sidebar changed size.
+
+**Cause:** The grid and the PTY were resized at different times, so the app and the grid disagreed about the width.
+
+**Fix:** One `apply_size` changes grid then PTY together, behind an 80 ms debounce (30c1df5, d105495).
+
+**If it comes back:** Misaligned wraps after resize; grep for PTY resize outside `terminal::resize`; run `terminal::resize::tests::*`.
+
+## 2026-11-24 — Bold text rendered dim
+
+**Symptom:** Every bold cell looked faded.
+
+**Cause:** `Flags::DIM_BOLD` is `DIM | BOLD`; `intersects(DIM_BOLD)` is true for bold alone.
+
+**Fix:** Test `DIM` on its own (0416d53).
+
+**If it comes back:** Faded bold in the grid; `terminal::view` flag handling; `terminal::view::tests::truecolor_is_rendered_as_sent_and_dim_only_on_request`.
+
+## 2026-11-24 — Dashed box drawing and seams between rows
+
+**Symptom:** Box-drawing lines and block glyphs showed gaps and dashes.
+
+**Cause:** Glyphs from the font, at fractional positions, do not tile.
+
+**Fix:** Draw them as rects snapped to device pixels (7108dc5, 4cad4e7, 755d60a).
+
+**If it comes back:** Seamy box chars; `terminal::view` rect drawing; `block_rects_share_whole_pixel_edges` and heavy-line tests.
+
+## 2026-11-24 — No hover in OpenCode
+
+**Symptom:** Hover highlights in OpenCode never appeared.
+
+**Cause:** Mouse motion was not reported to the PTY.
+
+**Fix:** SGR motion, drag, wheel and modifiers, deduplicated per cell (4e57942).
+
+**If it comes back:** No SGR on move; `terminal::backend` mouse encoding; `sgr_reports_motion_release_wheel_and_modifiers`.
+
+## 2026-11-25 — Inbox ConPTY swallows terminal queries
+
+**Symptom:** Junie stayed on its light theme; Copilot could not read the palette (no pills).
+
+**Cause:** Windows' built-in ConPTY strips OSC 10/11/4 and DA from the app's output. Matias confirmed with Warp's newer `conpty.dll` on PATH (r15).
+
+**Fix:** Ship Microsoft.Windows.Console.ConPTY 1.25.261109001 in `vendor/conpty`; `build.rs` puts `conpty.dll` and `x64\OpenConsole.exe` beside `ankar.exe` (5ad8b71).
+
+**If it comes back:** Theme queries dead; startup log names the ConPTY in use; ignored test `conpty_passes_the_osc_11_background_query_through` with vendored dll.
+
+## 2026-11-25 — Footer cwd stuck on spawn directory
+
+**Symptom:** The footer cwd never moved after `cd` from the picker.
+
+**Cause:** A picker `cd` does not emit OSC 7; the chip stayed on the directory the shell was spawned in.
+
+**Fix:** Follow the live session cwd; picker-issued `cd` stays shown until the shell reports a new one (`dir_picker::cwd_follow`).
+
+**If it comes back:** Footer cwd wrong after picker; `dir_picker::tests::pending_cd_stays_on_the_target_until_the_shell_reports`.
+
+## 2026-11-25 — Bottom popups covered by the taskbar
+
+**Symptom:** Footer chip menus were hard to click near the screen edge.
+
+**Cause:** egui popup areas opened downward and could sit under the taskbar.
+
+**Fix:** Footer cd and branch popups pivot upward (`clamp_footer_popup_anchor`, `LEFT_BOTTOM`).
+
+**If it comes back:** Menus under taskbar; footer popup anchor in `footer.rs`; eye-check with taskbar autohide.
+
+## 2026-11-25 — `ctx.fonts()` in `AnkarApp::new` panics in release
+
+**Symptom:** Release `ankar.exe` exited on startup (58d0f5b).
+
+**Cause:** egui 0.37 — no fonts until the first `Context::run()`; `ui_theme::sync_cell_metrics` called too early.
+
+**Fix:** Measure fonts on the first frame (`terminal/view.rs`); not in `new`.
+
+**If it comes back:** Startup panic in release; never call `fonts()` / `fonts_mut()` from `AnkarApp::new`.
+
+## 2026-11-25 — ConPTY leak
+
+**Symptom:** Task Manager filled with "Console Window and PTY Host" / OpenConsole.exe entries; ankar.exe was hard to find.
+
+**Cause:** `TerminalSession`'s Drop only sent `Msg::Shutdown` and returned. The PTY thread was detached, so on exit it died before `ClosePseudoConsole`, and that call can deadlock while the host is still writing.
+
+**Fix:** Drop ends the shell tree and the OpenConsole/conhost pids captured at spawn, joins the PTY thread so the pseudoconsole closes, and closes the shell handle (aa631a9).
+
+**If it comes back:** Many OpenConsole processes; spawn/drop log live ConPTY count in `terminal::backend`. Not verified in Task Manager.
+
+## 2026-11-25 — Stats panel rows sized from the wrong ui
+
+**Symptom:** At ~680 px, tall empty blocks above KPI cards; at ~1000 px, four KPIs squeezed in one card, TOKENS BY DAY at the right edge, MODELS empty, AGENTS dropped; medium width clipped agent number columns.
+
+**Cause:** `ui.horizontal` is cross-aligned Center, so each row grew to the remaining viewport height and could widen the scroll content. The next row then measured that grown width.
+
+**Fix:** Measure `available_width()` once, cap content at 1100 px, explicit row width via `stats_layout` (900 → 4 columns, 600 → 2, else 1; no card under 180 px). Number columns fixed width on the right. Not verified by eye.
+
+**If it comes back:** Broken stats layout at width breakpoints; `stats::panel::stats_layout`; `stats::panel::tests::layout_breakpoints_keep_cards_at_least_180`. Do not wrap stats cards in bare `ui.horizontal`.
+
+## 2026-11-25 — TUI rows taller than the text
+
+**Symptom:** A one-row highlight was taller than Warp and the text sat with empty space above it.
+
+**Cause:** The cell used Hack's hhea box (14 px at 12 px), and aef1df6 centred the baseline in that box.
+
+**Fix:** Cell is the shorter OS/2 typo box, pixel-snapped; the galley is shifted so the glyph top is the row top.
+
+**If it comes back:** Tall row bands; `ui_theme` cell metrics; `ui_theme::tests::hack_cell_uses_the_typo_box_and_shifts_the_galley_up_to_it`.
+
+## 2026-11-25 — TerminalSession drop blocked the UI thread
+
+**Symptom:** Closing a tab or exiting could freeze the window for a long time.
+
+**Cause:** `TerminalSession` drop waited on OpenConsole (`WaitForSingleObject` and `ClosePseudoConsole`) on the UI thread, so a stuck host blocked the frame loop.
+
+**Fix:** Teardown moved to a background thread; workers joined only after `eframe::run_native` returns (`ad64658`).
+
+**If it comes back:** UI hang on tab close; Drop path in `terminal::backend`.
+
+## 2026-11-28 — PTY join skipped after a failed host kill
+
+**Symptom:** Closing a tab could leave a detached PTY thread when the host kill timed out.
+
+**Cause:** Teardown joined the PTY thread only when the host kill returned success, so a timed-out kill never sent `Msg::Shutdown`. `ClosePseudoConsole` can still block.
+
+**Fix:** Always attempt the join and cap it at 2 seconds (`a48924b`).
+
+**If it comes back:** Orphan PTY threads after kill timeout; failed-kill join test in `terminal::backend`.
+
+## 2026-11-28 — ProcessConsoleHostProcess returns Ankar's own pid
+
+**Symptom:** Storing a "host pid" from ConPTY would kill the wrong process.
+
+**Cause:** `ProcessConsoleHostProcess` (ntdll class 49) on a ConPTY shell handle returns Ankar's own pid. The low 2 bits are flags; `GetProcessId` on it returns 0.
+
+**Fix:** The process-list diff is gone; host identity is unsolved (`a48924b`).
+
+**If it comes back:** Recorded pid equals `std::process::id()`; do not trust class-49 for OpenConsole pid.
+
+## 2026-11-29 — Job object instead of OpenConsole pids
+
+**Symptom:** Closing a tab or quitting could leave OpenConsole running; a stored host pid would be Ankar.
+
+**Cause:** The class-49 query returns Ankar's own pid, so there is no OpenConsole pid to track.
+
+**Fix:** Tab close kills the spawned shell and the PTY thread drops that session's pseudoconsole with `ClosePseudoConsole` (`d1b8866`). Startup assigns Ankar to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and `JOB_OBJECT_LIMIT_BREAKAWAY_OK` (`3996d2e`).
+
+**If it comes back:** Stray consoles after exit; ignored test `close_session_reaps_its_console_host`. Do not set silent breakaway.
+
+## 2026-11-29 — Child exit left no log and a live-looking frame
+
+**Symptom:** Tab stopped taking input, sidebar said Exited (code 1), TUI frame stayed frozen. `ankar-log.txt` had no exit line.
+
+**Cause:** The PTY thread recorded the code and never logged it. OpenCode exit itself was not reproduced. Checked: scrollback trim does not resize the PTY; job object is only KILL_ON_JOB_CLOSE | BREAKAWAY_OK; hidden tabs still drain the PTY.
+
+**Fix:** Info line on child exit with id, title, visible/hidden, code, uptime, last 20 grid lines (`efa21de`). Dim overlay "Process exited (code N) - Enter to restart"; Enter restarts (`dc29602`).
+
+**If it comes back:** Frozen grid after exit; exit-log and overlay-label tests; do not resize PTY from scrollback cap.
+
+## 2026-11-29 — First-row pill stretched into the top padding
+
+**Symptom:** Copilot CLI top tab pills looked taller in Ankar than in Warp (24 px vs ~12 px row).
+
+**Cause:** `paint_edge_backgrounds` painted row 0's background runs again in the 12 px `PANE_PAD_Y`, so a colored or inverse pill was 24 px.
+
+**Fix:** Vertical padding stays the terminal background (`371cbef`). Side padding still uses the edge cell.
+
+**If it comes back:** Tall top pills; `terminal::view` edge backgrounds; `edge_cell_background_covers_padding_and_remainder`.
+
+## 2026-12-02 — Release `--version` showed no output
+
+**Symptom:** `ankar --version` from cmd or PowerShell printed nothing in release builds.
+
+**Cause:** The Windows GUI subsystem starts with no console, so `println!` had nowhere to go.
+
+**Fix:** `--version` and `--help` call `AttachConsole(ATTACH_PARENT_PROCESS)` (or allocate a console if there is no parent) before printing (95987c6).
+
+**If it comes back:** Empty CLI output in release; `main.rs` attach path and CLI tests.
+
+## 2026-12-05 — Installer truncated the user PATH
+
+**Symptom:** A long user `PATH` became only the install directory after installing Ankar.
+
+**Cause:** NSIS caps strings at `NSIS_MAX_STRLEN` (1024); `ReadRegStr` on PATH returns a truncated value and writing it back wipes the rest.
+
+**Fix:** Hidden `ankar.exe --path-add <dir>` and `--path-remove <dir>` edit `HKCU\Environment\Path` with a dynamic buffer, preserve `REG_SZ`/`REG_EXPAND_SZ`, broadcast `WM_SETTINGCHANGE` (65241e2). Installer calls those helpers and remembers PATH choice for silent updates (792ea80, 70a8600).
+
+**If it comes back:** Short PATH after install; never edit user PATH with NSIS string/registry ops; `winpath` tests (long value, no duplicate, remove one entry, `%USERPROFILE%` kept).
+
+## 2026-12-05 — Tab, sidebar, and footer cwd out of sync
+
+**Symptom:** After `cd`, the tab label, sidebar grouping, or footer cwd chip did not match the shell's current directory.
+
+**Cause:** The UI did not track the shell's reported working directory on each prompt.
+
+**Fix:** Report the shell directory on each prompt so the tab, sidebar, and footer follow `cd` (`ef439b6`).
+
+**If it comes back:** Stale cwd in chrome; `src/shell.rs`, `terminal/osc.rs`, `terminal/backend.rs` prompt/cwd reporting.
+
+## 2026-12-05 — Ctrl+click link tooltip at top of pane
+
+**Symptom:** Link URL tooltips for Ctrl+click hovered rows appeared pinned to the top of the pane instead of beside the row.
+
+**Cause:** Tooltip anchor used the wrong vertical position for the hovered terminal row.
+
+**Fix:** Position tooltips beside the hovered row (`42fdd56`).
+
+**If it comes back:** Tooltips far from the link; `terminal/view.rs` link hover tooltip placement.
+
+## 2026-12-05 — Debug and installed Ankar shared app data
+
+**Symptom:** Running `cargo run` while an installed Ankar was in use clobbered or mixed config, sessions, and logs under the same folder.
+
+**Cause:** Debug and release builds both used `%APPDATA%\Ankar` (or `ankar`).
+
+**Fix:** Debug builds use an Ankar-dev app data dir and a DEV tab bar label (`2a2ca2b`).
+
+**If it comes back:** Installed settings change after a local `cargo run`; check app data root in `main.rs` / config path for debug vs release.
