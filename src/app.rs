@@ -1598,6 +1598,15 @@ fn draw_tab_bar(
                 ui.add_space(6.0);
                 clicks.changes = changes::bar_button(ui, galley, open).clicked();
             }
+            #[cfg(debug_assertions)]
+            {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("DEV")
+                        .size(ui_theme::SIZE_UI_SMALL)
+                        .color(ui_theme::ACCENT),
+                );
+            }
             updates.draw_bar_pill(ui, config.language);
         },
     );

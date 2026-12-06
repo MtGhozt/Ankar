@@ -159,7 +159,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
   sidebar toggle at the top-left; 1 px #2E2E2E outline round the window (not when maximized).
 - Right of the tabs: settings (vector gear, Ctrl+,), "± +N -N" (in a git repo), inbox, stats,
-  caption buttons.
+  caption buttons. Debug builds show a small **DEV** label on the bar and store config, sessions,
+  logs, and update state under `%APPDATA%\Ankar-dev` instead of `%APPDATA%\ankar`.
 - Settings & shortcuts modal (title-bar vector gear or Ctrl+,): Esc, the header X, or a click
   outside closes it. Clickable controls use the pointing-hand cursor. Shortcuts tab lists every app
   chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in

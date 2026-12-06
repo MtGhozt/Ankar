@@ -4,27 +4,44 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const APP_NAME: &str = "ankar";
+#[cfg(not(debug_assertions))]
 const LEGACY_APP_NAME: &str = "nacar";
+
+/// Folder under `%APPDATA%` for config, sessions, logs, and update state.
+pub fn app_data_folder_name_for_cfg(debug_build: bool) -> &'static str {
+    if debug_build {
+        "Ankar-dev"
+    } else {
+        APP_NAME
+    }
+}
+
+pub fn app_data_folder_name() -> &'static str {
+    app_data_folder_name_for_cfg(cfg!(debug_assertions))
+}
 
 /// Copies config.toml and sessions.json from %APPDATA%\nacar to %APPDATA%\ankar
 /// the first time. Never overwrites files that already exist in the new folder
 /// and never deletes the old folder.
 pub fn migrate_legacy_dir() -> anyhow::Result<()> {
-    let Some(base) = dirs::config_dir() else {
-        return Ok(());
-    };
-    let old = base.join(LEGACY_APP_NAME);
-    let new = base.join(APP_NAME);
-    if !old.is_dir() {
-        return Ok(());
-    }
-    fs::create_dir_all(&new)?;
-    for name in ["config.toml", "sessions.json"] {
-        let src = old.join(name);
-        let dst = new.join(name);
-        if src.is_file() && !dst.exists() {
-            fs::copy(&src, &dst)?; // binary copy: keeps UTF-8 as-is
-            log::info!("migrated {} -> {}", src.display(), dst.display());
+    #[cfg(not(debug_assertions))]
+    {
+        let Some(base) = dirs::config_dir() else {
+            return Ok(());
+        };
+        let old = base.join(LEGACY_APP_NAME);
+        let new = base.join(APP_NAME);
+        if !old.is_dir() {
+            return Ok(());
+        }
+        fs::create_dir_all(&new)?;
+        for name in ["config.toml", "sessions.json"] {
+            let src = old.join(name);
+            let dst = new.join(name);
+            if src.is_file() && !dst.exists() {
+                fs::copy(&src, &dst)?; // binary copy: keeps UTF-8 as-is
+                log::info!("migrated {} -> {}", src.display(), dst.display());
+            }
         }
     }
     Ok(())
@@ -255,7 +272,7 @@ impl Config {
 
     pub fn config_dir() -> anyhow::Result<PathBuf> {
         let base = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("no config dir"))?;
-        Ok(base.join(APP_NAME))
+        Ok(base.join(app_data_folder_name()))
     }
 
     pub fn config_path() -> anyhow::Result<PathBuf> {
@@ -463,6 +480,12 @@ color = "#8A8A8A"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_data_folder_name_is_ankar_dev_in_debug_release_uses_production_name() {
+        assert_eq!(app_data_folder_name_for_cfg(true), "Ankar-dev");
+        assert_eq!(app_data_folder_name_for_cfg(false), APP_NAME);
+    }
 
     #[test]
     fn language_round_trip_and_missing_key_uses_system() {
