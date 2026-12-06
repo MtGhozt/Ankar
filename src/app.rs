@@ -51,6 +51,8 @@ pub struct AnkarApp {
     inbox: Inbox,
     /// Logs window focus/occlusion/DPI/size changes and spots frames with no real layout.
     window: WindowWatch,
+    /// Normal (unmaximized) geometry. `maximized` is the live flag; the pixels are the restored size.
+    window_geom: Option<persist::SavedWindow>,
     /// Font size and when it was set, for the "12 px" toast.
     zoom_toast: Option<(f32, std::time::Instant)>,
     /// Debounced write of `font_size` to config.toml after zoom/wheel.
@@ -85,7 +87,11 @@ struct RestoredPane {
 }
 
 impl AnkarApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, launch_dir: Option<PathBuf>) -> anyhow::Result<Self> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        launch_dir: Option<PathBuf>,
+        restore_window: bool,
+    ) -> anyhow::Result<Self> {
         ui_theme::apply(&cc.egui_ctx);
         let (config, config_error) = Config::load_or_create().unwrap_or_else(|e| {
             log::warn!("config load error: {e}");
@@ -128,6 +134,7 @@ impl AnkarApp {
         let ankar_stats = Arc::new(Mutex::new(AnkarStatsStore::default()));
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
+        let window_geom = if restore_window { place_saved_window(cc) } else { None };
         Ok(Self {
             workspace,
             config,
@@ -153,6 +160,7 @@ impl AnkarApp {
             changes: ChangesPane::default(),
             inbox: Inbox::default(),
             window: WindowWatch::default(),
+            window_geom,
             zoom_toast: None,
             font_save_due: None,
             config_toast,
@@ -452,7 +460,7 @@ impl eframe::App for AnkarApp {
         [0.0, 0.0, 0.0, 1.0]
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.updates.tick(ui.ctx(), self.config.check_updates);
         if self.updates.take_quit() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -471,7 +479,11 @@ impl eframe::App for AnkarApp {
                 }
             }
         }
+        let seen_a_frame = self.saw_first_frame;
         self.pump_deferred_sessions(ui.ctx());
+        if seen_a_frame {
+            remember_window_geom(&mut self.window_geom, frame);
+        }
         let (window, dpi_changed) = self.window.frame(ui.ctx());
         crate::terminal::hold_layout(window.layout_untrusted());
         if dpi_changed {
@@ -1089,7 +1101,92 @@ impl eframe::App for AnkarApp {
         if !self.config_load_failed {
             let _ = self.config.save();
         }
+        if let Some(geom) = self.window_geom {
+            if let Err(e) = persist::save_window(&geom) {
+                log::warn!("window save failed: {e}");
+            }
+        }
     }
+}
+
+/// Keep the unmaximized pixel rect. A maximized frame must not replace it.
+fn remember_window_geom(geom: &mut Option<persist::SavedWindow>, frame: &eframe::Frame) {
+    let Some(window) = frame.winit_window() else { return };
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    if window.is_maximized() {
+        if let Some(geom) = geom.as_mut() {
+            geom.maximized = true;
+        }
+        return;
+    }
+    let Ok(pos) = window.outer_position() else { return };
+    let size = window.inner_size();
+    let scale = window.scale_factor() as f32;
+    if !(scale.is_finite() && scale > 0.0) || size.width == 0 || size.height == 0 {
+        return;
+    }
+    *geom = Some(persist::SavedWindow {
+        x: pos.x as f32,
+        y: pos.y as f32,
+        inner_px_w: size.width as f32,
+        inner_px_h: size.height as f32,
+        scale,
+        maximized: false,
+    });
+}
+
+/// Apply the saved rect before the first paint. Physical position, point size at the
+/// window's current scale (see `inner_px_for_live_scale`).
+fn place_saved_window(cc: &eframe::CreationContext<'_>) -> Option<persist::SavedWindow> {
+    let window = cc.winit_window()?;
+    let saved = persist::load_window()?;
+    let monitors: Vec<persist::MonitorPx> = window
+        .available_monitors()
+        .map(|m| {
+            let pos = m.position();
+            let size = m.size();
+            persist::MonitorPx {
+                x: pos.x as f32,
+                y: pos.y as f32,
+                w: size.width as f32,
+                h: size.height as f32,
+                scale: m.scale_factor() as f32,
+            }
+        })
+        .collect();
+    let primary = window
+        .primary_monitor()
+        .and_then(|m| {
+            let pos = m.position();
+            monitors.iter().position(|mon| mon.x == pos.x as f32 && mon.y == pos.y as f32)
+        })
+        .unwrap_or(0);
+    let place = persist::window_placement(&saved, &monitors, primary);
+    let live = window.scale_factor() as f32;
+    let (w_px, h_px) = persist::inner_px_for_live_scale(&place, live);
+    let mut size = window.inner_size();
+    size.width = w_px.round().max(1.0) as u32;
+    size.height = h_px.round().max(1.0) as u32;
+    let _ = window.request_inner_size(size);
+    if let Ok(mut pos) = window.outer_position() {
+        pos.x = place.x.round() as i32;
+        pos.y = place.y.round() as i32;
+        window.set_outer_position(pos);
+    }
+    if place.maximized {
+        window.set_maximized(true);
+    }
+    log::info!(
+        "window restore: {:.0}x{:.0} px at {:.0},{:.0} maximized {}",
+        w_px,
+        h_px,
+        place.x,
+        place.y,
+        place.maximized
+    );
+    Some(place)
 }
 
 fn running_terminals(workspace: &Workspace) -> u32 {

@@ -23,7 +23,7 @@ As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
   `dir_picker::session_key_action`, `dir_picker::new_session_cwd`,
   `dir_picker::visible_rows/step`, `dir_picker::dir_picker_popup_geom`,
   `files::tree_menu_labels`, `files::tree_menu_cwd`,
-  `window_watch::changes/layout_untrusted`,
+  `window_watch::changes/layout_untrusted`, `persist::window_placement`,
   `procs::has_foreground_child`, `layout::new_session_cwd`, `config::migrate`,
   `update::version_is_newer`, `update::parse_latest`, `update::check_is_due`,
   `update::sums_line_hash`, `update::parse_download_url`, `update::hash_matches`,

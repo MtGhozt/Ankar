@@ -439,9 +439,195 @@ pub fn project_name(cwd: Option<&PathBuf>) -> String {
     cwd.and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "No project".into())
 }
+
+/// Same default `main` uses when nothing is saved.
+pub const DEFAULT_WINDOW_POINTS: [f32; 2] = [1100.0, 700.0];
+
+/// One monitor, in physical pixels. `scale` is its DPI (`pixels_per_point`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorPx {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub scale: f32,
+}
+
+/// Outer position and inner size in physical pixels, plus the scale they were saved at.
+/// Point size is `inner_px / scale`. Saving the physical size as points makes the window
+/// a scale-factor larger on every launch.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub x: f32,
+    pub y: f32,
+    pub inner_px_w: f32,
+    pub inner_px_h: f32,
+    pub scale: f32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+/// Where to put the window. Physical pixels, same fields as [`SavedWindow`].
+pub type WindowPlacement = SavedWindow;
+
+fn sane_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }
+}
+
+fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
+    let (ax, ay, aw, ah) = a;
+    let (bx, by, bw, bh) = b;
+    aw > 0.0
+        && ah > 0.0
+        && bw > 0.0
+        && bh > 0.0
+        && ax < bx + bw
+        && ax + aw > bx
+        && ay < by + bh
+        && ay + ah > by
+}
+
+/// The saved inner rect meets some monitor (physical pixels).
+pub fn window_visible(saved: &SavedWindow, monitors: &[MonitorPx]) -> bool {
+    if !saved.x.is_finite()
+        || !saved.y.is_finite()
+        || !saved.inner_px_w.is_finite()
+        || !saved.inner_px_h.is_finite()
+    {
+        return false;
+    }
+    if !(saved.scale.is_finite() && saved.scale > 0.0) {
+        return false;
+    }
+    let rect = (saved.x, saved.y, saved.inner_px_w, saved.inner_px_h);
+    monitors.iter().any(|m| overlaps(rect, (m.x, m.y, m.w, m.h)))
+}
+
+/// Saved rect if any monitor shows it; otherwise the default point size centered on `monitors[primary]`.
+pub fn window_placement(saved: &SavedWindow, monitors: &[MonitorPx], primary: usize) -> WindowPlacement {
+    if window_visible(saved, monitors) {
+        return *saved;
+    }
+    let Some(mon) = monitors.get(primary).or_else(|| monitors.first()) else {
+        return SavedWindow {
+            x: 0.0,
+            y: 0.0,
+            inner_px_w: DEFAULT_WINDOW_POINTS[0],
+            inner_px_h: DEFAULT_WINDOW_POINTS[1],
+            scale: 1.0,
+            maximized: false,
+        };
+    };
+    let scale = sane_scale(mon.scale);
+    let w = DEFAULT_WINDOW_POINTS[0] * scale;
+    let h = DEFAULT_WINDOW_POINTS[1] * scale;
+    SavedWindow {
+        x: mon.x + (mon.w - w) * 0.5,
+        y: mon.y + (mon.h - h) * 0.5,
+        inner_px_w: w,
+        inner_px_h: h,
+        scale,
+        maximized: false,
+    }
+}
+
+/// Physical inner size to request while the window still has `live_scale`.
+/// Same scale: the saved pixels. A different scale: the saved point size at the live
+/// scale, so the DPI change after the move does not scale the pixels a second time.
+pub fn inner_px_for_live_scale(place: &WindowPlacement, live_scale: f32) -> (f32, f32) {
+    let live = sane_scale(live_scale);
+    let saved = sane_scale(place.scale);
+    if (live - saved).abs() < 0.02 {
+        (place.inner_px_w, place.inner_px_h)
+    } else {
+        (place.inner_px_w / saved * live, place.inner_px_h / saved * live)
+    }
+}
+
+fn window_path() -> anyhow::Result<PathBuf> {
+    Ok(crate::config::Config::config_dir()?.join("window.json"))
+}
+
+pub fn load_window() -> Option<SavedWindow> {
+    let path = window_path().ok()?;
+    let text = fs::read_to_string(&path).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(saved) => Some(saved),
+        Err(e) => {
+            log::warn!("window.json parse failed: {e}");
+            None
+        }
+    }
+}
+
+pub fn save_window(saved: &SavedWindow) -> anyhow::Result<()> {
+    let path = window_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    atomic_write(&path, &serde_json::to_string_pretty(saved)?)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mon(x: f32, y: f32, w: f32, h: f32, scale: f32) -> MonitorPx {
+        MonitorPx { x, y, w, h, scale }
+    }
+
+    #[test]
+    fn a_rect_off_every_monitor_centers_the_default_on_the_primary() {
+        let monitors = [
+            mon(0.0, 0.0, 2560.0, 1440.0, 1.5),
+            mon(2560.0, 0.0, 1920.0, 1080.0, 1.0),
+        ];
+        let saved = SavedWindow {
+            x: 9000.0,
+            y: 9000.0,
+            inner_px_w: 800.0,
+            inner_px_h: 600.0,
+            scale: 1.0,
+            maximized: true,
+        };
+        assert!(!window_visible(&saved, &monitors));
+        let place = window_placement(&saved, &monitors, 0);
+        assert!(!place.maximized);
+        assert_eq!(place.scale, 1.5);
+        assert_eq!(place.inner_px_w, 1100.0 * 1.5);
+        assert_eq!(place.inner_px_h, 700.0 * 1.5);
+        assert_eq!(place.x, (2560.0 - 1100.0 * 1.5) * 0.5);
+        assert_eq!(place.y, (1440.0 - 700.0 * 1.5) * 0.5);
+        // The side monitor is not the fallback target.
+        let on_side = window_placement(&saved, &monitors, 1);
+        assert_eq!(on_side.x, 2560.0 + (1920.0 - 1100.0) * 0.5);
+        assert_eq!(on_side.scale, 1.0);
+    }
+
+    #[test]
+    fn a_rect_on_another_monitor_keeps_its_point_size() {
+        let monitors = [
+            mon(0.0, 0.0, 1920.0, 1080.0, 1.0),
+            mon(-1920.0, 0.0, 1920.0, 1080.0, 1.5),
+        ];
+        let saved = SavedWindow {
+            x: -1500.0,
+            y: 80.0,
+            inner_px_w: 1650.0,
+            inner_px_h: 1050.0,
+            scale: 1.5,
+            maximized: true,
+        };
+        assert!(window_visible(&saved, &monitors), "left monitor");
+        let place = window_placement(&saved, &monitors, 0);
+        assert_eq!(place, saved);
+        assert_eq!(inner_px_for_live_scale(&place, 1.5), (1650.0, 1050.0));
+        // Live scale is the monitor the window is created on, not the saved one.
+        assert_eq!(inner_px_for_live_scale(&place, 1.0), (1100.0, 700.0));
+        let gap = SavedWindow { x: 1920.0, y: 0.0, inner_px_w: 40.0, inner_px_h: 40.0, ..saved };
+        assert!(!window_visible(&gap, &monitors));
+    }
 
     #[test]
     fn project_is_the_git_root_above_the_cwd_else_the_cwd() {

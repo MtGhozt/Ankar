@@ -88,6 +88,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Notifications inbox (tray icon, tab bar): agent done and non-zero exits, newest first, time
   and tab name, "All tabs"/"This tab" chip, click to go to the tab; 100 max, memory only.
 - Restore from `%APPDATA%\ankar\sessions.json`; autosave every 30 s when something changed.
+  Window size, position, and maximized state restore from `window.json` in that same folder
+  (physical pixels plus the scale they were saved at). A rect on no current monitor opens
+  centered at the default size on the primary monitor.
   Saved tab names appear in the bar at once; only the active tab's panes open a ConPTY during
   startup, and other panes spawn on the `ankar-restore` worker after the first frame.
 - CLI: `ankar`, `ankar .`, or `ankar <PATH>` — the initial terminal opens in that directory

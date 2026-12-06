@@ -97,6 +97,7 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 |---|---|---|
 | `%APPDATA%\ankar\config.toml` (release) or `%APPDATA%\Ankar-dev\config.toml` (debug) | `Config::save` | temp file then rename (same as `sessions.json`); a parse error keeps the file, uses defaults, and toasts the first error line |
 | same folder `sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit; Home is not stored |
+| same folder `window.json` | `persist::save_window` | outer position and inner size in physical pixels, scale, maximized; written on exit |
 | same folder `ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
 | same folder `update.json` | `update` | last GitHub check (unix time) and the version hidden by Later |
 

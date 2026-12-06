@@ -323,7 +323,7 @@ fn main() -> anyhow::Result<()> {
             log::info!("window size override: {}x{} logical px", size[0], size[1]);
             size
         }
-        None => [1100.0, 700.0],
+        None => persist::DEFAULT_WINDOW_POINTS,
     };
     let launch_dir = launch_dir_from_cli(raw_dir.as_deref());
 
@@ -361,7 +361,9 @@ fn main() -> anyhow::Result<()> {
     let run = eframe::run_native(
         &title,
         native_options,
-        Box::new(move |cc| Ok(Box::new(app::AnkarApp::new(cc, launch_dir)?))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::AnkarApp::new(cc, launch_dir, window_override.is_none())?))
+        }),
     );
     terminal::join_conpty_teardown_workers();
     run.map_err(|e| anyhow::anyhow!("eframe failed: {e}"))

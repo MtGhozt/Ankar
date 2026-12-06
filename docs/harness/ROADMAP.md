@@ -23,7 +23,6 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Home prompt: spacing/layout gap called out in design review.
 - Agent usage stats: map the on-screen `esc` chip to `x` close like other panes.
 - Spanish UI: agent-usage chart section titles outside translated cards (models, tokens by day, heatmap).
-- Restore window size and position across sessions.
 - Tooltips that include the matching keyboard shortcut.
 - Visible keyboard focus ring on the tab bar.
 
