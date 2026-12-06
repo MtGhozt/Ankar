@@ -265,11 +265,10 @@ fn hover_link(ui: &Ui, response: &egui::Response, session: &TerminalSession, con
 
 fn existing_file(cwd: Option<&Path>, raw: &str) -> Option<PathBuf> {
     let raw_path = Path::new(raw);
-    let full = if raw_path.is_absolute() {
-        raw_path.to_path_buf()
-    } else {
-        cwd?.join(raw_path)
-    };
+    if !raw_path.is_absolute() && cwd.is_none() {
+        return None;
+    }
+    let full = links::resolve_local_path(cwd, raw);
     cached_is_file(&full).then_some(full)
 }
 

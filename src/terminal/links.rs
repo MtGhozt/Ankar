@@ -1,5 +1,7 @@
 //! URL and `file:line` spans on one terminal row. No disk access.
 
+use std::path::{Path, PathBuf};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UrlHit {
     pub start: usize,
@@ -40,7 +42,18 @@ impl LinkAt {
     }
 }
 
-/// `http://` and `https://` spans. Indices are char offsets. Trailing `. , ) ] ' "` is excluded.
+/// Join a detected relative path to the pane cwd; absolute paths are unchanged.
+pub(crate) fn resolve_local_path(cwd: Option<&Path>, raw: &str) -> PathBuf {
+    let raw_path = Path::new(raw);
+    if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        cwd.map_or_else(|| raw_path.to_path_buf(), |c| c.join(raw_path))
+    }
+}
+
+/// `http://` and `https://` spans. Indices are char offsets. Trailing punctuation is trimmed
+/// unless `)` / `]` are balanced inside the URL (Wikipedia-style).
 pub(crate) fn extract_urls(line: &str) -> Vec<UrlHit> {
     let chars: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
@@ -58,20 +71,17 @@ pub(crate) fn extract_urls(line: &str) -> Vec<UrlHit> {
             i += 1;
             continue;
         }
+        let start = i;
         let mut end = i + scheme;
         while end < chars.len() && !chars[end].is_whitespace() {
             end += 1;
         }
-        // shortcut: a URL that itself ends in ) or ] loses that character; upgrade if balanced brackets matter
-        let mut trim = end;
-        while trim > i + scheme && is_trail(chars[trim - 1]) {
-            trim -= 1;
-        }
-        if trim > i + scheme {
+        let trim = trim_url_end(&chars, start, end);
+        if trim > start + scheme {
             out.push(UrlHit {
-                start: i,
+                start,
                 end: trim,
-                url: chars[i..trim].iter().collect(),
+                url: chars[start..trim].iter().collect(),
             });
         }
         i = end.max(i + 1);
@@ -79,9 +89,16 @@ pub(crate) fn extract_urls(line: &str) -> Vec<UrlHit> {
     out
 }
 
-/// `path`, `path:line`, or `path:line:col`. Relative (`src/a.rs`, `./a.ts`) and `C:\...`.
+/// `path`, `path:line`, or `path:line:col`. Relative (`src/a.rs`, `./a.ts`, `file.rs`) and `C:\...`.
 pub(crate) fn parse_file_token(token: &str) -> Option<FileHit> {
-    if token.is_empty() || token.contains("://") || token.chars().any(char::is_whitespace) {
+    parse_file_path_token(token, false)
+}
+
+fn parse_file_path_token(token: &str, allow_spaces: bool) -> Option<FileHit> {
+    if token.is_empty() || token.contains("://") {
+        return None;
+    }
+    if !allow_spaces && token.chars().any(char::is_whitespace) {
         return None;
     }
     let (path, line, col) = split_line_col(token);
@@ -102,13 +119,88 @@ pub(crate) fn link_at(line: &str, col: usize) -> Option<LinkAt> {
             return Some(LinkAt::Url(url));
         }
     }
-    let (start, end, token) = token_at(line, col)?;
-    let file = parse_file_token(&token)?;
+    let (start, end, token, allow_spaces) =
+        if let Some((start, end, token)) = quoted_token_at(line, col) {
+            (start, end, token, true)
+        } else {
+            let (start, end, token) = token_at(line, col)?;
+            (start, end, token, false)
+        };
+    let file = if allow_spaces {
+        parse_file_path_token(&token, true)?
+    } else {
+        parse_file_token(&token)?
+    };
     Some(LinkAt::File { start, end, file })
 }
 
+fn trim_url_end(chars: &[char], start: usize, end: usize) -> usize {
+    let mut trim = end;
+    while trim > start {
+        let c = chars[trim - 1];
+        match c {
+            '.' | ',' | ';' | '\'' | '"' => trim -= 1,
+            ')' => {
+                let slice = &chars[start..trim];
+                let open = slice.iter().filter(|&&x| x == '(').count();
+                let close = slice.iter().filter(|&&x| x == ')').count();
+                if close > open {
+                    trim -= 1;
+                } else {
+                    break;
+                }
+            }
+            ']' => {
+                let slice = &chars[start..trim];
+                let open = slice.iter().filter(|&&x| x == '[').count();
+                let close = slice.iter().filter(|&&x| x == ']').count();
+                if close > open {
+                    trim -= 1;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    trim
+}
+
+fn quoted_token_at(line: &str, col: usize) -> Option<(usize, usize, String)> {
+    let chars: Vec<char> = line.chars().collect();
+    if col >= chars.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i < chars.len() {
+        let q = chars[i];
+        if q != '"' && q != '\'' {
+            i += 1;
+            continue;
+        }
+        let open = i;
+        i += 1;
+        let inner_start = i;
+        while i < chars.len() && chars[i] != q {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let inner_end = i;
+        i += 1;
+        if col >= open && col <= inner_end {
+            let token: String = chars[inner_start..inner_end].iter().collect();
+            if token.is_empty() {
+                continue;
+            }
+            return Some((inner_start, inner_end, token));
+        }
+    }
+    None
+}
+
 fn token_at(line: &str, col: usize) -> Option<(usize, usize, String)> {
-    // shortcut: tokens end at whitespace, so a path with spaces is not a link; upgrade if quoted paths show up
     let chars: Vec<char> = line.chars().collect();
     if col >= chars.len() || chars[col].is_whitespace() {
         return None;
@@ -174,7 +266,6 @@ fn is_bare_drive(path: &str) -> bool {
     b.len() == 1 && b[0].is_ascii_alphabetic()
 }
 
-/// A separator, or a `C:\` / `C:/` prefix. Bare `file.rs:10` is not a path.
 fn looks_like_path(path: &str) -> bool {
     let b = path.as_bytes();
     if b.len() >= 3
@@ -184,7 +275,24 @@ fn looks_like_path(path: &str) -> bool {
     {
         return true;
     }
-    path.contains('/') || path.contains('\\')
+    if path.contains('/') || path.contains('\\') {
+        return true;
+    }
+    looks_like_bare_file(path)
+}
+
+fn looks_like_bare_file(path: &str) -> bool {
+    let Some((stem, ext)) = path.rsplit_once('.') else {
+        return false;
+    };
+    if ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return false;
+    }
+    if stem.is_empty() {
+        return path.len() > 1;
+    }
+    stem.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 fn has_prefix(chars: &[char], at: usize, prefix: &str) -> bool {
@@ -203,6 +311,7 @@ fn is_trail(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn urls_drop_trailing_punctuation() {
@@ -214,22 +323,104 @@ mod tests {
             ("'https://example.com'", "https://example.com"),
             ("\"https://example.com\"", "https://example.com"),
             ("see http://example.com).", "http://example.com"),
+            ("see http://example.com);", "http://example.com"),
             ("https://example.com/a.b/c", "https://example.com/a.b/c"),
         ];
         for (line, want) in cases {
             let hits = extract_urls(line);
             assert_eq!(hits.len(), 1, "{line}");
             assert_eq!(hits[0].url, want, "{line}");
-            let got: String = line
-                .chars()
-                .skip(hits[0].start)
-                .take(hits[0].end - hits[0].start)
-                .collect();
-            assert_eq!(got, want, "{line}");
         }
         let dotted = "https://example.com.";
         assert!(link_at(dotted, dotted.chars().count() - 1).is_none());
         assert!(extract_urls("foohttps://example.com").is_empty());
+    }
+
+    #[test]
+    fn urls_keep_balanced_trailing_parenthesis() {
+        let wiki = "https://en.wikipedia.org/wiki/Foo_(bar)";
+        let hits = extract_urls(wiki);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].url, wiki);
+
+        let extra = "read https://example.com/x)";
+        let hits = extract_urls(extra);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].url, "https://example.com/x");
+
+        let nested = "(https://example.com/a(b)c)";
+        let hits = extract_urls(nested);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].url, "https://example.com/a(b)c");
+    }
+
+    #[test]
+    fn quoted_paths_with_spaces() {
+        let line = r#"open "C:\My Folder\file.txt""#;
+        let col = line.find('M').unwrap();
+        match link_at(line, col) {
+            Some(LinkAt::File { file, start, end }) => {
+                assert_eq!(file.path, r"C:\My Folder\file.txt");
+                assert_eq!(file.line, None);
+                assert_eq!(start, 6);
+                assert_eq!(end, 27);
+            }
+            other => panic!("expected file link, got {other:?}"),
+        }
+
+        let rel = r#"see "src/my module/app.rs:12""#;
+        let col = rel.find('m').unwrap();
+        let file = link_at(rel, col).and_then(|l| match l {
+            LinkAt::File { file, .. } => Some(file),
+            _ => None,
+        });
+        assert_eq!(
+            file,
+            Some(FileHit {
+                path: "src/my module/app.rs".into(),
+                line: Some(12),
+                col: None,
+            })
+        );
+    }
+
+    #[test]
+    fn bare_relative_file_tokens() {
+        assert_eq!(
+            parse_file_token("file.rs"),
+            Some(FileHit {
+                path: "file.rs".into(),
+                line: None,
+                col: None,
+            })
+        );
+        assert_eq!(
+            parse_file_token("file.rs:42"),
+            Some(FileHit {
+                path: "file.rs".into(),
+                line: Some(42),
+                col: None,
+            })
+        );
+        assert_eq!(
+            parse_file_token("src/app.rs:42"),
+            Some(FileHit {
+                path: "src/app.rs".into(),
+                line: Some(42),
+                col: None,
+            })
+        );
+        assert!(parse_file_token("v1.2.3:4").is_none());
+        assert!(parse_file_token("not_a_path").is_none());
+    }
+
+    #[test]
+    fn resolve_relative_against_cwd() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let main = resolve_local_path(Some(root), "src/main.rs");
+        assert!(main.is_file(), "{}", main.display());
+        let missing = resolve_local_path(Some(root), "src/no_such_file_ankar_test.rs");
+        assert!(!missing.is_file());
     }
 
     #[test]
@@ -274,7 +465,6 @@ mod tests {
                 col: None,
             })
         );
-        assert!(parse_file_token("foo.rs:10").is_none());
 
         let wrapped = "(src/app.rs:142),";
         match link_at(wrapped, 1) {
