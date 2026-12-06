@@ -53,6 +53,8 @@ pub struct AnkarApp {
     window: WindowWatch,
     /// Font size and when it was set, for the "12 px" toast.
     zoom_toast: Option<(f32, std::time::Instant)>,
+    /// Parse error for config.toml, shown once at startup. The file is left as the user wrote it.
+    config_toast: Option<(String, std::time::Instant)>,
     /// Scrollback search for the focused pane (Ctrl+Shift+F).
     term_search: TermSearch,
     /// Tab the file viewer pane was opened in; it shows only there.
@@ -82,9 +84,16 @@ struct RestoredPane {
 impl AnkarApp {
     pub fn new(cc: &eframe::CreationContext<'_>, launch_dir: Option<PathBuf>) -> anyhow::Result<Self> {
         ui_theme::apply(&cc.egui_ctx);
-        let (config, config_load_failed) = Config::load_or_create().unwrap_or_else(|e| {
+        let (config, config_error) = Config::load_or_create().unwrap_or_else(|e| {
             log::warn!("config load error: {e}");
-            (Config::default(), true)
+            (Config::default(), Some(Config::parse_error_line(&e.to_string())))
+        });
+        let config_load_failed = config_error.is_some();
+        let config_toast = config_error.map(|line| {
+            (
+                crate::i18n::fill(config.language, Msg::ConfigParse, "{line}", &line),
+                std::time::Instant::now(),
+            )
         });
         // Off the UI thread; the Home tab reads the cache later.
         crate::sysinfo::start(config.default_shell.clone());
@@ -142,6 +151,7 @@ impl AnkarApp {
             inbox: Inbox::default(),
             window: WindowWatch::default(),
             zoom_toast: None,
+            config_toast,
             term_search: TermSearch::default(),
             pane_tab: None,
             last_pane_layout: (false, false),
@@ -1029,6 +1039,7 @@ impl eframe::App for AnkarApp {
         paint_window_outline(&ctx);
         window_edge_resize(ui.ctx());
         paint_zoom_toast(&ctx, &mut self.zoom_toast);
+        paint_config_toast(&ctx, &mut self.config_toast);
         self.run_color_check(&ctx);
     }
 
@@ -1966,6 +1977,7 @@ fn zoom_toast_text(size: f32) -> String {
 }
 
 const ZOOM_TOAST: Duration = Duration::from_secs(1);
+const CONFIG_TOAST: Duration = Duration::from_secs(8);
 
 /// "12 px" centred over the terminal area for a second after a zoom.
 fn paint_zoom_toast(ctx: &Context, toast: &mut Option<(f32, std::time::Instant)>) {
@@ -1985,6 +1997,42 @@ fn paint_zoom_toast(ctx: &Context, toast: &mut Option<(f32, std::time::Instant)>
     );
     let rect = egui::Rect::from_center_size(ctx.content_rect().center(), galley.size() + Vec2::new(24.0, 12.0));
     painter.rect(rect, CornerRadius::same(6), ui_theme::BUTTON_BG, Stroke::new(1.0, ui_theme::CHROME_DIVIDER), egui::StrokeKind::Inside);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, ui_theme::TEXT);
+    ctx.request_repaint_after(left);
+}
+
+/// The config.toml parse error, centred for a few seconds. The file itself is not rewritten.
+fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Instant)>) {
+    let Some((text, at)) = toast.clone() else {
+        return;
+    };
+    let left = CONFIG_TOAST.saturating_sub(at.elapsed());
+    if left.is_zero() {
+        *toast = None;
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("config_toast"),
+    ));
+    let max_w = (ctx.content_rect().width() - 48.0).clamp(200.0, 640.0);
+    let galley = painter.layout(
+        text,
+        FontId::proportional(ui_theme::SIZE_UI),
+        ui_theme::TEXT,
+        max_w,
+    );
+    let rect = egui::Rect::from_center_size(
+        ctx.content_rect().center(),
+        galley.size() + Vec2::new(24.0, 12.0),
+    );
+    painter.rect(
+        rect,
+        CornerRadius::same(6),
+        ui_theme::BUTTON_BG,
+        Stroke::new(1.0, ui_theme::CHROME_DIVIDER),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(rect.center() - galley.size() / 2.0, galley, ui_theme::TEXT);
     ctx.request_repaint_after(left);
 }

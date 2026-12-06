@@ -30,18 +30,38 @@ impl ShellKind {
         out
     }
 
-    /// cmd.exe double-quoted literal, including the surrounding `"`.
+    /// cmd.exe literal for one `cd` argument. `%` expands even inside quotes, so each
+    /// percent is caret-escaped outside the quotes (`"a"^%"b"`).
     pub fn quote_cmd_literal(s: &str) -> String {
         let mut out = String::with_capacity(s.len() + 2);
-        out.push('"');
+        let mut buf = String::new();
+        let flush = |out: &mut String, buf: &mut String| {
+            if buf.is_empty() {
+                return;
+            }
+            out.push('"');
+            for ch in buf.chars() {
+                if ch == '"' {
+                    out.push_str("\"\"");
+                } else {
+                    out.push(ch);
+                }
+            }
+            out.push('"');
+            buf.clear();
+        };
         for ch in s.chars() {
-            if ch == '"' {
-                out.push_str("\"\"");
+            if ch == '%' {
+                flush(&mut out, &mut buf);
+                out.push_str("^%");
             } else {
-                out.push(ch);
+                buf.push(ch);
             }
         }
-        out.push('"');
+        flush(&mut out, &mut buf);
+        if out.is_empty() {
+            out.push_str("\"\"");
+        }
         out
     }
 
@@ -257,7 +277,7 @@ fn decode_wsl_list(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::ShellKind;
+    use super::{ShellKind, ShellProfile};
 
     #[test]
     fn quote_powershell_literal_escapes_single_quotes() {
@@ -272,6 +292,54 @@ mod tests {
     fn quote_cmd_literal_escapes_double_quotes() {
         let s = r#"a b"&;$x"#;
         assert_eq!(ShellKind::quote_cmd_literal(s), r#""a b""&;$x""#);
+    }
+
+    #[test]
+    fn quote_cmd_literal_caret_escapes_percent_outside_quotes() {
+        assert_eq!(ShellKind::quote_cmd_literal("a%b"), r#""a"^%"b""#);
+        assert_eq!(ShellKind::quote_cmd_literal("%PATH%"), r#"^%"PATH"^%"#);
+        assert_eq!(ShellKind::quote_cmd_literal("%%"), r#"^%^%"#);
+        let nasty = "a b&|;^%\"$;";
+        let quoted = ShellKind::quote_cmd_literal(nasty);
+        assert!(cmd_quoted_has_no_bare_meta(&quoted), "{quoted}");
+    }
+
+    /// `& | ; %` and raw newlines must not sit outside quotes, and `%` must not sit inside them.
+    fn cmd_quoted_has_no_bare_meta(quoted: &str) -> bool {
+        let mut in_quote = false;
+        let mut chars = quoted.chars().peekable();
+        let mut opened = false;
+        while let Some(c) = chars.next() {
+            if c == '"' {
+                if in_quote && chars.peek() == Some(&'"') {
+                    chars.next();
+                    continue;
+                }
+                in_quote = !in_quote;
+                opened |= in_quote;
+                continue;
+            }
+            if in_quote {
+                if c == '%' || c == '\r' || c == '\n' {
+                    return false;
+                }
+            } else if c == '^' {
+                if !matches!(chars.next(), Some('%')) {
+                    return false;
+                }
+            } else if matches!(c, '&' | '|' | ';' | '%' | '<' | '>' | '\r' | '\n') {
+                return false;
+            }
+        }
+        !in_quote && (opened || !quoted.contains('"'))
+    }
+
+    #[test]
+    fn wsl_distro_is_its_own_argument() {
+        let nasty = r#"Ubuntu &|;"^% ;"#;
+        let profile = ShellProfile::wsl(Some(nasty.into()));
+        assert_eq!(profile.program, "wsl.exe");
+        assert_eq!(profile.args, vec!["-d".to_string(), nasty.to_string()]);
     }
 
     #[test]

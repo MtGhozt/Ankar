@@ -45,9 +45,14 @@ mod tests {
             "& 'C:\\Program Files\\opencode.exe' 'a&b;$x'"
         );
         assert!(no_bare_ampersand_outside_ps_single_quotes(&script), "{script}");
+        let nasty = launcher_powershell_script(
+            r#"C:\a b&|;^%"'$.exe"#,
+            &[r#"x&|;^%"' ;"#.into()],
+        );
+        assert!(no_bare_ampersand_outside_ps_single_quotes(&nasty), "{nasty}");
     }
 
-    /// After the leading call operator, every `&` must sit inside a PowerShell single-quoted token.
+    /// After the leading call operator, every `&` `|` `;` must sit inside a PowerShell single-quoted token.
     fn no_bare_ampersand_outside_ps_single_quotes(script: &str) -> bool {
         let rest = match script.strip_prefix("& ") {
             Some(r) => r,
@@ -65,7 +70,7 @@ mod tests {
                         }
                     }
                 }
-            } else if c == '&' {
+            } else if c == '&' || c == '|' || c == ';' {
                 return false;
             }
         }

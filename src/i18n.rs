@@ -161,6 +161,7 @@ pub enum Key {
     Cancel,
     DontAskAgain,
     UpdatedAgo,
+    ConfigParse,
 }
 
 #[cfg(test)]
@@ -285,6 +286,7 @@ const ALL: &[Key] = &[
     Key::Cancel,
     Key::DontAskAgain,
     Key::UpdatedAgo,
+    Key::ConfigParse,
 ];
 
 impl Key {
@@ -451,6 +453,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::Cancel => ("Cancel", "Cancelar"),
         Key::DontAskAgain => ("Don't ask again", "No volver a preguntar"),
         Key::UpdatedAgo => ("Updated {n}s ago", "Actualizado hace {n} s"),
+        Key::ConfigParse => (
+            "Could not read config.toml: {line}",
+            "No se pudo leer config.toml: {line}",
+        ),
     }
 }
 
@@ -489,7 +495,7 @@ mod tests {
     #[test]
     fn every_key_has_en_and_es() {
         assert_eq!(
-            Key::UpdatedAgo as usize + 1,
+            Key::ConfigParse as usize + 1,
             Key::all().len(),
             "Key::all must list every variant"
         );

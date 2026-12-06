@@ -5,10 +5,16 @@ use std::path::Path;
 
 /// The line typed into the shell for the footer's "cd": quoted for the active shell kind.
 pub fn cd_command(kind: ShellKind, path: &Path) -> String {
+    // A CR or LF would submit the line before the closing quote and run whatever follows.
+    let shown: String = path
+        .display()
+        .to_string()
+        .chars()
+        .filter(|c| *c != '\r' && *c != '\n')
+        .collect();
     let path_str = match kind {
-        ShellKind::Wsl { .. } => crate::shell::win_path_to_wsl(&path.display().to_string())
-            .unwrap_or_else(|| path.display().to_string()),
-        _ => path.display().to_string(),
+        ShellKind::Wsl { .. } => crate::shell::win_path_to_wsl(&shown).unwrap_or(shown),
+        _ => shown,
     };
     let quoted = match kind {
         ShellKind::PowerShell => ShellKind::quote_powershell_literal(&path_str),
@@ -43,5 +49,28 @@ mod tests {
             cd_command(ShellKind::Wsl { distro: None }, wsl_path),
             "cd '/mnt/c/Program Files/x'\r"
         );
+    }
+
+    #[test]
+    fn cd_keeps_metacharacters_in_one_typed_command() {
+        let nasty = Path::new("C:\\a b&|;^%\"$';\r\ncalc");
+        for kind in [
+            ShellKind::PowerShell,
+            ShellKind::Cmd,
+            ShellKind::Wsl { distro: None },
+        ] {
+            let line = cd_command(kind.clone(), nasty);
+            assert!(line.starts_with("cd "), "{kind:?} {line:?}");
+            assert!(line.ends_with('\r'), "{kind:?}");
+            let body = &line[..line.len() - 1];
+            assert!(!body.contains('\r') && !body.contains('\n'), "{kind:?} {line:?}");
+            assert!(body.contains("calc"), "{kind:?} {line:?}");
+            match kind {
+                ShellKind::PowerShell | ShellKind::Wsl { .. } => {
+                    assert!(body.contains("&|;^%"), "{kind:?} {line:?}");
+                }
+                ShellKind::Cmd => assert!(body.contains("^%"), "{kind:?} {line:?}"),
+            }
+        }
     }
 }

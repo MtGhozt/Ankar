@@ -268,13 +268,27 @@ impl Config {
         Ok(Self::config_dir()?.join("sessions.json"))
     }
 
-    /// Returns `(config, load_failed)`. When `load_failed` is true the on-disk
-    /// TOML was unreadable/unparseable — callers must not overwrite it on exit.
-    pub fn load_or_create() -> anyhow::Result<(Self, bool)> {
+    /// First non-empty line of a parse error, capped so a toast can show it.
+    pub fn parse_error_line(err: &str) -> String {
+        let line = err
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or(err);
+        let mut out: String = line.chars().take(180).collect();
+        if line.chars().count() > 180 {
+            out.push('…');
+        }
+        out
+    }
+
+    /// Returns `(config, parse_error)`. `Some` means the file was left untouched and
+    /// defaults are in use — callers must not overwrite it on exit.
+    pub fn load_or_create() -> anyhow::Result<(Self, Option<String>)> {
         Self::load_or_create_at(&Self::config_path()?)
     }
 
-    fn load_or_create_at(path: &Path) -> anyhow::Result<(Self, bool)> {
+    fn load_or_create_at(path: &Path) -> anyhow::Result<(Self, Option<String>)> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -290,7 +304,7 @@ impl Config {
                             log::warn!("could not save migrated config: {e}");
                         }
                     }
-                    Ok((cfg, false))
+                    Ok((cfg, None))
                 }
                 Err(e) => {
                     log::warn!("config.toml parse failed: {e}");
@@ -300,13 +314,13 @@ impl Config {
                     } else {
                         log::warn!("broken config copied to {}", bad.display());
                     }
-                    Ok((Config::default(), true))
+                    Ok((Config::default(), Some(Self::parse_error_line(&e.to_string()))))
                 }
             }
         } else {
             let cfg = Config::default();
             cfg.write_default_file(path)?;
-            Ok((cfg, false))
+            Ok((cfg, None))
         }
     }
 
@@ -513,7 +527,8 @@ mod tests {
         let original = b"this is not toml [[[";
         fs::write(&path, original).unwrap();
         let (_cfg, failed) = Config::load_or_create_at(&path).unwrap();
-        assert!(failed);
+        let line = failed.expect("parse error");
+        assert!(line.contains("line"), "{line}");
         assert_eq!(fs::read(&path).unwrap(), original);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -320,4 +320,13 @@ mod tests {
         assert_eq!(command_bytes("dir"), Some(b"dir\r".to_vec()));
         assert_eq!(command_bytes("echo hi"), Some(b"echo hi\r".to_vec()));
     }
+
+    #[test]
+    fn a_typed_command_is_not_wrapped_in_cmd_c() {
+        let line = r#"echo a&b|c"d^e%f;g h"#;
+        let text = String::from_utf8(command_bytes(line).unwrap()).unwrap();
+        assert_eq!(text, format!("{line}\r"));
+        let lower = text.to_ascii_lowercase();
+        assert!(!lower.contains("cmd /c") && !lower.contains("-command"));
+    }
 }

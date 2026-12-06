@@ -89,7 +89,7 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 | File | Writer | Notes |
 |---|---|---|
-| `%APPDATA%\ankar\config.toml` | `Config::save` | temp file then rename (same as `sessions.json`); not overwritten if it failed to parse |
+| `%APPDATA%\ankar\config.toml` | `Config::save` | temp file then rename (same as `sessions.json`); a parse error keeps the file, uses defaults, and toasts the first error line |
 | `%APPDATA%\ankar\sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit |
 | `%APPDATA%\ankar\ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
 

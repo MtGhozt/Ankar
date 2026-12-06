@@ -1,0 +1,23 @@
+# Security
+
+## Supported versions
+
+Security fixes go into the latest release. Older installers are not patched in place.
+
+## Reporting a vulnerability
+
+Use a [GitHub private security advisory](https://github.com/MtGhozt/Ankar/security/advisories/new) on `MtGhozt/Ankar`. Do not open a public issue for a vulnerability that is not fixed yet.
+
+## Threat model
+
+Ankar is a local Windows terminal. It has no accounts and sends no telemetry.
+
+The only network call is an optional check for a newer release on GitHub. It stays off unless you turn it on. That check is not in the app yet; this is the intended behaviour.
+
+Usage stats read local agent metadata only (OpenCode, Cursor, Junie, and Ankar's own launcher timings). They are read-only. They never open credential files (`auth.json`, `cli-config.json`, Cursor's `store.db`) and never read prompt or message text.
+
+Paste, OSC 52, and Ctrl+Click are filtered. OSC 52 cannot read the clipboard, and writes are capped. Pasted text drops escape and other control characters. Ctrl+Click opens only `http`/`https` links and existing local files.
+
+Paths, folder names, and launcher commands are separate process arguments, or quoted for that shell, so a name containing `&`, `|`, or similar cannot start a second command. The Home prompt types the line you entered into your shell; it is not wrapped in `cmd /c`.
+
+Installers published with a release are checked by SHA-256 (`dist/SHA256SUMS.txt`).

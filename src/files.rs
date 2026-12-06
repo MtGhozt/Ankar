@@ -500,13 +500,20 @@ fn ellipsize_start(s: &str, max_chars: usize) -> String {
     format!("…{}", s.chars().skip(n - keep).collect::<String>())
 }
 
-/// Single `explorer.exe` argument: folder path, or `/select,"…"` for a file (comma is part of the switch).
+/// One `explorer.exe` argument. A folder is a plain path (`Command::arg` quotes it). A file is
+/// `/select,"…"`. A quote in the path is backslash-escaped so it cannot close that argument.
 fn explorer_reveal_argv(path: &Path, is_dir: bool) -> String {
-    let displayed = path.display().to_string();
+    let displayed: String = path
+        .display()
+        .to_string()
+        .chars()
+        .filter(|c| *c != '\r' && *c != '\n')
+        .collect();
     if is_dir {
         displayed
     } else {
-        format!("/select,\"{displayed}\"")
+        let escaped = displayed.replace('"', "\\\"");
+        format!("/select,\"{escaped}\"")
     }
 }
 
@@ -952,6 +959,15 @@ mod tests {
             explorer_reveal_argv(file, false),
             r#"/select,"C:\proj\main.rs""#.to_string()
         );
+        let nasty = Path::new("C:\\a b&|;^%\"$;\r\ncalc.txt");
+        let arg = explorer_reveal_argv(nasty, false);
+        assert!(arg.starts_with("/select,\""), "{arg}");
+        assert!(arg.ends_with('"'), "{arg}");
+        assert!(arg.contains(r#"a b&|;^%\"$"#), "{arg}");
+        assert!(!arg.contains('\n') && !arg.contains('\r'), "{arg}");
+        assert!(arg.contains("calc.txt"), "{arg}");
+        let folder_arg = explorer_reveal_argv(Path::new(r"C:\a b&|;^%"), true);
+        assert_eq!(folder_arg, r"C:\a b&|;^%");
     }
 
     #[test]

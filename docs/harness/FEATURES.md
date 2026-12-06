@@ -154,7 +154,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
-  in Explorer or the built-in viewer (config is TOML, not JSON). User-facing chrome — sidebar, tabs,
+  in Explorer or the built-in viewer (config is TOML, not JSON). A file that does not parse is left untouched; Ankar uses defaults and shows the error in a toast. User-facing chrome — sidebar, tabs,
   settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
   follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
   titles outside those cards (models, tokens by day, heatmap) stay English.
