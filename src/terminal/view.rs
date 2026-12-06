@@ -625,7 +625,12 @@ fn handle_input(
                     KeyAction::None => {}
                 }
             }
-            egui::Event::MouseWheel { unit, delta, .. } if !mouse_reporting => {
+            egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } if !mouse_reporting && !modifiers.command => {
                 handle_wheel(session, mode, unit, delta, font_size);
             }
             _ => {}

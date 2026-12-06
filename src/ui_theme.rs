@@ -88,7 +88,7 @@ pub const CELL_H: f32 = 17.196;
 /// Default `font_size` in config.toml and the zoom limits.
 pub const DEFAULT_TERM_FONT: f32 = 12.0;
 pub const MIN_TERM_FONT: f32 = 8.0;
-pub const MAX_TERM_FONT: f32 = 24.0;
+pub const MAX_TERM_FONT: f32 = 32.0;
 /// Horizontal padding inside each pane before col 0.
 pub const PANE_PAD_X: f32 = 12.0;
 /// Plain terminal background above row 0 (not row-0 cell colours).

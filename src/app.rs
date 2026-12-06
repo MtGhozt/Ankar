@@ -53,6 +53,8 @@ pub struct AnkarApp {
     window: WindowWatch,
     /// Font size and when it was set, for the "12 px" toast.
     zoom_toast: Option<(f32, std::time::Instant)>,
+    /// Debounced write of `font_size` to config.toml after zoom/wheel.
+    font_save_due: Option<std::time::Instant>,
     /// Parse error for config.toml, shown once at startup. The file is left as the user wrote it.
     config_toast: Option<(String, std::time::Instant)>,
     /// Scrollback search for the focused pane (Ctrl+Shift+F).
@@ -152,6 +154,7 @@ impl AnkarApp {
             inbox: Inbox::default(),
             window: WindowWatch::default(),
             zoom_toast: None,
+            font_save_due: None,
             config_toast,
             term_search: TermSearch::default(),
             pane_tab: None,
@@ -411,6 +414,28 @@ impl AnkarApp {
             }
         }
     }
+
+    const FONT_SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
+
+    fn schedule_font_save(&mut self, ctx: &Context) {
+        let due = std::time::Instant::now() + Self::FONT_SAVE_DEBOUNCE;
+        self.font_save_due = Some(due);
+        ctx.request_repaint_after(Self::FONT_SAVE_DEBOUNCE);
+    }
+
+    fn flush_font_save_if_due(&mut self, ctx: &Context) {
+        let Some(due) = self.font_save_due else {
+            return;
+        };
+        if std::time::Instant::now() < due {
+            ctx.request_repaint_after(due.saturating_duration_since(std::time::Instant::now()));
+            return;
+        }
+        self.font_save_due = None;
+        if !self.config_load_failed {
+            let _ = self.config.save();
+        }
+    }
 }
 
 impl eframe::App for AnkarApp {
@@ -520,10 +545,9 @@ impl eframe::App for AnkarApp {
             self.config.font_size = size;
             self.zoom_toast = Some((size, std::time::Instant::now()));
             resize_now(&mut self.workspace);
-            if !self.config_load_failed {
-                let _ = self.config.save();
-            }
+            self.schedule_font_save(ui.ctx());
         }
+        self.flush_font_save_if_due(ui.ctx());
         ui_theme::set_term_font_size(self.config.font_size);
 
         if handle_shortcuts(
@@ -1981,9 +2005,21 @@ fn tab_bar_right_icon(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Respons
     resp.on_hover_text(tip)
 }
 
-/// Ctrl+= / Ctrl+- / Ctrl+0: the new terminal font size, or `None` when no zoom key was hit.
+/// Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+wheel: the new terminal font size, or `None` when idle.
 /// "+" is Shift+= on most layouts, so both are accepted.
 fn zoom_request(i: &mut egui::InputState, current: f32) -> Option<f32> {
+    if let Some(size) = zoom_keyboard(i, current) {
+        return Some(size);
+    }
+    let steps = zoom_wheel_steps(i);
+    if steps == 0.0 {
+        None
+    } else {
+        Some(zoomed_font(current, steps))
+    }
+}
+
+fn zoom_keyboard(i: &mut egui::InputState, current: f32) -> Option<f32> {
     let cmd = Modifiers::COMMAND;
     let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
     let mut hit = |keys: &[Key]| {
@@ -1999,6 +2035,23 @@ fn zoom_request(i: &mut egui::InputState, current: f32) -> Option<f32> {
     } else {
         None
     }
+}
+
+/// Ctrl+wheel ticks this frame (those events are removed so the PTY does not scroll).
+fn zoom_wheel_steps(i: &mut egui::InputState) -> f32 {
+    let cmd = Modifiers::COMMAND;
+    let mut steps = 0.0f32;
+    i.events.retain(|e| {
+        let egui::Event::MouseWheel { delta, modifiers, .. } = e else {
+            return true;
+        };
+        if !modifiers.matches_logically(cmd) || delta.y.abs() <= f32::EPSILON {
+            return true;
+        }
+        steps += delta.y.signum();
+        false
+    });
+    steps
 }
 
 fn zoomed_font(current: f32, step: f32) -> f32 {
@@ -2716,8 +2769,9 @@ mod tests {
         assert_eq!(press(Key::Minus, ctrl), Some(11.0));
         assert_eq!(press(Key::Num0, ctrl), Some(ui_theme::DEFAULT_TERM_FONT));
         assert_eq!(press(Key::Equals, Modifiers::NONE), None);
-        assert_eq!(zoomed_font(24.0, 1.0), 24.0, "zoom stops at 24 px");
+        assert_eq!(zoomed_font(32.0, 1.0), 32.0, "zoom stops at 32 px");
         assert_eq!(zoomed_font(8.0, -1.0), 8.0, "and at 8 px");
+        assert_eq!(zoomed_font(10.0, 3.0), 13.0, "wheel steps accumulate in one frame");
         assert_eq!(zoom_toast_text(12.0), "12 px");
     }
 

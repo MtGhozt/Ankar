@@ -74,6 +74,11 @@ pub fn reference_shortcuts() -> &'static [ShortcutEntry] {
         ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ZoomIn, chord: "Ctrl+=" },
         ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ZoomOut, chord: "Ctrl+-" },
         ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ResetZoom, chord: "Ctrl+0" },
+        ShortcutEntry {
+            group: StrKey::GroupOther,
+            label: StrKey::ZoomWheel,
+            chord: "Ctrl+wheel",
+        },
     ];
     ROWS
 }

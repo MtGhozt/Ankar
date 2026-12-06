@@ -32,7 +32,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   and any target with whitespace or control characters are not links. No link if the path has
   spaces, a bare `file.rs` has no slash or drive letter, or a URL ends in `)`.
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
-- Zoom: Ctrl+= / Ctrl+- / Ctrl+0, 8..24 px, "12 px" toast for a second; size persisted.
+- Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px, "12 px" toast for a second;
+  `font_size` in config.toml (debounced after wheel, immediate on keyboard reset).
 - Resize: 80 ms debounce, grid and PTY together, last frame held until the app redraws;
   minimized or tiny transient frames never resize; a DPI change applies at once.
 - Hidden tabs keep the last screen plus 200 lines of scrollback. Older lines are dropped
