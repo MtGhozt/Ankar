@@ -24,13 +24,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
   Files sidebar moved to Ctrl+Shift+O.
-- Ctrl held: pointer and underline on `http(s)` URLs and on existing local files (`file:line`
-  or `file:line:col`, relative to the pane cwd). The tooltip sits beside the hovered row and shows
-  the full target. Ctrl+Click
-  opens only `http://` and `https://` in the browser, and only an existing local file in the
-  viewer. Other schemes (`file:`, `javascript:`, `ms-*:`, `cmd:`, `powershell:`), UNC paths,
-  and any target with whitespace or control characters are not links. No link if the path has
-  spaces, a bare `file.rs` has no slash or drive letter, or a URL ends in `)`.
+- Ctrl held: pointer and underline on `http(s)` URLs and on existing local paths (pane cwd).
+  Bare relative names may carry `:line` or `:line:col`; quoted `"path with spaces"` tokens count
+  too. URLs drop trailing `)`, `]`, `;`, `,`, `.` when brackets/parens stay balanced
+  (Wikipedia-style). Tooltip beside the hovered row shows the resolved target. Ctrl+Click opens
+  only `http`/`https` in the browser and only an existing local file in the viewer. Other schemes,
+  UNC paths, and controls in the target are rejected (`terminal/links.rs` unit tests).
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
 - Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px, "12 px" toast for a second;
   `font_size` in config.toml (debounced after wheel, immediate on keyboard reset).
@@ -129,6 +128,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Header: path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X.
 - Esc closes it when the last click was in the viewer.
 - syntect highlighting and file reads off the UI thread; line numbers; 256 KB / 5000 lines cap.
+  After colouring, the syntax set and theme are dropped on the worker thread (each open reloads
+  them; large files save ~4.5 MB private — `docs/ram.md`).
 
 ## Shell footer
 

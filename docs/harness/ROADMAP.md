@@ -31,12 +31,14 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 ## QoL and accessibility
 
 - Visible keyboard focus ring on the tab bar.
-
-## RAM, size, and architecture audit
-
-- Release Private MB for 3-tab / 10-tab / stats-open and in-process hidden-tab cost (`docs/ram.md`
-  snapshot table); 1-tab idle release measured **89.7 MB** (2026-11-29).
 - Viewer pane as a real layout leaf (splits the focused pane, not the whole tab); persist its ratio.
+
+## Done (prompt 42 — RAM / audit)
+
+- `docs/ram.md` release baseline (Home / 1 / 3 / 10 tabs, stats + viewer scenarios, idle CPU,
+  12.1 MiB `ankar.exe`).
+- Viewer drops syntect grammar set after colouring (−4.5 MB on large file).
+- `docs/harness/REVIEW.md`; tab strip → `src/tab_bar.rs` (`app.rs` slimmed).
 
 ## Authenticode / SignPath
 
@@ -55,7 +57,7 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Inbox lists agent-done and non-zero exits only; agents have no "needs input" report.
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
-- RAM: release 1-tab idle in `docs/ram.md` snapshot; 3-tab, 10-tab, stats-open, and §07 B–E still unmeasured.
+- RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); see `docs/ram.md` § baseline 2026-12-06.
 - Esc focus: clicking the viewer does not take keyboard focus from the terminal.
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
 - Group keys are case-sensitive now; collapsed groups saved in lowercase need re-collapsing.

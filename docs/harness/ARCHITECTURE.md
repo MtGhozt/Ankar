@@ -1,7 +1,8 @@
 # Architecture
 
-One process, one window, egui immediate mode. Every frame `AnkarApp::ui` (src/app.rs) rebuilds
-the whole UI from state; nothing is retained between frames except that state. `main` parses
+One process, one window, egui immediate mode. Every frame `AnkarApp::ui` (`src/app.rs`) rebuilds
+the UI from state; the tab strip, caption buttons, and edge resize live in `src/tab_bar.rs`
+(file-size notes in `docs/harness/REVIEW.md`). `main` parses
 `ankar [PATH]`, `--version`, and `--help` with `std::env::args_os`. A valid directory is passed
 into `AnkarApp::new`: it is the first shell when nothing was saved, or one extra focused tab
 after pinned and other saved tabs are restored.
@@ -42,8 +43,9 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
   `terminal/safe.rs` control-character stripping before the sidebar or inbox.
 - User paste: optional multiline confirm; `sanitize_paste` drops C0 except tab/newlines before the PTY.
   OSC 52 writes are capped (`OSC52_MAX`); clipboard reads from the program are refused.
-- Ctrl+Click links: `terminal/links.rs` finds targets; `safe.rs` / `browser_url_allowed` allow only
-  `http`/`https` URLs and existing local paths. Other schemes, UNC, and controls in the target are rejected.
+- Ctrl+Click links: `terminal/links.rs` finds targets (quoted paths, bare `:line[:col]`, URL tail
+  trim with balanced parens/brackets); `safe.rs` / `browser_url_allowed` allow only `http`/`https`
+  URLs and existing local paths. Other schemes, UNC, and controls in the target are rejected.
 - `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
 - Scrollback search (`terminal/search.rs`) scans the session's grid in place and keeps
   match positions only. It scrolls with `scroll_display`, not a second resize path.
@@ -138,5 +140,6 @@ cwd of every tab each frame, and the group follows.
 
 ## Memory
 
-See `docs/ram.md`. Main costs: egui/glow base (~78 MB), scrollback grids (default 2000
-lines), syntect (loaded on the highlight thread and dropped before the coloured lines are kept).
+See `docs/ram.md` (2026-12-06 baseline: Home 80.5, 1 tab 83.6, 3 tabs 96.3 private MB, exe
+12.1 MiB; idle ~0.8% of one core). Main costs: egui/glow base, scrollback grids (default 2000
+lines), syntect per viewer open (syntax set freed after the coloured lines are kept).
