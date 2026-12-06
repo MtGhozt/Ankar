@@ -118,8 +118,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Open"; spawn via
   `open_tab` / `run_launcher` (WSL default profiles use `/mnt/<drive>/…`; PowerShell, cmd, and
   launchers keep the Windows path); the Files X hides the whole sidebar.
-- Archived (N): slide-up drawer over the sessions list (filters to launchers); Esc or chevron closes.
-  Esc or the header closes it. Launcher icons show their name on hover.
+- Footer Archived row: slide-up drawer (150 ms ease-out) over the sessions list; header
+  **Archived (N)**; chevron or Esc closes. Archived rows match live session lines with restore and
+  delete; centred empty state when none. Launcher icons show their name on hover.
 
 ## File viewer
 
@@ -194,10 +195,11 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Ctrl+Shift+I or the icon
   toggles. While metadata loads, KPIs, charts, and MODELS/AGENTS tables draw skeleton placeholders
   (not a blank page). The page measures its width once and caps at 1100 px: under 600 px one KPI column,
-  under 900 two, otherwise four side by side with the charts. UI scroll areas (stats, sidebar lists,
-  settings, etc.) use thin floating scroll bars with right content margin; the terminal grid does not.
-  Charts (`stats/charts.rs`): tokens by day, 7×24 heatmap whose cells scale with card width (10–26 px,
-  square); tables (`stats/tables.rs`):
+  under 900 two, otherwise four side by side with the charts. UI scroll areas (sidebar sessions and
+  archived drawer, settings, agent usage, etc.) use thin floating scroll bars (4 px, 7 px on hover,
+  dim dormant handle, right content margin); the terminal grid does not.
+  Charts (`stats/charts.rs`): tokens by day, **When they work** 7×24 heatmap with square cells that
+  scale with card width (10–26 px); tables (`stats/tables.rs`):
   MODELS (top 6 + "N more"), AGENTS. Agent row click filters the whole page. Ankar "agent time"
   counts launcher tabs only, keyed by launcher name, using OSC 7501 state when the shell reports it.
 

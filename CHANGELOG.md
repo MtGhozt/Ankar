@@ -10,6 +10,9 @@ QoL and accessibility (0.1.3):
 - Terminal font size: **Ctrl+=** / **Ctrl+-** / **Ctrl+0** and **Ctrl+wheel**, 8–32 px Hack, debounced save to `config.toml`.
 - Window outer position, inner size, scale, and maximized flag restore from `window.json` on exit; off-screen rects open centered on the primary monitor.
 - Icon-only chrome tooltips name the action and chord when one exists (EN/ES). Settings, palette, multiline-paste confirm, and update popover: **Tab** focus ring, **Enter** activates, **Esc** closes; **Tab** in a focused terminal still goes to the shell.
+- Sessions sidebar: **Archived** opens a slide-up drawer over the list (150 ms ease-out); header shows the count; chevron or **Esc** closes; restore or delete rows; empty state when none.
+- Thin floating scroll bars in the sidebar, settings, and agent-usage panes (4 px, wider on hover, dim when idle); terminal scrollback unchanged.
+- Agent usage **When they work** heatmap: square cells scale with pane width (10–26 px) so narrow layouts stay readable.
 
 ## 0.1.2
 
