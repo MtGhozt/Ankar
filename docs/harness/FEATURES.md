@@ -192,7 +192,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Release profile: `opt-level = 3`, thin LTO, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`.
 - `scripts\build-dist.cmd`: `cargo build --release`, then NSIS on `installer\ankar.nsi`; writes
   `dist\Ankar-Setup-<version>.exe` and `dist\SHA256SUMS.txt` (requires `makensis` on PATH or under
-  `C:\Program Files (x86)\NSIS\`).
+  `C:\Program Files (x86)\NSIS\`). The release workflow creates `dist` before `makensis` (NSIS does
+  not) and uploads those two files. A manual run takes an existing tag and does not move it.
 - Per-user NSIS MUI2 wizard (English / Español): Welcome, License, Components, directory, install,
   Finish with optional **Launch Ankar**. Default install dir `$LOCALAPPDATA\Ankar`. **Core** (required):
   `ankar.exe`, vendored ConPTY, Start menu shortcut. Optional: add install folder to user **PATH**
