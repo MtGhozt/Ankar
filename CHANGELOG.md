@@ -14,6 +14,14 @@ QoL and accessibility (0.1.3):
 - Thin floating scroll bars in the sidebar, settings, and agent-usage panes (4 px, wider on hover, dim when idle); terminal scrollback unchanged.
 - Agent usage **When they work** heatmap: square cells scale with pane width (10–26 px) so narrow layouts stay readable.
 
+Performance and terminal links:
+
+- Idle: unfocused or minimized windows use about **0%** CPU (no once-per-second wake for polling).
+- Window icon decoded at **256 px** at startup (~**4 MB** less private memory than the 1024 px PNG).
+- Ctrl+Click treats quoted paths with spaces as file links.
+- File viewer: `file:line` jumps scroll to the line with a subtler gray highlight that fades over ~1.5 s.
+- External links: leave-Ankar confirmation only for deceptive hosts (punycode, IP, credentials, non-ASCII); normal `https` opens directly.
+
 ## 0.1.2
 
 - Fixed: installer could wipe the user PATH when it was longer than 1024 characters.

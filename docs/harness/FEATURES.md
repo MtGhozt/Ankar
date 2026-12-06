@@ -171,6 +171,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
   sidebar toggle at the top-left; 1 px #2E2E2E outline round the window (not when maximized).
+  Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).
   Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus
   (accent ring), Enter activates the focused control, Esc closes. Tab in a focused terminal

@@ -35,10 +35,19 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 ## Done (prompt 42 — RAM / audit)
 
-- `docs/ram.md` release baseline (Home / 1 / 3 / 10 tabs, stats + viewer scenarios, idle CPU,
+- `docs/ram.md` release baseline (Home / 1 / 3 / 10 tabs, stats + viewer scenarios;
   12.1 MiB `ankar.exe`).
 - Viewer drops syntect grammar set after colouring (−4.5 MB on large file).
 - `docs/harness/REVIEW.md`; tab strip → `src/tab_bar.rs` (`app.rs` slimmed).
+
+## Done (prompt 43 — idle CPU / RAM / links)
+
+- Unfocused and minimized idle CPU ~0% (job completion port, no idle repaint timer;
+  `docs/ram.md` § Idle CPU 2026-12-06).
+- Startup RAM checkpoints; window icon decoded at 256 px (~4 MB;
+  `docs/ram.md` § Startup checkpoints 2026-12-06).
+- Quoted spaced paths as Ctrl+Click links; viewer jump-to-line gray fade; leave-Ankar dialog
+  only for deceptive URLs.
 
 ## Authenticode / SignPath
 
@@ -58,6 +67,8 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
 - RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); see `docs/ram.md` § baseline 2026-12-06.
+  Home-only and 3-tab private bytes were not re-run after the 256 px icon fix; glow/GL window
+  step (~64 MB on the test GPU) has no further cut documented.
 - Esc focus: clicking the viewer does not take keyboard focus from the terminal.
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
 - Group keys are case-sensitive now; collapsed groups saved in lowercase need re-collapsing.
