@@ -4,6 +4,18 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to publish (for example v0.1.2). Does not move the tag."
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Existing version tag to publish (for example v0.1.2). Does not move the tag."
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -14,6 +26,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Tag pushes build that commit. A manual run builds the existing tag
+          # and leaves the tag itself where it is.
+          ref: ${{ inputs.tag || github.sha }}
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -30,10 +46,31 @@ jobs:
       - name: Version
         id: ver
         shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # workflow_dispatch and workflow_call pass the existing tag. A tag push
+          # leaves the input empty and uses the tag that was just pushed.
+          if [ -n "${INPUT_TAG}" ]; then
+            tag="${INPUT_TAG}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          case "$tag" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *)
+              echo "Expected a version tag like v0.1.2, got: ${tag}" >&2
+              exit 1
+              ;;
+          esac
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       # NSIS is on windows-2022 (NSIS 3.10) but not on windows-latest / windows-2025
       # (actions/runner-images images/windows/Windows2025-Readme.md, 2026-11-24).
+      # makensis does not create OutFile's directory. The script writes
+      # ..\dist\Ankar-Setup-${VERSION}.exe (relative to installer\).
       - name: Install NSIS
         shell: pwsh
         run: choco install nsis -y --no-progress
@@ -48,18 +85,23 @@ jobs:
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          makensis "/DVERSION=$env:VERSION" "installer\ankar.nsi"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          makensis /INPUTCHARSET UTF8 "/DVERSION=$env:VERSION" "installer\ankar.nsi"
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          if (-not (Test-Path -LiteralPath "dist\Ankar-Setup-$env:VERSION.exe")) {
+            throw "Installer was not written to dist\Ankar-Setup-$env:VERSION.exe"
+          }
 
       - name: SHA256SUMS
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $exe = "Ankar-Setup-$env:VERSION.exe"
-          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLower()
-          $line = "$hash  $exe"
-          [System.IO.File]::WriteAllText("$PWD\SHA256SUMS.txt", "$line`n", [System.Text.UTF8Encoding]::new($false))
+          $exeName = "Ankar-Setup-$env:VERSION.exe"
+          $exePath = Join-Path $PWD "dist\$exeName"
+          $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLower()
+          $line = "$hash  $exeName"
+          [System.IO.File]::WriteAllText("$PWD\dist\SHA256SUMS.txt", "$line`n", [System.Text.UTF8Encoding]::new($false))
 
       - name: Release notes
         shell: bash
@@ -83,14 +125,16 @@ jobs:
             echo ""
             echo "## Instalar"
             echo "1. Descarga \`Ankar-Setup-${VERSION}.exe\` de esta release."
-            echo "2. Ejecútalo (un clic, sin admin). Instala en %LOCALAPPDATA%\\Programs\\Ankar y crea accesos \"Ankar\" en el Menú Inicio y el escritorio."
+            echo "2. Ejecútalo (un clic, sin admin). Instala en %LOCALAPPDATA%\\Ankar y crea accesos \"Ankar\" en el Menú Inicio y el escritorio."
             echo "3. Si SmartScreen avisa: Más información -> Ejecutar de todas formas. El instalador no está firmado."
           } > release_body.md
 
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          fail_on_unmatched_files: true
           files: |
-            Ankar-Setup-${{ steps.ver.outputs.version }}.exe
-            SHA256SUMS.txt
+            dist/Ankar-Setup-${{ steps.ver.outputs.version }}.exe
+            dist/SHA256SUMS.txt
           body_path: release_body.md

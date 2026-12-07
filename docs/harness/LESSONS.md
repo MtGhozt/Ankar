@@ -94,3 +94,9 @@ Do not assume preinstalled NSIS on CI; match `.github/workflows/release.yml` (Ch
 A RAM script printed its table with `Write-Output` from a function, then called that function as `[void](Measure-Idle ...)`. `[void]` drops the whole success stream, so the numbers never showed and the scenarios had to be measured again.
 
 Print results with `Write-Host`, or let the function's output reach the caller. Do not wrap the call in `[void]` if that output is the result.
+
+## 2026-12-06 — Release workflow could not write the installer
+
+The v0.1.2 CI run failed with makensis "Can't open output file" because `dist` is gitignored and makensis does not create OutFile's directory (fixed in `aeef86c`).
+
+Keep the `New-Item dist` step before makensis in `release.yml`. Never point `OutFile` at a directory the workflow does not create.
