@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.1.3
+
 QoL and accessibility (0.1.3):
 
 - Home prompt row spacing aligned with the fastfetch block above it.
