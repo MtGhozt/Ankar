@@ -112,7 +112,6 @@ mod tests {
                     let _ = draw_tab_bar(
                         ui,
                         &mut ws,
-                        &mut sidebar,
                         &mut show_menu,
                         &config,
                         &mut logos,
@@ -461,9 +460,9 @@ mod tests {
     fn sidebar_panel_overflow(sidebar_w: f32) -> Vec<String> {
         let (shapes, side, tree) = paint_sidebar(sidebar_w);
         let mut bad = Vec::new();
-        // The drawn card sits CHROME_INSET inside the column. The column is also
-        // the clip, so a clip check never sees chrome that crosses the card stroke.
-        let panel = side.shrink2(Vec2::splat(crate::ui_theme::CHROME_INSET));
+        // The column is the panel (flush to the window). The clip is the same rect,
+        // so this pass compares widgets to the panel, not to a clip that hides overflow.
+        let panel = side;
         if let Some(tree) = tree {
             for (_id, node) in &tree.nodes {
                 if node.role() == egui::accesskit::Role::Window {

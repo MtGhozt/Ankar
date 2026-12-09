@@ -672,7 +672,6 @@ impl eframe::App for AnkarApp {
                 let clicks = draw_tab_bar(
                     ui,
                     &mut self.workspace,
-                    &mut self.sidebar,
                     &mut self.show_profile_menu,
                     &self.config,
                     &mut self.logos,
@@ -2311,16 +2310,13 @@ mod tests {
     }
 
     #[test]
-    fn toggle_sits_top_left_centred_above_the_divider_and_tabs_follow_it() {
+    fn logo_sits_top_left_and_tabs_follow_it() {
         let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1100.0, TAB_BAR_H));
         let s = strip_slots(bar);
         assert!((36.0..=38.0).contains(&TAB_BAR_H), "Warp-like strip height");
         assert_eq!(s.content.bottom(), TAB_BAR_H - 1.0, "1 px divider below the content");
-        assert_eq!(s.toggle.center().y, s.content.center().y);
-        assert_eq!(s.toggle.top() - s.content.top(), s.content.bottom() - s.toggle.bottom());
         assert!(s.logo.left() >= 8.0 && s.logo.left() <= 12.0, "logo at the window edge");
-        assert!(s.toggle.left() > s.logo.right(), "toggle follows the logo");
-        assert!(s.tabs_left > s.toggle.right() && s.tabs_left - s.toggle.right() <= 8.0, "first tab right after it");
+        assert!(s.tabs_left > s.logo.right() && s.tabs_left - s.logo.right() <= 16.0, "tabs follow the logo");
     }
 
     #[test]

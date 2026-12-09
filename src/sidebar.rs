@@ -1,6 +1,5 @@
 use crate::config::Config;
 use crate::dir_picker::{DirPicker, DirPickerChoice};
-use crate::dotmatrix;
 use crate::footer::session_status_label;
 use crate::files::{FileTreeSpawn, FileViewer};
 use crate::i18n::{self, t, Key};
@@ -27,6 +26,7 @@ pub enum SessionFilter {
     All,
     Waiting,
     Working,
+    Idle,
 }
 
 /// What the sidebar column shows under its icon switch.
@@ -50,8 +50,13 @@ fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Conf
     }
 }
 
-/// Sessions | Files icon row at the top of the sidebar.
+/// Sessions | Files pill and the hide toggle.
 const SWITCH_ROW_H: f32 = 34.0;
+/// Inset of the shell controls from the flush column edge.
+const SHELL_PAD: f32 = 10.0;
+const NEW_H: f32 = 30.0;
+/// Folder/chevron end of the New session pill.
+const FOLDER_SEG: f32 = 40.0;
 const ROW_H: f32 = 40.0;
 /// Half-width of the widest status mark (three working dots).
 const STATUS_HALF: f32 = 6.0;
@@ -71,13 +76,9 @@ const GROUP_H: f32 = 22.0;
 /// Gap between filter pills. [`fit_pills`] uses the same value.
 const PILL_GAP: f32 = 6.0;
 const PILL_PAD: f32 = 16.0;
-/// Dot pitch for the SESSIONS header: 7 rows × pitch = 16 px.
-const SECTION_DOT: f32 = 16.0 / 7.0;
-const SECTION_PAD_Y: f32 = 4.0;
-
-fn section_row_h() -> f32 {
-    dotmatrix::measure("SESSIONS", SECTION_DOT).y + SECTION_PAD_Y * 2.0
-}
+const SWITCH_H: f32 = 26.0;
+const SEG_PAD_X: f32 = 12.0;
+const TOGGLE_SIDE: f32 = 28.0;
 
 /// One packed row of pill indices. `ellipsis` when that row's only pill is wider than the row.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,7 +133,56 @@ pub fn fit_pills(widths: &[f32], available: f32) -> Vec<Row> {
 fn sessions_list_top(filter_rows: usize) -> f32 {
     let n = filter_rows.max(1) as f32;
     let filters = n * FILTER_H + (n - 1.0) * PILL_GAP;
-    SWITCH_ROW_H + TOP_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP + section_row_h()
+    SWITCH_ROW_H + TOP_GAP + NEW_H + BLOCK_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP
+}
+
+/// "Sessions" / "Files" — the chord stays on the tooltip.
+fn view_caption(lang: crate::i18n::Language, files: bool) -> String {
+    let key = if files { Key::FilesChord } else { Key::Sessions };
+    let full = t(lang, key);
+    full.split('(').next().unwrap_or(full).trim().to_string()
+}
+
+struct TopSlots {
+    sessions: Rect,
+    files: Rect,
+    toggle: Rect,
+}
+
+/// Segmented switch on the left, hide toggle on the right. Segments shrink to the gap.
+fn top_slots(row: Rect, sessions_w: f32, files_w: f32) -> TopSlots {
+    let toggle = Rect::from_center_size(
+        egui::pos2(row.right() - SHELL_PAD - TOGGLE_SIDE * 0.5, row.center().y),
+        Vec2::splat(TOGGLE_SIDE),
+    );
+    let max_right = (toggle.left() - 8.0).max(row.left() + SHELL_PAD);
+    let natural_s = sessions_w + SEG_PAD_X * 2.0;
+    let natural_f = files_w + SEG_PAD_X * 2.0;
+    let avail = (max_right - (row.left() + SHELL_PAD)).max(0.0);
+    let scale = if natural_s + natural_f > avail && natural_s + natural_f > 0.0 {
+        avail / (natural_s + natural_f)
+    } else {
+        1.0
+    };
+    let y = row.center().y - SWITCH_H * 0.5;
+    let sessions = Rect::from_min_size(
+        egui::pos2(row.left() + SHELL_PAD, y),
+        Vec2::new(natural_s * scale, SWITCH_H),
+    );
+    let files = Rect::from_min_size(egui::pos2(sessions.right(), y), Vec2::new(natural_f * scale, SWITCH_H));
+    TopSlots { sessions, files, toggle }
+}
+
+fn new_session_parts(bar: Rect) -> (Rect, Rect, Rect) {
+    let right = (bar.right() - SHELL_PAD).max(bar.left() + SHELL_PAD);
+    let pill = Rect::from_min_max(egui::pos2(bar.left() + SHELL_PAD, bar.top()), egui::pos2(right, bar.bottom()));
+    let seg_w = FOLDER_SEG.min((pill.width() * 0.4).max(0.0));
+    let seg = Rect::from_min_max(
+        egui::pos2((pill.right() - seg_w).max(pill.left()), pill.top()),
+        pill.right_bottom(),
+    );
+    let main = Rect::from_min_max(pill.left_top(), egui::pos2(seg.left(), pill.bottom()));
+    (pill, main, seg)
 }
 
 /// Vertical centres and x anchors inside a session row.
@@ -239,15 +289,14 @@ pub fn draw(
     let sidebar_rect = ui.max_rect();
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let painter = ui.painter().clone();
-    let panel = sidebar_rect.shrink2(Vec2::splat(ui_theme::CHROME_INSET));
-    // Dividers stay inside the card stroke so they do not run into the gutter.
-    let card_x = (panel.left() + 1.0)..=(panel.right() - 1.0);
-    painter.rect(
-        panel,
-        CornerRadius::same(ui_theme::RADIUS_CARD),
-        ui_theme::SIDEBAR_BG,
-        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
-        egui::StrokeKind::Inside,
+    // Flush column: no card gutter. The 1 px line is the edge against the pane.
+    let panel = sidebar_rect;
+    let card_x = panel.left()..=(panel.right() - 1.0);
+    painter.rect_filled(panel, CornerRadius::ZERO, ui_theme::SIDEBAR_BG);
+    painter.vline(
+        panel.right() - 0.5,
+        panel.y_range(),
+        Stroke::new(1.0, ui_theme::BORDER),
     );
     // midterm footer: launchers y 951–974, archived baseline 1016 in 1033 window → ~92 / ~46 from bottom.
     let divider_launcher_y = sidebar_rect.bottom() - 92.0;
@@ -263,30 +312,55 @@ pub fn draw(
     let mut toggle_group: Option<String> = None;
     let mut start_rename: Option<usize> = None;
 
-    // --- Sessions | Files icon switch, at the top (the toggle lives in the tab bar above) ---
+    // Sessions | Files pill on the left, hide toggle on the right (also closes Files).
     let (row, _) = ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), SWITCH_ROW_H), Sense::hover());
-    let views = [
-        (SidebarView::Sessions, Icon::Terminal, t(config.language, Key::Sessions)),
-        (SidebarView::Files, Icon::File, t(config.language, Key::FilesChord)),
-    ];
-    for (i, (view, icon, tip)) in views.into_iter().enumerate() {
-        let rect = Rect::from_min_size(
-            egui::pos2(row.left() + 8.0 + i as f32 * 30.0, row.center().y - 12.0),
-            Vec2::new(28.0, 24.0),
+    let sessions_name = view_caption(config.language, false);
+    let files_name = view_caption(config.language, true);
+    let switch_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let text_w = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), switch_font.clone(), ui_theme::TEXT)
+            .size()
+            .x
+    };
+    let slots = top_slots(row, text_w(&sessions_name), text_w(&files_name));
+    let track = Rect::from_min_max(slots.sessions.min, slots.files.max);
+    if track.width() > 1.0 && track.height() > 1.0 {
+        painter.rect(
+            track,
+            CornerRadius::same(ui_theme::RADIUS_PILL),
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, ui_theme::BORDER),
+            egui::StrokeKind::Inside,
         );
+    }
+    let views = [
+        (SidebarView::Sessions, slots.sessions, sessions_name, t(config.language, Key::Sessions)),
+        (SidebarView::Files, slots.files, files_name, t(config.language, Key::FilesChord)),
+    ];
+    for (i, (view, seg, name, tip)) in views.into_iter().enumerate() {
         let resp = ui
-            .interact(rect, ui.scope_id().with(("view", i)), Sense::click())
+            .interact(seg, ui.scope_id().with(("view", i)), Sense::click())
             .on_hover_text(tip);
         let on = sidebar.view == view;
         if on || resp.hovered() {
+            let mut radius = CornerRadius::ZERO;
+            if i == 0 {
+                radius.nw = ui_theme::RADIUS_PILL;
+                radius.sw = ui_theme::RADIUS_PILL;
+            } else {
+                radius.ne = ui_theme::RADIUS_PILL;
+                radius.se = ui_theme::RADIUS_PILL;
+            }
             let fill = if on { ui_theme::SEGMENT_ACTIVE } else { ui_theme::ROW_HOVER };
-            painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), fill);
+            painter.rect_filled(seg.shrink(1.0), radius, fill);
         }
+        let shown = ellipsize(ui, &name, switch_font.clone(), (seg.width() - 8.0).max(0.0));
         painter.text(
-            rect.center(),
+            seg.center(),
             Align2::CENTER_CENTER,
-            icon.codepoint().to_string(),
-            FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            shown,
+            switch_font.clone(),
             if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
         );
         ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
@@ -294,35 +368,9 @@ pub fn draw(
             sidebar.view = view;
         }
     }
-    // Files view: the close X sits in this row, at the right edge, and hides the sidebar.
-    if sidebar.view == SidebarView::Files {
-        let close_rect = Rect::from_center_size(
-            egui::pos2(row.right() - 18.0, row.center().y),
-            Vec2::splat(22.0),
-        );
-        let close = ui
-            .interact(close_rect, ui.scope_id().with("files_close"), Sense::click())
-            .on_hover_text(t(config.language, Key::HideSidebarChord));
-        if close.hovered() {
-            painter.rect_filled(close_rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
-        }
-        painter.text(
-            close_rect.center(),
-            Align2::CENTER_CENTER,
-            Icon::X.codepoint().to_string(),
-            FontId::new(12.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-            ui_theme::TEXT_MUTED,
-        );
-        ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
-        if close.clicked() {
-            sidebar.show = false;
-        }
+    if sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
+        sidebar.show = false;
     }
-    painter.hline(
-        card_x.clone(),
-        row.bottom() - 0.5,
-        Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
-    );
 
     if sidebar.view == SidebarView::Files {
         let area = Rect::from_min_max(
@@ -338,28 +386,27 @@ pub fn draw(
         }
         return;
     }
-    // Search and new-session share one row. The chord stays on the + tooltip.
     ui.add_space(TOP_GAP);
+    let (folder_rect, open_session, open_picker) = draw_new_session(ui, config.language);
+    if open_session {
+        new_session = true;
+    }
+    if open_picker {
+        toggle_session_folder_picker = true;
+    }
+
+    ui.add_space(BLOCK_GAP);
     let row = ui.available_rect_before_wrap();
     let (search_row, _) = ui.allocate_exact_size(Vec2::new(row.width(), SEARCH_H), Sense::hover());
-    let side = 6.0;
-    let plus_w = 28.0_f32.min((search_row.width() - side * 2.0).max(0.0));
-    let plus_rect = Rect::from_min_size(
-        egui::pos2(search_row.right() - side - plus_w, search_row.top()),
-        Vec2::new(plus_w, SEARCH_H),
-    );
-    let search_right = (plus_rect.left() - PILL_GAP).max(search_row.left() + side);
+    let search_right = (search_row.right() - SHELL_PAD).max(search_row.left() + SHELL_PAD);
     let search_rect = Rect::from_min_max(
-        egui::pos2(search_row.left() + side, search_row.top()),
-        egui::pos2(search_right, search_row.top() + SEARCH_H),
+        egui::pos2(search_row.left() + SHELL_PAD, search_row.top()),
+        egui::pos2(search_right, search_row.bottom()),
     );
-
-    painter.rect(
-        search_rect,
-        CornerRadius::same(ui_theme::RADIUS_ROW),
-        ui_theme::INPUT_BG,
+    painter.hline(
+        search_rect.x_range(),
+        search_rect.bottom() - 0.5,
         Stroke::new(1.0, ui_theme::INPUT_BORDER),
-        egui::StrokeKind::Inside,
     );
     let icon_room = search_rect.width() >= 36.0;
     if icon_room {
@@ -420,35 +467,6 @@ pub fn draw(
     }
     resp.on_hover_text(format!("{} (Ctrl+Shift+L)", t(config.language, Key::FocusSessionSearch)));
 
-    let plus = ui
-        .interact(plus_rect, search_field_id().with("new_session"), Sense::click())
-        .on_hover_text(t(config.language, Key::NewTabChord));
-    let plus_fill = if plus.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
-    painter.rect(
-        plus_rect,
-        CornerRadius::same(ui_theme::RADIUS_PILL),
-        plus_fill,
-        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
-        egui::StrokeKind::Inside,
-    );
-    painter.text(
-        plus_rect.center(),
-        Align2::CENTER_CENTER,
-        "+",
-        FontId::new(16.0, FontFamily::Proportional),
-        ui_theme::TEXT,
-    );
-    ui_theme::paint_focus_if_keyboard(ui.painter(), &plus);
-    if plus.clicked() {
-        new_session = true;
-    }
-    plus.context_menu(|ui| {
-        if ui.button(t(config.language, Key::NewSessionInFolder)).clicked() {
-            toggle_session_folder_picker = true;
-            ui.close();
-        }
-    });
-
     ui.add_space(BLOCK_GAP);
 
     // Counts for filters
@@ -463,10 +481,22 @@ pub fn draw(
         .iter()
         .filter(|t| t.status == SessionStatus::Active)
         .count();
+    let n_idle = workspace
+        .tabs
+        .iter()
+        .filter(|t| t.status == SessionStatus::Idle)
+        .count();
 
-    let filter_rows = draw_filter_bar(ui, &mut sidebar.filter, n_all, n_waiting, n_working, config.language);
+    let filter_rows = draw_filter_bar(
+        ui,
+        &mut sidebar.filter,
+        n_all,
+        n_waiting,
+        n_working,
+        n_idle,
+        config.language,
+    );
     ui.add_space(BLOCK_GAP);
-    draw_section_title(ui, t(config.language, Key::Sessions));
     let list_top = sidebar_rect.top() + sessions_list_top(filter_rows);
     let scroll_h = (divider_launcher_y - list_top).max(0.0);
 
@@ -764,11 +794,11 @@ pub fn draw(
         sidebar.new_session_picker.toggle_new_session();
     }
     if sidebar.new_session_picker.is_open() {
-        let anchor = plus_rect.left_bottom() + Vec2::new(0.0, 4.0);
+        let anchor = folder_rect.left_bottom() + Vec2::new(0.0, 4.0);
         let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
         if let Some(DirPickerChoice::Spawn(spawn)) = sidebar
             .new_session_picker
-            .show(ui.ctx(), anchor, plus_rect, None, &launcher_names, config.language)
+            .show(ui.ctx(), anchor, folder_rect, None, &launcher_names, config.language)
         {
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
@@ -855,11 +885,145 @@ pub fn draw(
     }
 }
 
+/// Full-width outline pill. The main part opens a session; the right segment toggles the folder picker.
+fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bool) {
+    let row = ui.available_rect_before_wrap();
+    let (bar, _) = ui.allocate_exact_size(Vec2::new(row.width(), NEW_H), Sense::hover());
+    let (pill, main, seg) = new_session_parts(bar);
+    let painter = ui.painter().clone();
+    let y = pill.center().y;
+    let new_resp = ui
+        .interact(main, search_field_id().with("new_session"), Sense::click())
+        .on_hover_text(t(lang, Key::NewTabChord));
+    let folder = ui
+        .interact(seg, search_field_id().with("new_in_folder"), Sense::click())
+        .on_hover_text(t(lang, Key::NewSessionInFolder));
+    if new_resp.hovered() && main.width() > 1.0 {
+        painter.rect_filled(
+            main,
+            CornerRadius {
+                nw: ui_theme::RADIUS_PILL,
+                ne: 0,
+                sw: ui_theme::RADIUS_PILL,
+                se: 0,
+            },
+            ui_theme::ROW_HOVER,
+        );
+    }
+    if folder.hovered() && seg.width() > 1.0 {
+        painter.rect_filled(
+            seg,
+            CornerRadius {
+                nw: 0,
+                ne: ui_theme::RADIUS_PILL,
+                sw: 0,
+                se: ui_theme::RADIUS_PILL,
+            },
+            ui_theme::ROW_HOVER,
+        );
+    }
+    painter.rect_stroke(
+        pill,
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        Stroke::new(1.0, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    if seg.left() > pill.left() + 4.0 {
+        painter.vline(
+            seg.left(),
+            seg.shrink(5.0).y_range(),
+            Stroke::new(1.0, ui_theme::BORDER),
+        );
+    }
+    let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let mut label_x = main.left() + 12.0;
+    if main.width() >= 36.0 {
+        painter.text(
+            egui::pos2(main.left() + 12.0, y),
+            Align2::LEFT_CENTER,
+            Icon::SquarePen.codepoint().to_string(),
+            FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            ui_theme::TEXT,
+        );
+        label_x = main.left() + 32.0;
+    }
+    let label = t(lang, Key::NewSession);
+    let label_w = painter
+        .layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT)
+        .size()
+        .x;
+    let shortcut_right = (seg.left() - 8.0).max(label_x);
+    let mut shortcut = "Ctrl+Shift+T";
+    let mut shortcut_w = painter
+        .layout_no_wrap(shortcut.to_owned(), font.clone(), ui_theme::TEXT_MUTED)
+        .size()
+        .x;
+    if shortcut_right - shortcut_w < label_x + label_w + 8.0 {
+        shortcut = "⇧^T";
+        shortcut_w = painter
+            .layout_no_wrap(shortcut.to_owned(), font.clone(), ui_theme::TEXT_MUTED)
+            .size()
+            .x;
+    }
+    let show_chord = shortcut_right - shortcut_w >= label_x + 8.0;
+    let chord_left = if show_chord { shortcut_right - shortcut_w } else { shortcut_right };
+    let max_label = (chord_left - 8.0 - label_x).max(0.0);
+    let shown = ellipsize(ui, label, font.clone(), max_label);
+    if max_label > 0.0 {
+        painter.text(
+            egui::pos2(label_x, y),
+            Align2::LEFT_CENTER,
+            shown,
+            font.clone(),
+            ui_theme::TEXT,
+        );
+    }
+    if show_chord {
+        painter.text(
+            egui::pos2(shortcut_right, y),
+            Align2::RIGHT_CENTER,
+            shortcut,
+            font,
+            ui_theme::TEXT_MUTED,
+        );
+    }
+    let icon_font = FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into()));
+    let folder_mark = Icon::Folder.codepoint().to_string();
+    let chev = Icon::ChevronDown.codepoint().to_string();
+    let folder_w = painter
+        .layout_no_wrap(folder_mark.clone(), icon_font.clone(), ui_theme::TEXT)
+        .size()
+        .x;
+    let chev_w = painter
+        .layout_no_wrap(chev.clone(), icon_font.clone(), ui_theme::TEXT)
+        .size()
+        .x;
+    let left = seg.left() + 6.0;
+    let right = seg.right() - 6.0;
+    if left + folder_w + 4.0 + chev_w <= right {
+        painter.text(egui::pos2(left, y), Align2::LEFT_CENTER, folder_mark, icon_font.clone(), ui_theme::TEXT);
+        painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, chev, icon_font, ui_theme::TEXT_MUTED);
+    } else if seg.width() > 8.0 {
+        painter.text(seg.center(), Align2::CENTER_CENTER, chev, icon_font, ui_theme::TEXT_MUTED);
+    }
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &new_resp);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &folder);
+    let mut open_picker = folder.clicked();
+    new_resp.context_menu(|ui| {
+        if ui.button(t(lang, Key::NewSessionInFolder)).clicked() {
+            open_picker = true;
+            ui.close();
+        }
+    });
+    (seg, new_resp.clicked(), open_picker)
+}
+
 fn matches_filter(status: SessionStatus, filter: SessionFilter) -> bool {
     match filter {
         SessionFilter::All => true,
         SessionFilter::Waiting => status == SessionStatus::Waiting,
         SessionFilter::Working => status == SessionStatus::Active,
+        SessionFilter::Idle => status == SessionStatus::Idle,
     }
 }
 
@@ -885,12 +1049,14 @@ fn draw_filter_bar(
     n_all: usize,
     n_waiting: usize,
     n_working: usize,
+    n_idle: usize,
     lang: crate::i18n::Language,
 ) -> usize {
     let specs = [
         (SessionFilter::All, t(lang, Key::All), n_all),
         (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting),
         (SessionFilter::Working, t(lang, Key::Working), n_working),
+        (SessionFilter::Idle, t(lang, Key::Idle), n_idle),
     ];
     let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
     let width_of = |label: &str| -> f32 {
@@ -899,13 +1065,13 @@ fn draw_filter_bar(
     };
     let labels: Vec<String> = specs.iter().map(|(_, name, n)| format!("{name} {n}")).collect();
     let row = ui.available_rect_before_wrap();
-    let available = (row.width() - ui_theme::CHROME_INSET * 2.0).max(0.0);
+    let available = (row.width() - SHELL_PAD * 2.0).max(0.0);
     let widths: Vec<f32> = labels.iter().map(|s| width_of(s)).collect();
     let rows = fit_pills(&widths, available);
     let n_rows = rows.len().max(1);
     let bar_h = n_rows as f32 * FILTER_H + (n_rows - 1) as f32 * PILL_GAP;
     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), bar_h), Sense::hover());
-    let left = row_rect.left() + ui_theme::CHROME_INSET;
+    let left = row_rect.left() + SHELL_PAD;
     let painter = ui.painter();
     for (r_i, packed) in rows.iter().enumerate() {
         let mut x = left;
@@ -1161,40 +1327,6 @@ fn draw_archived_row(
     let _ = resp;
 }
 
-fn draw_section_title(ui: &mut Ui, name: &str) {
-    let row = ui.available_rect_before_wrap();
-    let h = section_row_h();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), h), Sense::hover());
-    let x = rect.left() + ui_theme::CHROME_INSET;
-    let max_w = (rect.right() - ui_theme::CHROME_INSET - x).max(0.0);
-    let upper: String = name.chars().map(|c| c.to_ascii_uppercase()).collect();
-    let ascii = upper.chars().all(|c| {
-        matches!(c, 'A'..='Z' | '0'..='9' | ':' | '.' | ',' | '-' | '/' | '%' | '+' | '!' | '?' | ' ')
-    });
-    if ascii {
-        let shown = truncate_matrix(&upper, max_w);
-        let size = dotmatrix::measure(&shown, SECTION_DOT);
-        let y = rect.top() + (rect.height() - size.y) * 0.5;
-        dotmatrix::paint(
-            ui.painter(),
-            egui::pos2(x, y),
-            &shown,
-            SECTION_DOT,
-            ui_theme::TEXT_FAINT,
-        );
-    } else {
-        let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-        let shown = ellipsize(ui, &upper, font.clone(), max_w);
-        ui.painter().text(
-            egui::pos2(x, rect.center().y),
-            Align2::LEFT_CENTER,
-            shown,
-            font,
-            ui_theme::TEXT_FAINT,
-        );
-    }
-}
-
 fn draw_group_header(
     ui: &mut Ui,
     name: &str,
@@ -1231,24 +1363,6 @@ fn draw_group_header(
     if interactive && resp.clicked() {
         on_toggle();
     }
-}
-
-fn truncate_matrix(text: &str, max_w: f32) -> String {
-    if max_w <= 0.0 {
-        return String::new();
-    }
-    if dotmatrix::measure(text, SECTION_DOT).x <= max_w {
-        return text.to_string();
-    }
-    let mut n = text.chars().count();
-    while n > 0 {
-        n -= 1;
-        let s: String = text.chars().take(n).collect();
-        if s.is_empty() || dotmatrix::measure(&s, SECTION_DOT).x <= max_w {
-            return s;
-        }
-    }
-    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1694,12 +1808,20 @@ mod tests {
         let mut sidebar = SidebarState::default();
         frame(&ctx, &mut sidebar, Vec::new());
         assert_eq!(sidebar.view, SidebarView::Sessions);
-        // Files icon: second slot of the switch row, the sidebar's first row.
-        let row_mid = SWITCH_ROW_H / 2.0;
-        click(&ctx, &mut sidebar, egui::pos2(8.0 + 30.0 + 14.0, row_mid));
+        let lang = Config::default().language;
+        let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+        let w = |label: &str| {
+            ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT).size().x)
+        };
+        let slots = top_slots(
+            Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, SWITCH_ROW_H)),
+            w(&view_caption(lang, false)),
+            w(&view_caption(lang, true)),
+        );
+        click(&ctx, &mut sidebar, slots.files.center());
         assert!(sidebar.show && sidebar.view == SidebarView::Files);
-        click(&ctx, &mut sidebar, egui::pos2(360.0 - 18.0, row_mid));
-        assert!(!sidebar.show, "X hides the sidebar like the toggle");
+        click(&ctx, &mut sidebar, slots.toggle.center());
+        assert!(!sidebar.show, "the top-row toggle hides the sidebar");
         assert_eq!(sidebar.view, SidebarView::Files, "the view is kept for next time");
     }
 

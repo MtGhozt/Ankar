@@ -6,7 +6,6 @@ use crate::config::Config;
 use crate::i18n::{t, Key as Msg};
 use crate::layout::{SessionStatus, Workspace};
 use crate::logos::LogoAtlas;
-use crate::sidebar::SidebarState;
 use crate::dotmatrix;
 use crate::ui_theme::{self, Icon};
 use egui::{Color32, Context, CornerRadius, Key, Modifiers, Sense, Stroke, Vec2};
@@ -97,7 +96,6 @@ fn tab_rename_field(
 pub(crate) fn draw_tab_bar(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
-    sidebar: &mut SidebarState,
     show_menu: &mut bool,
     config: &Config,
     logos: &mut LogoAtlas,
@@ -169,9 +167,6 @@ pub(crate) fn draw_tab_bar(
                 LOGO_DOT_PX,
                 ui_theme::TEXT,
             );
-            if crate::sidebar::sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
-                sidebar.show = !sidebar.show;
-            }
         },
     );
 
@@ -204,7 +199,7 @@ pub(crate) fn draw_tab_bar(
         );
         ui.painter().rect_filled(track, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::SURFACE_1);
         let drag_lead = egui::Rect::from_min_max(
-            egui::pos2(slots.toggle.right(), content.top()),
+            egui::pos2(slots.logo.right(), content.top()),
             egui::pos2(track.left(), content.bottom()),
         );
         if drag_lead.width() > 0.5 {
@@ -571,7 +566,6 @@ pub(crate) struct StripSlots {
     pub(crate) content: egui::Rect,
     /// Dot-matrix title at the window's top-left.
     pub(crate) logo: egui::Rect,
-    pub(crate) toggle: egui::Rect,
     /// x where the first tab starts.
     pub(crate) tabs_left: f32,
 }
@@ -583,15 +577,10 @@ pub(crate) fn strip_slots(bar: egui::Rect) -> StripSlots {
         egui::pos2(content.left() + 10.0, content.center().y - logo_size.y * 0.5),
         logo_size,
     );
-    let toggle = egui::Rect::from_center_size(
-        egui::pos2(logo.right() + 6.0 + 14.0, content.center().y),
-        Vec2::splat(28.0),
-    );
     StripSlots {
         content,
         logo,
-        toggle,
-        tabs_left: toggle.right() + 6.0,
+        tabs_left: logo.right() + 12.0,
     }
 }
 

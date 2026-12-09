@@ -174,13 +174,15 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Chrome
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
-  **ANKAR**, sidebar toggle, and a `#111` pill track sized to the tab cluster (active tab
+  **ANKAR** and a `#111` pill track sized to the tab cluster (active tab
   `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is
   red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
-- Sessions sidebar: `#111` rounded panel; measured dot-matrix **SESSIONS**; dim uppercase UI
-  project headers; session rows with cwd/status and centred pin/archive/status on the right.
-  Filter pills are UI type (label + count), wrap, then count-only when narrow. Search and
-  new-session share one row. Launcher strip: coloured logos in square pills.
+- Sessions sidebar: flush `#111` column, 1 px `#262626` against the pane (width 220–420).
+  Top row is a Sessions/Files pill and the hide toggle. New session is a full-width outline
+  pill (chord hint, folder segment opens the directory picker). Underline search. Filter pills
+  All/Waiting/Working/Idle are UI type (label + count), wrap, then count-only when narrow.
+  Dim uppercase UI project headers; session rows with cwd/status and centred pin/archive/status
+  on the right. Launcher strip: coloured logos in square pills.
   Working terminal pane sits in a rounded `#000`
   frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (IDLE /
   WAITING / WORKING / EXITED; red for Waiting only). Notifications inbox rows use a dot-matrix

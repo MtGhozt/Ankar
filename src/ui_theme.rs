@@ -15,6 +15,7 @@ pub const BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 pub const SURFACE_1: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 pub const SIDEBAR_BG: Color32 = SURFACE_1;
 pub const SURFACE_SUNKEN: Color32 = SURFACE_1;
+#[allow(dead_code)] // Input fill. The sidebar search is an underline, not a box.
 pub const INPUT_BG: Color32 = SURFACE_1;
 /// Hover and raised.
 pub const SURFACE_2: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);

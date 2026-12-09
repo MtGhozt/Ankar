@@ -1,6 +1,8 @@
 # Sidebar features (origin/main)
 
-Inventory of sidebar behaviour on `origin/main` (`src/sidebar.rs`, `src/files.rs`, `src/launchers.rs`, and the sidebar width / profile menu in `src/app.rs`). Step 3 ticks each box when that behaviour is back. This step does not change the UI.
+Inventory of sidebar behaviour on `origin/main` (`src/sidebar.rs`, `src/files.rs`, `src/launchers.rs`, and the sidebar width / profile menu in `src/app.rs`). Step 3 ticks each box when that behaviour is back.
+
+Step 2 shell (partial): the column is flush to the left edge (width clamps 220–420). The hide toggle is in the sidebar top row, not beside ANKAR. New session is a full-width outline pill (label, chord, folder segment). The SESSIONS title is gone. Rows, launchers, and archived are still the previous chrome.
 
 ## New session
 

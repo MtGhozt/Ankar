@@ -267,7 +267,7 @@ impl Launcher {
 impl Config {
     /// Sidebar width in logical px.
     pub fn clamp_sidebar_width(width: f32) -> f32 {
-        width.clamp(180.0, 420.0)
+        width.clamp(220.0, 420.0)
     }
 
     pub fn config_dir() -> anyhow::Result<PathBuf> {
@@ -521,8 +521,8 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_width_is_clamped_to_180_420() {
-        assert_eq!(Config::clamp_sidebar_width(50.0), 180.0);
+    fn sidebar_width_is_clamped_to_220_420() {
+        assert_eq!(Config::clamp_sidebar_width(50.0), 220.0);
         assert_eq!(Config::clamp_sidebar_width(300.0), 300.0);
         assert_eq!(Config::clamp_sidebar_width(900.0), 420.0);
     }

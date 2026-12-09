@@ -82,10 +82,11 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 ## Layout and panels (top to bottom, left to right)
 
 - Top: full-width tab bar (`tab_bar::draw_tab_bar`, hosted by `Panel::top` in `app`, declared
-  before the sidebar, 37 px): toggle at top-left (`strip_slots`), tabs, then "± +N -N", inbox,
+  before the sidebar, 37 px): dot-matrix ANKAR, tabs, then "± +N -N", inbox,
   stats, caption buttons.
-- Left: sidebar (`Panel::left`, width 180..420, persisted): Sessions/Files switch, a search
-  field with a new-session pill, wrapping filter pills, then the session list or the file tree.
+- Left: sidebar (`Panel::left`, flush, width 220..420, persisted): Sessions/Files pill and the
+  hide toggle, a New session pill, an underline search field, wrapping filter pills, then the
+  session list or the file tree.
   Launcher pills and Archived sit on the bottom.
 - Bottom: shell footer (39 px) only when the active tab is a plain shell; the cd picker
   (`dir_picker`) floats above its cwd chip.
