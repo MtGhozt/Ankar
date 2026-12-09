@@ -1,6 +1,5 @@
 use crate::config::Config;
 use crate::dir_picker::{DirPicker, DirPickerChoice};
-use crate::footer::session_status_label;
 use crate::files::{FileTreeSpawn, FileViewer};
 use crate::i18n::{self, t, Key};
 use crate::launchers;
@@ -14,6 +13,7 @@ use egui::{
 };
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// Stable focus id for the sidebar search field.
 #[inline]
@@ -58,6 +58,12 @@ const NEW_H: f32 = 30.0;
 /// Folder/chevron end of the New session pill.
 const FOLDER_SEG: f32 = 40.0;
 const ROW_H: f32 = 40.0;
+/// Session and launcher logos, same size as the Home pills.
+const LOGO_PX: f32 = 20.0;
+/// Compact launcher pill (logo + name).
+const LAUNCHER_H: f32 = 28.0;
+/// Archived footer stays this tall so the drawer toggle keeps its hit target.
+const ARCHIVED_BAND: f32 = 46.0;
 /// Half-width of the widest status mark (three working dots).
 const STATUS_HALF: f32 = 6.0;
 /// Half-width of a 14 px row-action glyph.
@@ -127,6 +133,30 @@ pub fn fit_pills(widths: &[f32], available: f32) -> Vec<Row> {
         });
     }
     rows
+}
+
+/// Pill width: left pad, 20 px logo, gap, name, right pad.
+fn launcher_pill_widths(ui: &Ui, names: &[String]) -> Vec<f32> {
+    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    names
+        .iter()
+        .map(|name| {
+            let text = ui
+                .painter()
+                .layout_no_wrap(name.clone(), font.clone(), ui_theme::TEXT)
+                .size()
+                .x;
+            8.0 + LOGO_PX + 6.0 + text + 10.0
+        })
+        .collect()
+}
+
+fn launcher_block_height(n_rows: usize) -> f32 {
+    if n_rows == 0 {
+        return 0.0;
+    }
+    let n = n_rows as f32;
+    6.0 + n * LAUNCHER_H + (n - 1.0) * PILL_GAP + 6.0
 }
 
 /// Y of the session list when the filter bar occupies `filter_rows` (at least one).
@@ -254,6 +284,9 @@ pub struct SidebarState {
     /// Set by the rename field when it loses focus: `true` commits, `false` (Esc) cancels.
     rename_finished: Option<bool>,
     pub confirm_delete: Option<usize>,
+    /// Relative times (`2m`) share one clock and only move forward once a second.
+    last_relative_tick: Instant,
+    cached_now: Instant,
     pub new_session_picker: DirPicker,
 }
 
@@ -272,8 +305,21 @@ impl Default for SidebarState {
             rename_just_started: false,
             rename_finished: None,
             confirm_delete: None,
+            last_relative_tick: Instant::now(),
+            cached_now: Instant::now(),
             new_session_picker: DirPicker::default(),
         }
+    }
+}
+
+impl SidebarState {
+    /// Same instant for every row in a frame; advances at most once a second.
+    fn now(&mut self) -> Instant {
+        if self.last_relative_tick.elapsed() >= Duration::from_secs(1) {
+            self.cached_now = Instant::now();
+            self.last_relative_tick = self.cached_now;
+        }
+        self.cached_now
     }
 }
 
@@ -298,9 +344,16 @@ pub fn draw(
         panel.y_range(),
         Stroke::new(1.0, ui_theme::BORDER),
     );
-    // midterm footer: launchers y 951–974, archived baseline 1016 in 1033 window → ~92 / ~46 from bottom.
-    let divider_launcher_y = sidebar_rect.bottom() - 92.0;
-    let divider_archived_y = sidebar_rect.bottom() - 46.0;
+    let divider_archived_y = sidebar_rect.bottom() - ARCHIVED_BAND;
+    let launcher_names: Vec<String> = config.launchers.iter().map(|l| l.name.clone()).collect();
+    let launcher_avail = (sidebar_rect.width() - SHELL_PAD * 2.0).max(0.0);
+    let launcher_widths = launcher_pill_widths(ui, &launcher_names);
+    let launcher_rows = if launcher_names.is_empty() {
+        Vec::new()
+    } else {
+        fit_pills(&launcher_widths, launcher_avail)
+    };
+    let divider_launcher_y = divider_archived_y - launcher_block_height(launcher_rows.len());
     let mut activate = None;
     let mut archive_idx = None;
     let mut close_idx = None;
@@ -386,6 +439,9 @@ pub fn draw(
         }
         return;
     }
+    // Ages in the subtitles (`2m`) move once a second. Glyphs themselves stay still.
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    let now = sidebar.now();
     ui.add_space(TOP_GAP);
     let (folder_rect, open_session, open_picker) = draw_new_session(ui, config.language);
     if open_session {
@@ -465,7 +521,47 @@ pub fn draw(
     {
         resp.request_focus();
     }
+    let show_chord = resp.hovered() || resp.has_focus();
     resp.on_hover_text(format!("{} (Ctrl+Shift+L)", t(config.language, Key::FocusSessionSearch)));
+    if show_chord {
+        let chord_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+        let shown_src = if sidebar.search.is_empty() {
+            t(config.language, Key::SearchAgents)
+        } else {
+            sidebar.search.as_str()
+        };
+        let text_w = painter
+            .layout_no_wrap(
+                shown_src.to_owned(),
+                FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+                ui_theme::TEXT,
+            )
+            .size()
+            .x;
+        let text_end = edit_left + text_w;
+        let mut chord = "Ctrl+Shift+L".to_string();
+        let mut chord_w = painter
+            .layout_no_wrap(chord.clone(), chord_font.clone(), ui_theme::TEXT_FAINT)
+            .size()
+            .x;
+        let right = search_rect.right() - 6.0;
+        if right - chord_w < text_end + 8.0 {
+            chord = "⇧^L".into();
+            chord_w = painter
+                .layout_no_wrap(chord.clone(), chord_font.clone(), ui_theme::TEXT_FAINT)
+                .size()
+                .x;
+        }
+        if right - chord_w >= text_end + 6.0 {
+            painter.text(
+                egui::pos2(right, search_rect.center().y),
+                Align2::RIGHT_CENTER,
+                chord,
+                chord_font,
+                ui_theme::TEXT_FAINT,
+            );
+        }
+    }
 
     ui.add_space(BLOCK_GAP);
 
@@ -548,9 +644,9 @@ pub fn draw(
     }
 
     let _ = ui.allocate_exact_size(Vec2::new(list_rect.width(), scroll_h), Sense::hover());
-    let shift = slide * list_rect.height();
-    let sessions_rect = list_rect.translate(Vec2::new(0.0, -shift));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(sessions_rect), |ui| {
+    // The drawer grows over the list. Moving the list up leaves shapes above the panel,
+    // which the layout guard counts even when a clip would hide them.
+    ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
         ui.set_clip_rect(list_rect);
         egui::ScrollArea::vertical()
             .id_salt("sidebar_sessions")
@@ -566,6 +662,7 @@ pub fn draw(
                             config,
                             sidebar,
                             logos,
+                            now,
                             *i,
                             &mut activate,
                             &mut archive_idx,
@@ -607,6 +704,7 @@ pub fn draw(
                             config,
                             sidebar,
                             logos,
+                            now,
                             i,
                             &mut activate,
                             &mut archive_idx,
@@ -661,39 +759,44 @@ pub fn draw(
         if n == 0 {
             return;
         }
-        let pad = ui_theme::CHROME_INSET;
-        let avail = (launcher_rect.width() - pad * 2.0).max(1.0);
-        let n_f = n as f32;
-        let gaps = (n_f - 1.0).max(0.0);
-        let max_side = 16.0_f32.min((launcher_rect.height() - 8.0).max(1.0));
-        let side = if gaps == 0.0 {
-            max_side.min(avail)
-        } else {
-            ((avail - 4.0 * gaps) / n_f).clamp(1.0, max_side)
-        };
-        let gap = if gaps == 0.0 {
-            0.0
-        } else {
-            ((avail - side * n_f) / gaps).clamp(0.0, 8.0)
-        };
-        let y_center = launcher_rect.center().y;
-        let mut x = launcher_rect.left() + pad;
-        for launcher in &launchers {
-            let btn_rect = Rect::from_min_size(
-                egui::pos2(x, y_center - side * 0.5),
-                Vec2::splat(side),
-            );
-            let installed = logos.is_installed(&launcher.command);
-            let resp = ui
-                .interact(btn_rect, ui.scope_id().with(&launcher.name), Sense::click())
-                .on_hover_text(logos.launcher_tooltip(
-                    &launcher.name,
-                    &launcher.command,
-                    &launcher.args,
-                ));
-            ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-            paint_launcher_button(ui, logos, btn_rect, launcher, installed, resp.hovered());
-            if resp.clicked() {
+        let top = launcher_rect.top() + 6.0;
+        let left = launcher_rect.left() + SHELL_PAD;
+        for (r_i, packed) in launcher_rows.iter().enumerate() {
+            let mut x = left;
+            let y = top + r_i as f32 * (LAUNCHER_H + PILL_GAP);
+            for &idx in &packed.indices {
+                let Some(launcher) = launchers.get(idx) else {
+                    continue;
+                };
+                let natural = launcher_widths.get(idx).copied().unwrap_or(0.0);
+                let w = if packed.ellipsis {
+                    launcher_avail
+                } else {
+                    natural.min(launcher_avail)
+                };
+                let btn_rect = Rect::from_min_size(egui::pos2(x, y), Vec2::new(w.max(1.0), LAUNCHER_H));
+                let installed = logos.is_installed(&launcher.command);
+                let resp = ui
+                    .interact(btn_rect, ui.scope_id().with(&launcher.name), Sense::click())
+                    .on_hover_text(logos.launcher_tooltip(
+                        &launcher.name,
+                        &launcher.command,
+                        &launcher.args,
+                    ));
+                ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+                let inner = (w - (8.0 + LOGO_PX + 6.0 + 10.0)).max(0.0);
+                let label = if packed.ellipsis {
+                    ellipsize(
+                        ui,
+                        &launcher.name,
+                        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+                        inner,
+                    )
+                } else {
+                    launcher.name.clone()
+                };
+                paint_launcher_pill(ui, logos, btn_rect, launcher, installed, resp.hovered(), &label);
+                if resp.clicked() {
                 if installed || logos.recheck(&launcher.command) {
                     let _ = launchers::run_launcher(ui.ctx(), workspace, launcher, cwd.clone());
                 } else {
@@ -718,7 +821,8 @@ pub fn draw(
                     );
                 }
             }
-            x += side + gap;
+                x += w + PILL_GAP;
+            }
         }
     });
 
@@ -734,39 +838,67 @@ pub fn draw(
             ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
         {
             let painter = ui.painter();
-            let l = row_layout(arch_row);
-            let text_left = arch_row.left() + 12.0;
-            let text_w = (arch_row.right() - 10.0 - text_left).max(0.0);
-            let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
-            let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+            let y = arch_row.center().y;
             if ui.rect_contains_pointer(arch_row) {
                 let bg = Rect::from_min_max(
-                    egui::pos2(arch_row.left() + 6.0, arch_row.top() + 1.0),
-                    egui::pos2(arch_row.right() - 2.0, arch_row.bottom() - 1.0),
+                    egui::pos2(arch_row.left() + 4.0, arch_row.top() + 1.0),
+                    egui::pos2(arch_row.right() - 4.0, arch_row.bottom() - 1.0),
                 );
                 painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
             }
-            let title = ellipsize(ui, t(config.language, Key::Archived), title_font.clone(), text_w);
+            let chev = if sidebar.show_archived {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            let chev_font = FontId::new(
+                ui_theme::SIZE_UI_SMALL,
+                FontFamily::Name(ui_theme::FONT_ICONS.into()),
+            );
+            let mark = chev.codepoint().to_string();
+            let x0 = arch_row.left() + SHELL_PAD;
             painter.text(
-                egui::pos2(text_left, l.title_y),
+                egui::pos2(x0, y),
+                Align2::LEFT_CENTER,
+                mark,
+                chev_font,
+                ui_theme::TEXT_MUTED,
+            );
+            let text_left = x0 + 16.0;
+            let count_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+            let count = if arch_count > 0 {
+                arch_count.to_string()
+            } else {
+                String::new()
+            };
+            let count_w = if count.is_empty() {
+                0.0
+            } else {
+                painter
+                    .layout_no_wrap(count.clone(), count_font.clone(), ui_theme::TEXT_MUTED)
+                    .size()
+                    .x
+            };
+            let count_x = arch_row.right() - SHELL_PAD;
+            let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+            let title_max = (count_x - count_w - 8.0 - text_left).max(0.0);
+            let title = ellipsize(ui, t(config.language, Key::Archived), title_font.clone(), title_max);
+            painter.text(
+                egui::pos2(text_left, y),
                 Align2::LEFT_CENTER,
                 title,
                 title_font,
                 ui_theme::TEXT,
             );
-            let sub = if arch_count == 0 {
-                t(config.language, Key::NoArchivedSessions).to_string()
-            } else {
-                arch_count.to_string()
-            };
-            let sub = ellipsize(ui, &sub, sub_font.clone(), text_w);
-            painter.text(
-                egui::pos2(text_left, l.sub_y),
-                Align2::LEFT_CENTER,
-                sub,
-                sub_font,
-                ui_theme::TEXT_MUTED,
-            );
+            if !count.is_empty() {
+                painter.text(
+                    egui::pos2(count_x, y),
+                    Align2::RIGHT_CENTER,
+                    count,
+                    count_font,
+                    ui_theme::TEXT_MUTED,
+                );
+            }
         }
         let arch_resp = arch_resp.on_hover_text(t(config.language, Key::Archived));
         ui_theme::paint_focus_if_keyboard(ui.painter(), &arch_resp);
@@ -1372,6 +1504,7 @@ fn draw_session_row(
     config: &Config,
     sidebar: &mut SidebarState,
     logos: &mut LogoAtlas,
+    now: Instant,
     idx: usize,
     activate: &mut Option<usize>,
     archive_idx: &mut Option<usize>,
@@ -1384,8 +1517,8 @@ fn draw_session_row(
     };
     let selected = idx == workspace.active_tab;
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual(tab, config);
-    let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 18.0));
-    let (status_sub, sub, sub_color) = subtitle_for(tab, config.language);
+    let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, LOGO_PX));
+    let sub = row_subtitle(tab, config.language, now);
 
     let full = ui.available_rect_before_wrap();
     let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::click());
@@ -1395,20 +1528,24 @@ fn draw_session_row(
     let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
     let l = row_layout(row_rect);
-    // Icon 26.7 box at x 10.67; glyph ≈18 centered.
-    let icon_rect = Rect::from_center_size(
-        egui::pos2(row_rect.left() + 10.67 + 13.35, l.icon_y),
-        Vec2::splat(26.7),
+    // Hover puts pin + archive where the status glyph sits, on the same centre line.
+    let archive_x = l.status_center.x;
+    let pin_x = archive_x - ACTION_HALF - STATUS_GAP - ACTION_HALF;
+    let glyph_rect = Rect::from_center_size(
+        egui::pos2(row_rect.left() + SHELL_PAD + LOGO_PX * 0.5, l.icon_y),
+        Vec2::splat(LOGO_PX),
     );
     let (title_y, sub_y) = (l.title_y, l.sub_y);
-    let text_left = row_rect.left() + 42.67;
-    let title_end = if row_hovered {
-        l.pin_x - ACTION_HALF - STATUS_GAP
+    let text_left = row_rect.left() + SHELL_PAD + LOGO_PX + 8.0;
+    let text_end = if row_hovered {
+        pin_x - ACTION_HALF - 4.0
     } else {
         l.time_right
     };
-    let text_w = (title_end - text_left).max(0.0);
-    let sub_w = (l.time_right - text_left).max(0.0);
+    let text_w = (text_end - text_left).max(0.0);
+    let sub_w = text_w;
+    let archive_r = Rect::from_center_size(egui::pos2(archive_x, l.icon_y), Vec2::splat(18.0));
+    let pin_r = Rect::from_center_size(egui::pos2(pin_x, l.icon_y), Vec2::splat(18.0));
 
     if sidebar.rename_idx == Some(idx) {
         let edit_rect = Rect::from_min_size(
@@ -1437,10 +1574,9 @@ fn draw_session_row(
 
     {
         let painter = ui.painter();
-        // Hover / selected inset x 6 (spec).
         let bg = Rect::from_min_max(
-            egui::pos2(row_rect.left() + 6.0, row_rect.top() + 1.0),
-            egui::pos2(row_rect.right() - 2.0, row_rect.bottom() - 1.0),
+            egui::pos2(row_rect.left() + 4.0, row_rect.top() + 1.0),
+            egui::pos2(row_rect.right() - 4.0, row_rect.bottom() - 1.0),
         );
         if selected {
             painter.rect_filled(
@@ -1456,7 +1592,6 @@ fn draw_session_row(
             );
         }
 
-        let glyph_rect = Rect::from_center_size(icon_rect.center(), Vec2::splat(18.0));
         if let Some(tex) = logo_tex.as_ref() {
             painter.image(
                 tex.id(),
@@ -1469,46 +1604,48 @@ fn draw_session_row(
                 glyph_rect.center(),
                 Align2::CENTER_CENTER,
                 agent_icon.codepoint().to_string(),
-                FontId::new(18.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
                 agent_color,
             );
         }
-        paint_session_status(ui, l.status_center, tab.status);
+        if !row_hovered {
+            paint_session_status(ui, l.status_center, tab.status);
+        }
 
         if sidebar.rename_idx != Some(idx) {
-            let title = ellipsize(ui, tab.shown_name(), title_font.clone(), text_w);
+            let pin_reserve = if tab.pinned { 16.0 } else { 0.0 };
+            let title = ellipsize(ui, tab.shown_name(), title_font.clone(), (text_w - pin_reserve).max(0.0));
             painter.text(
                 egui::pos2(text_left, title_y),
                 Align2::LEFT_CENTER,
-                title,
-                title_font,
+                title.clone(),
+                title_font.clone(),
                 ui_theme::TEXT,
             );
+            if tab.pinned {
+                let tw = painter
+                    .layout_no_wrap(title, title_font.clone(), ui_theme::TEXT)
+                    .size()
+                    .x;
+                painter.text(
+                    egui::pos2(text_left + tw + 4.0, title_y),
+                    Align2::LEFT_CENTER,
+                    Icon::Pin.codepoint().to_string(),
+                    FontId::new(11.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                    ui_theme::TEXT_MUTED,
+                );
+            }
         }
-        if let Some(status) = status_sub {
-            let label = session_status_label(status, config.language);
-            let sub_text = ellipsize(ui, &label, sub_font.clone(), sub_w);
-            painter.text(
-                egui::pos2(text_left, sub_y),
-                Align2::LEFT_CENTER,
-                sub_text,
-                sub_font.clone(),
-                sub_color,
-            );
-        } else {
-            let sub_text = ellipsize(ui, &sub, sub_font.clone(), sub_w);
-            painter.text(
-                egui::pos2(text_left, sub_y),
-                Align2::LEFT_CENTER,
-                sub_text,
-                sub_font.clone(),
-                sub_color,
-            );
-        }
+        let sub_text = ellipsize(ui, &sub, sub_font.clone(), sub_w);
+        painter.text(
+            egui::pos2(text_left, sub_y),
+            Align2::LEFT_CENTER,
+            sub_text,
+            sub_font,
+            ui_theme::TEXT_MUTED,
+        );
 
         if row_hovered {
-            let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, l.icon_y), Vec2::splat(18.0));
-            let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, l.icon_y), Vec2::splat(18.0));
             let pin_ic = if tab.pinned {
                 Icon::PinOff
             } else {
@@ -1532,8 +1669,6 @@ fn draw_session_row(
     }
 
     if row_hovered {
-        let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, l.icon_y), Vec2::splat(18.0));
-        let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, l.icon_y), Vec2::splat(18.0));
         let pin_tip = if tab.pinned {
             t(config.language, Key::Unpin)
         } else {
@@ -1587,19 +1722,33 @@ fn draw_session_row(
 
 }
 
-fn paint_launcher_button(
+fn paint_launcher_pill(
     ui: &Ui,
     logos: &mut LogoAtlas,
     rect: Rect,
     launcher: &crate::config::Launcher,
     installed: bool,
     hovered: bool,
+    label: &str,
 ) {
     let painter = ui.painter();
-    if hovered {
-        painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::SURFACE_2);
-    }
-    let tex = logos.get(ui.ctx(), launcher.logo_key(), rect.height().min(16.0));
+    let fill = if hovered {
+        ui_theme::SURFACE_2
+    } else {
+        ui_theme::SURFACE_1
+    };
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let ic_rect = Rect::from_center_size(
+        egui::pos2(rect.left() + 8.0 + LOGO_PX * 0.5, rect.center().y),
+        Vec2::splat(LOGO_PX),
+    );
+    let tex = logos.get(ui.ctx(), launcher.logo_key(), LOGO_PX);
     if let Some(tex) = tex {
         let tint = if installed {
             Color32::WHITE
@@ -1608,7 +1757,7 @@ fn paint_launcher_button(
         };
         painter.image(
             tex.id(),
-            rect,
+            ic_rect,
             Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             tint,
         );
@@ -1619,39 +1768,65 @@ fn paint_launcher_button(
             color = color.gamma_multiply(0.45);
         }
         painter.text(
-            rect.center(),
+            ic_rect.center(),
             Align2::CENTER_CENTER,
             ic.codepoint().to_string(),
-            FontId::new(rect.height().min(16.0), FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
             color,
         );
     }
+    painter.text(
+        egui::pos2(rect.left() + 8.0 + LOGO_PX + 6.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        if installed { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
+    );
 }
 
-fn subtitle_for(
-    tab: &crate::layout::Tab,
-    lang: crate::i18n::Language,
-) -> (Option<SessionStatus>, String, Color32) {
-    if let Some(leaf) = tab.cwd.as_ref().and_then(|p| p.file_name()) {
-        let leaf = leaf.to_string_lossy();
-        if !leaf.is_empty() {
-            return (None, leaf.into_owned(), ui_theme::TEXT_MUTED);
-        }
-    }
-    if tab.status == SessionStatus::Finished {
-        if let Some(code) = tab.exit_code.filter(|&c| c != 0) {
-            let text = i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string());
-            return (None, text, ui_theme::TEXT_MUTED);
-        }
-    }
-    let color = if tab.status == SessionStatus::Idle {
-        ui_theme::TEXT_FAINT
-    } else if tab.status == SessionStatus::Waiting {
-        ui_theme::NEEDS
+/// `2m · working`. Activity replaces the status word when it is not a path.
+fn row_subtitle(tab: &crate::layout::Tab, lang: crate::i18n::Language, now: Instant) -> String {
+    let age = relative_time(now.saturating_duration_since(tab.status_changed_at));
+    let detail = if tab.status == SessionStatus::Active {
+        activity_line(tab).map(str::to_string)
     } else {
-        ui_theme::TEXT_MUTED
+        None
     };
-    (Some(tab.status), String::new(), color)
+    let detail = detail.unwrap_or_else(|| match tab.status {
+        SessionStatus::Active => t(lang, Key::Working).to_lowercase(),
+        SessionStatus::Idle => t(lang, Key::Idle).to_lowercase(),
+        SessionStatus::Waiting => t(lang, Key::Waiting).to_lowercase(),
+        SessionStatus::Finished => {
+            if let Some(code) = tab.exit_code.filter(|&c| c != 0) {
+                i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string()).to_lowercase()
+            } else {
+                t(lang, Key::Done).to_lowercase()
+            }
+        }
+    });
+    format!("{age} · {detail}")
+}
+
+fn activity_line(tab: &crate::layout::Tab) -> Option<&str> {
+    let text = tab.activity.as_deref()?.trim();
+    if text.is_empty() || text.chars().nth(1) == Some(':') || text.starts_with(['/', '\\']) {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn relative_time(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h", secs / 3600)
+    } else {
+        format!("{}d", secs / 86400)
+    }
 }
 
 fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus) {

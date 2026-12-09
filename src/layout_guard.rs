@@ -523,7 +523,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "enabled in step 3"]
     fn sidebar_content_stays_inside_the_panel() {
         let widths = [220.0_f32, 280.0, 340.0];
         let mut bad = Vec::new();
