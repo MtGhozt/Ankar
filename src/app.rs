@@ -1,6 +1,7 @@
 use crate::changes::{ChangesAction, ChangesPane, GitWatch};
 use crate::color_check;
 use crate::config::Config;
+use crate::dotmatrix;
 use crate::files::{self, FileViewer};
 use crate::folder_pick;
 use crate::footer::{self, FooterAction, ShellFooter};
@@ -24,7 +25,7 @@ use crate::tab_bar::{
 };
 use crate::ui_theme;
 use egui::{
-    Context, CornerRadius, FontId, Frame, Key, Modifiers, Sense, Stroke, Vec2,
+    Align2, Context, CornerRadius, FontId, Frame, Key, Modifiers, Sense, Shape, Stroke, Vec2,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1777,12 +1778,53 @@ fn pane_under_pointer(
     }
 }
 
-fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect) {
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::ZERO,
-        Stroke::new(ui_theme::STROKE, ui_theme::TEXT.gamma_multiply(0.55)),
-        egui::StrokeKind::Inside,
+fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect, file_count: usize) {
+    const DROP_DOT_PX: f32 = 16.0 / 7.0;
+    const OVERLAY_ALPHA: u8 = 178; // ~70 % of #111
+    const DASH: f32 = 3.0;
+    const GAP: f32 = 4.0;
+
+    let painter = ui.painter();
+    let fill = egui::Color32::from_rgba_unmultiplied(0x11, 0x11, 0x11, OVERLAY_ALPHA);
+    painter.rect_filled(rect, CornerRadius::ZERO, fill);
+
+    let border = Stroke::new(ui_theme::STROKE, ui_theme::TEXT.gamma_multiply(0.55));
+    let tl = rect.left_top();
+    let tr = rect.right_top();
+    let br = rect.right_bottom();
+    let bl = rect.left_bottom();
+    for segment in [
+        [tl, tr],
+        [tr, br],
+        [br, bl],
+        [bl, tl],
+    ] {
+        for shape in Shape::dashed_line(&segment, border, DASH, GAP) {
+            painter.add(shape);
+        }
+    }
+
+    let drop_size = dotmatrix::measure("DROP", DROP_DOT_PX);
+    let sub = if file_count <= 1 {
+        "Paste path".to_owned()
+    } else {
+        format!("Paste {file_count} paths")
+    };
+    let sub_font = FontId::proportional(ui_theme::SIZE_SUB);
+    let sub_h = ui_theme::SIZE_SUB;
+    let gap = 8.0;
+    let block_h = drop_size.y + gap + sub_h;
+    let drop_pos = egui::pos2(
+        rect.center().x - drop_size.x * 0.5,
+        rect.center().y - block_h * 0.5,
+    );
+    dotmatrix::paint(painter, drop_pos, "DROP", DROP_DOT_PX, ui_theme::TEXT);
+    painter.text(
+        egui::pos2(rect.center().x, drop_pos.y + drop_size.y + gap),
+        Align2::CENTER_TOP,
+        sub,
+        sub_font,
+        ui_theme::TEXT_MUTED,
     );
 }
 
@@ -1803,8 +1845,9 @@ fn render_layout(
     let focused = tab.focused_pane;
     let zoom = tab.zoomed_pane;
 
-    let (file_drag_active, pointer, dropped_paths) = ui.ctx().input(|i| {
-        let active = !i.raw.hovered_files.is_empty();
+    let (file_drag_active, pointer, dropped_paths, hover_file_count) = ui.ctx().input(|i| {
+        let hover_file_count = i.raw.hovered_files.len();
+        let active = hover_file_count > 0;
         let pos = i.pointer.interact_pos();
         let paths = i
             .raw
@@ -1813,7 +1856,7 @@ fn render_layout(
             .map(|f| f.path().to_string_lossy().into_owned())
             .filter(|p| !p.is_empty())
             .collect::<Vec<_>>();
-        (active, pos, paths)
+        (active, pos, paths, hover_file_count)
     });
 
     let pane_hit =
@@ -1836,7 +1879,9 @@ fn render_layout(
         }
     }
 
-    let drop_highlight = file_drag_active.then(|| pointer.and_then(pane_hit).map(|(_, r)| r)).flatten();
+    let drop_highlight = file_drag_active
+        .then(|| pointer.and_then(pane_hit).map(|(_, r)| (r, hover_file_count)))
+        .flatten();
 
     let mut dirty = false;
     if crate::layout::collect_leaves(&tab.layout).len() <= 1 {
@@ -1887,8 +1932,8 @@ fn render_layout(
             config,
         );
     }
-    if let Some(hl) = drop_highlight {
-        paint_terminal_drop_highlight(ui, hl);
+    if let Some((hl, count)) = drop_highlight {
+        paint_terminal_drop_highlight(ui, hl, count);
     }
     dirty
 }
