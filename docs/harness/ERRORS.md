@@ -331,3 +331,23 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `jump_offset` puts the row top at one third of the viewport and clamps to the file. Rows are exactly `row_h` tall (no extra vertical spacing); the highlight is that rect. The offset is applied once, after the viewport height is known.
 
 **If it comes back:** Target line centered after Ctrl+Click. `jump_offset_puts_the_row_a_third_down_and_clamps`; `draw_pane` must keep `item_spacing.y = 0` before `show_rows` and `allocate_exact_size` of `row_h`.
+
+## 2026-12-09 — Session context menu items did nothing
+
+**Symptom:** Right-click a session, then Rename, Pin, Archive, or Close. The menu closed and the session did not change. Pin did not move the row into the Pinned group.
+
+**Cause:** `Response::context_menu` closes when the parent row reports `clicked()`, and that close happens before the menu buttons run. Row widgets also used egui's auto id, which changes when a row above adds a hover control, so the open menu was no longer the widget that received the press.
+
+**Fix:** Each row interacts with `Id::unique(("session_row", tab.id))`. The menu is a `Popup` that stays up until an item is chosen; `session_menu_action` maps Pin and Unpin to toggle-pin, which already moves the tab into the pinned group.
+
+**If it comes back:** Menu item click leaves the session where it is. `session_menu_action` tests; `session_context_menu` in `sidebar.rs`.
+
+## 2026-12-09 — Home PINNED ignored pinned sessions
+
+**Symptom:** A pinned session was open, Home PINNED was empty, and RECENT showed one project card whose subtitle was "— · N sessions".
+
+**Cause:** Home built cards only from `config.pinned_projects` and open project names. A session pin lives on the tab (`tab.pinned`), the same flag the sidebar uses. With no git branch the subtitle was an em dash, and the count string was always plural.
+
+**Fix:** PINNED lists pinned sessions, then pinned projects. RECENT lists the other sessions (newest first) and their projects. `card_subtitle` uses the age when there is no branch, and "1 session" / "N sessions".
+
+**If it comes back:** Pinned session missing on Home. `card_subtitle_uses_age_and_a_singular_session`; `home_sections` in `home.rs`.

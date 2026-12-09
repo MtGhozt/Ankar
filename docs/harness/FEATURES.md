@@ -61,8 +61,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   once per minute), time-of-day greeting with the Windows user name, minute tick-ring, rounded
   prompt row (`user@host ~` + `Ctrl+Shift+K` hint). Enter with a command opens a new tab on the
   default shell profile in the active tab's cwd (or `C:\`) and sends the line; Enter on a blank
-  line opens that empty tab only. PINNED / RECENT project cards (branch · sessions or idle; red
-  NEEDS dot on pinned when a tab is Waiting) and launcher pills match the sidebar launchers.
+  line opens that empty tab only. PINNED lists pinned sessions and pinned projects; RECENT lists
+  the other sessions and their projects (same pins as the sidebar). Card subtitle is branch or a
+  relative age, then "1 session" / "N sessions" (idle when empty). Red NEEDS dot on a pinned card
+  when a tab is Waiting. Launcher pills match the sidebar launchers.
   Closing the last terminal tab focuses Home and does not start a shell; a brand-new workspace still
   opens one default shell.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.

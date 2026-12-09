@@ -1602,6 +1602,82 @@ fn draw_group_header(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionMenuItem {
+    Rename,
+    Pin,
+    Unpin,
+    Archive,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionMenuAction {
+    Rename,
+    TogglePin,
+    Archive,
+    Close,
+}
+
+/// Pin and Unpin are one action: flip the session's pin and move it.
+fn session_menu_action(item: SessionMenuItem) -> SessionMenuAction {
+    match item {
+        SessionMenuItem::Rename => SessionMenuAction::Rename,
+        SessionMenuItem::Pin | SessionMenuItem::Unpin => SessionMenuAction::TogglePin,
+        SessionMenuItem::Archive => SessionMenuAction::Archive,
+        SessionMenuItem::Close => SessionMenuAction::Close,
+    }
+}
+
+fn session_menu_label(item: SessionMenuItem, lang: crate::i18n::Language) -> &'static str {
+    match item {
+        SessionMenuItem::Rename => t(lang, Key::Rename),
+        SessionMenuItem::Pin => t(lang, Key::Pin),
+        SessionMenuItem::Unpin => t(lang, Key::Unpin),
+        SessionMenuItem::Archive => t(lang, Key::Archive),
+        SessionMenuItem::Close => t(lang, Key::Close),
+    }
+}
+
+/// Context menu that stays open until the item is chosen.
+/// `Response::context_menu` closes on the parent row's click before the button runs.
+fn session_context_menu(
+    resp: &egui::Response,
+    pinned: bool,
+    lang: crate::i18n::Language,
+) -> Option<SessionMenuItem> {
+    let mut picked = None;
+    let items = [
+        SessionMenuItem::Rename,
+        if pinned { SessionMenuItem::Unpin } else { SessionMenuItem::Pin },
+        SessionMenuItem::Archive,
+        SessionMenuItem::Close,
+    ];
+    egui::Popup::from_response(resp)
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .style(egui::menu::menu_style)
+        .gap(0.0)
+        .open_memory(resp.secondary_clicked().then_some(egui::SetOpenCommand::Bool(true)))
+        .at_pointer_fixed()
+        .show(|ui| {
+            ui.set_min_width(148.0);
+            for item in items {
+                let width = ui.available_width().max(148.0);
+                let button = ui.add(
+                    egui::Button::new(session_menu_label(item, lang)).min_size(egui::vec2(width, 0.0)),
+                );
+                let hit = button.clicked()
+                    || (button.hovered() && ui.input(|i| i.pointer.primary_clicked()));
+                if hit {
+                    picked = Some(item);
+                    ui.close();
+                }
+            }
+        });
+    picked
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_session_row(
     ui: &mut Ui,
@@ -1626,7 +1702,14 @@ fn draw_session_row(
     let sub = row_subtitle(tab, config.language, now);
 
     let full = ui.available_rect_before_wrap();
-    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::click());
+    // Stable id: auto ids shift when a row above adds a hover widget, so the
+    // context menu would close before its item could see the click.
+    let (_, row_rect) = ui.allocate_space(Vec2::new(full.width(), ROW_H));
+    let resp = ui.interact(
+        row_rect,
+        egui::Id::unique(("session_row", tab.id)),
+        Sense::click(),
+    );
     // Not `resp.hovered()`: that turns false while the pointer is on the pin/archive buttons.
     let row_hovered = ui.rect_contains_pointer(resp.rect);
 
@@ -1795,35 +1878,20 @@ fn draw_session_row(
         }
     }
 
-    if resp.clicked() {
-        *activate = Some(idx);
-    }
     if resp.double_clicked() {
         *start_rename = Some(idx);
     }
-    resp.context_menu(|ui| {
-        if ui.button(t(config.language, Key::Rename)).clicked() {
-            *start_rename = Some(idx);
-            ui.close();
+    let picked = session_context_menu(&resp, tab.pinned, config.language);
+    if let Some(item) = picked {
+        match session_menu_action(item) {
+            SessionMenuAction::Rename => *start_rename = Some(idx),
+            SessionMenuAction::TogglePin => *toggle_pin = Some(idx),
+            SessionMenuAction::Archive => *archive_idx = Some(idx),
+            SessionMenuAction::Close => *close_idx = Some(idx),
         }
-        let pin_label = if tab.pinned {
-            t(config.language, Key::Unpin)
-        } else {
-            t(config.language, Key::Pin)
-        };
-        if ui.button(pin_label).clicked() {
-            *toggle_pin = Some(idx);
-            ui.close();
-        }
-        if ui.button(t(config.language, Key::Archive)).clicked() {
-            *archive_idx = Some(idx);
-            ui.close();
-        }
-        if ui.button(t(config.language, Key::Close)).clicked() {
-            *close_idx = Some(idx);
-            ui.close();
-        }
-    });
+    } else if resp.clicked() {
+        *activate = Some(idx);
+    }
 
 }
 
@@ -2181,6 +2249,15 @@ mod tests {
         click(&ctx, &mut sidebar, egui::pos2(l.archive_x, l.icon_y));
         frame(&ctx, &mut sidebar, Vec::new());
         assert!(sidebar.archived.is_empty(), "restore removes the archived row");
+    }
+
+    #[test]
+    fn session_menu_maps_pin_and_unpin_to_one_action() {
+        assert_eq!(session_menu_action(SessionMenuItem::Rename), SessionMenuAction::Rename);
+        assert_eq!(session_menu_action(SessionMenuItem::Pin), SessionMenuAction::TogglePin);
+        assert_eq!(session_menu_action(SessionMenuItem::Unpin), SessionMenuAction::TogglePin);
+        assert_eq!(session_menu_action(SessionMenuItem::Archive), SessionMenuAction::Archive);
+        assert_eq!(session_menu_action(SessionMenuItem::Close), SessionMenuAction::Close);
     }
 
     #[test]

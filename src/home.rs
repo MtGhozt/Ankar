@@ -11,7 +11,7 @@ use crate::ui_theme::{self, Icon};
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Sense, Stroke, Ui, Vec2};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Key/value rows. Battery is omitted when the machine has none.
 /// `None` (first read still running) yields "—" for every value.
@@ -55,6 +55,9 @@ struct ProjectCard {
     name: String,
     subline: String,
     needs: bool,
+    /// `Some` focuses that session. `None` focuses the project group.
+    tab_id: Option<u64>,
+    group: String,
 }
 
 pub fn draw(
@@ -96,7 +99,7 @@ pub fn draw(
             ui.spacing_mut().item_spacing.y = 20.0;
             paint_hero(ui, config.language, hour, minute, content.width());
             prompt_row(ui, workspace, &prompt_host, pause_prompt_focus);
-            let (pinned, recent) = project_cards(workspace, config);
+            let (pinned, recent) = home_sections(workspace, config, Instant::now());
             section_header(ui, &t(config.language, Key::Pinned).to_uppercase());
             card_grid(ui, workspace, &pinned, true, content.width());
             section_header(ui, &t(config.language, Key::HomeRecent).to_uppercase());
@@ -231,63 +234,175 @@ struct ProjAgg {
     repo_path: Option<String>,
     sessions: usize,
     waiting: bool,
+    newest: Instant,
 }
 
-fn project_cards(workspace: &Workspace, config: &Config) -> (Vec<ProjectCard>, Vec<ProjectCard>) {
+/// Project or session card line. A missing branch is the session's age, not "—".
+pub(crate) fn card_subtitle(
+    branch: Option<&str>,
+    sessions: usize,
+    age: Duration,
+    lang: Language,
+) -> String {
+    if sessions == 0 {
+        return t(lang, Key::Idle).to_ascii_lowercase();
+    }
+    let head = branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "—")
+        .map(str::to_string)
+        .unwrap_or_else(|| relative_age(age));
+    format!("{head} · {}", session_count(sessions, lang))
+}
+
+fn relative_age(age: Duration) -> String {
+    let secs = age.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h", secs / 3600)
+    } else {
+        format!("{}d", secs / 86_400)
+    }
+}
+
+fn session_count(n: usize, lang: Language) -> String {
+    match (n, lang) {
+        (1, Language::En) => "1 session".into(),
+        (1, Language::Es) => "1 sesión".into(),
+        (_, other) => fill(other, Key::HomeSessions, "{count}", &n.to_string()),
+    }
+}
+
+fn home_sections(
+    workspace: &Workspace,
+    config: &Config,
+    now: Instant,
+) -> (Vec<ProjectCard>, Vec<ProjectCard>) {
+    let lang = config.language;
     let mut by_name: BTreeMap<String, ProjAgg> = BTreeMap::new();
     for tab in &workspace.tabs {
+        if tab.pinned {
+            continue;
+        }
         let name = project_group_key(&tab.project_key);
         let e = by_name.entry(name).or_insert(ProjAgg {
             repo_path: None,
             sessions: 0,
             waiting: false,
+            newest: tab.status_changed_at,
         });
         e.sessions += 1;
         if tab.status == SessionStatus::Waiting {
             e.waiting = true;
+        }
+        if tab.status_changed_at > e.newest {
+            e.newest = tab.status_changed_at;
         }
         if e.repo_path.is_none() && tab.project_key != "(no project)" {
             e.repo_path = Some(tab.project_key.clone());
         }
     }
 
-    let subline = |agg: &ProjAgg, lang: Language| -> String {
-        if agg.sessions == 0 {
-            return t(lang, Key::Idle).to_ascii_lowercase();
-        }
-        let sessions =
-            fill(lang, Key::HomeSessions, "{count}", &agg.sessions.to_string());
-        let branch = agg
-            .repo_path
-            .as_deref()
-            .and_then(|p| crate::gitinfo::branch(Path::new(p)))
-            .unwrap_or_else(|| "—".into());
-        format!("{branch} · {sessions}")
+    let branch_of = |path: Option<&str>| {
+        path.and_then(|p| crate::gitinfo::branch(Path::new(p)))
     };
 
-    let lang = config.language;
     let mut pinned = Vec::new();
+    for tab in &workspace.tabs {
+        if !tab.pinned {
+            continue;
+        }
+        let group = project_group_key(&tab.project_key);
+        let repo = (tab.project_key != "(no project)").then(|| tab.project_key.clone());
+        pinned.push(ProjectCard {
+            name: tab.shown_name().to_string(),
+            subline: card_subtitle(
+                branch_of(repo.as_deref()).as_deref(),
+                1,
+                now.saturating_duration_since(tab.status_changed_at),
+                lang,
+            ),
+            needs: tab.status == SessionStatus::Waiting,
+            tab_id: Some(tab.id),
+            group,
+        });
+    }
     for name in &config.pinned_projects {
-        let agg = by_name.get(name.as_str()).cloned().unwrap_or(ProjAgg {
-            repo_path: None,
-            sessions: 0,
-            waiting: false,
+        let agg = by_name.get(name.as_str());
+        let sessions = agg.map(|a| a.sessions).unwrap_or(0);
+        // Pinned sessions were left out of `by_name`. Count them too.
+        let pinned_here = workspace.tabs.iter().filter(|t| {
+            t.pinned && project_group_key(&t.project_key) == *name
+        }).count();
+        let sessions = sessions + pinned_here;
+        let waiting = agg.is_some_and(|a| a.waiting)
+            || workspace.tabs.iter().any(|t| {
+                t.pinned
+                    && t.status == SessionStatus::Waiting
+                    && project_group_key(&t.project_key) == *name
+            });
+        let age = workspace
+            .tabs
+            .iter()
+            .filter(|t| project_group_key(&t.project_key) == *name)
+            .map(|t| t.status_changed_at)
+            .max()
+            .map(|at| now.saturating_duration_since(at))
+            .unwrap_or(Duration::ZERO);
+        let repo = agg.and_then(|a| a.repo_path.clone()).or_else(|| {
+            workspace.tabs.iter().find_map(|t| {
+                (project_group_key(&t.project_key) == *name && t.project_key != "(no project)")
+                    .then(|| t.project_key.clone())
+            })
         });
         pinned.push(ProjectCard {
             name: name.clone(),
-            subline: subline(&agg, lang),
-            needs: agg.waiting,
+            subline: card_subtitle(branch_of(repo.as_deref()).as_deref(), sessions, age, lang),
+            needs: waiting,
+            tab_id: None,
+            group: name.clone(),
         });
     }
+
+    let mut recent_tabs: Vec<_> = workspace.tabs.iter().filter(|t| !t.pinned).collect();
+    recent_tabs.sort_by_key(|t| std::cmp::Reverse(t.status_changed_at));
     let mut recent = Vec::new();
-    for (name, agg) in &by_name {
-        if config.pinned_projects.iter().any(|p| p == name) {
-            continue;
-        }
+    for tab in recent_tabs {
+        let group = project_group_key(&tab.project_key);
+        let repo = (tab.project_key != "(no project)").then(|| tab.project_key.clone());
+        recent.push(ProjectCard {
+            name: tab.shown_name().to_string(),
+            subline: card_subtitle(
+                branch_of(repo.as_deref()).as_deref(),
+                1,
+                now.saturating_duration_since(tab.status_changed_at),
+                lang,
+            ),
+            needs: false,
+            tab_id: Some(tab.id),
+            group,
+        });
+    }
+    let mut projects: Vec<_> = by_name
+        .iter()
+        .filter(|(name, _)| !config.pinned_projects.iter().any(|p| p == *name))
+        .collect();
+    projects.sort_by_key(|(_, agg)| std::cmp::Reverse(agg.newest));
+    for (name, agg) in projects {
         recent.push(ProjectCard {
             name: name.clone(),
-            subline: subline(agg, lang),
+            subline: card_subtitle(
+                branch_of(agg.repo_path.as_deref()).as_deref(),
+                agg.sessions,
+                now.saturating_duration_since(agg.newest),
+                lang,
+            ),
             needs: false,
+            tab_id: None,
+            group: name.clone(),
         });
     }
     (pinned, recent)
@@ -317,9 +432,10 @@ fn card_grid(
                 if i >= cards.len() {
                     break;
                 }
-                let name = cards[i].name.clone();
+                let tab_id = cards[i].tab_id;
+                let group = cards[i].group.clone();
                 if project_card(ui, &cards[i], pinned, card_w).clicked() {
-                    focus_project(workspace, &name);
+                    focus_home_card(workspace, tab_id, &group);
                 }
                 i += 1;
             }
@@ -360,6 +476,17 @@ fn project_card(ui: &mut Ui, card: &ProjectCard, pinned: bool, width: f32) -> eg
         ui_theme::TEXT_MUTED,
     );
     resp
+}
+
+fn focus_home_card(workspace: &mut Workspace, tab_id: Option<u64>, group: &str) {
+    if let Some(id) = tab_id {
+        if let Some(i) = workspace.tabs.iter().position(|t| t.id == id) {
+            workspace.active_tab = i;
+            workspace.showing_home = false;
+            return;
+        }
+    }
+    focus_project(workspace, group);
 }
 
 fn focus_project(workspace: &mut Workspace, group: &str) {
@@ -630,6 +757,36 @@ mod tests {
         assert_eq!(command_bytes("   \t"), None);
         assert_eq!(command_bytes("dir"), Some(b"dir\r".to_vec()));
         assert_eq!(command_bytes("echo hi"), Some(b"echo hi\r".to_vec()));
+    }
+
+    #[test]
+    fn card_subtitle_uses_age_and_a_singular_session() {
+        let m = Duration::from_secs(90);
+        assert_eq!(
+            card_subtitle(None, 1, m, Language::En),
+            "1m · 1 session"
+        );
+        assert_eq!(
+            card_subtitle(Some("—"), 1, m, Language::En),
+            "1m · 1 session"
+        );
+        assert_eq!(
+            card_subtitle(None, 2, m, Language::En),
+            "1m · 2 sessions"
+        );
+        assert_eq!(
+            card_subtitle(Some("main"), 2, Duration::from_secs(5), Language::En),
+            "main · 2 sessions"
+        );
+        assert_eq!(card_subtitle(None, 0, m, Language::En), "idle");
+        assert_eq!(
+            card_subtitle(None, 1, m, Language::Es),
+            "1m · 1 sesión"
+        );
+        assert_eq!(
+            card_subtitle(None, 3, Duration::from_secs(3), Language::Es),
+            "3s · 3 sesiones"
+        );
     }
 
     #[test]
