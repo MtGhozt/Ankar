@@ -98,14 +98,30 @@ fn heat_level(n: u32, max: u32) -> u8 {
     1 + ((n as u64 * 4 - 1) / max as u64).min(3) as u8
 }
 
-fn heat_color(level: u8) -> Color32 {
-    match level {
-        0 => crate::ui_theme::SURFACE_2,
-        1 => crate::ui_theme::TEXT_FAINT,
-        2 => crate::ui_theme::TEXT_MUTED,
-        3 => crate::ui_theme::TEXT.gamma_multiply(0.75),
-        _ => crate::ui_theme::TEXT,
+const HEAT_LO: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+const HEAT_HI: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
+
+fn lerp_channel(a: u8, b: u8, t: f32) -> u8 {
+    ((a as f32) + (b as f32 - a as f32) * t).round() as u8
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    Color32::from_rgb(
+        lerp_channel(a.r(), b.r(), t),
+        lerp_channel(a.g(), b.g(), t),
+        lerp_channel(a.b(), b.b(), t),
+    )
+}
+
+fn heat_color(level: u8, peak_cell: bool) -> Color32 {
+    if level == 0 {
+        return HEAT_LO;
     }
+    if peak_cell && level >= 4 {
+        return crate::ui_theme::NEEDS;
+    }
+    let t = (level as f32 / 4.0).clamp(0.0, 1.0);
+    lerp_color(HEAT_LO, HEAT_HI, t)
 }
 
 /// Busiest `(weekday Mon=0, hour, events)`; the first one wins a tie.
@@ -276,7 +292,7 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
         .hover_pos()
         .and_then(|p| heat_cell_at(p.x - origin.x, p.y - origin.y, lay.cell, lay.cell, lay.gap));
 
-    let corner = ((lay.cell * 0.17).round() as u8).max(1);
+    let dot_r = lay.cell * 0.38;
     let painter = ui.painter();
     for (wd, row) in snap.activity.iter().enumerate() {
         let y = origin.y + wd as f32 * (lay.cell + lay.gap);
@@ -290,10 +306,12 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
         );
         for (h, &n) in row.iter().enumerate() {
             let x = origin.x + h as f32 * (lay.cell + lay.gap);
-            let r = Rect::from_min_size(pos2(x, y), Vec2::splat(lay.cell));
-            painter.rect_filled(r, CornerRadius::same(corner), heat_color(heat_level(n, max)));
+            let center = pos2(x + lay.cell * 0.5, y + lay.cell * 0.5);
+            let level = heat_level(n, max);
+            let peak_cell = max > 0 && n == max && wd == best_wd && h == best_h;
+            painter.circle_filled(center, dot_r, heat_color(level, peak_cell));
             if hovered == Some((wd, h)) {
-                painter.rect_stroke(r, CornerRadius::same(corner), Stroke::new(1.0, MUTED), egui::StrokeKind::Inside);
+                painter.circle_stroke(center, dot_r, Stroke::new(1.0, MUTED));
             }
         }
     }
@@ -319,9 +337,9 @@ pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: 
         .text(pos2(grid_right, ly), Align2::RIGHT_CENTER, more, font.clone(), MUTED)
         .left()
         - lay.gap;
+    let leg_r = HEAT_LEGEND_SQ * 0.38;
     for level in (0..5u8).rev() {
-        let sq = Rect::from_center_size(pos2(x - half_sq, ly), Vec2::splat(HEAT_LEGEND_SQ));
-        painter.rect_filled(sq, CornerRadius::same(corner), heat_color(level));
+        painter.circle_filled(pos2(x - half_sq, ly), leg_r, heat_color(level, false));
         x -= HEAT_LEGEND_STEP;
     }
     painter.text(

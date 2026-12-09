@@ -212,9 +212,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   under 900 two, otherwise four side by side with the charts. UI scroll areas (sidebar sessions and
   archived drawer, settings, agent usage, etc.) use thin floating scroll bars (4 px, 7 px on hover,
   dim dormant handle, right content margin); the terminal grid does not.
-  Charts (`stats/charts.rs`): tokens by day, **When they work** 7×24 heatmap with square cells that
-  scale with card width (9–14 px cells, fixed 9–10 px labels); tables (`stats/tables.rs`):
-  MODELS (top 6 + "N more"), AGENTS. Agent row click filters the whole page. Ankar "agent time"
+  Charts (`stats/charts.rs`): tokens by day, **When they work** 7×24 heatmap with circular cells on
+  the gray ramp `#262626`→`#EDEDED` (busiest hour red); cells scale with card width (9–14 px,
+  fixed 9–10 px labels). Dot-matrix page title, KPI values, and section headers; active-time KPI
+  shows a tick ring; range pills invert when selected. Tables (`stats/tables.rs`): MODELS (top 6 +
+  "N more"), **BY AGENT** rows of dots (task count at end; tooltips keep input/output/time). Agent
+  row click filters the whole page. Ankar "agent time"
   counts launcher tabs only, keyed by launcher name, using OSC 7501 state when the shell reports it.
 
 ## Distribution

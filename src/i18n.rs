@@ -195,6 +195,7 @@ pub enum Key {
     StatsColInput,
     StatsColOutput,
     StatsColTasks,
+    #[allow(dead_code)]
     StatsColTime,
     ConfirmMultilinePaste,
     HomeRecent,
@@ -599,7 +600,7 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::StatsTokensByDay => ("TOKENS BY DAY", "TOKENS POR DÍA"),
         Key::StatsWhenTheyWork => ("WHEN THEY WORK", "CUÁNDO TRABAJAN"),
         Key::StatsModels => ("MODELS", "MODELOS"),
-        Key::StatsAgents => ("AGENTS", "AGENTES"),
+        Key::StatsAgents => ("BY AGENT", "POR AGENTE"),
         Key::StatsAgentsHint => (
             "click one to see only its usage",
             "pulsa uno para ver solo su uso",

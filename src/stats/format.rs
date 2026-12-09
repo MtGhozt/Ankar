@@ -54,6 +54,23 @@ pub fn format_hours_short(secs: u64) -> String {
     }
 }
 
+/// Dot-matrix friendly active-time label (mockup-style `36H 12M`).
+pub fn format_active_time_dm(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}S")
+    } else if secs < 3600 {
+        format!("{}M", secs / 60)
+    } else {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m == 0 {
+            format!("{h}H")
+        } else {
+            format!("{h}H {m}M")
+        }
+    }
+}
+
 pub fn format_pct_delta(pct: Option<f64>) -> Option<String> {
     let p = pct?;
     if !p.is_finite() {

@@ -10,7 +10,9 @@ use crate::ui_theme;
 use egui::{pos2, Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Sense, Ui, Vec2};
 
 
-const ROW_H: f32 = 20.5;
+const ROW_H: f32 = 26.0;
+const AGENT_DOT_R: f32 = 2.0;
+const AGENT_DOT_PITCH: f32 = 5.0;
 const NUM_COL_W: f32 = 58.0;
 const BAR_NUM_GAP: f32 = 10.0;
 const TOP_MODELS: usize = 6;
@@ -22,14 +24,6 @@ fn model_cols(lang: Language) -> [&'static str; 3] {
         i18n::t(lang, Key::StatsColInput),
         i18n::t(lang, Key::StatsColOutput),
         i18n::t(lang, Key::StatsColTasks),
-    ]
-}
-
-fn agent_cols(lang: Language) -> [&'static str; 3] {
-    [
-        i18n::t(lang, Key::StatsColInput),
-        i18n::t(lang, Key::StatsColOutput),
-        i18n::t(lang, Key::StatsColTime),
     ]
 }
 
@@ -196,20 +190,6 @@ fn family_shares(models: &[ModelRow]) -> Vec<(Family, u64)> {
 }
 
 /// Token total for bar scaling; rows without positive tokens get no bar.
-fn agent_weight(a: &AgentRow) -> (bool, u64) {
-    match a.tokens.as_ref().map(Tokens::total) {
-        Some(t) if t > 0 => (true, t),
-        _ => (false, 0),
-    }
-}
-
-fn agent_bar_frac(has_tokens: bool, weight: u64, max_tokens: u64) -> Option<f32> {
-    if !has_tokens || weight == 0 || max_tokens == 0 {
-        return None;
-    }
-    Some(weight as f32 / max_tokens as f32)
-}
-
 fn is_selected(filter: Option<&AgentFilter>, a: &AgentRow) -> bool {
     AgentFilter::allows(filter, a.source, &a.name) && filter.is_some()
 }
@@ -277,6 +257,24 @@ fn paint_bar(ui: &Ui, c: &Cols, y: f32, frac: f32, color: Color32) {
     let w = (frac.clamp(0.0, 1.0) * span).min(span);
     let r = Rect::from_min_size(pos2(c.bar_l, y - 3.0), Vec2::new(w, 6.0));
     ui.painter().rect_filled(r, CornerRadius::same(3), color);
+}
+
+fn paint_agent_dot_rows(ui: &Ui, left: f32, right: f32, y: f32, frac: f32, color: Color32) {
+    let span = right - left;
+    if span < 8.0 || frac <= 0.0 {
+        return;
+    }
+    let cols = ((span / AGENT_DOT_PITCH).floor() as usize).max(1);
+    let lit = ((frac.clamp(0.0, 1.0) * cols as f32).round() as usize).min(cols);
+    let row_off = AGENT_DOT_PITCH * 0.55;
+    let painter = ui.painter();
+    for row in 0..2u32 {
+        let cy = y + (row as f32 - 0.5) * row_off;
+        for i in 0..lit {
+            let cx = left + AGENT_DOT_R + i as f32 * AGENT_DOT_PITCH;
+            painter.circle_filled(pos2(cx, cy), AGENT_DOT_R, color);
+        }
+    }
 }
 
 fn paint_numbers(ui: &Ui, c: &Cols, y: f32, vals: [String; 3], color: Color32) {
@@ -385,27 +383,17 @@ pub(super) fn draw_agents(
         i18n::t(config.language, Key::StatsAgentsHint),
         width,
     );
-    header_row(ui, agent_cols(config.language), width);
     if loading && snap.agents.is_empty() {
         placeholder_rows(ui, width, LOAD_AGENT_ROWS);
         return;
     }
-    let max_tokens = snap
-        .agents
-        .iter()
-        .filter_map(|a| {
-            let (has, w) = agent_weight(a);
-            has.then_some(w)
-        })
-        .max()
-        .unwrap_or(0);
+    let max_tasks = snap.agents.iter().map(|a| a.tasks).max().unwrap_or(0);
     for a in &snap.agents {
         let (rect, resp) =
             ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click());
         let selected = is_selected(filter.as_ref(), a);
         let dim = filter.is_some() && !selected;
         let fade = |c: Color32| if dim { c.gamma_multiply(0.4) } else { c };
-        let c = cols(rect);
         let y = rect.center().y;
         if selected || resp.hovered() {
             let bg = if selected { ui_theme::SURFACE_2 } else { ui_theme::HOVER };
@@ -443,22 +431,29 @@ pub(super) fn draw_agents(
             }
         }
         let name_x = rect.left() + 22.0;
-        let name = truncate_to(&a.name, c.bar_l - name_x - 6.0);
+        let num_w = 40.0;
+        let bar_r = rect.right() - num_w;
+        let name_max = (bar_r - name_x - 12.0).max(24.0);
+        let name = truncate_to(&a.name, name_max);
+        let name_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap(name.clone(), FontId::proportional(12.0), Color32::WHITE)
+                .size()
+                .x
+        });
         ui.painter()
-            .text(pos2(name_x, y), Align2::LEFT_CENTER, name, FontId::proportional(12.0), fade(TEXT));
+            .text(pos2(name_x, y), Align2::LEFT_CENTER, &name, FontId::proportional(12.0), fade(TEXT));
 
-        let (has_tokens, w) = agent_weight(a);
-        if let Some(frac) = agent_bar_frac(has_tokens, w, max_tokens) {
-            paint_bar(ui, &c, y, frac, fade(ui_theme::TEXT));
+        let bar_l = name_x + name_w + 10.0;
+        if max_tasks > 0 && a.tasks > 0 {
+            let frac = a.tasks as f32 / max_tasks as f32;
+            paint_agent_dot_rows(ui, bar_l, bar_r, y, frac, fade(ui_theme::TEXT));
         }
-        let tok = |f: fn(&Tokens) -> u64| {
-            a.tokens.as_ref().map_or_else(|| "—".to_string(), |t| format_tokens(f(t)))
-        };
-        paint_numbers(
-            ui,
-            &c,
-            y,
-            [tok(|t| t.input), tok(|t| t.output), format_hours_short(a.busy_secs)],
+        let count = format_with_commas(a.tasks);
+        ui.painter().text(
+            pos2(rect.right() - 4.0, y),
+            Align2::RIGHT_CENTER,
+            count,
+            FontId::proportional(12.0),
             fade(TEXT),
         );
 
@@ -552,14 +547,6 @@ mod tests {
     fn shares_group_by_family_and_drop_empty_ones() {
         let models = vec![model("anthropic", "a", 30), model("x", "claude-b", 70), model("google", "g", 0)];
         assert_eq!(family_shares(&models), vec![(Family::Anthropic, 100)]);
-    }
-
-    #[test]
-    fn agent_bar_frac_skips_zero_tokens() {
-        assert_eq!(agent_bar_frac(false, 0, 100), None);
-        assert_eq!(agent_bar_frac(true, 0, 100), None);
-        assert_eq!(agent_bar_frac(true, 50, 0), None);
-        assert_eq!(agent_bar_frac(true, 50, 100), Some(0.5));
     }
 
     #[test]

@@ -1,7 +1,10 @@
 //! Agent usage panel — layout matched to midudev's stats mockup (egui Painter only).
 
 use super::charts;
-use super::format::{format_hours_short, format_pct_delta, format_tokens, format_with_commas};
+use super::format::{
+    format_active_time_dm, format_hours_short, format_pct_delta, format_tokens, format_with_commas,
+};
+use crate::dotmatrix;
 use super::loader::{StatsLoader, StatsRange};
 use super::{tables, AgentFilter, StatsSnapshot};
 use crate::config::Config;
@@ -23,12 +26,15 @@ use std::time::{Duration, Instant};
 const BG: Color32 = ui_theme::BG;
 const CARD_BG: Color32 = ui_theme::SURFACE_1;
 const SEG_BG: Color32 = ui_theme::SURFACE_1;
-const SEG_ACTIVE: Color32 = ui_theme::SURFACE_2;
 const BADGE_POS_FG: Color32 = ui_theme::TEXT;
 const BADGE_POS_BG: Color32 = ui_theme::SURFACE_2;
 const BADGE_NEG_FG: Color32 = ui_theme::TEXT_MUTED;
 const BADGE_NEG_BG: Color32 = ui_theme::SURFACE_1;
-const SPARK_BAR: Color32 = ui_theme::TEXT_FAINT;
+const PILL_ACTIVE_BG: Color32 = ui_theme::TEXT;
+const PILL_ACTIVE_FG: Color32 = ui_theme::BG;
+const STATS_TITLE_DOT_PX: f32 = 3.2;
+const STATS_SECTION_DOT_PX: f32 = 2.35;
+const STATS_VALUE_DOT_PX: f32 = 3.0;
 pub struct StatsPanel {
     pub open: bool,
     pub range: StatsRange,
@@ -377,22 +383,49 @@ fn layout_tier(content_w: f32) -> LayoutTier {
 }
 const GAP: f32 = 12.0;
 const KPI_GAP: f32 = 11.0;
-const KPI_H: f32 = 105.0;
+const KPI_H: f32 = 92.0;
 /// Inner margin (2 x 12) plus the 1 px stroke on both sides of a box.
 const BOX_PAD: f32 = 26.0;
 
+fn dotmatrix_fits(text: &str, dot_px: f32) -> bool {
+    dotmatrix::measure(text, dot_px).y >= 16.0
+        && text
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || ":.,-/%+!? ".contains(c))
+}
+
+fn paint_dotmatrix_upper(painter: &egui::Painter, pos: egui::Pos2, text: &str, dot_px: f32, color: Color32) {
+    let upper: String = text.chars().map(|c| c.to_ascii_uppercase()).collect();
+    dotmatrix::paint(painter, pos, &upper, dot_px, color);
+}
+
 /// Title on the left, `right` on the right, inside `width`. Does not use `ui.horizontal`.
 pub(super) fn title_row(ui: &mut Ui, width: f32, title: &str, right: &str) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(0.0), 16.0), Sense::hover());
-    let font = FontId::proportional(11.0);
-    ui.painter().text(
-        rect.left_center(),
-        Align2::LEFT_CENTER,
-        title,
-        font.clone(),
-        MUTED,
-    );
-    ui.painter().text(rect.right_center(), Align2::RIGHT_CENTER, right, font, MUTED);
+    let title_h = dotmatrix::measure(title, STATS_SECTION_DOT_PX)
+        .y
+        .max(16.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(0.0), title_h), Sense::hover());
+    let painter = ui.painter();
+    if dotmatrix_fits(title, STATS_SECTION_DOT_PX) {
+        paint_dotmatrix_upper(painter, rect.left_top(), title, STATS_SECTION_DOT_PX, TEXT);
+    } else {
+        painter.text(
+            rect.left_center(),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(11.0),
+            TEXT,
+        );
+    }
+    if !right.is_empty() {
+        painter.text(
+            rect.right_center(),
+            Align2::RIGHT_CENTER,
+            right,
+            FontId::proportional(11.0),
+            MUTED,
+        );
+    }
 }
 
 /// One row of fixed-width cells. `left_to_right(Min)` so the row stays as tall as its
@@ -507,14 +540,18 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
                         for r in StatsRange::all().into_iter().rev() {
                             let active = panel.range == r;
                             let resp = Frame::NONE
-                                .fill(if active { SEG_ACTIVE } else { Color32::TRANSPARENT })
+                                .fill(if active {
+                                    PILL_ACTIVE_BG
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
                                 .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
                                 .inner_margin(Margin::symmetric(8, 2))
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(r.label(lang))
                                             .size(12.0)
-                                            .color(if active { TEXT } else { MUTED }),
+                                            .color(if active { PILL_ACTIVE_FG } else { MUTED }),
                                     );
                                 })
                                 .response
@@ -556,7 +593,12 @@ fn draw_header(
     sub: &str,
     lang: Language,
 ) -> bool {
-    let header_h = if stack { 76.0 } else { 44.0 };
+    let title_line = dotmatrix::measure("AGENT USAGE", STATS_TITLE_DOT_PX).y;
+    let header_h = if stack {
+        title_line + 40.0
+    } else {
+        title_line.max(34.0)
+    };
     let header_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(width, header_h));
     let mut close = false;
     ui.scope_builder(
@@ -571,11 +613,14 @@ fn draw_header(
         |ui| {
             ui.spacing_mut().item_spacing = leaf_spacing;
             let mut titles = |ui: &mut Ui| {
-                ui.label(RichText::new(t(lang, Key::AgentUsage)).size(14.0).color(TEXT));
+                let main = t(lang, Key::AgentUsage).to_uppercase();
+                let (title_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), title_line), Sense::hover());
+                paint_dotmatrix_upper(ui.painter(), title_rect.left_top(), &main, STATS_TITLE_DOT_PX, TEXT);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(sub).size(12.0).color(MUTED));
+                    ui.label(RichText::new(sub).size(11.0).color(MUTED));
                     if ui
-                        .add(egui::Button::new(RichText::new("↻").size(14.0).color(MUTED)).frame(false))
+                        .add(egui::Button::new(RichText::new("↻").size(12.0).color(MUTED)).frame(false))
                         .on_hover_text(t(lang, Key::Refresh))
                         .clicked()
                     {
@@ -637,23 +682,9 @@ fn draw_kpi_row(
     }
 }
 
-enum SparkKind {
-    Input,
-    Output,
-    Tasks,
-    Hours,
-}
-
 /// Card `i` of the top row.
-fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: usize, w: f32, lang: Language) {
-    let kind = match i {
-        0 => SparkKind::Input,
-        1 => SparkKind::Output,
-        2 => SparkKind::Tasks,
-        _ => SparkKind::Hours,
-    };
-    let spark = spark_series(snap, range, kind);
-    let (title, value, delta, sub, tip) = match (i, snap) {
+fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, _range: StatsRange, i: usize, w: f32, lang: Language) {
+    let (title, value, delta, sub, tip, tick_ring, tick_minute) = match (i, snap) {
         (0, Some(snap)) => (
             t(lang, Key::InputTokens),
             format_tokens(snap.tokens.input),
@@ -665,6 +696,8 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
                 format_tokens(snap.tokens.cache_read),
                 format_tokens(snap.tokens.cache_write)
             ),
+            false,
+            0,
         ),
         (1, Some(snap)) => (
             t(lang, Key::OutputTokens),
@@ -675,6 +708,8 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
                 format_tokens(snap.tokens.output.checked_div(snap.steps).unwrap_or(0))
             ),
             "Assistant output tokens (OpenCode)".into(),
+            false,
+            0,
         ),
         (2, Some(snap)) => (
             t(lang, Key::Tasks),
@@ -685,32 +720,29 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
                 "OpenCode+cursor sessions {} · Ankar starts {}",
                 snap.sessions, snap.ankar_starts
             ),
+            false,
+            0,
         ),
-        (_, Some(snap)) => (
-            t(lang, Key::AgentTime),
-            {
-                let secs = super::summed_busy_secs(&snap.agents);
-                if secs < 3600 {
-                    format_hours_short(secs)
-                } else if secs >= 10 * 3600 {
-                    format!("{:.0} h", secs as f64 / 3600.0)
-                } else {
-                    format!("{:.1} h", secs as f64 / 3600.0)
-                }
-            },
-            snap.delta_hours_pct,
-            // Concurrency is not tracked, so say only what is known.
-            match snap.agents.len() {
-                1 => "1 agent".to_string(),
-                n => format!("{n} agents"),
-            },
-            format!(
-                "Ankar busy {} · OpenCode {:.1} h · cursor-agent {:.1} h",
-                format_hours_short(snap.ankar_busy_secs),
-                snap.opencode_hours,
-                snap.cursor_hours
-            ),
-        ),
+        (_, Some(snap)) => {
+            let secs = super::summed_busy_secs(&snap.agents);
+            (
+                t(lang, Key::AgentTime),
+                format_active_time_dm(secs),
+                snap.delta_hours_pct,
+                match snap.agents.len() {
+                    1 => "1 agent".to_string(),
+                    n => format!("{n} agents"),
+                },
+                format!(
+                    "Ankar busy {} · OpenCode {:.1} h · cursor-agent {:.1} h",
+                    format_hours_short(snap.ankar_busy_secs),
+                    snap.opencode_hours,
+                    snap.cursor_hours
+                ),
+                true,
+                ((secs / 60) % 60) as u32,
+            )
+        }
         _ => (
             match i {
                 0 => t(lang, Key::InputTokens),
@@ -722,9 +754,11 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, range: StatsRange, i: 
             None,
             "…".into(),
             String::new(),
+            false,
+            0,
         ),
     };
-    metric_card(ui, w, &value, delta, &sub, &spark, title, &tip);
+    metric_card(ui, w, &value, delta, &sub, title, &tip, tick_ring, tick_minute);
 }
 
 /// Two bordered boxes. Equal `columns` stack; unequal columns sit on one row.
@@ -778,9 +812,10 @@ fn metric_card(
     value: &str,
     delta: Option<f64>,
     sub: &str,
-    spark: &[f32],
     title: &str,
     tip: &str,
+    tick_ring: bool,
+    tick_minute: u32,
 ) {
     let (card, response) = ui.allocate_exact_size(Vec2::new(width, KPI_H), Sense::hover());
     let mut title_right = card.right() - 12.0;
@@ -830,56 +865,46 @@ fn metric_card(
         },
     );
     let painter = ui.painter();
+    let value_top = card.top() + 30.0;
+    if dotmatrix_fits(value, STATS_VALUE_DOT_PX) {
+        paint_dotmatrix_upper(
+            painter,
+            egui::pos2(card.left() + 12.0, value_top),
+            value,
+            STATS_VALUE_DOT_PX,
+            TEXT,
+        );
+    } else {
+        painter.text(
+            egui::pos2(card.left() + 12.0, value_top),
+            Align2::LEFT_TOP,
+            value,
+            FontId::proportional(22.0),
+            TEXT,
+        );
+    }
     painter.text(
-        egui::pos2(card.left() + 12.0, card.top() + 32.0),
-        Align2::LEFT_TOP,
-        value,
-        FontId::proportional(26.0),
-        TEXT,
-    );
-    painter.text(
-        egui::pos2(card.left() + 12.0, card.top() + 60.0),
+        egui::pos2(card.left() + 12.0, card.top() + 58.0),
         Align2::LEFT_TOP,
         sub,
         FontId::proportional(11.0),
         MUTED,
     );
-    let spark_rect = Rect::from_min_max(
-        egui::pos2(card.left() + 12.0, card.top() + 73.0),
-        egui::pos2(card.right() - 12.0, card.top() + 94.0),
-    );
-    paint_sparkline(ui, spark_rect, spark);
+    if tick_ring {
+        let ring_r = 22.0f32.min((card.height() - 24.0) * 0.5);
+        let center = egui::pos2(card.right() - 12.0 - ring_r, card.center().y + 4.0);
+        ui_theme::paint_tick_ring(
+            painter,
+            center,
+            ring_r,
+            tick_minute,
+            ui_theme::TEXT_FAINT,
+            TEXT,
+        );
+    }
     if !tip.is_empty() {
         response.on_hover_text(tip);
     }
-}
-
-fn paint_sparkline(ui: &Ui, rect: Rect, values: &[f32]) {
-    if values.is_empty() {
-        return;
-    }
-    let max = values.iter().cloned().fold(0.0_f32, f32::max).max(1.0);
-    let n = values.len();
-    let gap = 2.0;
-    let bar_w = ((rect.width() - gap * (n as f32 - 1.0)) / n as f32).max(1.0);
-    let painter = ui.painter();
-    for (i, v) in values.iter().enumerate() {
-        let h = if *v > 0.0 {
-            (v / max) * rect.height()
-        } else {
-            0.0
-        };
-        let x = rect.left() + i as f32 * (bar_w + gap);
-        let r = Rect::from_min_max(
-            egui::pos2(x, rect.bottom() - h),
-            egui::pos2(x + bar_w, rect.bottom()),
-        );
-        painter.rect_filled(r, CornerRadius::same(1), SPARK_BAR);
-    }
-}
-
-fn spark_slot_count(range: StatsRange) -> usize {
-    range.days().map(|d| d as usize).unwrap_or(30).min(30)
 }
 
 pub(super) fn ordered_range_days(n: usize) -> Vec<String> {
@@ -897,28 +922,6 @@ pub(super) fn ordered_range_days(n: usize) -> Vec<String> {
     out
 }
 
-fn spark_series(snap: Option<&StatsSnapshot>, range: StatsRange, kind: SparkKind) -> Vec<f32> {
-    let n = spark_slot_count(range);
-    let ordered = ordered_range_days(n);
-    let pairs: Vec<(String, f32)> = snap
-        .map(|s| {
-            s.days
-                .iter()
-                .map(|d| {
-                    let v = match kind {
-                        SparkKind::Input => d.input as f32,
-                        SparkKind::Output => d.output as f32,
-                        SparkKind::Tasks => d.tasks as f32,
-                        SparkKind::Hours => d.busy_secs as f32,
-                    };
-                    (d.day.clone(), v)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    bucket_daily_spark(&ordered, &pairs)
-}
-
 /// Badge colours from a percent delta (`None` when there is no prior window).
 fn delta_badge_colors(pct: Option<f64>) -> Option<(Color32, Color32)> {
     let p = pct?;
@@ -930,16 +933,6 @@ fn delta_badge_colors(pct: Option<f64>) -> Option<(Color32, Color32)> {
     } else {
         Some((BADGE_NEG_BG, BADGE_NEG_FG))
     }
-}
-
-/// One spark value per calendar day in `ordered_days`; missing days → `0.0`.
-fn bucket_daily_spark(ordered_days: &[String], values: &[(String, f32)]) -> Vec<f32> {
-    use std::collections::HashMap;
-    let map: HashMap<&str, f32> = values.iter().map(|(d, v)| (d.as_str(), *v)).collect();
-    ordered_days
-        .iter()
-        .map(|d| map.get(d.as_str()).copied().unwrap_or(0.0))
-        .collect()
 }
 
 fn cache_subtext(snap: &StatsSnapshot) -> String {
@@ -1011,14 +1004,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn bucket_daily_spark_fills_gaps() {
-        let days = vec![
-            "2025-01-01".into(),
-            "2025-01-02".into(),
-            "2025-01-03".into(),
-        ];
-        let vals = vec![("2025-01-01".into(), 10.0), ("2025-01-03".into(), 7.0)];
-        assert_eq!(bucket_daily_spark(&days, &vals), vec![10.0, 0.0, 7.0]);
-    }
 }
