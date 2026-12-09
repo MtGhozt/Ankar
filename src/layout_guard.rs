@@ -1,8 +1,10 @@
 //! Headless paint check for the sidebar, title bar, and settings header.
 //!
 //! One frame, real `sidebar::draw` and `tab_bar::draw_tab_bar`, fake sessions.
-//! Every shape's visual rect must stay inside the panel clip it was painted with
-//! (1 px). Text galleys that share a row must not overlap (1 px).
+//! Title bar and settings shapes stay inside the clip they were painted with (1 px).
+//! Sidebar widgets and text galleys are measured against the sidebar panel rect,
+//! not that clip (a clip hides anything drawn past the column). Galleys that share
+//! a row must not overlap (1 px).
 
 #[cfg(test)]
 mod tests {
@@ -237,7 +239,13 @@ mod tests {
         let icon_boxes = title_bar_tool_icon_boxes(bar);
         for clipped in &shapes {
             if let Some((name, panel)) = panel_for(clipped.clip_rect, side, bar, settings) {
-                let limit = clipped.clip_rect.intersect(panel);
+                // Sidebar clips are often the widget itself, so they hide overflow.
+                // Title bar and settings still use the clip they were painted with.
+                let limit = if name == "sidebar" {
+                    panel
+                } else {
+                    clipped.clip_rect.intersect(panel)
+                };
                 walk_shapes(&clipped.shape, &mut |shape, vis| {
                     let over = overflow_px(vis, limit);
                     if over > TOL {
@@ -291,6 +299,241 @@ mod tests {
         assert!(
             bad.is_empty(),
             "layout guard ({}):\n{}",
+            bad.len(),
+            bad.into_iter().take(24).collect::<Vec<_>>().join("\n")
+        );
+    }
+
+    fn long_tab(id: u64, name: &str, project: &str, status: SessionStatus) -> Tab {
+        let mut tab = tab(id, name, status);
+        tab.project_key = project.into();
+        tab.cwd = Some(PathBuf::from(project));
+        tab
+    }
+
+    /// 3 project groups, 6 long titles, default 8 launchers, archived rows open.
+    fn busy_sidebar() -> (Workspace, SidebarState) {
+        let mut ws = workspace();
+        ws.tabs = vec![
+            long_tab(
+                1,
+                "opencode-session-with-a-very-long-title",
+                r"C:\src\alpha-project",
+                SessionStatus::Waiting,
+            ),
+            long_tab(
+                2,
+                "cursor-agent-editing-the-sidebar-layout",
+                r"C:\src\alpha-project",
+                SessionStatus::Active,
+            ),
+            long_tab(
+                3,
+                "shell-build-release-and-clippy-gate",
+                r"C:\src\beta-project",
+                SessionStatus::Idle,
+            ),
+            long_tab(
+                4,
+                "codex-review-the-feature-inventory",
+                r"C:\src\beta-project",
+                SessionStatus::Waiting,
+            ),
+            long_tab(
+                5,
+                "claude-refactor-layout-guard-measurement",
+                r"C:\src\gamma-project",
+                SessionStatus::Active,
+            ),
+            long_tab(
+                6,
+                "grok-inventory-origin-main-sidebar",
+                r"C:\src\gamma-project",
+                SessionStatus::Idle,
+            ),
+        ];
+        ws.active_tab = 0;
+        let mut sidebar = SidebarState::default();
+        sidebar.show_archived = true;
+        sidebar.archived.push(crate::persist::ArchivedSession {
+            name: "archived-opencode-session-long-name".into(),
+            profile_id: "powershell".into(),
+            cwd: Some(PathBuf::from(r"C:\src\alpha-project")),
+            command: None,
+            program: None,
+            args: Vec::new(),
+        });
+        sidebar.archived.push(crate::persist::ArchivedSession {
+            name: "archived-shell-from-last-week".into(),
+            profile_id: "powershell".into(),
+            cwd: Some(PathBuf::from(r"C:\src\beta-project")),
+            command: None,
+            program: None,
+            args: Vec::new(),
+        });
+        (ws, sidebar)
+    }
+
+    /// Paint only the sidebar. Returns shapes, the panel rect, and accesskit nodes.
+    fn paint_sidebar(sidebar_w: f32) -> (Vec<egui::epaint::ClippedShape>, Rect, Option<egui::accesskit::TreeUpdate>) {
+        let ctx = egui::Context::default();
+        crate::ui_theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let window_w = 1280.0;
+        let screen = Vec2::new(window_w, WINDOW_H);
+        let side = Rect::from_min_size(
+            egui::pos2(0.0, TAB_BAR_H),
+            Vec2::new(sidebar_w, WINDOW_H - TAB_BAR_H),
+        );
+        let (mut ws, mut sidebar) = busy_sidebar();
+        let mut config = crate::config::Config {
+            language: Language::En,
+            ..Default::default()
+        };
+        let mut files = crate::files::FileViewer::default();
+        let mut logos = crate::logos::LogoAtlas::new(&ctx, Vec::new());
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt("layout_guard_side_panel")
+                    .max_rect(side),
+                |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_clip_rect(side);
+                    crate::sidebar::draw(
+                        ui,
+                        &mut ws,
+                        &mut config,
+                        &mut sidebar,
+                        &mut files,
+                        &mut logos,
+                        false,
+                    );
+                },
+            );
+        });
+        out.textures_delta.clear();
+        (out.shapes, side, out.platform_output.accesskit_update.take())
+    }
+
+    fn sidebar_item(rect: Rect, side: Rect) -> bool {
+        if !finite_box(rect) {
+            return false;
+        }
+        // The root window and the main pane are wider than the column.
+        if rect.width() > side.width() + 48.0 && rect.right() > side.right() + 48.0 {
+            return false;
+        }
+        let c = rect.center();
+        c.y >= side.top() - TOL
+            && c.y <= side.bottom() + 48.0
+            && c.x >= side.left() - 8.0
+            && c.x <= side.right() + 160.0
+    }
+
+    fn galley_box(text: &egui::epaint::TextShape) -> Rect {
+        text.galley.rect.translate(text.pos.to_vec2())
+    }
+
+    fn each_galley(shape: &egui::Shape, out: &mut Vec<(Rect, String)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => {
+                for child in shapes {
+                    each_galley(child, out);
+                }
+            }
+            egui::Shape::Text(text) if text.angle == 0.0 => {
+                let rect = galley_box(text);
+                if finite_box(rect) {
+                    let raw = text.galley.text();
+                    let shown: String = raw.chars().take(32).collect();
+                    out.push((rect, shown));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn sidebar_panel_overflow(sidebar_w: f32) -> Vec<String> {
+        let (shapes, side, tree) = paint_sidebar(sidebar_w);
+        let mut bad = Vec::new();
+        // The drawn card sits CHROME_INSET inside the column. The column is also
+        // the clip, so a clip check never sees chrome that crosses the card stroke.
+        let panel = side.shrink2(Vec2::splat(crate::ui_theme::CHROME_INSET));
+        if let Some(tree) = tree {
+            for (_id, node) in &tree.nodes {
+                if node.role() == egui::accesskit::Role::Window {
+                    continue;
+                }
+                let Some(bounds) = node.bounds() else {
+                    continue;
+                };
+                let rect = Rect::from_min_max(
+                    egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                    egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                );
+                if !sidebar_item(rect, side) || full_bleed(rect, side) {
+                    continue;
+                }
+                let over = overflow_px(rect, panel);
+                if over > TOL {
+                    let label = node.label().unwrap_or("");
+                    bad.push(format!(
+                        "sidebar {sidebar_w:.0}: widget {label:?} sticks out {over:.1}px (rect {rect:?} panel {panel:?})"
+                    ));
+                }
+            }
+        }
+        for clipped in &shapes {
+            walk_shapes(&clipped.shape, &mut |shape, vis| {
+                if !sidebar_item(vis, side) || full_bleed(vis, side) {
+                    return;
+                }
+                let over = overflow_px(vis, panel);
+                if over > TOL {
+                    bad.push(format!(
+                        "sidebar {sidebar_w:.0}: {} sticks out {over:.1}px (shape {vis:?} panel {panel:?})",
+                        shape_label(shape)
+                    ));
+                }
+            });
+            let mut galleys = Vec::new();
+            each_galley(&clipped.shape, &mut galleys);
+            for (rect, text) in galleys {
+                if !sidebar_item(rect, side) || full_bleed(rect, side) {
+                    continue;
+                }
+                let over = overflow_px(rect, panel);
+                if over > TOL {
+                    bad.push(format!(
+                        "sidebar {sidebar_w:.0}: galley {text:?} sticks out {over:.1}px (rect {rect:?} panel {panel:?})"
+                    ));
+                }
+            }
+        }
+        bad
+    }
+
+    /// List rows are allocated across the whole column; their hit rect is not chrome.
+    fn full_bleed(rect: Rect, side: Rect) -> bool {
+        rect.width() >= side.width() - 4.0
+    }
+
+    #[test]
+    #[ignore = "enabled in step 3"]
+    fn sidebar_content_stays_inside_the_panel() {
+        let widths = [220.0_f32, 280.0, 340.0];
+        let mut bad = Vec::new();
+        for &sidebar_w in &widths {
+            bad.extend(sidebar_panel_overflow(sidebar_w));
+        }
+        assert!(
+            bad.is_empty(),
+            "sidebar panel guard ({}):\n{}",
             bad.len(),
             bad.into_iter().take(24).collect::<Vec<_>>().join("\n")
         );

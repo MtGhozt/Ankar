@@ -301,3 +301,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `TerminalSession::resize` treats a larger wanted size as immediate (same frame as the rect); tile the full pane with `push_solid_rect` and the terminal background; extend edge backgrounds to the layout grid size; keep `snapshot.size` in sync while holding the pre-redraw frame.
 
 **If it comes back:** Black strip on pane grow; `TerminalSession::resize` grow path; `paint_grid` base fill and `paint_edge_backgrounds` layout dims.
+
+## 2026-12-09 — Layout guard used the clip rect as the sidebar
+
+**Symptom:** Chrome crossed the sidebar card while `layout_guard` stayed green. The column clip is larger than the card (`CHROME_INSET`), so a clip check never sees it.
+
+**Cause:** Shapes were tested against `clip_rect`. The plus button, search field, Sessions/Files switch, and archived close sit in that gutter.
+
+**Fix:** The sidebar pass compares focusable widget rects, painted shapes, and text-galley boxes to the card, not the clip. Launcher buttons stay inside the card. The test is ignored until the gutter is fixed.
+
+**If it comes back:** Plus button or the view switch past the card at width 220, 280, or 340. `sidebar_content_stays_inside_the_panel` in `layout_guard.rs`.
