@@ -91,10 +91,10 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
   (`dir_picker`) floats above its cwd chip.
 - Centre: the tab's split tree (`render_layout`), and, when open for this tab, one right-hand
   pane (`files::pane_split`): the file viewer or the changes pane (`changes.rs`).
-- `changes::GitWatch` (owned by the app) follows the active tab's project key and feeds the
-  footer, the tab-bar button and the changes pane.
-- Right pane slot (`pane_tab`): viewer, changes or stats panel (`StatsPanel::draw_pane`); `stats/charts.rs` and `stats/tables.rs` draw its sections.
+- `changes::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
+- Right pane slot: viewer, changes, or stats panel (`stats/` charts and tables).
 - Overlays: palette, inbox panel, zoom toast, colour check, 1 px window outline.
+- Headless: `layout_guard.rs` clip/galley checks for sidebar, tab bar, settings header (TESTING.md).
 
 ## Persistence and files on disk
 

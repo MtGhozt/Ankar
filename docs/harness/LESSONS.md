@@ -100,3 +100,9 @@ Print results with `Write-Host`, or let the function's output reach the caller. 
 The v0.1.2 CI run failed with makensis "Can't open output file" because `dist` is gitignored and makensis does not create OutFile's directory (fixed in `aeef86c`).
 
 Keep the `New-Item dist` step before makensis in `release.yml`. Never point `OutFile` at a directory the workflow does not create.
+
+## 2026-12-09 — Tests passed but UI overflowed; added headless layout guard
+
+Prompt 47 shipped sidebar and title-bar polish; `cargo test` was green but filter pills, icons, and settings header still drew past panel clips in the real window.
+
+After chrome layout changes, add or extend `src/layout_guard.rs` (shapes inside clip rects, galley non-overlap, 16 px title-bar icon boxes) and run it in the gate.

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Chrome layout (prompt 47):** sidebar filter pills and project headers use normal UI type; measured dot-matrix **SESSIONS** header; coloured launcher logos; centred row hover actions. Title bar: cluster-sized track, larger tabs, ellipsis + marquee, vector settings/stats/inbox icons (16 px, 1.5 px strokes). Settings header stack and visible off-state toggles. Headless `layout_guard` catches panel overflow and overlapping galleys.
 - **New look:** Nothing-style tokens across remaining chrome — Settings (outline tab pills, uppercase section labels), command palette (uppercase groups), file viewer header, changes pane (pill Commit, uppercase section title, focus rings on header icons), multiline-paste and update popovers (`#111` cards, 14 px radius, pill actions). Keyboard focus ring is white **1.5 px** (`ui_theme::FOCUS_STROKE`).
 - **Chrome polish:** Centered title pills in a `#111` track; dot-matrix title-bar icons; sidebar mockup layout (wrapping filter pills, static working dots, launcher dot-glyphs without badge rings); shell footer dot-matrix status words; agent-usage and stats dotted bars; terminal drag-and-drop overlay shows the pending action. `docs/harness/DESIGN.md` documents pills, sidebar rows, glyphs, and status words.
 - Multiline paste no longer asks first: `confirm_multiline_paste` is off by default (Settings → General toggle, EN/ES); the dialog now opens with no focus ring until Tab/arrows.

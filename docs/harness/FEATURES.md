@@ -113,9 +113,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Width 180..420 px, drag the edge, persisted in config.toml.
 - Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
   recomputed when any tab's cwd changes (OSC 7). Pinned group first.
-- Rows: two lines centred, time right-aligned at the edge, pin/archive on hover left of it.
-- New session button, search (Ctrl+Shift+L) and All/Waiting/Working pills keep their natural
-  width; only the rows grow with the sidebar.
+- Rows: two lines; pin, archive, and the status mark share one vertical centre on the right (hover).
+- New session button, search (Ctrl+Shift+L), and All/Waiting/Working pills (UI label + count,
+  wrap then count-only) keep their natural width; only the rows grow with the sidebar.
+  **SESSIONS** uses   measured dot-matrix; project headers dim uppercase UI type; coloured launcher logos.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
   lets you navigate up. Home (`%USERPROFILE%`) and a current-tab-folder button sit together.
   Browse-only tree, gitignored entries dimmed; selected-row highlight lines up with the indent;
@@ -173,14 +174,13 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Chrome
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
-  **ANKAR**, sidebar toggle, and a `#111` pill track (active tab `#EDEDED` / black text); close
-  caption hover is red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
-- Sessions sidebar: `#111` rounded panel, dot-matrix uppercase section and group titles
-  (accented names use the UI font), session rows with a dim cwd or status line and a
-  right-side glyph (working = three static dots, waiting = red, idle = gray, exited = hollow).
-  Filter pills size to their text, wrap, and fall back to counts when a label does not fit one row;
-  **Waiting** / **Working** labels use dot-matrix when the full pill row fits.
-  Search and new-session share one row. Launcher strip: monochrome dot glyphs in pills, no badge ring.
+  **ANKAR**, sidebar toggle, and a `#111` pill track sized to the tab cluster (active tab
+  `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is
+  red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
+- Sessions sidebar: `#111` rounded panel; measured dot-matrix **SESSIONS**; dim uppercase UI
+  project headers; session rows with cwd/status and centred pin/archive/status on the right.
+  Filter pills are UI type (label + count), wrap, then count-only when narrow. Search and
+  new-session share one row. Launcher strip: coloured logos in square pills.
   Working terminal pane sits in a rounded `#000`
   frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (IDLE /
   WAITING / WORKING / EXITED; red for Waiting only). Notifications inbox rows use a dot-matrix
@@ -190,15 +190,15 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus
   (white focus ring), Enter activates the focused control, Esc closes. Tab in a focused terminal
   still goes to the shell.
-- Right of the tabs: dot-matrix gear / chart / inbox icons (dim, `#EDEDED` on hover; inbox red dot
-  when it has notifications), then "± +N -N" (in a git repo), caption buttons. Debug builds show a
-  small dot-matrix **DEV** badge. Config, sessions, logs, and update state live under
+- Right of the tabs: vector settings (tick-ring gear), stats (dotted bar chart), and inbox (bell)
+  icons — 16 px box, 1.5 px stroke, dim, `#EDEDED` on hover; inbox red dot when it has
+  notifications — then "± +N -N" (in a git repo), caption buttons. Debug builds show a small
+  dot-matrix **DEV** badge. Config, sessions, logs, and update state live under
   `%APPDATA%\Ankar-dev` in debug instead of `%APPDATA%\ankar`.
-- Title tabs are width-to-title pills (min/max, ellipsis) in one centered `#111` track; active pill
-  is light gray with dark text; **+** sits inside the track.
 - Settings & shortcuts (title-bar gear or Ctrl+,): opens in the **right split pane** like agent
-  usage (Home or the active tab). Shortcuts / General outline pills inside the pane; Esc or the
-  header **×** closes. Clickable controls use the pointing-hand cursor.
+  usage (Home or the active tab). Measured header stack; Shortcuts / General outline pills; off
+  toggles stay visible; Esc or the header **×** closes. Clickable controls use the pointing-hand
+  cursor.
   Shortcuts tab lists every app chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`

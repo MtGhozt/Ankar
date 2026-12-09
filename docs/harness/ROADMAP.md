@@ -48,6 +48,12 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 - Tab bar title pills, sidebar overflow fixes, footer/status dot-matrix words, dotted stats bars, drag-drop overlay; `DESIGN.md` anatomy + `docs/ram.md` § prompt 46 idle readings. Not verified by eye end-to-end.
 
+## Done (prompt 47 — chrome layout)
+
+- Sidebar UI-font filter pills, measured **SESSIONS**, UI project headers, coloured launchers,
+  centred row actions. Title bar cluster track, tab marquee, vector 16 px tool icons. Settings
+  measured header and off toggles. `layout_guard.rs` headless clip/galley guard. Not verified by eye.
+
 ## Done (prompt 43 — idle CPU / RAM / links)
 
 - Unfocused and minimized idle CPU ~0% (job completion port, no idle repaint timer;
