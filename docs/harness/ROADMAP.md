@@ -83,7 +83,7 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 - Window pops were not reproduced. Guard in place: minimized or tiny frames never resize the
   terminals; a DPI change applies the new grid at once. If pops remain, the log says when.
-- No file watcher crate: git facts refresh by polling every 5 s and right after an action.
+- Git facts come from a Win32 directory watch (work tree and `.git`), debounced, plus a 60 s focused fallback. No watcher crate.
 - Discard all keeps untracked files (`git reset --hard`); revert deletes one untracked file.
 - Inbox lists agent-done and non-zero exits only; agents have no "needs input" report.
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.

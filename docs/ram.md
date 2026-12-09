@@ -266,3 +266,13 @@ Notes:
 
 - Under the **&lt; 100 MB** Private goal for 3 tabs (vs § baseline **96.3** and prompt 46 **94.5**).
 - Home-only and split focused/unfocused CPU were not re-measured in this pass.
+
+## Idle CPU 2026-12-09 (prompt 44)
+
+Same counter as § Idle CPU 2026-12-06: `Get-Process` `TotalProcessorTime` over 10 s, 16 logical processors, percent of one core then of the machine. Release `ankar.exe`, `--window-size=1280x800`, isolated APPDATA (`check_updates = false`), one shell in this repo. After: the window was the foreground window (`GetForegroundWindow`). Before is the prompt 43 focused sample (the 5 s poll); that binary was replaced by this build, so it was not sampled again. Not verified by eye.
+
+| State | Before (5 s poll) | After (directory watch) |
+|---|---|---|
+| Focused | 1.41% / 0.088% | 0.16% / 0.01% |
+
+After was 15.625 ms in 10 s (0.16% of one core), under the 0.3% target. A focused sample before the watcher dropped `git status`'s own index rewrite was about 30% of one core (one extra status in the window).

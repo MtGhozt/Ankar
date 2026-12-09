@@ -11,6 +11,7 @@ mod dir_picker;
 mod dotmatrix;
 mod folder_pick;
 mod footer;
+mod git_watch;
 mod gitinfo;
 mod home;
 mod i18n;

@@ -755,7 +755,13 @@ impl eframe::App for AnkarApp {
             Some(shown) if t.cwd.as_ref() != Some(shown) => persist::project_key_for(Some(shown)),
             _ => t.project_key.clone(),
         });
-        self.git.refresh(ui.ctx(), project_key.as_deref());
+        let mut open_keys: Vec<String> = self.workspace.tabs.iter().map(|t| t.project_key.clone()).collect();
+        if let Some(key) = &project_key {
+            if !open_keys.iter().any(|k| k == key) {
+                open_keys.push(key.clone());
+            }
+        }
+        self.git.refresh(ui.ctx(), project_key.as_deref(), &open_keys);
         let git = self.git.snapshot();
         let active_id = self.workspace.active_tab().map(|t| t.id);
         let changes_shown = self.changes.open && self.pane_tab.is_some() && self.pane_tab == active_id;

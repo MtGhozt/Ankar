@@ -361,3 +361,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** PINNED lists pinned sessions, then pinned projects. RECENT lists the other sessions (newest first) and their projects. `card_subtitle` uses the age when there is no branch, and "1 session" / "N sessions".
 
 **If it comes back:** Pinned session missing on Home. `card_subtitle_uses_age_and_a_singular_session`; `home_sections` in `home.rs`.
+
+## 2026-12-09 — Focused idle CPU was the 5 s git poll
+
+**Symptom:** With a quiet shell focused, Ankar used about 1.4% of one core. Unfocused was about 0%.
+
+**Cause:** `GitWatch` ran `git status` every 5 s while the window was focused.
+
+**Fix:** One `ankar-git` thread per open repo waits on `ReadDirectoryChangesW` for the work tree and `.git`. Events only under `.git/objects`, `target/`, or `node_modules/` do not refresh. A real change runs git after 300 ms, off the UI thread, and repaints only if the branch or file list changed. A 60 s poll remains while focused. The thread stops when the last tab for that root closes.
+
+**If it comes back:** Focused idle near 1% of one core with a quiet tree. `git_watch` debounce and the post-status event drain; `docs/ram.md` § Idle CPU 2026-12-09.

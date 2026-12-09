@@ -87,8 +87,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Plain shells take the name/icon of the agent running inside them (process snapshot).
 - Status: Idle (no dot) until the first work; Working while an agent reports it (OSC 7501)
   or, after Enter, while a child prints; Waiting once that work stops; Finished on exit.
-  An unfocused or minimized window does not schedule redraws. While it is focused, git still
-  refreshes every 5 s and repaints only if the branch or file list changed. The terminal cursor
+  An unfocused or minimized window does not schedule redraws. Git refreshes when the work tree
+  or `.git` changes (object, target, and node_modules churn ignored) and on a 60 s fallback while
+  focused, and repaints only if the branch or file list changed. The terminal cursor
   does not blink. Sidebar ages ("12s") advance on the next redraw.
 - A pane whose process exited is dimmed with "Process exited (code N) - Enter to restart";
   Enter starts that same program again.
@@ -171,7 +172,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Binary file - no diff available". File column on the right scrolls to a card.
 - Commit is `git commit -a -m`; Push asks first; Create PR opens
   `github.com/<owner>/<repo>/compare/<branch>` in the browser. All git runs on threads; facts
-  refresh every 5 s and right after an action.
+  refresh when watched files change, with a 60 s fallback, and right after an action.
 
 ## Chrome
 

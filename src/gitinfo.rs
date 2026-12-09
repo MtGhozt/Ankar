@@ -14,7 +14,7 @@ pub fn parse_head(head: &str) -> Option<String> {
 }
 
 /// `<root>/.git`, or where a worktree's `.git` file points.
-fn git_dir(root: &Path) -> Option<PathBuf> {
+pub(crate) fn git_dir(root: &Path) -> Option<PathBuf> {
     let dot = root.join(".git");
     if dot.is_dir() {
         return Some(dot);

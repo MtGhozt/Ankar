@@ -15,7 +15,7 @@ after pinned and other saved tabs are restored.
 | `ankar-pty-<id>` loop | alacritty `EventLoop` | reads ConPTY through `OscTap`, feeds `Term` |
 | `ankar-pty-<id>` events | `TerminalSession::spawn` | answers queries (`PtyWrite`, colours, size), flags bell/exit/output |
 | file load | `FileViewer::open_path` | read capped file, syntect highlight, send `LoadResult` |
-| `ankar-git` | `changes::GitWatch::refresh` | `.git/HEAD`, `git status -z` + `git diff --numstat -z HEAD`, every 5 s while the window is focused; repaint only when the result changes |
+| `ankar-git` | `git_watch::GitWatch` | one thread per open repo: `ReadDirectoryChangesW` on the work tree and `.git`; debounced git status off the UI thread; 60 s focused fallback; repaint only when the result changes |
 | `ankar-procs` | `procs::ensure_watcher` | job completion port; one Toolhelp snapshot when a shell child starts or exits |
 | `ankar-git-diff` | `ChangesPane::ensure_diffs` | one `git diff HEAD -- <file>` per file while the pane is open |
 | `ankar-git-job` | `ChangesPane::start` | commit, push, open PR URL, revert, discard all |

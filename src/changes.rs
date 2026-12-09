@@ -10,10 +10,9 @@ use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Sense, Strok
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const GIT_EVERY: Duration = Duration::from_secs(5);
 const HEADER_H: f32 = 36.0;
 const BAR_ROW_H: f32 = 34.0;
 const CARD_HEAD_H: f32 = 30.0;
@@ -26,119 +25,7 @@ const MESSAGE_FOR: Duration = Duration::from_secs(8);
 
 // --- Git watcher -------------------------------------------------------------------------
 
-/// What the last git refresh saw for the active tab's repo.
-#[derive(Clone, Default)]
-pub struct GitSnapshot {
-    pub root: Option<PathBuf>,
-    pub branch: Option<String>,
-    pub changes: Option<Arc<Vec<FileChange>>>,
-    /// Bumped whenever branch or changes differ from the previous refresh.
-    pub generation: u64,
-}
-
-impl GitSnapshot {
-    pub fn totals(&self) -> Option<(usize, u32, u32)> {
-        self.changes.as_deref().map(|c| gitinfo::totals(c))
-    }
-}
-
-#[derive(Default)]
-struct WatchState {
-    key: Option<String>,
-    snap: GitSnapshot,
-    running: bool,
-    /// The poll thread, so a commit can wake it before the 5 s park ends.
-    poke: Option<std::thread::Thread>,
-}
-
-/// Polls git for the active tab's project every few seconds on an `ankar-git` thread.
-#[derive(Default)]
-pub struct GitWatch {
-    state: Arc<Mutex<WatchState>>,
-}
-
-impl GitWatch {
-    /// `project_key` is the active tab's git root (else cwd); `None` with no tab.
-    pub fn refresh(&self, ctx: &egui::Context, project_key: Option<&str>) {
-        let Ok(mut s) = self.state.lock() else {
-            return;
-        };
-        if s.key.as_deref() != project_key {
-            let root = project_key.map(PathBuf::from).filter(|r| r.join(".git").exists());
-            let generation = s.snap.generation + 1;
-            s.key = project_key.map(str::to_owned);
-            s.snap = GitSnapshot { root, generation, ..GitSnapshot::default() };
-            if let Some(thread) = &s.poke {
-                thread.unpark();
-            }
-        }
-        if s.running {
-            return;
-        }
-        s.running = true;
-        let (state, ctx) = (self.state.clone(), ctx.clone());
-        let spawned = std::thread::Builder::new().name("ankar-git".into()).spawn(move || {
-            if let Ok(mut guard) = state.lock() {
-                guard.poke = Some(std::thread::current());
-            }
-            loop {
-                // Idle and minimized stay asleep. A visible focused window still refreshes every 5 s.
-                if crate::window_watch::is_minimized() || !crate::window_watch::is_focused() {
-                    std::thread::park_timeout(Duration::from_secs(1));
-                    continue;
-                }
-                let (root, key) = {
-                    let Ok(guard) = state.lock() else { break };
-                    let Some(root) = guard.snap.root.clone() else {
-                        drop(guard);
-                        std::thread::park_timeout(GIT_EVERY);
-                        continue;
-                    };
-                    (root, guard.key.clone())
-                };
-                let branch = gitinfo::branch(&root);
-                let changes = gitinfo::changes(&root);
-                let mut changed = false;
-                let superseded = {
-                    let Ok(mut guard) = state.lock() else { break };
-                    let same = guard.key == key && guard.snap.root.as_deref() == Some(root.as_path());
-                    if same {
-                        if guard.snap.branch != branch || guard.snap.changes.as_deref() != changes.as_ref() {
-                            guard.snap.generation = guard.snap.generation.saturating_add(1);
-                            changed = true;
-                        }
-                        guard.snap.branch = branch;
-                        guard.snap.changes = changes.map(Arc::new);
-                    }
-                    !same
-                };
-                if superseded {
-                    continue;
-                }
-                if changed {
-                    crate::window_watch::wake(&ctx);
-                }
-                std::thread::park_timeout(GIT_EVERY);
-            }
-        });
-        if spawned.is_err() {
-            s.running = false;
-        }
-    }
-
-    pub fn snapshot(&self) -> GitSnapshot {
-        self.state.lock().map(|s| s.snap.clone()).unwrap_or_default()
-    }
-
-    /// Next `refresh` runs git now (after a commit, revert or discard).
-    pub fn invalidate(&self) {
-        if let Ok(s) = self.state.lock() {
-            if let Some(thread) = &s.poke {
-                thread.unpark();
-            }
-        }
-    }
-}
+pub use crate::git_watch::{GitSnapshot, GitWatch};
 
 // --- Diff parsing ------------------------------------------------------------------------
 
