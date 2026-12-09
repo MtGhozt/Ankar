@@ -28,6 +28,20 @@ const FONT_FAMILY: egui::FontFamily = egui::FontFamily::Monospace;
 pub struct TerminalView;
 
 impl TerminalView {
+    /// Explorer drag-and-drop onto a pane (same path quoting as clipboard file paste).
+    pub(crate) fn paste_file_paths(
+        ui: &Ui,
+        session: &mut TerminalSession,
+        paths: &[String],
+        confirm_multiline: bool,
+    ) {
+        let safe::PasteAction::Paths(text) = safe::paste_action(false, paths, false) else {
+            return;
+        };
+        let mode = session.snapshot().mode;
+        offer_paste(ui, session, mode, &text, confirm_multiline);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         ui: &mut Ui,

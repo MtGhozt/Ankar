@@ -1593,6 +1593,77 @@ fn paint_pane_zoom_chip(ui: &egui::Ui, pane_rect: egui::Rect) -> bool {
     resp.clicked()
 }
 
+const PANE_DIVIDER_HIT: f32 = 5.0;
+
+fn split_pane_child_rects(
+    rect: egui::Rect,
+    direction: SplitDir,
+    ratio: f32,
+) -> (egui::Rect, egui::Rect) {
+    match direction {
+        SplitDir::Vertical => {
+            let split_x = rect.min.x + rect.width() * ratio;
+            let first = egui::Rect::from_min_max(
+                rect.min,
+                egui::pos2(split_x - PANE_DIVIDER_HIT * 0.5, rect.max.y),
+            );
+            let second = egui::Rect::from_min_max(
+                egui::pos2(split_x + PANE_DIVIDER_HIT * 0.5, rect.min.y),
+                rect.max,
+            );
+            (first, second)
+        }
+        SplitDir::Horizontal => {
+            let split_y = rect.min.y + rect.height() * ratio;
+            let first = egui::Rect::from_min_max(
+                rect.min,
+                egui::pos2(rect.max.x, split_y - PANE_DIVIDER_HIT * 0.5),
+            );
+            let second = egui::Rect::from_min_max(
+                egui::pos2(rect.min.x, split_y + PANE_DIVIDER_HIT * 0.5),
+                rect.max,
+            );
+            (first, second)
+        }
+    }
+}
+
+fn pane_under_pointer(
+    node: &LayoutNode,
+    rect: egui::Rect,
+    pos: egui::Pos2,
+    zoom: Option<u64>,
+) -> Option<(u64, egui::Rect)> {
+    if let Some(zoom_id) = zoom {
+        return rect.contains(pos).then_some((zoom_id, rect));
+    }
+    if !rect.contains(pos) {
+        return None;
+    }
+    match node {
+        LayoutNode::Leaf(id) => Some((*id, rect)),
+        LayoutNode::Split {
+            direction,
+            ratio,
+            first,
+            second,
+        } => {
+            let (first_rect, second_rect) = split_pane_child_rects(rect, *direction, *ratio);
+            pane_under_pointer(first, first_rect, pos, None)
+                .or_else(|| pane_under_pointer(second, second_rect, pos, None))
+        }
+    }
+}
+
+fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect) {
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.5, ui_theme::ACCENT.gamma_multiply(0.55)),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// Returns true if a split ratio changed (caller should mark workspace dirty).
 #[allow(clippy::too_many_arguments)]
 fn render_layout(
@@ -1608,6 +1679,43 @@ fn render_layout(
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
     let focused = tab.focused_pane;
+    let zoom = tab.zoomed_pane;
+
+    let (file_drag_active, pointer, dropped_paths) = ui.ctx().input(|i| {
+        let active = !i.raw.hovered_files.is_empty();
+        let pos = i.pointer.interact_pos();
+        let paths = i
+            .raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_string_lossy().into_owned())
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>();
+        (active, pos, paths)
+    });
+
+    let pane_hit =
+        |pos: egui::Pos2| pane_under_pointer(&tab.layout, rect, pos, zoom);
+
+    let target_pane = pointer
+        .and_then(pane_hit)
+        .map(|(id, _)| id)
+        .unwrap_or(focused);
+
+    if !dropped_paths.is_empty() {
+        tab.focused_pane = target_pane;
+        if let Some(session) = tab.sessions.get_mut(&target_pane) {
+            TerminalView::paste_file_paths(
+                ui,
+                session,
+                &dropped_paths,
+                config.confirm_multiline_paste,
+            );
+        }
+    }
+
+    let drop_highlight = file_drag_active.then(|| pointer.and_then(pane_hit).map(|(_, r)| r)).flatten();
+
     let mut dirty = false;
     if crate::layout::collect_leaves(&tab.layout).len() <= 1 {
         tab.zoomed_pane = None;
@@ -1656,6 +1764,9 @@ fn render_layout(
             lang,
             config,
         );
+    }
+    if let Some(hl) = drop_highlight {
+        paint_terminal_drop_highlight(ui, hl);
     }
     dirty
 }
@@ -1761,7 +1872,6 @@ fn render_node(
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
 ) {
-    const DIVIDER_HIT: f32 = 5.0;
     match node {
         LayoutNode::Leaf(id) => {
             let is_focused = *id == focused;
@@ -1808,38 +1918,21 @@ fn render_node(
             first,
             second,
         } => {
-            let (first_rect, divider_rect, second_rect) = match *direction {
+            let (first_rect, second_rect) = split_pane_child_rects(rect, *direction, *ratio);
+            let divider_rect = match *direction {
                 SplitDir::Vertical => {
                     let split_x = rect.min.x + rect.width() * *ratio;
-                    let first_rect = egui::Rect::from_min_max(
-                        rect.min,
-                        egui::pos2(split_x - DIVIDER_HIT * 0.5, rect.max.y),
-                    );
-                    let divider_rect = egui::Rect::from_min_max(
-                        egui::pos2(split_x - DIVIDER_HIT * 0.5, rect.min.y),
-                        egui::pos2(split_x + DIVIDER_HIT * 0.5, rect.max.y),
-                    );
-                    let second_rect = egui::Rect::from_min_max(
-                        egui::pos2(split_x + DIVIDER_HIT * 0.5, rect.min.y),
-                        rect.max,
-                    );
-                    (first_rect, divider_rect, second_rect)
+                    egui::Rect::from_min_max(
+                        egui::pos2(split_x - PANE_DIVIDER_HIT * 0.5, rect.min.y),
+                        egui::pos2(split_x + PANE_DIVIDER_HIT * 0.5, rect.max.y),
+                    )
                 }
                 SplitDir::Horizontal => {
                     let split_y = rect.min.y + rect.height() * *ratio;
-                    let first_rect = egui::Rect::from_min_max(
-                        rect.min,
-                        egui::pos2(rect.max.x, split_y - DIVIDER_HIT * 0.5),
-                    );
-                    let divider_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.min.x, split_y - DIVIDER_HIT * 0.5),
-                        egui::pos2(rect.max.x, split_y + DIVIDER_HIT * 0.5),
-                    );
-                    let second_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.min.x, split_y + DIVIDER_HIT * 0.5),
-                        rect.max,
-                    );
-                    (first_rect, divider_rect, second_rect)
+                    egui::Rect::from_min_max(
+                        egui::pos2(rect.min.x, split_y - PANE_DIVIDER_HIT * 0.5),
+                        egui::pos2(rect.max.x, split_y + PANE_DIVIDER_HIT * 0.5),
+                    )
                 }
             };
 

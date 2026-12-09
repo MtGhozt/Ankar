@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Multiline paste no longer asks first: `confirm_multiline_paste` is off by default (Settings → General toggle, EN/ES); the dialog now opens with no focus ring until Tab/arrows.
+- Paste: copied Explorer files (no text) paste as quoted full paths; dragging files from Explorer onto a terminal pane pastes the same path list into the pane under the pointer (or the focused pane).
 
 ## 0.1.3
 
