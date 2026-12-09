@@ -21,9 +21,10 @@ const TOGGLE_TABS_GAP: f32 = 8.0;
 const TAB_FONT: f32 = ui_theme::SIZE_UI + 1.0;
 const TAB_PILL_H: f32 = 28.0;
 const TAB_PAD_X: f32 = 14.0;
-const TAB_PILL_MIN: f32 = 96.0;
-const TAB_PILL_MAX: f32 = 180.0;
-const TAB_TITLE_MAX: f32 = TAB_PILL_MAX - TAB_PAD_X * 2.0 - 16.0 - 4.0 - 18.0;
+/// Logo, gaps, and the reserved close hit (visible even when the X is hidden).
+const TAB_PILL_CHROME: f32 = TAB_PAD_X * 2.0 + 16.0 + 4.0 + 13.0;
+const TAB_PILL_MIN: f32 = 140.0;
+const TAB_PILL_MAX: f32 = 220.0;
 const BAR_ICON_STROKE: f32 = 1.5;
 const BAR_ICON_HIT: f32 = 22.0;
 /// Right-hand pane slot id while Agent usage is open on Home (not a tab id).
@@ -703,6 +704,11 @@ pub(crate) fn tab_title_layout(text_w: f32, max_w: f32) -> TabTitleLayout {
     }
 }
 
+/// Title text width inside a pill of the given outer width (matches `paint_tab_title` clipping).
+pub(crate) fn tab_title_visible_width(pill_w: f32) -> f32 {
+    (pill_w - TAB_PILL_CHROME).max(0.0)
+}
+
 /// Horizontal scroll offset for a marquee title (`t` in seconds). Zero when the text fits.
 pub(crate) fn marquee_offset(t: f32, text_w: f32, visible_w: f32) -> f32 {
     let overflow = (text_w - visible_w).max(0.0);
@@ -1059,8 +1065,8 @@ fn home_pill_width(ui: &egui::Ui, label: &str) -> f32 {
 fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
     let font = egui::FontId::proportional(TAB_FONT);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font, ui_theme::TEXT));
-    let title_w = galley.size().x.min(TAB_TITLE_MAX);
-    (TAB_PAD_X + 16.0 + 4.0 + title_w + TAB_PAD_X + 4.0).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
+    let title_w = galley.size().x.min(tab_title_visible_width(TAB_PILL_MAX));
+    (TAB_PILL_CHROME + title_w).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
 }
 
 #[cfg(test)]
@@ -1069,9 +1075,48 @@ mod tests {
 
     #[test]
     fn tab_title_layout_fit_and_truncate() {
+        let max = tab_title_visible_width(TAB_PILL_MAX);
+        assert_eq!(tab_title_layout(max, max), TabTitleLayout::Fit);
+        assert_eq!(tab_title_layout(max - 0.5, max), TabTitleLayout::Fit);
+        assert_eq!(tab_title_layout(max + 0.5, max), TabTitleLayout::Truncate);
         assert_eq!(tab_title_layout(40.0, 40.0), TabTitleLayout::Fit);
-        assert_eq!(tab_title_layout(39.0, 40.0), TabTitleLayout::Fit);
         assert_eq!(tab_title_layout(41.0, 40.0), TabTitleLayout::Truncate);
+    }
+
+    #[test]
+    fn tab_pill_min_fits_ten_character_title() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        ctx.begin_pass(raw);
+        let font = egui::FontId::proportional(TAB_FONT);
+        let ten = ctx.fonts_mut(|f| {
+            f.layout_no_wrap("0123456789".to_owned(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        });
+        let visible_min = tab_title_visible_width(TAB_PILL_MIN);
+        assert!(
+            visible_min + 0.5 >= ten,
+            "min pill visible {visible_min} < ten-char width {ten}"
+        );
+        let opencode = ctx.fonts_mut(|f| {
+            f.layout_no_wrap("opencode".to_owned(), font, Color32::WHITE)
+                .size()
+                .x
+        });
+        assert!(
+            tab_title_layout(opencode, visible_min) == TabTitleLayout::Fit,
+            "opencode ({opencode}) should fit in min pill ({visible_min})"
+        );
+        let mut out = ctx.end_pass();
+        out.textures_delta.clear();
     }
 
     #[test]
