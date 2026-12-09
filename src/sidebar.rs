@@ -1252,7 +1252,7 @@ fn draw_archived_drawer(
         ui.painter().rect(
             chrome,
             CornerRadius::same(ui_theme::RADIUS_CARD),
-            ui_theme::SIDEBAR_BG,
+            ui_theme::SURFACE_1,
             Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
             egui::StrokeKind::Inside,
         );

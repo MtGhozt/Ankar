@@ -6,8 +6,8 @@ Nothing-inspired chrome. Match the approved Home, Working, and Usage mockups in 
 
 | Token | Hex | Use |
 |---|---|---|
-| `BG` | `#000000` | window |
-| `SURFACE_1` | `#111111` | cards, inputs, chips, sidebar |
+| `BG` | `#000000` | window, sidebar column |
+| `SURFACE_1` | `#111111` | cards, inputs, chips |
 | `SURFACE_2` | `#181818` | hover, raised, selected |
 | `BORDER` | `#262626` | 1px lines (`STROKE`), or no border |
 | `TEXT` | `#EDEDED` | primary text, success, done |

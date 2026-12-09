@@ -113,13 +113,6 @@ pub(crate) fn draw_tab_bar(
     // bar is the window's drag handle (double click toggles maximize).
     window_drag_handle(ui, bar_rect, ui.scope_id().with("bar_drag"));
     let maximized = ui.input(|i| i.viewport().maximized).unwrap_or(false);
-    let painter = ui.painter();
-    // One continuous divider under the whole bar: nothing erases it under the active tab.
-    painter.hline(
-        bar_rect.x_range(),
-        bar_rect.bottom() - 0.5,
-        Stroke::new(1.0, ui_theme::CHROME_DIVIDER),
-    );
 
     ui.set_min_height(TAB_BAR_H);
     ui.spacing_mut().item_spacing.x = 0.0;
@@ -249,7 +242,6 @@ pub(crate) fn draw_tab_bar(
             };
             let pill_r = CornerRadius::same(ui_theme::RADIUS_PILL);
 
-            // `content` stops above the divider, which runs unbroken under every tab.
             // Hover allocation, then a stable id so a drag follows the tab after it moves.
             let (rect, _) = ui.allocate_exact_size(Vec2::new(pill_w, track_h), Sense::hover());
             let editing = bar_edit.id == Some(tab.id);
@@ -563,7 +555,7 @@ impl Default for BarClicks {
 
 /// Where the tab bar's left controls go.
 pub(crate) struct StripSlots {
-    /// The bar above its 1 px bottom divider: everything centres on this.
+    /// Full title-bar rect. Controls centre on this.
     pub(crate) content: egui::Rect,
     /// Dot-matrix title at the window's top-left.
     pub(crate) logo: egui::Rect,
@@ -572,10 +564,13 @@ pub(crate) struct StripSlots {
 }
 
 pub(crate) fn strip_slots(bar: egui::Rect) -> StripSlots {
-    let content = egui::Rect::from_min_max(bar.min, egui::pos2(bar.right(), bar.bottom() - 1.0));
+    let content = bar;
     let logo_size = dotmatrix::measure("ANKAR", LOGO_DOT_PX);
     let logo = egui::Rect::from_min_size(
-        egui::pos2(content.left() + LOGO_EDGE_INSET, content.top() + LOGO_EDGE_INSET),
+        egui::pos2(
+            content.left() + LOGO_EDGE_INSET,
+            content.center().y - logo_size.y * 0.5,
+        ),
         logo_size,
     );
     StripSlots {
@@ -868,7 +863,7 @@ enum WinButton {
 
 /// A 46 px caption button with a hairline glyph; close is always `NEEDS`, hover fill + `TEXT` X.
 fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIN_BTN_W, TAB_BAR_H - 1.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIN_BTN_W, TAB_BAR_H), Sense::click());
     let close = kind == WinButton::Close;
     let hot = resp.hovered();
     if hot {

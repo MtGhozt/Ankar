@@ -2348,7 +2348,12 @@ mod tests {
         let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1100.0, TAB_BAR_H));
         let s = strip_slots(bar);
         assert!((36.0..=38.0).contains(&TAB_BAR_H), "Warp-like strip height");
-        assert_eq!(s.content.bottom(), TAB_BAR_H - 1.0, "1 px divider below the content");
+        assert_eq!(s.content, bar, "the title bar has no bottom divider");
+        let logo_mid = (s.logo.top() + s.logo.bottom()) * 0.5;
+        assert!(
+            (logo_mid - bar.center().y).abs() < 0.51,
+            "logo is vertically centred in the title bar"
+        );
         assert!(
             s.logo.left() >= 16.0 && s.logo.left() <= 20.0,
             "logo inset from the window edge"

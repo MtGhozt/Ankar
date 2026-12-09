@@ -11,9 +11,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // --- Surfaces. Cards `#111111`, hover/raised `#181818`. ---
 pub const BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
-/// Cards, sidebar, inactive tabs, inputs.
+/// Cards, inactive tabs, inputs. The sidebar column is [`BG`].
 pub const SURFACE_1: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
-pub const SIDEBAR_BG: Color32 = SURFACE_1;
+/// Sidebar column. Rows and pills use surfaces; the column matches the window.
+pub const SIDEBAR_BG: Color32 = BG;
 pub const SURFACE_SUNKEN: Color32 = SURFACE_1;
 #[allow(dead_code)] // Input fill. The sidebar search is an underline, not a box.
 pub const INPUT_BG: Color32 = SURFACE_1;
@@ -29,11 +30,11 @@ pub const PRESSED: Color32 = SURFACE_2;
 
 // --- Lines (`#262626`, 1px, or none) ---
 pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-/// Window outline, under the tab bar, and the sidebar's right edge.
+/// Window outline and the sidebar's right edge.
 pub const CHROME_DIVIDER: Color32 = BORDER;
 /// Box behind the sidebar toggle while the sidebar is open.
 pub const TOGGLE_OPEN_BG: Color32 = SURFACE_2;
-/// Height of the full-width caption bar (tabs), divider included.
+/// Height of the full-width caption bar (tabs).
 pub const BAR_H: f32 = 37.0;
 pub const INPUT_BORDER: Color32 = BORDER;
 pub const DIVIDER: Color32 = BORDER;

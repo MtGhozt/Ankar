@@ -179,7 +179,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   **ANKAR** and a `#111` pill track sized to the tab cluster (active tab
   `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is
   red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
-- Sessions sidebar: flush `#111` column, 1 px `#262626` against the pane (width 220–420).
+- Sessions sidebar: flush `#000` column (same as the window), 1 px `#262626` against the pane (width 220–420). No full-width rule under the title bar or above the shell footer.
   Top row is a Sessions/Files pill and the hide toggle. New session is a full-width outline
   pill (chord hint, folder segment opens the directory picker). Underline search. Filter pills
   All/Waiting/Working/Idle are UI type (label + count), wrap, then count-only when narrow.
