@@ -81,6 +81,19 @@ pub struct AnkarApp {
     /// The first frame only paints. The worker starts on the next one.
     saw_first_frame: bool,
     updates: crate::update::UpdateState,
+    /// Dev `--screenshot`: paint the page, grab the framebuffer, exit without saving.
+    shot: Option<ScreenshotJob>,
+    /// Frames painted before `request_screenshot` (the tool waits two).
+    shot_frames: u8,
+    /// Set by the screenshot callback once the file is written.
+    shot_done: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// Dev-only capture requested from the CLI. Not used on a normal launch.
+pub struct ScreenshotJob {
+    pub path: PathBuf,
+    pub page: String,
+    pub sidebar: bool,
 }
 
 struct RestoredPane {
@@ -94,6 +107,7 @@ impl AnkarApp {
         cc: &eframe::CreationContext<'_>,
         launch_dir: Option<PathBuf>,
         restore_window: bool,
+        shot: Option<ScreenshotJob>,
     ) -> anyhow::Result<Self> {
         #[cfg(debug_assertions)]
         crate::procs::memlog("gl context");
@@ -140,6 +154,16 @@ impl AnkarApp {
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
         let window_geom = if restore_window { place_saved_window(cc) } else { None };
+        let show_sidebar = shot.as_ref().map(|job| job.sidebar).unwrap_or(true);
+        let mut settings = SettingsModal::default();
+        if let Some(job) = &shot {
+            workspace.showing_home = true;
+            if let Some(section) = job.page.strip_prefix("settings/") {
+                let leaf = section.rsplit('/').next().unwrap_or(section);
+                // shortcut: Settings still has General and Shortcuts only; other sections open General.
+                settings.open_section(leaf == "keyboard" || leaf == "shortcuts");
+            }
+        }
         #[cfg(debug_assertions)]
         crate::procs::memlog("app init");
         Ok(Self {
@@ -149,14 +173,14 @@ impl AnkarApp {
             sidebar: {
                 let mut s = SidebarState::default();
                 s.archived = archived;
-                s.show = true;
+                s.show = show_sidebar;
                 s
             },
             show_profile_menu: false,
-            last_sidebar_show: true,
+            last_sidebar_show: show_sidebar,
             status: StatusTracker::default(),
             palette: CommandPalette::default(),
-            settings: SettingsModal::default(),
+            settings,
             files: FileViewer::default(),
             logos,
             stats: StatsPanel::new(ankar_stats.clone()),
@@ -180,6 +204,9 @@ impl AnkarApp {
             restore_rx: None,
             saw_first_frame: false,
             updates: crate::update::UpdateState::load(),
+            shot,
+            shot_frames: 0,
+            shot_done: None,
         })
     }
 
@@ -500,6 +527,44 @@ impl AnkarApp {
             let _ = self.config.save();
         }
     }
+
+    /// After two painted frames, write a PNG of this viewport and close. Does not touch config.
+    fn capture_shot(&mut self, ctx: &Context) {
+        if self.shot.is_none() {
+            return;
+        }
+        if let Some(flag) = &self.shot_done {
+            if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint();
+            }
+            return;
+        }
+        if self.shot_frames < 2 {
+            self.shot_frames += 1;
+            ctx.request_repaint();
+            return;
+        }
+        let path = self.shot.as_ref().unwrap().path.clone();
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.shot_done = Some(flag.clone());
+        let repaint = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            match write_shot_png(&path, &image) {
+                Ok(()) => {
+                    log::info!("screenshot wrote {}", path.display());
+                    eprintln!("ankar: wrote {}", path.display());
+                }
+                Err(err) => {
+                    log::error!("screenshot: {err:#}");
+                    eprintln!("ankar: screenshot: {err:#}");
+                }
+            }
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            repaint.request_repaint();
+        });
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -550,7 +615,9 @@ impl eframe::App for AnkarApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
         crate::window_watch::log_repaint_tick(ui.ctx());
-        self.updates.tick(ui.ctx(), self.config.check_updates);
+        if self.shot.is_none() {
+            self.updates.tick(ui.ctx(), self.config.check_updates);
+        }
         if self.updates.take_quit() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1291,9 +1358,13 @@ impl eframe::App for AnkarApp {
         paint_zoom_toast(&ctx, &mut self.zoom_toast);
         paint_config_toast(&ctx, &mut self.config_toast);
         self.run_color_check(&ctx);
+        self.capture_shot(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.shot.is_some() {
+            return;
+        }
         if let Ok(mut store) = self.ankar_stats.lock() {
             store.flush_sync();
         }
@@ -1309,6 +1380,27 @@ impl eframe::App for AnkarApp {
             }
         }
     }
+}
+
+fn write_shot_png(path: &std::path::Path, image: &egui::ColorImage) -> anyhow::Result<()> {
+    let [w, h] = image.size;
+    if w == 0 || h == 0 || image.pixels.len() != w * h {
+        anyhow::bail!("screenshot was empty");
+    }
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for px in &image.pixels {
+        rgba.extend_from_slice(&px.to_srgba_unmultiplied());
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+        .ok_or_else(|| anyhow::anyhow!("screenshot buffer"))?;
+    buf.save_with_format(path, image::ImageFormat::Png)
+        .map_err(|err| anyhow::anyhow!("write {}: {err}", path.display()))?;
+    Ok(())
 }
 
 /// Keep the unmaximized pixel rect. A maximized frame must not replace it.

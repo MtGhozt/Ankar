@@ -53,6 +53,13 @@ enum Cli {
         window_size: Option<[f32; 2]>,
         dir: Option<PathBuf>,
     },
+    /// Dev-only. Not listed in `--help`. See `docs/harness/screenshots.md`.
+    Screenshot {
+        out: PathBuf,
+        page: String,
+        size: [f32; 2],
+        sidebar: bool,
+    },
     /// Hidden installer helpers. Not listed in `--help`.
     PathAdd(String),
     PathRemove(String),
@@ -67,6 +74,10 @@ where
 {
     let mut window_size = None;
     let mut dir = None;
+    let mut shot_out: Option<PathBuf> = None;
+    let mut shot_page: Option<String> = None;
+    let mut shot_size: Option<[f32; 2]> = None;
+    let mut shot_sidebar: Option<bool> = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let arg = arg.as_ref();
@@ -77,6 +88,48 @@ where
             return Cli::Help;
         }
         let text = arg.to_string_lossy();
+        if arg == "--screenshot" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--screenshot needs a path");
+            };
+            shot_out = Some(PathBuf::from(val.as_ref()));
+            continue;
+        }
+        if arg == "--page" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--page needs a name");
+            };
+            shot_page = Some(val.as_ref().to_string_lossy().into_owned());
+            continue;
+        }
+        if let Some(rest) = text.strip_prefix("--size=") {
+            shot_size = parse_wh(rest);
+            if shot_size.is_none() {
+                return Cli::Fail("--size is WIDTHxHEIGHT");
+            }
+            continue;
+        }
+        if arg == "--size" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--size is WIDTHxHEIGHT");
+            };
+            shot_size = parse_wh(&val.as_ref().to_string_lossy());
+            if shot_size.is_none() {
+                return Cli::Fail("--size is WIDTHxHEIGHT");
+            }
+            continue;
+        }
+        if arg == "--sidebar" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--sidebar is on or off");
+            };
+            shot_sidebar = match val.as_ref().to_string_lossy().as_ref() {
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => return Cli::Fail("--sidebar is on or off"),
+            };
+            continue;
+        }
         if let Some(rest) = text.strip_prefix("--window-size=") {
             window_size = parse_wh(rest);
             continue;
@@ -113,7 +166,31 @@ where
             dir = Some(PathBuf::from(arg));
         }
     }
+    if shot_out.is_some() || shot_page.is_some() {
+        let Some(out) = shot_out else {
+            return Cli::Fail("--screenshot needs a path");
+        };
+        if out.as_os_str().is_empty() {
+            return Cli::Fail("--screenshot needs a path");
+        }
+        let Some(page) = shot_page else {
+            return Cli::Fail("--page needs a name");
+        };
+        if !shot_page_ok(&page) {
+            return Cli::Fail("--page must be home or settings/<section>");
+        }
+        return Cli::Screenshot {
+            out,
+            page,
+            size: shot_size.unwrap_or([1280.0, 720.0]),
+            sidebar: shot_sidebar.unwrap_or(true),
+        };
+    }
     Cli::Run { window_size, dir }
+}
+
+fn shot_page_ok(page: &str) -> bool {
+    page == "home" || page.strip_prefix("settings/").is_some_and(|rest| !rest.is_empty())
 }
 
 fn version_text() -> String {
@@ -307,7 +384,7 @@ fn finish_path(result: Result<(), String>) -> ! {
 
 fn main() -> anyhow::Result<()> {
     let cli = parse_cli(std::env::args_os().skip(1));
-    let (window_override, raw_dir) = match cli {
+    let (window_override, raw_dir, shot) = match cli {
         Cli::Version => print_and_exit(&version_text()),
         Cli::Help => print_and_exit(&help_text()),
         Cli::PathAdd(dir) => finish_path(winpath::add_user_path(&dir)),
@@ -316,7 +393,21 @@ fn main() -> anyhow::Result<()> {
             eprintln!("ankar: {msg}");
             std::process::exit(1);
         }
-        Cli::Run { window_size, dir } => (window_size, dir),
+        Cli::Run { window_size, dir } => (window_size, dir, None),
+        Cli::Screenshot {
+            out,
+            page,
+            size,
+            sidebar,
+        } => (
+            Some(size),
+            None,
+            Some(app::ScreenshotJob {
+                path: out,
+                page,
+                sidebar,
+            }),
+        ),
     };
 
     if let Err(err) = config::migrate_legacy_dir() {
@@ -386,7 +477,12 @@ fn main() -> anyhow::Result<()> {
         &title,
         native_options,
         Box::new(move |cc| {
-            Ok(Box::new(app::AnkarApp::new(cc, launch_dir, window_override.is_none())?))
+            Ok(Box::new(app::AnkarApp::new(
+                cc,
+                launch_dir,
+                window_override.is_none() && shot.is_none(),
+                shot,
+            )?))
         }),
     );
     terminal::join_conpty_teardown_workers();
@@ -409,6 +505,56 @@ mod tests {
         assert!(help.contains("ankar [PATH]"), "{help}");
         assert!(help.contains("--version"), "{help}");
         assert!(help.contains("--help"), "{help}");
+    }
+
+    #[test]
+    fn screenshot_flags_parse_and_a_normal_launch_ignores_them() {
+        match parse_cli([
+            "--screenshot",
+            "docs/harness/shots/home.png",
+            "--page",
+            "settings/keyboard",
+            "--size",
+            "1280x720",
+            "--sidebar",
+            "off",
+        ]) {
+            Cli::Screenshot {
+                out,
+                page,
+                size,
+                sidebar,
+            } => {
+                assert_eq!(out, PathBuf::from("docs/harness/shots/home.png"));
+                assert_eq!(page, "settings/keyboard");
+                assert_eq!(size, [1280.0, 720.0]);
+                assert!(!sidebar);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse_cli(["--page", "home", "--screenshot", "out.png"]) {
+            Cli::Screenshot { page, sidebar, size, .. } => {
+                assert_eq!(page, "home");
+                assert!(sidebar);
+                assert_eq!(size, [1280.0, 720.0]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            parse_cli(["--screenshot", "out.png", "--page", "nope"]),
+            Cli::Fail(_)
+        ));
+        assert!(matches!(
+            parse_cli(["--screenshot", "out.png"]),
+            Cli::Fail(_)
+        ));
+        assert_eq!(
+            parse_cli([r"C:\work"]),
+            Cli::Run {
+                window_size: None,
+                dir: Some(PathBuf::from(r"C:\work")),
+            }
+        );
     }
 
     #[test]

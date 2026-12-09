@@ -160,6 +160,14 @@ impl SettingsModal {
         }
     }
 
+    /// Screenshot tool: open Settings on Shortcuts (`keyboard` / `shortcuts`) or General.
+    pub fn open_section(&mut self, shortcuts: bool) {
+        self.open = true;
+        self.just_opened = true;
+        self.focused = true;
+        self.shortcuts_tab = shortcuts;
+    }
+
     /// Esc closes the pane. Returns true when it closed.
     pub fn esc(&mut self) -> bool {
         self.close();
