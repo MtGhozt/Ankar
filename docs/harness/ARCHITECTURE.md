@@ -68,6 +68,8 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
    for 30 ms) or 200 ms passed (`resize::hold_frame`), so TUIs never flash blank.
 5. `window_watch::WindowWatch` runs first each frame: logs window changes and calls
    `terminal::hold_layout` for minimized or tiny frames, where `session.resize` does nothing.
+   A sidebar hide/show also holds layout for the ~200 ms width slide, then `resize_now` once
+   at the end, so a growing pane does not resize the PTY on every frame.
 
 ## Session status
 

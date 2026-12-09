@@ -322,7 +322,7 @@ impl Workspace {
     ) -> anyhow::Result<u64> {
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
-        let session = TerminalSession::spawn(
+        let mut session = TerminalSession::spawn(
             pane_id,
             ctx.clone(),
             program,
@@ -330,6 +330,7 @@ impl Workspace {
             cwd.clone(),
             self.scrollback_lines,
         )?;
+        session.mark_launch(name);
         let mut sessions = HashMap::new();
         sessions.insert(pane_id, session);
         let project_key = crate::persist::project_key_for(cwd.as_ref());

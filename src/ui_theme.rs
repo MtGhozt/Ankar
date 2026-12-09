@@ -11,6 +11,9 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+#[path = "motion.rs"]
+pub mod motion;
+
 // --- Surfaces. Cards `#111111`, hover/raised `#181818`. ---
 pub const BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 /// Cards, inactive tabs, inputs. The sidebar column is [`BG`].
@@ -687,6 +690,17 @@ pub fn ankar_menu_style(style: &mut Style) {
     style.spacing.button_padding = egui::vec2(0.0, 0.0);
 }
 
+/// Hover fill, 0..1 over 100 ms. Settled values do not request a repaint.
+pub fn hover_fade(ctx: &Context, id: Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(id, on, 0.10, motion::ease_out_cubic)
+}
+
+pub fn mix_color(from: Color32, to: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(ch(from.r(), to.r()), ch(from.g(), to.g()), ch(from.b(), to.b()))
+}
+
 /// Fade in and slide up slightly (~120 ms) when a popup opens.
 pub fn apply_popup_open_anim(ui: &mut Ui, anim_id: Id) {
     let key = anim_id.with("popup_open_at");
@@ -749,9 +763,13 @@ pub fn menu_row(
 ) -> Response {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, MENU_ROW_H), Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_ROW), SURFACE_2);
+    let fade = hover_fade(ui.ctx(), resp.id, resp.hovered());
+    if fade > 0.01 {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(RADIUS_ROW),
+            SURFACE_2.gamma_multiply(fade),
+        );
     }
     let font = FontId::new(SIZE_UI, FontFamily::Proportional);
     let mut x = rect.left();

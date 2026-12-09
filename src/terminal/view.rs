@@ -197,6 +197,10 @@ impl TerminalView {
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
         }
+        if let Some(name) = session.launch_loader() {
+            paint_launch_loader(ui, response.rect, &name, config);
+            ui.ctx().request_repaint();
+        }
         if session.holding_frame() {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
@@ -213,6 +217,51 @@ fn content_rect(pane: Rect, ppp: f32) -> Rect {
         ),
         pane.max,
     )
+}
+
+/// Centered dots, agent logo, and a dim "starting …" line. Repaint only while this is up.
+fn paint_launch_loader(ui: &Ui, rect: Rect, name: &str, config: &crate::config::Config) {
+    let painter = ui.painter();
+    let (icon, color, key) = crate::logos::agent_visual_named(name, config);
+    let center = rect.center();
+    let logo = 22.0;
+    let logo_rect = Rect::from_center_size(egui::pos2(center.x, center.y - 28.0), Vec2::splat(logo));
+    if let Some(tex) = key.and_then(|k| crate::logos::logo_texture(ui.ctx(), k, logo)) {
+        painter.image(
+            tex.id(),
+            logo_rect,
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        painter.text(
+            logo_rect.center(),
+            Align2::CENTER_CENTER,
+            icon.codepoint().to_string(),
+            FontId::new(logo, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            color,
+        );
+    }
+    let t = ui.input(|i| i.time) as f32;
+    let n = 5usize;
+    let gap = 10.0;
+    let y = center.y + 4.0;
+    let x0 = center.x - (n - 1) as f32 * gap * 0.5;
+    for i in 0..n {
+        let a = crate::ui_theme::motion::dot_pulse(t, i, n);
+        painter.circle_filled(
+            egui::pos2(x0 + i as f32 * gap, y),
+            2.2,
+            ui_theme::TEXT.gamma_multiply(a),
+        );
+    }
+    painter.text(
+        egui::pos2(center.x, y + 18.0),
+        Align2::CENTER_CENTER,
+        format!("starting {}…", name.to_lowercase()),
+        FontId::new(ui_theme::SIZE_UI, egui::FontFamily::Proportional),
+        ui_theme::TEXT_MUTED,
+    );
 }
 
 pub(crate) fn exit_overlay_label(code: Option<i32>) -> String {

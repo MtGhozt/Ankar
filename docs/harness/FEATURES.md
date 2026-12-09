@@ -34,7 +34,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   the host shown (`terminal/links.rs` deceptive-host tests). Other schemes, UNC paths, and controls
   in the target are rejected (`terminal/links.rs` unit tests).
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
-- Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px, "12 px" toast for a second;
+- Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px. The "12 px" toast (and the config error toast) slides in from the right and fades out; repaint only while that motion runs.
   `font_size` in config.toml (debounced after wheel, immediate on keyboard reset).
 - Resize: 80 ms debounce on shrink, grid and PTY together; a larger wanted size applies the
   same frame as the pane rect; last frame held until the app redraws; minimized or tiny
@@ -117,15 +117,15 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Sidebar
 
-- Below the full-width tab bar: a dot-matrix SESSIONS/FILES title (200 ms cross-fade on switch, repaint only while it runs), then the Sessions/Files switch.
+- Below the full-width tab bar: a dot-matrix SESSIONS/FILES title (200 ms cross-fade on switch, repaint only while it runs), then the Sessions/Files switch. The selected segment background slides (~180 ms). Hide/show slides the column width (~200 ms); the terminal resizes once when the slide ends. Row, pill, and button hover fills fade in over ~100 ms. Opening a launcher shows a centered loader (pulsing dots, logo, dim "starting name…") until the PTY prints or 10 s.
 - Width 220..420 px, drag the edge, persisted in config.toml.
 - Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
   recomputed when any tab's cwd changes (OSC 7). Pinned group first.
 - Rows: 20 px logo, title (pin after it when pinned), dim subtitle `2m · working`. Status glyph on the right (three dots / red dot / gray dot); hover replaces it with pin and archive, vertically centred. Selected fill `#181818`.
   Right-click menu: black chrome, 28 px rows with 14 px icons (rename, pin/unpin, archive, close);
   opens up-left so it does not cover the hover pin/archive icons.
-- New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and one full-width All/Waiting/Working/Idle control (~28 px, equal segments, label + count centered, selected `#181818`). Waiting has a red dot, Working has three dots. A segment that does not fit drops to its number.
-  Project headers are dim uppercase UI type with a chevron. Launcher pills are black with a 1 px border (~18 px logo, 13 px name) and wrap.
+- New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and one full-width All/Waiting/Working/Idle control (~28 px, equal segments, label + count centered, selected `#181818` sliding between segments). Waiting has a red dot, Working has three dots. A segment that does not fit drops to its number.
+  Project headers are dim uppercase UI type with a chevron that rotates as the group height eases open or closed. Launcher pills are black with a 1 px border (~18 px logo, 13 px name) and wrap.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
   lets you navigate up. Home (`%USERPROFILE%`) and a current-tab-folder button sit together.
   Browse-only tree, gitignored entries dimmed; selected-row highlight lines up with the indent;
@@ -135,7 +135,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   `open_tab` / `run_launcher` (WSL default profiles use `/mnt/<drive>/…`; PowerShell, cmd, and
   launchers keep the Windows path); the top-row hide control hides the whole sidebar.
 - Footer: wrapping launcher pills, then Archived (archive-box icon; count beside the label when it is not zero). No divider lines above the launchers or above Archived.
-  Expanding Archived lists rows inline on the black column above the launchers (dim logo and title; restore and delete on hover). The collapse chevron sits in the Archived row. Esc closes. Empty list: "No archived sessions".
+  Expanding Archived eases the list height and rotates the chevron (repaint only while that runs). Rows sit inline on the black column above the launchers (dim logo and title; restore and delete on hover). Esc closes. Empty list: "No archived sessions".
 
 ## File viewer
 

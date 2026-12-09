@@ -364,6 +364,11 @@ pub struct TerminalSession {
     args: Vec<String>,
     /// The Enter that restarted this session is still down; drop it until release.
     suppress_enter: bool,
+    /// Set on the first PTY wakeup (the child printed something).
+    pty_byte: Arc<AtomicBool>,
+    spawned_at: Instant,
+    /// Agent name while the launch loader should run. Cleared on first output or after 10 s.
+    launch_label: Option<String>,
 }
 
 impl TerminalSession {
@@ -462,6 +467,8 @@ impl TerminalSession {
         let bell_flag = bell.clone();
         let last_output = Arc::new(Mutex::new(Instant::now()));
         let last_output_flag = last_output.clone();
+        let pty_byte = Arc::new(AtomicBool::new(false));
+        let pty_byte_flag = pty_byte.clone();
         let started_at = Instant::now();
         let visible = Arc::new(AtomicBool::new(true));
         let visible_flag = visible.clone();
@@ -524,6 +531,7 @@ impl TerminalSession {
                             }
                         }
                         Event::Wakeup => {
+                            pty_byte_flag.store(true, Ordering::Relaxed);
                             if let Ok(mut t) = last_output_flag.lock() {
                                 *t = Instant::now();
                             }
@@ -642,7 +650,28 @@ impl TerminalSession {
             program: program.to_string(),
             args: args.to_vec(),
             suppress_enter: false,
+            pty_byte,
+            spawned_at: started_at,
+            launch_label: None,
         })
+    }
+
+    /// This pane is an agent launch: show the loader until the PTY prints.
+    pub fn mark_launch(&mut self, name: &str) {
+        self.launch_label = Some(name.to_string());
+    }
+
+    /// Name to show in the launch loader, if it should still be on screen.
+    pub fn launch_loader(&mut self) -> Option<String> {
+        let name = self.launch_label.clone()?;
+        let age = self.spawned_at.elapsed().as_secs_f32();
+        let saw = self.pty_byte.load(Ordering::Relaxed);
+        if crate::ui_theme::motion::loader_visible(saw, age) {
+            Some(name)
+        } else {
+            self.launch_label = None;
+            None
+        }
     }
 
     /// Replace this pane with a new process using the same program, args, and cwd.
@@ -653,10 +682,12 @@ impl TerminalSession {
         let cwd = self.cwd();
         let id = self.id;
         let scrollback = self.scrollback_lines;
+        let launch_label = self.launch_label.clone();
         match Self::spawn(id, ctx.clone(), &program, &args, cwd, scrollback) {
             Ok(mut fresh) => {
                 fresh.launch_cwd = launch_cwd;
                 fresh.suppress_enter = true;
+                fresh.launch_label = launch_label;
                 *self = fresh;
             }
             Err(e) => log::warn!("session {id} restart failed: {e}"),

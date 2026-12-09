@@ -371,3 +371,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** One `ankar-git` thread per open repo waits on `ReadDirectoryChangesW` for the work tree and `.git`. Events only under `.git/objects`, `target/`, or `node_modules/` do not refresh. A real change runs git after 300 ms, off the UI thread, and repaints only if the branch or file list changed. A 60 s poll remains while focused. The thread stops when the last tab for that root closes.
 
 **If it comes back:** Focused idle near 1% of one core with a quiet tree. `git_watch` debounce and the post-status event drain; `docs/ram.md` § Idle CPU 2026-12-09.
+
+## 2026-12-09 — Sidebar slide must not resize the PTY every frame
+
+**Symptom:** Hiding or showing the sidebar would resize the terminal on every animation frame.
+
+**Cause:** `TerminalSession::resize` applies immediately when the grid grows. A shrinking sidebar makes the pane grow, so each width step would hit the PTY.
+
+**Fix:** The ~200 ms width slide calls `hold_layout(true)` and `request_repaint` only while `motion::slide` is running. `resize_now` runs once when the slide finishes. Other motion uses the same rule: repaint only while `sample` / `toast_motion` / `animate_bool` says the value is still moving.
+
+**If it comes back:** ConPTY resize log spam while the sidebar animates. `sidebar_drawn_width` must hold layout until `sidebar_slide` is `None`.

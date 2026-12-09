@@ -38,8 +38,12 @@ pub struct AnkarApp {
     config_load_failed: bool,
     sidebar: SidebarState,
     show_profile_menu: bool,
-    /// Sidebar visibility last frame, to spot the discrete layout jump.
+    /// Sidebar visibility last frame. A change starts the width slide; the PTY resizes when it ends.
     last_sidebar_show: bool,
+    /// Width on screen. `None` until the first frame, which settles without animating.
+    sidebar_px: Option<f32>,
+    /// `(from, to, started)` while the sidebar is sliding.
+    sidebar_slide: Option<(f32, f32, std::time::Instant)>,
     status: StatusTracker,
     palette: CommandPalette,
     settings: SettingsModal,
@@ -177,6 +181,8 @@ impl AnkarApp {
             },
             show_profile_menu: false,
             last_sidebar_show: show_sidebar,
+            sidebar_px: None,
+            sidebar_slide: None,
             status: StatusTracker::default(),
             palette: CommandPalette::default(),
             settings,
@@ -812,8 +818,8 @@ impl eframe::App for AnkarApp {
 
         // Manual panel widths — egui's built-in SidePanel resize fought PanelState
         // and bounced on release. We own the width via exact_size + drag handles.
-        if self.sidebar.show {
-            let width = Config::clamp_sidebar_width(self.config.sidebar_width);
+        let width = self.sidebar_drawn_width(ui.ctx());
+        if width >= 1.0 {
             let panel = egui::Panel::left("sidebar_v6")
                 .exact_size(width)
                 .resizable(false)
@@ -940,12 +946,6 @@ impl eframe::App for AnkarApp {
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.show_profile_menu = false;
             }
-        }
-
-        // Showing/hiding a panel is a discrete jump: no point debouncing it.
-        if self.sidebar.show != self.last_sidebar_show {
-            self.last_sidebar_show = self.sidebar.show;
-            resize_now(&mut self.workspace);
         }
 
         if self.workspace.tabs.is_empty() {
@@ -1517,6 +1517,66 @@ fn recent_dirs(workspace: &Workspace, files_root: Option<&PathBuf>) -> Vec<PathB
     dirs
 }
 
+const SIDEBAR_SLIDE: f32 = 0.20;
+
+/// Drawn sidebar width. Hide/show eases over 200 ms and holds PTY resizes until the slide ends.
+fn sidebar_slide_width(
+    show: bool,
+    last_show: &mut bool,
+    px: &mut Option<f32>,
+    slide: &mut Option<(f32, f32, std::time::Instant)>,
+    target_open: f32,
+) -> (f32, bool, bool) {
+    let target = if show { target_open } else { 0.0 };
+    let mut finished = false;
+    if show != *last_show {
+        let from = px.unwrap_or(if *last_show { target_open } else { 0.0 });
+        *last_show = show;
+        if (from - target).abs() < 0.5 {
+            *px = Some(target);
+            *slide = None;
+            finished = true;
+        } else {
+            *slide = Some((from, target, std::time::Instant::now()));
+        }
+    }
+    if let Some((from, to, at)) = *slide {
+        let (w, running) = ui_theme::motion::slide(from, to, at.elapsed().as_secs_f32(), SIDEBAR_SLIDE);
+        if running {
+            *px = Some(w);
+            return (w, true, false);
+        }
+        *slide = None;
+        *px = Some(to);
+        return (to, false, true);
+    }
+    let w = if show { target } else { 0.0 };
+    *px = Some(w);
+    (w, false, finished)
+}
+
+impl AnkarApp {
+    fn sidebar_drawn_width(&mut self, ctx: &egui::Context) -> f32 {
+        let open = Config::clamp_sidebar_width(self.config.sidebar_width);
+        let (width, sliding, finished) = sidebar_slide_width(
+            self.sidebar.show,
+            &mut self.last_sidebar_show,
+            &mut self.sidebar_px,
+            &mut self.sidebar_slide,
+            open,
+        );
+        if sliding {
+            // A growing pane applies immediately; hold the PTY until the width has settled.
+            crate::terminal::hold_layout(true);
+            ctx.request_repaint();
+        }
+        if finished {
+            resize_now(&mut self.workspace);
+        }
+        width
+    }
+}
+
 /// Drag released / panel toggled: the next layout size is applied at once, not debounced.
 fn resize_now(workspace: &mut Workspace) {
     for session in workspace.tabs.iter_mut().flat_map(|t| t.sessions.values_mut()) {
@@ -1589,21 +1649,33 @@ fn paint_zoom_toast(ctx: &Context, toast: &mut Option<(f32, std::time::Instant)>
     let Some((size, at)) = *toast else {
         return;
     };
-    let left = ZOOM_TOAST.saturating_sub(at.elapsed());
-    if left.is_zero() {
+    let age = at.elapsed().as_secs_f32();
+    let Some(motion) = ui_theme::motion::toast_motion(age, ZOOM_TOAST.as_secs_f32(), 0.18) else {
         *toast = None;
         return;
-    }
+    };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("zoom_toast")));
     let galley = painter.layout_no_wrap(
         zoom_toast_text(size),
         egui::FontId::proportional(ui_theme::SIZE_UI + 2.0),
-        ui_theme::TEXT,
+        ui_theme::TEXT.gamma_multiply(motion.alpha),
     );
-    let rect = egui::Rect::from_center_size(ctx.content_rect().center(), galley.size() + Vec2::new(24.0, 12.0));
-    painter.rect(rect, CornerRadius::same(6), ui_theme::BUTTON_BG, Stroke::new(1.0, ui_theme::CHROME_DIVIDER), egui::StrokeKind::Inside);
-    painter.galley(rect.center() - galley.size() / 2.0, galley, ui_theme::TEXT);
-    ctx.request_repaint_after(left);
+    let mut rect = egui::Rect::from_center_size(ctx.content_rect().center(), galley.size() + Vec2::new(24.0, 12.0));
+    let shift = (1.0 - motion.slide) * (ctx.content_rect().right() - rect.left() + 8.0);
+    rect = rect.translate(egui::vec2(shift, 0.0));
+    painter.rect(
+        rect,
+        CornerRadius::same(6),
+        ui_theme::BUTTON_BG.gamma_multiply(motion.alpha),
+        Stroke::new(1.0, ui_theme::CHROME_DIVIDER.gamma_multiply(motion.alpha)),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.center() - galley.size() / 2.0, galley, ui_theme::TEXT.gamma_multiply(motion.alpha));
+    if motion.animating {
+        ctx.request_repaint();
+    } else if motion.hold_for > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f32(motion.hold_for));
+    }
 }
 
 /// The config.toml parse error, centred for a few seconds. The file itself is not rewritten.
@@ -1611,11 +1683,11 @@ fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Inst
     let Some((text, at)) = toast.clone() else {
         return;
     };
-    let left = CONFIG_TOAST.saturating_sub(at.elapsed());
-    if left.is_zero() {
+    let age = at.elapsed().as_secs_f32();
+    let Some(motion) = ui_theme::motion::toast_motion(age, CONFIG_TOAST.as_secs_f32(), 0.18) else {
         *toast = None;
         return;
-    }
+    };
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::unique("config_toast"),
@@ -1624,22 +1696,32 @@ fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Inst
     let galley = painter.layout(
         text,
         FontId::proportional(ui_theme::SIZE_UI),
-        ui_theme::TEXT,
+        ui_theme::TEXT.gamma_multiply(motion.alpha),
         max_w,
     );
-    let rect = egui::Rect::from_center_size(
+    let mut rect = egui::Rect::from_center_size(
         ctx.content_rect().center(),
         galley.size() + Vec2::new(24.0, 12.0),
     );
+    let shift = (1.0 - motion.slide) * (ctx.content_rect().right() - rect.left() + 8.0);
+    rect = rect.translate(egui::vec2(shift, 0.0));
     painter.rect(
         rect,
         CornerRadius::same(6),
-        ui_theme::BUTTON_BG,
-        Stroke::new(1.0, ui_theme::CHROME_DIVIDER),
+        ui_theme::BUTTON_BG.gamma_multiply(motion.alpha),
+        Stroke::new(1.0, ui_theme::CHROME_DIVIDER.gamma_multiply(motion.alpha)),
         egui::StrokeKind::Inside,
     );
-    painter.galley(rect.center() - galley.size() / 2.0, galley, ui_theme::TEXT);
-    ctx.request_repaint_after(left);
+    painter.galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        ui_theme::TEXT.gamma_multiply(motion.alpha),
+    );
+    if motion.animating {
+        ctx.request_repaint();
+    } else if motion.hold_for > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f32(motion.hold_for));
+    }
 }
 
 /// Debug aid for "my shortcut does nothing", at trace only: every key event eframe delivers while

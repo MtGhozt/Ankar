@@ -119,6 +119,19 @@ pub(crate) fn embedded_logo(key: &str) -> Option<(&'static str, &'static [u8])> 
     })
 }
 
+/// Cached logo for overlays that do not hold a [`LogoAtlas`] (the launch loader).
+pub fn logo_texture(ctx: &Context, key: &str, size: f32) -> Option<TextureHandle> {
+    let (name, bytes) = embedded_logo(key)?;
+    let px = (size * ctx.pixels_per_point()).ceil().max(1.0) as u32;
+    let id = egui::Id::unique(("ankar-logo-tex", name, px));
+    if let Some(tex) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return Some(tex);
+    }
+    let tex = load_texture(ctx, name, bytes, px)?;
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
+}
+
 fn load_texture(ctx: &Context, name: &str, bytes: &[u8], px: u32) -> Option<TextureHandle> {
     let mut img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .ok()?

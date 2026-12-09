@@ -336,6 +336,114 @@ fn row_layout(row: Rect) -> RowLayout {
         pin_x,
     }
 }
+#[derive(Clone, Copy)]
+struct SegAnim {
+    from: f32,
+    to: f32,
+    start: f64,
+}
+
+#[derive(Clone, Copy)]
+struct OpenAnim {
+    open: bool,
+    start: f64,
+    from: f32,
+}
+
+/// 0..1 for a collapsing section. The first time a value is seen it is already settled.
+/// A repaint is requested only while the value is moving.
+fn open_amount(ui: &Ui, id: egui::Id, open: bool) -> f32 {
+    let now = ui.input(|i| i.time);
+    let target = if open { 1.0 } else { 0.0 };
+    let Some(mut anim) = ui.data(|d| d.get_temp::<OpenAnim>(id)) else {
+        ui.data_mut(|d| {
+            d.insert_temp(
+                id,
+                OpenAnim {
+                    open,
+                    start: now,
+                    from: target,
+                },
+            )
+        });
+        return target;
+    };
+    if anim.open != open {
+        let (e, _) = ui_theme::motion::sample((now - anim.start) as f32, 0.20);
+        anim.from = ui_theme::motion::lerp(anim.from, if anim.open { 1.0 } else { 0.0 }, e);
+        anim.open = open;
+        anim.start = now;
+        ui.data_mut(|d| d.insert_temp(id, anim));
+        ui.ctx().request_repaint();
+        return anim.from;
+    }
+    let (e, running) = ui_theme::motion::sample((now - anim.start) as f32, 0.20);
+    if (anim.from - target).abs() > 0.001 && running {
+        ui.ctx().request_repaint();
+    }
+    ui_theme::motion::lerp(anim.from, target, e)
+}
+
+/// Float index of the sliding selected segment. Settled positions do not repaint.
+fn seg_pos(ui: &Ui, id: egui::Id, selected: usize) -> f32 {
+    let now = ui.input(|i| i.time);
+    let target = selected as f32;
+    let Some(mut anim) = ui.data(|d| d.get_temp::<SegAnim>(id)) else {
+        ui.data_mut(|d| {
+            d.insert_temp(
+                id,
+                SegAnim {
+                    from: target,
+                    to: target,
+                    start: now,
+                },
+            )
+        });
+        return target;
+    };
+    if (anim.to - target).abs() > 0.01 {
+        let (e, _) = ui_theme::motion::sample((now - anim.start) as f32, 0.18);
+        anim.from = ui_theme::motion::lerp(anim.from, anim.to, e);
+        anim.to = target;
+        anim.start = now;
+        ui.data_mut(|d| d.insert_temp(id, anim));
+    }
+    let (e, running) = ui_theme::motion::sample((now - anim.start) as f32, 0.18);
+    if (anim.from - anim.to).abs() > 0.01 && running {
+        ui.ctx().request_repaint();
+    }
+    ui_theme::motion::lerp(anim.from, anim.to, e)
+}
+
+fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    Rect::from_min_max(a.min + (b.min - a.min) * t, a.max + (b.max - a.max) * t)
+}
+
+fn thumb_rect(segs: &[Rect], pos: f32) -> Rect {
+    if segs.is_empty() {
+        return Rect::NOTHING;
+    }
+    let max = segs.len() - 1;
+    let pos = pos.clamp(0.0, max as f32);
+    let i = (pos.floor() as usize).min(max);
+    let j = (i + 1).min(max);
+    let t = if i == j { 0.0 } else { pos - i as f32 };
+    lerp_rect(segs[i].shrink(1.0), segs[j].shrink(1.0), t)
+}
+
+/// `open_t` 0 points right, 1 points down.
+fn paint_chevron(painter: &egui::Painter, center: egui::Pos2, open_t: f32, color: Color32) {
+    let a = open_t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    let (s, c) = a.sin_cos();
+    let rot = |x: f32, y: f32| egui::pos2(center.x + x * c - y * s, center.y + x * s + y * c);
+    let stroke = Stroke::new(1.4, color);
+    let p0 = rot(-3.2, -3.6);
+    let p1 = rot(2.4, 0.0);
+    let p2 = rot(-3.2, 3.6);
+    painter.line_segment([p0, p1], stroke);
+    painter.line_segment([p1, p2], stroke);
+}
+
 /// Hide control: black circle, 1 px border, muted panel icon. Same hit size as before.
 pub fn sidebar_toggle(
     ui: &mut Ui,
@@ -345,11 +453,8 @@ pub fn sidebar_toggle(
     id_salt: &str,
 ) -> egui::Response {
     let resp = ui.interact(rect, ui.scope_id().with(id_salt), Sense::click());
-    let fill = if resp.hovered() {
-        ui_theme::SURFACE_2
-    } else {
-        ui_theme::BG
-    };
+    let fade = ui_theme::hover_fade(ui.ctx(), resp.id, resp.hovered());
+    let fill = ui_theme::mix_color(ui_theme::BG, ui_theme::SURFACE_2, fade);
     let radius = rect.width().min(rect.height()) * 0.5 - 0.5;
     ui.painter().circle_filled(rect.center(), radius, fill);
     ui.painter()
@@ -462,7 +567,9 @@ pub fn draw(
     // Archived expands inline above the launchers. Filters are one row, so the list top is known.
     let list_top_y = sidebar_rect.top() + sessions_list_top(1);
     let archive_room = (divider_launcher_y - list_top_y).max(0.0);
-    let archive_body_h = archive_body_height(sidebar.archived.len(), sidebar.show_archived, archive_room);
+    let archived_open = open_amount(ui, ui.scope_id().with("archived_body"), sidebar.show_archived);
+    let archive_body_h =
+        archive_body_height(sidebar.archived.len(), true, archive_room) * archived_open;
     let archive_top = divider_launcher_y - archive_body_h;
     let mut activate = None;
     let mut archive_idx = None;
@@ -501,6 +608,29 @@ pub fn draw(
             egui::StrokeKind::Inside,
         );
     }
+    let seg_rects = [slots.sessions, slots.files];
+    let selected = usize::from(sidebar.view == SidebarView::Files);
+    for (i, seg) in seg_rects.iter().enumerate() {
+        let fade = ui_theme::hover_fade(
+            ui.ctx(),
+            ui.scope_id().with(("view_hover", i)),
+            ui.rect_contains_pointer(*seg) && i != selected,
+        );
+        if fade > 0.01 {
+            painter.rect_filled(
+                seg.shrink(1.0),
+                CornerRadius::same(ui_theme::RADIUS_PILL),
+                ui_theme::ROW_HOVER.gamma_multiply(fade),
+            );
+        }
+    }
+    if seg_rects[0].width() > 1.0 {
+        painter.rect_filled(
+            thumb_rect(&seg_rects, seg_pos(ui, ui.scope_id().with("view_slide"), selected)),
+            CornerRadius::same(ui_theme::RADIUS_PILL),
+            ui_theme::SEGMENT_ACTIVE,
+        );
+    }
     let views = [
         (SidebarView::Sessions, slots.sessions, sessions_name, t(config.language, Key::Sessions)),
         (SidebarView::Files, slots.files, files_name, t(config.language, Key::FilesChord)),
@@ -510,18 +640,6 @@ pub fn draw(
             .interact(seg, ui.scope_id().with(("view", i)), Sense::click())
             .on_hover_text(tip);
         let on = sidebar.view == view;
-        if on || resp.hovered() {
-            let mut radius = CornerRadius::ZERO;
-            if i == 0 {
-                radius.nw = ui_theme::RADIUS_PILL;
-                radius.sw = ui_theme::RADIUS_PILL;
-            } else {
-                radius.ne = ui_theme::RADIUS_PILL;
-                radius.se = ui_theme::RADIUS_PILL;
-            }
-            let fill = if on { ui_theme::SEGMENT_ACTIVE } else { ui_theme::ROW_HOVER };
-            painter.rect_filled(seg.shrink(1.0), radius, fill);
-        }
         let color = if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
         let icon = match view {
             SidebarView::Sessions => Icon::Terminal,
@@ -778,7 +896,7 @@ pub fn draw(
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if !pinned.is_empty() {
-                    draw_group_header(ui, t(config.language, Key::Pinned), false, false, || {});
+                    draw_group_header(ui, t(config.language, Key::Pinned), 1.0, false, || {});
                     for i in &pinned {
                         draw_session_row(
                             ui,
@@ -812,30 +930,45 @@ pub fn draw(
                     let indices = groups.get(&key).cloned().unwrap_or_default();
                     let display = key.clone();
                     let collapsed = config.collapsed_groups.iter().any(|g| g == &key);
+                    let openness = open_amount(ui, ui.scope_id().with(("group_open", &key)), !collapsed);
                     let key_clone = key.clone();
-                    draw_group_header(ui, &display, collapsed, true, || {
+                    draw_group_header(ui, &display, openness, true, || {
                         toggle_group = Some(key_clone.clone());
                     });
-                    if collapsed {
-                        continue;
-                    }
                     let mut ordered = indices;
                     ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
-                    for i in ordered {
-                        draw_session_row(
-                            ui,
-                            workspace,
-                            config,
-                            sidebar,
-                            logos,
-                            now,
-                            i,
-                            &mut activate,
-                            &mut archive_idx,
-                            &mut close_idx,
-                            &mut toggle_pin_session,
-                            &mut start_rename,
-                        );
+                    let mut paint_rows = |ui: &mut Ui| {
+                        for i in &ordered {
+                            draw_session_row(
+                                ui,
+                                workspace,
+                                config,
+                                sidebar,
+                                logos,
+                                now,
+                                *i,
+                                &mut activate,
+                                &mut archive_idx,
+                                &mut close_idx,
+                                &mut toggle_pin_session,
+                                &mut start_rename,
+                            );
+                        }
+                    };
+                    if openness >= 0.999 {
+                        paint_rows(ui);
+                    } else if openness > 0.001 && !ordered.is_empty() {
+                        let h = (ordered.len() as f32 * ROW_H * openness).max(1.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("group_body", &key))
+                            .max_height(h)
+                            .auto_shrink([false, true])
+                            .scroll_source(egui::containers::scroll_area::ScrollSource::NONE)
+                            .scroll_bar_visibility(
+                                egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .animated(false)
+                            .show(ui, paint_rows);
                     }
                 }
             });
@@ -950,12 +1083,18 @@ pub fn draw(
         {
             let painter = ui.painter();
             let y = arch_row.center().y;
-            if ui.rect_contains_pointer(arch_row) {
+            let head_hover = ui.rect_contains_pointer(arch_row);
+            let fade = ui_theme::hover_fade(ui.ctx(), ui.scope_id().with("arch_head_hover"), head_hover);
+            if fade > 0.01 {
                 let bg = Rect::from_min_max(
                     egui::pos2(arch_row.left() + 4.0, arch_row.top() + 1.0),
                     egui::pos2(arch_row.right() - 4.0, arch_row.bottom() - 1.0),
                 );
-                painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
+                painter.rect_filled(
+                    bg,
+                    CornerRadius::same(ui_theme::RADIUS_ROW),
+                    ui_theme::ROW_HOVER.gamma_multiply(fade),
+                );
             }
             let icon_font = FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into()));
             let x0 = arch_row.left() + SHELL_PAD;
@@ -982,7 +1121,7 @@ pub fn draw(
                     .x
             };
             let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
-            let chevron_reserve = if sidebar.show_archived { 22.0 } else { 0.0 };
+            let chevron_reserve = 22.0;
             let title_max =
                 (arch_row.right() - SHELL_PAD - count_w - 8.0 - text_left - chevron_reserve).max(0.0);
             let title = ellipsize(ui, t(config.language, Key::Archived), title_font.clone(), title_max);
@@ -1006,15 +1145,12 @@ pub fn draw(
                     ui_theme::TEXT_MUTED,
                 );
             }
-            if sidebar.show_archived {
-                painter.text(
-                    egui::pos2(arch_row.right() - SHELL_PAD - 7.0, y),
-                    Align2::CENTER_CENTER,
-                    Icon::ChevronDown.codepoint().to_string(),
-                    FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-                    ui_theme::TEXT_MUTED,
-                );
-            }
+            paint_chevron(
+                painter,
+                egui::pos2(arch_row.right() - SHELL_PAD - 7.0, y),
+                archived_open,
+                ui_theme::TEXT_MUTED,
+            );
         }
         let arch_resp = arch_resp.on_hover_text(t(config.language, Key::Archived));
         ui_theme::paint_focus_if_keyboard(ui.painter(), &arch_resp);
@@ -1146,7 +1282,12 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
     let folder = ui
         .interact(seg, search_field_id().with("new_in_folder"), Sense::click())
         .on_hover_text(t(lang, Key::NewSessionInFolder));
-    if new_resp.hovered() && main.width() > 1.0 {
+    let main_fade = ui_theme::hover_fade(
+        ui.ctx(),
+        search_field_id().with("new_hover"),
+        new_resp.hovered() && main.width() > 1.0,
+    );
+    if main_fade > 0.01 {
         painter.rect_filled(
             main,
             CornerRadius {
@@ -1155,10 +1296,15 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
                 sw: ui_theme::RADIUS_PILL,
                 se: 0,
             },
-            ui_theme::ROW_HOVER,
+            ui_theme::ROW_HOVER.gamma_multiply(main_fade),
         );
     }
-    if folder.hovered() && seg.width() > 1.0 {
+    let folder_fade = ui_theme::hover_fade(
+        ui.ctx(),
+        search_field_id().with("folder_hover"),
+        folder.hovered() && seg.width() > 1.0,
+    );
+    if folder_fade > 0.01 {
         painter.rect_filled(
             seg,
             CornerRadius {
@@ -1167,7 +1313,7 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
                 sw: 0,
                 se: ui_theme::RADIUS_PILL,
             },
-            ui_theme::ROW_HOVER,
+            ui_theme::ROW_HOVER.gamma_multiply(folder_fade),
         );
     }
     painter.rect_stroke(
@@ -1326,26 +1472,38 @@ fn draw_filter_bar(
         egui::StrokeKind::Inside,
     );
     let seg_w = track.width() / specs.len() as f32;
-    for (i, (kind, name, n)) in specs.into_iter().enumerate() {
-        let seg = Rect::from_min_size(
-            egui::pos2(track.left() + i as f32 * seg_w, track.top()),
-            Vec2::new(seg_w, FILTER_H),
+    let seg_rects: Vec<Rect> = (0..specs.len())
+        .map(|i| {
+            Rect::from_min_size(
+                egui::pos2(track.left() + i as f32 * seg_w, track.top()),
+                Vec2::new(seg_w, FILTER_H),
+            )
+        })
+        .collect();
+    let selected = specs.iter().position(|(kind, _, _)| *kind == *filter).unwrap_or(0);
+    for (i, seg) in seg_rects.iter().enumerate() {
+        let fade = ui_theme::hover_fade(
+            ui.ctx(),
+            ui.scope_id().with(("filter_hover", i)),
+            ui.rect_contains_pointer(*seg) && i != selected,
         );
+        if fade > 0.01 {
+            painter.rect_filled(
+                seg.shrink(1.0),
+                CornerRadius::same(ui_theme::RADIUS_PILL),
+                ui_theme::SURFACE_2.gamma_multiply(fade),
+            );
+        }
+    }
+    painter.rect_filled(
+        thumb_rect(&seg_rects, seg_pos(ui, ui.scope_id().with("filter_slide"), selected)),
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        ui_theme::SURFACE_2,
+    );
+    for (i, (kind, name, n)) in specs.into_iter().enumerate() {
+        let seg = seg_rects[i];
         let resp = ui.interact(seg, ui.scope_id().with(("filter", i)), Sense::click());
         let selected = *filter == kind;
-        if selected || resp.hovered() {
-            let mut radius = CornerRadius::ZERO;
-            let cap = ui_theme::RADIUS_PILL;
-            if i == 0 {
-                radius.nw = cap;
-                radius.sw = cap;
-            }
-            if i + 1 == specs.len() {
-                radius.ne = cap;
-                radius.se = cap;
-            }
-            painter.rect_filled(seg.shrink(1.0), radius, ui_theme::SURFACE_2);
-        }
         if resp.clicked() {
             *filter = kind;
         }
@@ -1466,8 +1624,13 @@ fn draw_archived_row(
             egui::pos2(row_rect.left() + 4.0, row_rect.top() + 1.0),
             egui::pos2(row_rect.right() - 4.0, row_rect.bottom() - 1.0),
         );
-        if row_hovered {
-            painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
+        let fade = ui_theme::hover_fade(ui.ctx(), ui.scope_id().with(("arch_row_hover", idx)), row_hovered);
+        if fade > 0.01 {
+            painter.rect_filled(
+                bg,
+                CornerRadius::same(ui_theme::RADIUS_ROW),
+                ui_theme::ROW_HOVER.gamma_multiply(fade),
+            );
         }
         if let Some(tex) = logo_tex.as_ref() {
             painter.image(
@@ -1568,7 +1731,7 @@ fn draw_archived_row(
 fn draw_group_header(
     ui: &mut Ui,
     name: &str,
-    collapsed: bool,
+    open_t: f32,
     interactive: bool,
     mut on_toggle: impl FnMut(),
 ) {
@@ -1579,15 +1742,14 @@ fn draw_group_header(
     let y = hdr_rect.center().y;
     let mut x = hdr_rect.left() + ui_theme::CHROME_INSET;
     if interactive {
-        let chev = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
-        let chev_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Name(ui_theme::FONT_ICONS.into()));
-        let mark = chev.codepoint().to_string();
-        let chev_w = painter
-            .layout_no_wrap(mark.clone(), chev_font.clone(), ui_theme::TEXT_MUTED)
-            .size()
-            .x;
-        painter.text(egui::pos2(x, y), Align2::LEFT_CENTER, mark, chev_font, ui_theme::TEXT_MUTED);
-        x += chev_w + 6.0;
+        let slot = 14.0;
+        paint_chevron(
+            painter,
+            egui::pos2(x + slot * 0.5, y),
+            open_t,
+            ui_theme::TEXT_MUTED,
+        );
+        x += slot + 6.0;
     }
     let max_w = (hdr_rect.right() - ui_theme::CHROME_INSET - x).max(0.0);
     let shown = ellipsize(ui, &name.to_uppercase(), font.clone(), max_w);
@@ -1791,12 +1953,15 @@ fn draw_session_row(
                 CornerRadius::same(ui_theme::RADIUS_ROW),
                 ui_theme::ROW_SELECTED,
             );
-        } else if row_hovered {
-            painter.rect_filled(
-                bg,
-                CornerRadius::same(ui_theme::RADIUS_ROW),
-                ui_theme::ROW_HOVER,
-            );
+        } else {
+            let fade = ui_theme::hover_fade(ui.ctx(), egui::Id::unique(("row_hover", tab.id)), row_hovered);
+            if fade > 0.01 {
+                painter.rect_filled(
+                    bg,
+                    CornerRadius::same(ui_theme::RADIUS_ROW),
+                    ui_theme::ROW_HOVER.gamma_multiply(fade),
+                );
+            }
         }
 
         if let Some(tex) = logo_tex.as_ref() {
@@ -1924,7 +2089,8 @@ fn paint_launcher_pill(
     label: &str,
 ) {
     let painter = ui.painter();
-    let fill = if hovered { ui_theme::SURFACE_2 } else { ui_theme::BG };
+    let fade = ui_theme::hover_fade(ui.ctx(), ui.scope_id().with(("launcher_hover", &launcher.name)), hovered);
+    let fill = ui_theme::mix_color(ui_theme::BG, ui_theme::SURFACE_2, fade);
     painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
     painter.rect_stroke(
         rect,
@@ -2266,10 +2432,16 @@ mod tests {
         let arch_bar_y = 700.0 - ARCHIVED_BAND + 14.0;
         click(&ctx, &mut sidebar, egui::pos2(100.0, arch_bar_y));
         assert!(sidebar.show_archived);
+        for _ in 0..16 {
+            frame(&ctx, &mut sidebar, Vec::new());
+        }
         click(&ctx, &mut sidebar, egui::pos2(100.0, arch_bar_y));
         assert!(!sidebar.show_archived, "the archived row collapses itself");
 
         sidebar.show_archived = true;
+        for _ in 0..16 {
+            frame(&ctx, &mut sidebar, Vec::new());
+        }
         let font = FontId::new(LAUNCHER_TEXT, FontFamily::Proportional);
         let names: Vec<String> = Config::default().launchers.iter().map(|l| l.name.clone()).collect();
         let widths: Vec<f32> = names
