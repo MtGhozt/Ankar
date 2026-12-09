@@ -20,10 +20,17 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Icon tooltips with matching keyboard shortcut (EN/ES).
 - Modal focus: Tab ring, Enter, Esc in Settings, palette, multiline-paste confirm, update popover; terminal Tab unchanged.
 - Terminal font zoom (Ctrl+=/-/0, Ctrl+wheel, persist); window restore via `window.json`.
+- **Update & Restart:** verified 0.1.2 → 0.1.3 on GitHub (2026-12-07): download, SHA-256, `/S /RELAUNCH`, session restore.
+
+## Done (0.1.4)
+
+- Viewer `file:line` jump scrolls the line to about one-third down the pane (not flush to the top).
+- Git branch/changed-file chips refresh on Win32 directory changes (work tree + `.git`, debounced) instead of a 5 s poll.
+- Terminal cursor blinks while the pane is focused (`cursor_blink` in Settings; solid when idle or host disables blink).
+- Tab bar keyboard focus rings on tabs and title-bar controls.
+- File viewer takes keyboard focus so keys work without clicking the pane first.
 
 ## Verify by eye (written, never seen running)
-
-- **Update & Restart:** install a real build from 0.1.2, ship 0.1.3 on GitHub, run through download, hash check, `/S /RELAUNCH`, and session restore.
 - Explorer folder context **Open in Ankar** after install with that component enabled.
 - Silent uninstall: `Ankar-Setup-<version>.exe /S` install, then uninstall from Settings — install tree removed; `%APPDATA%\ankar` kept.
 - **0.1.3 QoL / a11y:** Home prompt spacing, stats × and load placeholders, tooltip chords, modal focus rings, font zoom toast, window restore on a second monitor — not verified in prompt 40.

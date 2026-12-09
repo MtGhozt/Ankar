@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- File viewer: `file:line` jumps scroll the target line to about one-third down the pane.
+- Git footer/sidebar facts update when the work tree or `.git` changes instead of polling every five seconds.
+- Terminal cursor blinks while the focused pane is active; **Settings → General → Cursor blink** (solid when idle).
+- Tab bar shows keyboard focus rings on tabs and chrome controls.
+- File viewer receives keyboard focus so scrolling and shortcuts work without an extra click.
 - **Sidebar & title bar (prompt 49):** sidebar column is pure black with no divider lines under the SESSIONS/FILES title or above launchers/Archived; measured dot-matrix view title; round panel hide/show toggle; Archived uses an archive icon; filter pills show the same status marks as session rows. When the sidebar is hidden, a matching round **Show sidebar** control sits beside dot-matrix **ANKAR** in the title bar. Tab pills are wider (140–220 px by title).
 - **Sidebar (prompt 48):** flush column with Sessions/Files + hide, full-width New session pill and folder picker, ~20 px logos, `2m · working` subtitles, hover pin/archive, launcher pills with names, Archived drawer. Headless layout guard measures the sidebar panel rect (220/280/340). Files-from-Home opens the viewer on the last terminal tab; inbox bell redrawn.
 - **Chrome layout (prompt 47):** sidebar filter pills and project headers use normal UI type; measured dot-matrix **SESSIONS** header; coloured launcher logos; centred row hover actions. Title bar: cluster-sized track, larger tabs, ellipsis + marquee, vector settings/stats/inbox icons (16 px, 1.5 px strokes). Settings header stack and visible off-state toggles. Headless `layout_guard` catches panel overflow and overlapping galleys.

@@ -120,3 +120,9 @@ Measure sidebar shapes, widgets, and galleys against the panel rect (widths **22
 Prompt 49 got the sidebar layout and title bar in place but shipped wrong fills, leftover divider lines, and icon mismatches until compared to the mockup pixel-by-pixel.
 
 Before calling a UI step done, compare against the approved mockup image element by element: background colour, rules/lines, icons, and glyphs — not just control placement.
+
+## 2026-12-09 — Parallel chats left dirty WIP on the tree
+
+Prompt 44's cursor-blink step landed while another chat still had untracked `settings_controls.rs` and in-progress settings/home edits; commits could have picked up the wrong paths.
+
+Finish or stash unrelated WIP before a multi-step prompt; `git status` and stage only files the step names. Do not rely on untracked modules until that step adds them.
