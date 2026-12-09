@@ -291,3 +291,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `sidebar::fit_pills` sizes pills to their text, wraps, and ellipsizes a single too-wide pill; narrow columns show counts. Launchers are monochrome dot glyphs in pills with no badge. Working is three static dots.
 
 **If it comes back:** Chrome past the sidebar edge at width 180. `fit_pills` tests; launcher paint in `sidebar.rs`.
+
+## 2026-12-09 — Black flash when a pane grows
+
+**Symptom:** After the sidebar closed or a split grew, a new strip on the right flashed pure black for one frame under a fullscreen TUI (e.g. OpenCode).
+
+**Cause:** On grow the grid/PTY resize could wait on the 80 ms debounce while the pane rect was already larger, so the snapshot had fewer columns than the layout. The pane base fill used anti-aliased `RectShape` while cell backgrounds used solid meshes, letting the `#000` chrome show through the gap.
+
+**Fix:** `TerminalSession::resize` treats a larger wanted size as immediate (same frame as the rect); tile the full pane with `push_solid_rect` and the terminal background; extend edge backgrounds to the layout grid size; keep `snapshot.size` in sync while holding the pre-redraw frame.
+
+**If it comes back:** Black strip on pane grow; `TerminalSession::resize` grow path; `paint_grid` base fill and `paint_edge_backgrounds` layout dims.

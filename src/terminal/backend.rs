@@ -798,7 +798,11 @@ impl TerminalSession {
         };
         let cell_w = metrics.width.max(1.0);
         let cell_h = metrics.height.max(1.0);
-        let immediate = std::mem::take(&mut self.apply_now);
+        let grows = self
+            .debounce
+            .applied()
+            .is_some_and(|(c, l)| cols > c || lines > l);
+        let immediate = std::mem::take(&mut self.apply_now) || grows;
         if let Some((cols, lines)) = self.debounce.update((cols, lines), Instant::now(), immediate) {
             self.apply_size(cols, lines, cell_w, cell_h);
             return ResizeState::Applied;
@@ -843,6 +847,7 @@ impl TerminalSession {
         if let Some(applied_at) = self.applied_at {
             let last_output = self.last_output.lock().map(|t| *t).unwrap_or(applied_at);
             if hold_frame(Instant::now(), applied_at, last_output) {
+                self.snapshot.size = self.size;
                 return &self.snapshot;
             }
             self.applied_at = None;

@@ -21,6 +21,11 @@ pub fn layout_held() -> bool {
 
 /// Grid size for a content rect: floor from the exact content area, `None` for a collapsed
 /// pane (0 rows/cols). Minimum 2 columns so a fullwidth character still fits.
+/// Cols and rows that fit in a content rect at the given cell size (`None` if collapsed).
+pub fn grid_size_for_rect(rect_w: f32, rect_h: f32, cell_w: f32, cell_h: f32) -> Option<(u16, u16)> {
+    grid_size(rect_w, rect_h, cell_w, cell_h)
+}
+
 pub fn grid_size(pixel_w: f32, pixel_h: f32, cell_w: f32, cell_h: f32) -> Option<(u16, u16)> {
     let cols = (pixel_w / cell_w.max(1.0)).floor();
     let lines = (pixel_h / cell_h.max(1.0)).floor();
@@ -77,6 +82,10 @@ impl ResizeDebouncer {
         self.pending.is_some()
     }
 
+    pub fn applied(&self) -> Option<(u16, u16)> {
+        self.applied
+    }
+
     fn apply(&mut self, size: (u16, u16)) -> Option<(u16, u16)> {
         self.applied = Some(size);
         self.pending = None;
@@ -117,6 +126,12 @@ mod tests {
         assert!(!hold_frame(ms(60), t0, ms(20)), "quiet for 40 ms: show the new frame");
         assert!(!hold_frame(ms(200), t0, ms(199)), "never longer than 200 ms");
         assert!(!hold_frame(ms(250), t0, before), "an app that never redraws is not waited on");
+    }
+
+    #[test]
+    fn grid_size_for_rect_matches_grid_size() {
+        assert_eq!(grid_size_for_rect(23.9, 33.9, 8.0, 16.0), Some((2, 2)));
+        assert_eq!(grid_size_for_rect(0.0, 16.0, 8.0, 16.0), None);
     }
 
     #[test]

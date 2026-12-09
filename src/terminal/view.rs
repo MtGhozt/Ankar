@@ -1,7 +1,7 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
 use super::bindings::{ctrl_v_bytes, map_key, KeyAction};
 use super::links::{self, LinkAt};
-use super::resize::DEBOUNCE;
+use super::resize::{grid_size_for_rect, DEBOUNCE};
 use super::safe;
 use super::search::{GridHit, TermSearch};
 use crate::i18n::{fill, t, Key, Language};
@@ -12,7 +12,6 @@ use alacritty_terminal::selection::{SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
-use egui::epaint::RectShape;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Ui, Vec2,
@@ -1382,11 +1381,8 @@ fn paint_grid(
     let cell_h = metrics.height;
     let ppp = ui.ctx().pixels_per_point();
 
-    let mut shapes = vec![Shape::Rect(RectShape::filled(
-        response.rect,
-        CornerRadius::ZERO,
-        colors.background,
-    ))];
+    let mut shapes = Vec::new();
+    push_solid_rect(&mut shapes, response.rect, colors.background);
 
     let display_offset = grid.display_offset as i32;
     let selection = grid.selection;
@@ -1421,11 +1417,25 @@ fn paint_grid(
         );
     }
 
+    let layout_dims = grid_size_for_rect(
+        content_area.width(),
+        content_area.height(),
+        cell_w,
+        cell_h,
+    );
+    let paint_cols = layout_dims
+        .map(|(c, _)| c)
+        .unwrap_or(grid.size.num_cols)
+        .max(grid.size.num_cols);
+    let paint_lines = layout_dims
+        .map(|(_, l)| l)
+        .unwrap_or(grid.size.num_lines)
+        .max(grid.size.num_lines);
     paint_edge_backgrounds(
         &mut shapes,
         response.rect,
         origin,
-        (grid.size.num_cols, grid.size.num_lines),
+        (paint_cols, paint_lines),
         &by_line,
         &colors,
         ppp,
