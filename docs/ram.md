@@ -239,3 +239,17 @@ Notes:
 
 - Agent could not drive Home-only or open exactly three shells inside Ankar; one opportunistic reading after startup is listed above (comparable band to § baseline **96.3** private for 3 tabs, but not a valid A/B).
 - Focused vs unfocused CPU for the 3-tab case was not split.
+
+## Visual redesign polish (2026-12-08, prompt 46 step 6)
+
+Same counters as § baseline 2026-12-06: `Get-Process ankar` Private / WS; idle CPU is `TotalProcessorTime` over **10 s** (16 logical processors → % of one core, then of the machine). `cargo build --release`, `target\release\ankar.exe` **12,727,296** bytes. Isolated `%TEMP%\ankar-*\ankar` config (`check_updates = false`), `--window-size=1280x800`, ~30 s idle before each read. **Ctrl+Shift+W** once after launch for Home-only (0 PTY); fresh profile plus **Ctrl+Shift+T** twice on top of the default shell for three PowerShell tabs. Driving was SendKeys with the window foregrounded; shell counts were not double-checked in Task Manager. Not verified by eye.
+
+| Scenario | ankar Private | ankar WS | Idle CPU (10 s) |
+|---|---:|---:|---|
+| Home only | 90.5 | 79.5 | 0% / 0% |
+| 3 PowerShell tabs idle | 94.5 | 83.4 | 0.62% / 0.039% |
+
+Notes:
+
+- Vs § baseline 2026-12-06: Home **80.5** → **90.5** private (+10 MB band; extra chrome/state vs strict Home protocol). 3 tabs **96.3** → **94.5** (−1.8 MB). Vs prompt 45 step 6 opportunistic reading (**91.4** private, 0% CPU): three-tab private is in the same band.
+- Focused vs unfocused CPU was not split for this pass.

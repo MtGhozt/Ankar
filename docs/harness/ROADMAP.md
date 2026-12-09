@@ -44,6 +44,10 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 - Design tokens (`ui_theme.rs`), dot-matrix status, chrome/tab bar, Home, agent usage, and remaining surfaces (settings, palette, viewer, changes, paste confirm, update popover) aligned to `docs/harness/DESIGN.md`. Not verified by eye end-to-end.
 
+## Done (prompt 46 — redesign polish)
+
+- Tab bar title pills, sidebar overflow fixes, footer/status dot-matrix words, dotted stats bars, drag-drop overlay; `DESIGN.md` anatomy + `docs/ram.md` § prompt 46 idle readings. Not verified by eye end-to-end.
+
 ## Done (prompt 43 — idle CPU / RAM / links)
 
 - Unfocused and minimized idle CPU ~0% (job completion port, no idle repaint timer;
@@ -71,8 +75,8 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
 - RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); see `docs/ram.md` § baseline 2026-12-06.
-  Home-only and 3-tab private bytes were not re-run after the 256 px icon fix; glow/GL window
-  step (~64 MB on the test GPU) has no further cut documented.
+  Prompt 46 re-ran Home / 3-tab private on release (§ prompt 46); glow/GL window step (~64 MB on
+  the test GPU) has no further cut documented.
 - Esc focus: clicking the viewer does not take keyboard focus from the terminal.
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
 - Group keys are case-sensitive now; collapsed groups saved in lowercase need re-collapsing.
