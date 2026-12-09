@@ -302,6 +302,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** Black strip on pane grow; `TerminalSession::resize` grow path; `paint_grid` base fill and `paint_edge_backgrounds` layout dims.
 
+## 2026-12-09 — Archived opened as a gray panel
+
+**Symptom:** Expanding Archived showed a gray bordered card, a header "Archived (0)", and a chevron on the card corner. The Files glyph in the Sessions/Files switch sat off its label. Filter pills stayed small in a wide sidebar. Launcher pills were filled gray.
+
+**Cause:** The drawer painted a `SURFACE_1` card over the session list. Switch icons were centered on the font box, not the glyph. Filters sized to their text. Launchers used `SURFACE_1`.
+
+**Fix:** Archived expands inline above the launchers (chevron in the footer row). Switch glyphs align to the label ink. Filters are one equal-width row. Launchers are black with a 1 px border.
+
+**If it comes back:** A gray card when Archived is open, or the Files glyph off its label. `draw_archived_inline` and the switch paint in `sidebar.rs`.
+
 ## 2026-12-09 — Layout guard used the clip rect as the sidebar
 
 **Symptom:** Chrome crossed the sidebar card while `layout_guard` stayed green. The column clip is larger than the card (`CHROME_INSET`), so a clip check never sees it.

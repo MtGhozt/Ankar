@@ -116,9 +116,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
   recomputed when any tab's cwd changes (OSC 7). Pinned group first.
 - Rows: 20 px logo, title (pin after it when pinned), dim subtitle `2m · working`. Status glyph on the right (three dots / red dot / gray dot); hover replaces it with pin and archive, vertically centred. Selected fill `#181818`.
-- New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and All/Waiting/Working/Idle pills (UI label + count;
-  Waiting has a red dot, Working has three dots; wrap then count-only) keep their natural width; only the rows grow with the sidebar.
-  Project headers are dim uppercase UI type with a chevron. Launcher pills (logo + name) wrap and match Home.
+- New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and one full-width All/Waiting/Working/Idle control (~28 px, equal segments, label + count centered, selected `#181818`). Waiting has a red dot, Working has three dots. A segment that does not fit drops to its number.
+  Project headers are dim uppercase UI type with a chevron. Launcher pills are black with a 1 px border (~18 px logo, 13 px name) and wrap.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
   lets you navigate up. Home (`%USERPROFILE%`) and a current-tab-folder button sit together.
   Browse-only tree, gitignored entries dimmed; selected-row highlight lines up with the indent;
@@ -127,9 +126,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Open"; spawn via
   `open_tab` / `run_launcher` (WSL default profiles use `/mnt/<drive>/…`; PowerShell, cmd, and
   launchers keep the Windows path); the top-row hide control hides the whole sidebar.
-- Footer: wrapping launcher pills (20 px logo + name), then Archived with an archive-box icon and the count beside the label. No divider lines above the launchers or above Archived.
-  The drawer (150 ms ease-out) covers the session list; header **Archived (N)**; chevron or Esc
-  closes. Restore reopens the session; delete asks Yes / No. Empty drawer says there are none.
+- Footer: wrapping launcher pills, then Archived (archive-box icon; count beside the label when it is not zero). No divider lines above the launchers or above Archived.
+  Expanding Archived lists rows inline on the black column above the launchers (dim logo and title; restore and delete on hover). The collapse chevron sits in the Archived row. Esc closes. Empty list: "No archived sessions".
 
 ## File viewer
 

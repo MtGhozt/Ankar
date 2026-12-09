@@ -35,7 +35,9 @@ pub const CHROME_DIVIDER: Color32 = BORDER;
 /// Height of the full-width caption bar (tabs).
 pub const BAR_H: f32 = 37.0;
 pub const INPUT_BORDER: Color32 = BORDER;
+#[allow(dead_code)] // Design alias. The sidebar no longer paints rules above Archived.
 pub const DIVIDER: Color32 = BORDER;
+#[allow(dead_code)]
 pub const SIDEBAR_DIVIDER: Color32 = DIVIDER;
 #[allow(dead_code)] // Design alias. The sidebar no longer paints a top highlight or kbd chip.
 pub const BUTTON_HIGHLIGHT: Color32 = SURFACE_2;
