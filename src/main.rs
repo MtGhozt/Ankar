@@ -26,6 +26,8 @@ mod procs;
 mod shell;
 mod sidebar;
 mod tab_bar;
+#[cfg(test)]
+mod layout_guard;
 mod stats;
 mod status;
 mod sysinfo;
