@@ -30,7 +30,7 @@ const RIGHT_ICONS_W: f32 = 22.0 + 6.0 + 3.0 * WIN_BTN_W;
 /// Notifications icon and its gap, left of the stats icon.
 const INBOX_W: f32 = 22.0 + 6.0;
 pub(crate) const TAB_BAR_H: f32 = ui_theme::BAR_H;
-/// Caption-button hover for close. Neutral: red is only "needs you".
+/// Caption close: always red glyph; hover red fill + `TEXT` X (see DESIGN.md).
 /// Invisible grab zones on the window edges (the OS frame is gone).
 const EDGE_GRAB: f32 = 4.0;
 const CORNER_GRAB: f32 = 10.0;
@@ -820,7 +820,7 @@ enum WinButton {
     Close,
 }
 
-/// A 46 px caption button with a hairline glyph; close turns red on hover.
+/// A 46 px caption button with a hairline glyph; close is always `NEEDS`, hover fill + `TEXT` X.
 fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIN_BTN_W, TAB_BAR_H - 1.0), Sense::click());
     let close = kind == WinButton::Close;
@@ -829,7 +829,17 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
         let fill = if close { ui_theme::NEEDS } else { ui_theme::SURFACE_SEL };
         ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     }
-    let color = if hot { Color32::WHITE } else { ui_theme::TEXT };
+    let color = if close {
+        if hot {
+            ui_theme::TEXT
+        } else {
+            ui_theme::NEEDS
+        }
+    } else if hot {
+        Color32::WHITE
+    } else {
+        ui_theme::TEXT
+    };
     let stroke = Stroke::new(1.0, color);
     let ppp = ui.ctx().pixels_per_point();
     // Half-pixel centre keeps 1 px strokes crisp.

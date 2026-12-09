@@ -19,7 +19,7 @@ Aliases: `ACCENT`, `WAITING`, `ERROR`, and `FILTER_WAITING_DOT` are `NEEDS`. `OK
 
 ### Red means needs you
 
-Use `NEEDS` only for a waiting agent, an error, an unsaved or pinned marker, and the update pill. No green success, no blue highlight, no yellow waiting. Focus rings, links, selection, drag marks, and the file-drop outline are `TEXT`.
+Use `NEEDS` only for a waiting agent, an error, an unsaved or pinned marker, and the update pill. **Exception:** the title-bar window **Close** control always uses `NEEDS` for the X; on hover the button fill is `NEEDS` and the X is `TEXT` (`#EDEDED`). Minimize and maximize stay neutral. No green success, no blue highlight, no yellow waiting. Focus rings, links, selection, drag marks, and the file-drop outline are `TEXT`.
 
 `CURSOR` and `TERM_FG` and `terminal/theme.rs` are the terminal palette, not these tokens.
 
