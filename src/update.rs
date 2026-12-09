@@ -158,6 +158,7 @@ impl UpdateState {
         if button.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
+        crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &button);
         if button.clicked() {
             self.check_now(ui.ctx());
         }
@@ -222,6 +223,7 @@ impl UpdateState {
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
+        crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
         if resp.clicked() {
             self.popover = !self.popover;
             self.block_outside = self.popover;
@@ -252,11 +254,11 @@ impl UpdateState {
             .fixed_pos(egui::pos2(anchor.right(), anchor.bottom() + 4.0))
             .show(ui.ctx(), |ui| {
                 egui::Frame::NONE
-                    .fill(crate::ui_theme::SURFACE_2)
-                    .stroke(Stroke::new(1.0, crate::ui_theme::CHIP_BORDER))
+                    .fill(crate::ui_theme::SURFACE_1)
+                    .stroke(Stroke::new(1.0, crate::ui_theme::BORDER))
                     .corner_radius(CornerRadius::same(crate::ui_theme::RADIUS_POPUP))
                     .shadow(crate::ui_theme::popup_shadow())
-                    .inner_margin(12.0)
+                    .inner_margin(14.0)
                     .show(ui, |ui| {
                         ui.set_min_width(220.0);
                         ui.set_max_width(260.0);
@@ -275,6 +277,7 @@ impl UpdateState {
                             .frame(false),
                         );
                         hand(ui, &link);
+                        crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &link);
                         notes = link.clicked();
                         if let Some(n) = confirm_n {
                             ui.add_space(4.0);

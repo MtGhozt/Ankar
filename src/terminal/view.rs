@@ -754,6 +754,17 @@ fn finish_paste_confirm(
     }
 }
 
+fn dialog_pill_btn(ui: &mut Ui, label: &str) -> egui::Response {
+    egui::Frame::NONE
+        .fill(ui_theme::SURFACE_2)
+        .stroke(Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER))
+        .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
+        .inner_margin(egui::Margin::symmetric(12, 5))
+        .show(ui, |ui| ui.label(ui_theme::text_title(label)))
+        .response
+        .interact(Sense::click())
+}
+
 fn show_paste_confirm(
     ctx: &egui::Context,
     session_id: u64,
@@ -773,10 +784,11 @@ fn show_paste_confirm(
         .order(egui::Order::Foreground)
         .frame(
             egui::Frame::NONE
-                .fill(ui_theme::SURFACE_2)
-                .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
-                .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                .inner_margin(12.0),
+                .fill(ui_theme::SURFACE_1)
+                .stroke(Stroke::new(1.0, ui_theme::BORDER))
+                .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
+                .shadow(ui_theme::popup_shadow())
+                .inner_margin(14.0),
         )
         .show(ctx, |ui| {
             ui.set_width(340.0);
@@ -788,13 +800,9 @@ fn show_paste_confirm(
             ui.add_space(8.0);
             ui.checkbox(&mut pending.dont_ask, t(lang, Key::DontAskAgain));
             ui.horizontal(|ui| {
-                let paste_btn = ui.add(
-                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Paste))).frame(false),
-                );
+                let paste_btn = dialog_pill_btn(ui, t(lang, Key::Paste));
                 ui_theme::paint_focus_if_keyboard(ui.painter(), &paste_btn);
-                let cancel_btn = ui.add(
-                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false),
-                );
+                let cancel_btn = dialog_pill_btn(ui, t(lang, Key::Cancel));
                 ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
                 // Enter confirms from anywhere; Tab/arrows move the ring to Cancel first.
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));

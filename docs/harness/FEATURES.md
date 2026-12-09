@@ -130,7 +130,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Clicking a file (tree click, tree menu Open, or a changes card) opens a read-only pane right of the terminal
   (50/50, draggable divider), reusing the open pane. Tied to the tab it was opened in.
-- Header: path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X.
+- Header: muted path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X;
+  icon hovers use `RADIUS_ROW`; Tab shows the white focus ring on X and ⋮.
 - Esc closes it when the last click was in the viewer.
 - syntect highlighting and file reads off the UI thread; line numbers; 256 KB / 5000 lines cap.
   `file:line` links scroll the target line to about the upper third and fade a gray row highlight
@@ -139,10 +140,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Shell footer
 
-- Under plain shell tabs, Warp-style chips (#1a1a1a, 1 px #333, 11 px): folder + cwd, drawn
+- Under plain shell tabs, outline pill chips (`SURFACE_1` / `CHIP_BORDER`, 11 px): folder + cwd, drawn
   git-branch icon + branch, file icon + changed files with +N in white and -N dim.
-- Chips sit in a block about 8 px above the window bottom, with about 6 px padding and a 1 px
-  `#2a2a2a` top border. Popups (cd picker, branch menu) open upward and stay on screen.
+- Chips sit in a block about 8 px above the window bottom, with about 6 px padding and a
+  `CHROME_DIVIDER` top border. Popups (cd picker, branch menu) open upward and stay on screen.
 - The shown cwd follows the live shell (prompt OSC 7 / 9;9, or the window title). A picker cd shows that folder immediately and stays
   until the shell reports a new path (or a different picker cd). Repeat picker cds within about
   a second are ignored.
@@ -160,7 +161,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - "± +N -N" in the tab bar (or the footer chip) opens it in the right-hand slot it shares with
   the viewer. Header: repo, branch, counts, Commit menu (Commit / Push / Create PR), ⋮
   (Discard all, red confirm), hide file navigation, maximize, X.
-- "Uncommitted changes": one collapsible card per file with path, copy path, +N -N, revert
+- Uppercase dim **UNCOMMITTED CHANGES** section title; pill **Commit** in the header; focus rings on header icon buttons. One collapsible card per file with path, copy path, +N -N, revert
   (asks first), open in viewer; unified diff with line numbers, neutral add/remove bands; binaries say
   "Binary file - no diff available". File column on the right scrolls to a card.
 - Commit is `git commit -a -m`; Push asks first; Create PR opens
@@ -185,9 +186,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Right of the tabs: settings (vector gear, Ctrl+,), "± +N -N" (in a git repo), inbox, stats,
   caption buttons. Debug builds show a small **DEV** label on the bar and store config, sessions,
   logs, and update state under `%APPDATA%\Ankar-dev` instead of `%APPDATA%\ankar`.
-- Settings & shortcuts modal (title-bar vector gear or Ctrl+,): Esc, the header X, or a click
-  outside closes it. Clickable controls use the pointing-hand cursor. Shortcuts tab lists every app
-  chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
+- Settings & shortcuts modal (title-bar vector gear or Ctrl+,): `#111` card (`SURFACE_1`, 14 px radius);
+  Shortcuts / General as outline tab pills; shortcut groups and General field labels are uppercase dim.
+  Esc, the header X, or a click outside closes it. Clickable controls use the pointing-hand cursor.
+  Shortcuts tab lists every app chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
   in Explorer or the built-in viewer (config is TOML, not JSON). General: `check_updates` (default
@@ -199,7 +201,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
   follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
   titles and table column headers follow the UI language too.
-- Command palette (Ctrl+K or Ctrl+Shift+K): tabs, profiles, launchers, actions, archived sessions,
+- Command palette (Ctrl+K or Ctrl+Shift+K): same popup chrome as Settings; uppercase dim group headings;
+  tabs, profiles, launchers, actions, archived sessions,
   "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
   not forwarded to the shell); Ctrl+, is consumed the same way.
 - Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right

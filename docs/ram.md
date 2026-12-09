@@ -224,3 +224,18 @@ Suspects, after the first frame:
 The step from "before window" (2 MB) to "GL context" (66 MB) is the glow window on this NVIDIA driver: about **64 MB**. Turning accesskit off was already tried (Experiments, above) and did not move private bytes. No further cut there.
 
 Decoding the window icon at 256 px (shell icons are not shown larger) drops about **4 MB**. Debug idle 80 → 76. Release, same restored session and window size, ~8 s: **87.6 → 83.9** private (WS 81.1 → 77.2). Home-only and 3-tab were not driven again; the icon cost is in the process either way. Not verified by eye. Release `ankar.exe` is 12,701,696 bytes.
+
+## Visual redesign polish (2026-12-08, prompt 45 step 6)
+
+Same `Get-Process` Private / WS line and `TotalProcessorTime` over 10 s (16 logical processors → % of one core, then of the machine) as § baseline 2026-12-06. Binary: release `ankar.exe` under `CARGO_TARGET_DIR` when set (else `target\release`), **12,749,312** bytes for this build. Launched with `--window-size=1280x800`; **not** the controlled Home-only / three fresh PowerShell tabs protocol (restored session, tab count unknown). Not verified by eye.
+
+| Scenario | ankar Private | ankar WS | Idle CPU (10 s) |
+|---|---:|---:|---|
+| Home only | not measured | not measured | not measured |
+| 3 PowerShell tabs idle | not measured | not measured | not measured |
+| Restored session (~15 s idle after launch) | 91.4 | 87.7 | 0% / 0% |
+
+Notes:
+
+- Agent could not drive Home-only or open exactly three shells inside Ankar; one opportunistic reading after startup is listed above (comparable band to § baseline **96.3** private for 3 tabs, but not a valid A/B).
+- Focused vs unfocused CPU for the 3-tab case was not split.

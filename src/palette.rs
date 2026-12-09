@@ -127,7 +127,7 @@ impl CommandPalette {
                                 ui.add_space(10.0);
                                 ui.horizontal(|ui| {
                                     ui.add_space(12.0);
-                                    ui.label(ui_theme::text_sub(group.heading.to_string()));
+                                    ui.label(ui_theme::text_sub(group.heading.to_uppercase()));
                                 });
                                 for item in &group.items {
                                     let selected = flat_i == self.selected;

@@ -157,7 +157,7 @@ impl SettingsModal {
 
 fn tab_chip(ui: &mut Ui, label: &str, active: bool, on_click: impl FnOnce()) {
     let fill = if active {
-        ui_theme::SURFACE_SEL
+        ui_theme::SURFACE_2
     } else {
         Color32::TRANSPARENT
     };
@@ -168,8 +168,9 @@ fn tab_chip(ui: &mut Ui, label: &str, active: bool, on_click: impl FnOnce()) {
     };
     let resp = egui::Frame::NONE
         .fill(fill)
-        .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-        .inner_margin(egui::Margin::symmetric(10, 4))
+        .stroke(Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER))
+        .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
+        .inner_margin(egui::Margin::symmetric(12, 5))
         .show(ui, |ui| ui.label(RichText::new(label).size(ui_theme::SIZE_TITLE).color(text)))
         .response
         .interact(Sense::click());
@@ -215,7 +216,7 @@ fn draw_shortcuts(ui: &mut Ui, filter: &mut String, lang: Language) {
         if last_group != Some(row.group) {
             last_group = Some(row.group);
             ui.add_space(6.0);
-            ui.label(ui_theme::text_sub(group));
+            ui.label(ui_theme::text_sub(group.to_uppercase()));
             ui.add_space(4.0);
         }
         ui.horizontal(|ui| {
@@ -249,7 +250,7 @@ fn draw_general(
 ) -> Option<SettingsAction> {
     let mut action = None;
     let lang = config.language;
-    ui.label(ui_theme::text_sub(t(lang, Key::Language)));
+    ui.label(ui_theme::text_sub(t(lang, Key::Language).to_uppercase()));
     let lang_box = egui::ComboBox::from_id_salt("ui_language")
         .selected_text(i18n::endonym(config.language))
         .show_ui(ui, |ui| {
@@ -263,7 +264,7 @@ fn draw_general(
         });
     pointing_hand_on_hover(ui, &lang_box.response);
     ui.add_space(12.0);
-    ui.label(ui_theme::text_sub(t(lang, Key::DefaultProfile)));
+    ui.label(ui_theme::text_sub(t(lang, Key::DefaultProfile).to_uppercase()));
     let current = config.default_shell.clone();
     let shell_box = egui::ComboBox::from_id_salt("default_shell")
         .selected_text(
@@ -284,7 +285,7 @@ fn draw_general(
         });
     pointing_hand_on_hover(ui, &shell_box.response);
     ui.add_space(12.0);
-    ui.label(ui_theme::text_sub(t(lang, Key::TerminalFont)));
+    ui.label(ui_theme::text_sub(t(lang, Key::TerminalFont).to_uppercase()));
     ui.horizontal(|ui| {
         ui.label(ui_theme::text_title("Hack"));
         ui.label(ui_theme::text_sub(t(lang, Key::BundledMono)));
@@ -323,7 +324,7 @@ fn draw_general(
     ui.add_space(6.0);
     updates.draw_settings(ui, lang);
     ui.add_space(12.0);
-    ui.label(ui_theme::text_sub(t(lang, Key::ConfigFile)));
+    ui.label(ui_theme::text_sub(t(lang, Key::ConfigFile).to_uppercase()));
     ui.horizontal_wrapped(|ui| {
         let name = config_path
             .file_name()

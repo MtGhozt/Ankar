@@ -398,10 +398,11 @@ fn icon_button(ui: &mut Ui, rect: Rect, glyph: char, family: FontFamily, tip: &s
     let resp = ui.interact(rect, ui.scope_id().with(("changes_btn", tip, rect.min.x as i32, rect.min.y as i32)), Sense::click());
     let p = ui.painter();
     if resp.hovered() || on {
-        p.rect_filled(rect, CornerRadius::same(4), ui_theme::HOVER);
+        p.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
     }
     let color = if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
     p.text(rect.center(), Align2::CENTER_CENTER, glyph.to_string(), FontId::new(13.0, family), color);
+    ui_theme::paint_focus_if_keyboard(p, &resp);
     resp.on_hover_text(tip)
 }
 
@@ -514,7 +515,14 @@ impl ChangesPane {
         );
         let commit = ui.interact(commit_rect, ui.scope_id().with("changes_commit"), Sense::click());
         let fill = if commit.hovered() { ui_theme::SURFACE_SEL } else { ui_theme::CHIP_BG };
-        ui.painter().rect(commit_rect, CornerRadius::same(4), fill, Stroke::new(1.0, ui_theme::CHIP_BORDER), egui::StrokeKind::Inside);
+        ui.painter().rect(
+            commit_rect,
+            CornerRadius::same(ui_theme::RADIUS_PILL),
+            fill,
+            Stroke::new(1.0, ui_theme::CHIP_BORDER),
+            egui::StrokeKind::Inside,
+        );
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &commit);
         let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
         ui.painter().text(egui::pos2(commit_rect.left() + 12.0, commit_rect.center().y), Align2::LEFT_CENTER, "Commit", font.clone(), ui_theme::TEXT);
         ui.painter().text(
@@ -578,7 +586,7 @@ impl ChangesPane {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(main.shrink2(Vec2::new(12.0, 8.0))));
         egui::ScrollArea::vertical().id_salt("changes_scroll").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 0.0);
-            ui.label(egui::RichText::new("Uncommitted changes").size(13.0).color(ui_theme::TEXT));
+            ui.label(ui_theme::text_sub("UNCOMMITTED CHANGES"));
             ui.add_space(8.0);
             if snap.root.is_none() {
                 ui.label(ui_theme::text_sub("This tab is not inside a git repository."));
@@ -618,11 +626,16 @@ impl ChangesPane {
                 _ => "Revert",
             };
             let go = egui::Button::new(egui::RichText::new(label).color(if job.destructive() { Color32::WHITE } else { ui_theme::TEXT }))
-                .fill(if job.destructive() { ui_theme::ERROR.gamma_multiply(0.7) } else { ui_theme::BUTTON_BG });
-            if ui.add(go).clicked() {
+                .fill(if job.destructive() { ui_theme::ERROR.gamma_multiply(0.7) } else { ui_theme::BUTTON_BG })
+                .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL));
+            let go_resp = ui.add(go);
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &go_resp);
+            let cancel = ui.button("Cancel");
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel);
+            if go_resp.clicked() {
                 self.confirm = None;
                 self.start(ui.ctx(), snap, job);
-            } else if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            } else if cancel.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.confirm = None;
             }
             return;
@@ -635,12 +648,18 @@ impl ChangesPane {
             }
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let ready = !msg.trim().is_empty();
-            let commit = ui.add_enabled(ready, egui::Button::new("Commit")).clicked();
-            if ready && (commit || enter) {
+            let commit_btn = ui.add_enabled(
+                ready,
+                egui::Button::new("Commit").corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL)),
+            );
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &commit_btn);
+            let cancel_btn = ui.button("Cancel");
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
+            if ready && (commit_btn.clicked() || enter) {
                 let msg = msg.trim().to_owned();
                 self.commit_msg = None;
                 self.start(ui.ctx(), snap, Job::Commit(msg));
-            } else if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            } else if cancel_btn.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.commit_msg = None;
             }
             return;
@@ -659,7 +678,7 @@ impl ChangesPane {
             for change in changes {
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
                 if resp.hovered() {
-                    ui.painter().rect_filled(rect, CornerRadius::same(4), ui_theme::HOVER);
+                    ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
                 }
                 let name = change.path.rsplit('/').next().unwrap_or(&change.path);
                 let mut job = LayoutJob::default();

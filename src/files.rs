@@ -357,13 +357,15 @@ impl FileViewer {
 
         let x = ui.interact(close, ui.scope_id().with("viewer_close"), Sense::click()).on_hover_text("Close (Esc)");
         icon_button(&painter, close, Icon::X, x.hovered());
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &x);
         if x.clicked() {
             action = PaneAction::Close;
         }
         let m = ui.interact(menu, ui.scope_id().with("viewer_menu"), Sense::click());
         if m.hovered() {
-            painter.rect_filled(menu, egui::CornerRadius::same(4), ui_theme::HOVER);
+            painter.rect_filled(menu, egui::CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
         }
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &m);
         for dy in [-4.0, 0.0, 4.0] {
             painter.circle_filled(menu.center() + Vec2::new(0.0, dy), 1.3, ui_theme::TEXT_MUTED);
         }
@@ -469,7 +471,7 @@ impl FileViewer {
 
 fn icon_button(painter: &egui::Painter, rect: Rect, icon: Icon, hovered: bool) {
     if hovered {
-        painter.rect_filled(rect, egui::CornerRadius::same(4), ui_theme::HOVER);
+        painter.rect_filled(rect, egui::CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
     }
     painter.text(
         rect.center(),

@@ -674,11 +674,14 @@ pub fn paint_terminal_frame(painter: &Painter, rect: Rect) {
     );
 }
 
+/// Visible keyboard focus (mockup: white outline, 1.5 px).
+pub const FOCUS_STROKE: f32 = 1.5;
+
 pub fn paint_focus_ring(painter: &Painter, rect: Rect) {
     painter.rect_stroke(
         rect.expand(2.0),
         CornerRadius::same(RADIUS_INPUT),
-        Stroke::new(STROKE, TEXT),
+        Stroke::new(FOCUS_STROKE, TEXT),
         egui::StrokeKind::Outside,
     );
 }

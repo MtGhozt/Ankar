@@ -23,6 +23,8 @@ Use `NEEDS` only for a waiting agent, an error, an unsaved or pinned marker, and
 
 `CURSOR` and `TERM_FG` and `terminal/theme.rs` are the terminal palette, not these tokens.
 
+Keyboard focus uses `paint_focus_ring`: white (`TEXT`) outline at `FOCUS_STROKE` (**1.5 px**), outside the control.
+
 ## Radii
 
 | Token | Px | Use |
