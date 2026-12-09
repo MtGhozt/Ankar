@@ -1,0 +1,178 @@
+# Settings inventory and mockup checklist
+
+Prompt 51, step 1. Source of truth for later layout steps.
+
+- Current UI: `src/settings.rs` (`draw_general`, `draw_shortcuts`), update line from `UpdateState::draw_settings`.
+- Config keys: `Config` and `Launcher` in `src/config.rs` (serde names are the `config.toml` keys). `save` writes the struct; the hand-written default file is a subset.
+- Shortcut rows: `reference_shortcuts()` in `src/shortcuts.rs` (28 rows).
+- Target categories: `settings-list.md` (Appearance, Terminal, Sessions & Sidebar, Notifications, Keyboard, Files, Updates & About).
+- Pixels checked against `06-settings.png` (Appearance) and `07-settings-keyboard.png` (Keyboard).
+
+**KEEP** means the item has no row in the mockup or in `settings-list.md`. Later steps must still ship it. Do not drop it because the new page has no slot yet.
+
+Nothing here was drawn in the app. Checklist status starts at `pending`.
+
+## A. Current Settings inventory
+
+The pane is one scrolling column (right split), not the mockup's left nav. Two chips switch **Shortcuts** and **General**. Esc or the header close dismisses it. Dirty General fields save immediately.
+
+### Chrome (replaced by the new shell, content stays)
+
+| Item | Today | New home | Note |
+|---|---|---|---|
+| Dot-matrix `SETTINGS` title | Header | Left nav title | Mockup keeps the mark in the nav, not as the page title. |
+| Subtitle "Settings & shortcuts" | Under the title | Page subtitles | Each category gets its own subtitle. |
+| Close | Header hit target | Window chrome only | Pane close goes away with the full-page layout. |
+| Esc | Closes the pane when it is focused | Rebind cancel | Mockup: Esc cancels "Press new shortcut…", it does not leave Settings. **KEEP** a way to close Settings. |
+| Shortcuts / General chips | Two tabs | Left nav categories | Split the General controls across the categories below. |
+
+### Appearance
+
+| Item | Today | Config | New home | Note |
+|---|---|---|---|---|
+| Terminal font | Read-only "Hack" + bundled-mono note. Not a select. | — (Hack is hard-coded) | Appearance → Terminal font | Spec: select of installed monospace fonts. Default stays Hack. |
+| Font size | Drag value, range 8–32 px (`MIN_TERM_FONT`..`MAX_TERM_FONT`). Also Ctrl+= / Ctrl+- / Ctrl+0. | `font_size` (default 12) | Appearance → Font size | Spec slider is 8–28. Code max is 32. **KEEP** the wider range unless a later step changes it on purpose. |
+| Accent | Not on the pane. | `accent` (default `#0F8CEC`) | Appearance → Accent color | Spec swatches: White `#EDEDED` / Blue / Sand / Gray. Red is never an accent. Default in code is blue, spec default is white. |
+| Sidebar width | Not on the pane. Dragging the sidebar edge writes it. | `sidebar_width` (default 309.33; comment 180–420) | Appearance → Default sidebar width | Spec: slider 220–480, default 300, and split "default" vs "last used". **KEEP** the live width until that split exists. |
+| Dim inactive panes | Not on the pane. | `dim_inactive_panes` (default true) | Appearance → Dim inactive panes | In `settings-list.md`. Cropped out of `06-settings.png`. |
+| Language | Combo: English / Español. | `language` (`en` / `es`; missing key = Spanish Windows locale, else English) | Appearance → Language | In `settings-list.md`. Not in the Appearance crop. |
+
+### Terminal
+
+| Item | Today | Config | New home | Note |
+|---|---|---|---|---|
+| Default profile | Combo of `ShellProfile` names. | `default_shell` (default `powershell`) | Terminal → Default profile | |
+| Scrollback | Not on the pane. | `scrollback_lines` (default 2000, hard cap 50000) | Terminal → Scrollback lines | |
+| Confirm multiline paste | Checkbox. | `confirm_multiline_paste` (default **false**, opt-in) | Terminal → Confirm multiline paste | Spec default is On. Code default is off. **KEEP** the code default until a later step changes it on purpose. |
+| OSC 52 writes | Not on the pane. Reads stay refused. | `osc52_write` (default true) | Terminal → OSC 52 clipboard writes | Spec: Deny / Allow writes. |
+
+### Sessions & Sidebar
+
+| Item | Today | Config | New home | Note |
+|---|---|---|---|---|
+| Launchers | Not on the pane. Eight defaults: opencode, cursor-agent, claude, codex, grok, antigravity, copilot (`gh` + `copilot`), junie. | `launchers` | Sessions & Sidebar → Launchers shown | |
+| Launcher name | | `launchers[].name` | same | |
+| Launcher command | | `launchers[].command` | same | |
+| Launcher args | | `launchers[].args` | same | |
+| Launcher icon | Lucide name. | `launchers[].icon` | same | |
+| Launcher color | Hex. | `launchers[].color` | same | |
+| Launcher logo | `assets/logos/` key. | `launchers[].logo` | same | |
+| Waiting timeout | Not on the pane. | `waiting_timeout_secs` (default 30) | Sessions & Sidebar → Waiting timeout | Spec slider 5–300 s. |
+| Pinned projects | Not on the pane. Sidebar pin state. | `pinned_projects` | Sessions & Sidebar | **KEEP** — no mockup home. |
+| Pinned sessions | Not on the pane. | `pinned_sessions` | Sessions & Sidebar | **KEEP** — no mockup home. |
+| Collapsed groups | Not on the pane. | `collapsed_groups` | Sessions & Sidebar | **KEEP** — no mockup home. |
+
+### Notifications
+
+| Item | Today | Config | New home | Note |
+|---|---|---|---|---|
+| Windows notifications | Not on the pane. | `notifications` (default false) | Notifications → Windows notifications | Toast when unfocused and a long agent job goes idle. |
+
+### Keyboard
+
+Reference only. Rows are not clickable. One chord chip per row (the whole chord is one string, not one cap per key). Search filters label, chord, and group.
+
+| Group today | Action | Chord | Mockup group |
+|---|---|---|---|
+| Tabs & splits | New session | Ctrl+Shift+T | Tabs & panes |
+| Tabs & splits | Close tab | Ctrl+Shift+W | Tabs & panes |
+| Tabs & splits | Split vertical | Ctrl+Shift+D | Tabs & panes (label: Split right) |
+| Tabs & splits | Split horizontal | Ctrl+Shift+E | Tabs & panes (label: Split down) |
+| Tabs & splits | Toggle pane zoom | Ctrl+Shift+Z | Tabs & panes |
+| Tabs & splits | Rename tab | Double-click tab title | **KEEP** — spec says not in the rebind table (mouse). |
+| Tabs & splits | Reorder tabs | Drag tab | **KEEP** — same. |
+| Tabs & splits | Next tab | Ctrl+Tab | Tabs & panes |
+| Tabs & splits | Previous tab | Ctrl+Shift+Tab | Tabs & panes |
+| Tabs & splits | Jump to tab | Ctrl+1 … Ctrl+9 | Tabs & panes (Jump to tab 1–9) |
+| Navigation & search | Command palette | Ctrl+K | Navigation (one row; also Ctrl+Shift+K) |
+| Navigation & search | Command palette | Ctrl+Shift+K | Same action, second row today. **KEEP** both chords. |
+| Navigation & search | Scrollback search | Ctrl+Shift+F | Navigation |
+| Navigation & search | Files sidebar | Ctrl+Shift+O | Navigation |
+| Navigation & search | Open link | Ctrl+Click | Navigation (mouse, not rebindable) |
+| Navigation & search | Toggle sidebar | Ctrl+Shift+B | Navigation |
+| Navigation & search | Focus session search | Ctrl+Shift+L | Navigation |
+| Navigation & search | Next pane | Alt+Right / Alt+Down | Tabs & panes in the mockup |
+| Navigation & search | Previous pane | Alt+Left / Alt+Up | Tabs & panes in the mockup |
+| Views | Agent usage stats | Ctrl+Shift+I | Views |
+| Views | Settings | Ctrl+, | Views |
+| Other | Pin active session | Ctrl+Shift+P | Sessions & zoom |
+| Other | New tab menu | Ctrl+Shift+N | Sessions & zoom |
+| Other | Save workspace | Ctrl+Shift+S | Sessions & zoom |
+| Other | Zoom in | Ctrl+= | Sessions & zoom |
+| Other | Zoom out | Ctrl+- | Sessions & zoom |
+| Other | Reset zoom | Ctrl+0 | Sessions & zoom |
+| Other | Zoom with wheel | Ctrl+wheel | **KEEP** — spec says not in the rebind table (mouse). |
+
+Mockup table shows 24 bindings. This list is 28 rows (24 plus rename, reorder, the second command-palette chord, and Ctrl+wheel). Filter field hint today is "Filter shortcuts…". There is no "24 shortcuts" count, no rebind, no per-row reset, no "Reset all".
+
+### Files
+
+No Settings control and no config key today. Category stays empty until a later step. Do not invent keys in this step.
+
+### Updates & About
+
+| Item | Today | Config | New home | Note |
+|---|---|---|---|---|
+| Check for updates on startup | Checkbox. | `check_updates` (default true) | Updates & About | Only network call. At most once a day. |
+| Check for updates now | Button. Disabled while a check is in flight. Label switches to "Checking…". | — | Updates & About → Check now | |
+| Update status line | Subtitle under the button: checking, up to date, version available, or failure detail. | — | Updates & About | **KEEP**. |
+| Config path | Read-only full path. | — | Updates & About → Config file | |
+| Open config.toml | Button. `SettingsAction::OpenConfigInExplorer`. | — | Updates & About | |
+| View in Ankar | Button. `SettingsAction::OpenConfigInViewer`. | — | Updates & About | |
+| Log level | Not on the pane. `RUST_LOG` overrides it. | `log_level` (default `info`) | Updates & About → Log level | Spec select: Off / Error / Warn / Info / Debug. Code also accepts `ankar=debug`. **KEEP** that syntax. |
+| Open logs | No button. File is `ankar-log.txt` next to config.toml. | — | Updates & About | **KEEP** — add the button later; the file already exists. |
+| Config version | Not on the pane. Migration marker (1 = 13 px font default becomes 12). | `config_version` | Updates & About | **KEEP** — internal. Do not show it as a setting. |
+
+### Counts
+
+| Bucket | N |
+|---|---|
+| Pane controls and actions (close, Esc, 2 tabs, language, profile, font size, paste, updates toggle, Check now, status line, path, Open config, View in Ankar, shortcut search) | 15 |
+| Shortcut rows in `reference_shortcuts()` | 28 |
+| Top-level `config.toml` keys | 18 |
+| Launcher fields (`name`, `command`, `args`, `icon`, `color`, `logo`) | 6 |
+| Keys with no Settings control today | 13 (`waiting_timeout_secs`, `notifications`, `accent`, `pinned_projects`, `pinned_sessions`, `launchers`, `scrollback_lines`, `sidebar_width`, `dim_inactive_panes`, `osc52_write`, `collapsed_groups`, `log_level`, `config_version`) |
+
+Top-level keys: `default_shell`, `waiting_timeout_secs`, `notifications`, `font_size`, `language`, `accent`, `pinned_projects`, `pinned_sessions`, `launchers`, `scrollback_lines`, `sidebar_width`, `dim_inactive_panes`, `confirm_multiline_paste`, `osc52_write`, `check_updates`, `collapsed_groups`, `log_level`, `config_version`.
+
+## B. Mockup element checklist
+
+Status starts as `pending`. A later step sets `match` and a short note. "Where" is the mockup, not the app.
+
+| Element | Where | Status | Note |
+|---|---|---|---|
+| Nav title, dot-matrix SETTINGS | Left nav, both screens | pending | Above the search pill. |
+| Search pill ("Search settings") | Left nav, under the title | pending | Rounded outline, search icon inside. |
+| Nav item Appearance (circle icon) | Left nav | pending | Selected on `06-settings.png`. |
+| Nav item Terminal (chevron icon) | Left nav | pending | |
+| Nav item Sessions & Sidebar (layers icon) | Left nav | pending | |
+| Nav item Notifications (bell icon) | Left nav | pending | |
+| Nav item Keyboard (keyboard icon) | Left nav | pending | Selected on `07-settings-keyboard.png`. Badge `24`. |
+| Nav item Files (folder icon) | Left nav | pending | |
+| Nav item Updates & About (refresh icon) | Left nav | pending | |
+| Selected nav pill `#181818` | Appearance row; Keyboard row | pending | Fill only. No bright outline. |
+| Page header | Content top | pending | "Appearance" / "Keyboard". |
+| Page subtitle | Under the header | pending | "Colors, fonts, cursor and window." / "Click a shortcut to rebind it. Esc cancels." |
+| Reset section pill | Appearance, top right | pending | Outline pill, refresh icon, label "Reset section". |
+| Reset all pill | Keyboard, top right | pending | Outline pill. Label "Reset all". |
+| Preview box | Appearance, under the header | pending | Rounded rect, sample prompt and a git diff line. |
+| Preview caption | Top right of the preview | pending | "Hack · 12 px · line height 1.2 · block cursor". |
+| Section labels, small dim uppercase | Appearance | pending | PREVIEW, COLOR, TEXT, CURSOR, WINDOW & LAYOUT. |
+| Section labels, shortcut groups | Keyboard | pending | TABS & PANES, NAVIGATION, VIEWS, SESSIONS & ZOOM. |
+| Row layout | Both pages | pending | Title and subtitle on the left, control on the right. Hairline under the row. |
+| Swatches | Appearance → Accent color | pending | White (selected ring), blue, sand, gray. Subtitle: red stays reserved for "needs you". |
+| Slider + value | Appearance | pending | Font size `12 px`, line height `1.20`, sidebar width `300 px`. |
+| Segmented pill | Appearance → Cursor shape | pending | Block (selected) / Bar / Underline. |
+| Select, outline + chevron | Appearance → Terminal font | pending | Shows Hack. |
+| Toggle | Appearance → Blinking cursor | pending | Off. Subtitle: blink only while the window is focused. |
+| Text field underline | Control type | pending | Not on these two screens. Keyboard search is a rounded field, not an underline. |
+| Button outline pill | Reset section, Reset all | pending | |
+| Shortcut search | Keyboard, full width | pending | "Search shortcuts" plus a trailing count. |
+| Shortcut count | Keyboard search, right edge | pending | "24 shortcuts". |
+| Two-column grouped table | Keyboard | pending | Left: Tabs & panes, then Views. Right: Navigation, then Sessions & zoom. |
+| Rebind state | Navigation → Command palette | pending | Row fill, "Press new shortcut…", Esc chip. |
+| Key-cap chip | Every shortcut | pending | One cap per key (Ctrl, Shift, T), dark fill, 1 px border. |
+| `#000` background | Window and page | pending | |
+| Controls black + 1 px `#262626` | Pills, select, search, preview, key caps | pending | |
+| `#181818` only for selected and hover | Selected nav pill; rebind row | pending | |
+| Red only for needs-you, close X, Reset all settings text | Spec + window chrome | pending | These two screens use red on the window close X only. Accent subtitle reserves red. "Reset all settings" (red label) is Updates, not these screens. |
