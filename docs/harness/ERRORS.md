@@ -321,3 +321,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `layout::home_file_viewer_tab_index` picks the last active terminal tab (or none when there are no tabs); `AnkarApp::focus_file_viewer_from_home` leaves Home, opens a tab when needed, and attaches the viewer pane there.
 
 **If it comes back:** File click on Home with a terminal tab already open. `home_file_viewer_tab_index` tests; `focus_file_viewer_from_home` in `app.rs`.
+
+## 2026-12-09 — Viewer jump landed mid-pane
+
+**Symptom:** Ctrl+Click on `file:42` opened the viewer and the gray row faded, but the line sat in the middle of the pane instead of about a third from the top.
+
+**Cause:** `vertical_scroll_offset` used font `row_h` and the body height. `show_rows` steps by `row_h + item_spacing.y`, and `ui.horizontal` reserved `interact_size.y` (26 px) with cross-align Center, so the painted row was taller than the offset assumed. The jump was consumed on that frame.
+
+**Fix:** `jump_offset` puts the row top at one third of the viewport and clamps to the file. Rows are exactly `row_h` tall (no extra vertical spacing); the highlight is that rect. The offset is applied once, after the viewport height is known.
+
+**If it comes back:** Target line centered after Ctrl+Click. `jump_offset_puts_the_row_a_third_down_and_clamps`; `draw_pane` must keep `item_spacing.y = 0` before `show_rows` and `allocate_exact_size` of `row_h`.

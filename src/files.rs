@@ -331,11 +331,7 @@ impl FileViewer {
         };
         let mut action = PaneAction::None;
         let highlight = self.highlight_line;
-        let jump = if matches!(self.content, FileContent::Ready(_)) {
-            self.jump_line.take()
-        } else {
-            None
-        };
+        let pending_jump = self.jump_line;
         let bg = ui.interact(rect, ui.scope_id().with("viewer_pane"), Sense::click());
         if bg.clicked() || ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
             self.pane_focused = true;
@@ -410,44 +406,58 @@ impl FileViewer {
                     let left = (self.highlight_deadline - now).max(0.0);
                     (left / 1.5).clamp(0.0, 1.0) as f32
                 });
+                // show_rows pitches by row_h + item_spacing.y. Zero the gap so jump_offset's row_h is the real pitch.
+                child.spacing_mut().item_spacing.y = 0.0;
+                let view_h = child.available_height();
                 let mut scroll = egui::ScrollArea::both()
                     .id_salt(("file_content", &path))
                     .auto_shrink([false, false]);
-                if let Some(line) = jump {
-                    let view_h = body.height().max(row_h);
-                    let target = line.saturating_sub(1) as f32 * row_h - view_h / 3.0;
-                    scroll = scroll.vertical_scroll_offset(target.max(0.0));
+                if let Some(line) = pending_jump.filter(|_| view_h > 0.0) {
+                    let row = (line as usize)
+                        .saturating_sub(1)
+                        .min(text.lines.len().saturating_sub(1));
+                    scroll = scroll.vertical_scroll_offset(jump_offset(
+                        row,
+                        row_h,
+                        view_h,
+                        text.lines.len(),
+                    ));
+                    self.jump_line = None;
                 }
                 scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
                         ui.set_min_width(width);
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         for (n, line) in text.lines[rows.clone()].iter().enumerate() {
                             let line_no = (rows.start + n + 1) as u32;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                let row_w = width.max(ui.available_width());
-                                if highlight_line == Some(line_no) {
-                                    if let Some(alpha) = highlight_alpha {
-                                        let row_rect = Rect::from_min_size(
-                                            ui.cursor().min,
-                                            Vec2::new(row_w, row_h),
-                                        );
-                                        ui.painter().rect_filled(
-                                            row_rect,
-                                            0.0,
-                                            ui_theme::ROW_HOVER.gamma_multiply(0.85 * alpha),
-                                        );
-                                    }
+                            let row_w = width.max(ui.available_width());
+                            let (row_rect, _) =
+                                ui.allocate_exact_size(Vec2::new(row_w, row_h), Sense::hover());
+                            if highlight_line == Some(line_no) {
+                                if let Some(alpha) = highlight_alpha {
+                                    ui.painter().rect_filled(
+                                        row_rect,
+                                        0.0,
+                                        ui_theme::ROW_HOVER.gamma_multiply(0.85 * alpha),
+                                    );
                                 }
-                                let (num, _) = ui.allocate_exact_size(Vec2::new(gutter, row_h), Sense::hover());
-                                ui.painter().text(
-                                    egui::pos2(num.right() - 10.0, num.center().y),
-                                    egui::Align2::RIGHT_CENTER,
-                                    (rows.start + n + 1).to_string(),
-                                    font.clone(),
-                                    ui_theme::TEXT_FAINT,
-                                );
-                                ui.add(egui::Label::new(line.clone()).extend());
-                            });
+                            }
+                            ui.painter().text(
+                                egui::pos2(row_rect.left() + gutter - 10.0, row_rect.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                line_no.to_string(),
+                                font.clone(),
+                                ui_theme::TEXT_FAINT,
+                            );
+                            let text_rect = Rect::from_min_max(
+                                egui::pos2(row_rect.left() + gutter, row_rect.top()),
+                                row_rect.right_bottom(),
+                            );
+                            ui.new_child(
+                                egui::UiBuilder::new().max_rect(text_rect).layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                ),
+                            )
+                            .add(egui::Label::new(line.clone()).extend());
                         }
                     });
             }
@@ -908,6 +918,14 @@ fn syn_color(style: SynStyle) -> Color32 {
     ui_theme::rgb(style.foreground.r, style.foreground.g, style.foreground.b)
 }
 
+/// Scroll offset that puts 0-based `row`'s top about one third down the view.
+/// Clamped so the range stays inside the file.
+fn jump_offset(row: usize, row_h: f32, view_h: f32, total_rows: usize) -> f32 {
+    let content = row_h * total_rows as f32;
+    let max_off = (content - view_h).max(0.0);
+    (row as f32 * row_h - view_h / 3.0).clamp(0.0, max_off)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,5 +1042,18 @@ mod tests {
             PathBuf::from(r"C:\proj\src")
         );
         assert_eq!(tree_menu_cwd(Path::new("main.rs"), false), PathBuf::from("main.rs"));
+    }
+
+    #[test]
+    fn jump_offset_puts_the_row_a_third_down_and_clamps() {
+        let row_h = 20.0;
+        let view_h = 300.0;
+        assert_eq!(jump_offset(0, row_h, view_h, 100), 0.0);
+        assert_eq!(jump_offset(2, row_h, view_h, 100), 0.0);
+        let mid = jump_offset(10, row_h, view_h, 100);
+        assert!((mid - 100.0).abs() < 1e-3, "{mid}");
+        assert!((mid + view_h / 3.0 - 10.0 * row_h).abs() < 1e-3);
+        let end = jump_offset(99, row_h, view_h, 100);
+        assert!((end - (100.0 * row_h - view_h)).abs() < 1e-3, "{end}");
     }
 }
