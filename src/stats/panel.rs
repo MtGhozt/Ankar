@@ -24,12 +24,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const BG: Color32 = ui_theme::BG;
-const CARD_BG: Color32 = ui_theme::SURFACE_1;
-const SEG_BG: Color32 = ui_theme::SURFACE_1;
+const CARD_BG: Color32 = ui_theme::BG;
+const SEG_BG: Color32 = ui_theme::BG;
 const BADGE_POS_FG: Color32 = ui_theme::TEXT;
-const BADGE_POS_BG: Color32 = ui_theme::SURFACE_2;
+const BADGE_POS_BG: Color32 = ui_theme::BG;
 const BADGE_NEG_FG: Color32 = ui_theme::TEXT_MUTED;
-const BADGE_NEG_BG: Color32 = ui_theme::SURFACE_1;
+const BADGE_NEG_BG: Color32 = ui_theme::BG;
 const PILL_ACTIVE_BG: Color32 = ui_theme::TEXT;
 const PILL_ACTIVE_FG: Color32 = ui_theme::BG;
 const STATS_TITLE_DOT_PX: f32 = 3.2;
@@ -532,6 +532,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
             ui.set_min_width(strip_w);
             Frame::NONE
                 .fill(SEG_BG)
+                .stroke(Stroke::new(ui_theme::STROKE, ui_theme::BORDER))
                 .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
                 .inner_margin(Margin::symmetric(2, 2))
                 .show(ui, |ui| {
@@ -866,7 +867,13 @@ fn metric_card(
             egui::StrokeKind::Inside,
         );
         if let (Some((label, (bg, fg))), Some(badge_rect)) = (&badge, badge_rect) {
-            painter.rect_filled(badge_rect, CornerRadius::same(4), *bg);
+            painter.rect(
+                badge_rect,
+                CornerRadius::same(ui_theme::RADIUS_PILL),
+                *bg,
+                Stroke::new(1.0, ui_theme::BORDER),
+                egui::StrokeKind::Inside,
+            );
             painter.text(
                 badge_rect.center(),
                 Align2::CENTER_CENTER,

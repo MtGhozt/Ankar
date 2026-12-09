@@ -400,7 +400,7 @@ impl ChangesPane {
             egui::pos2(btn(3.0).left() - 8.0, header.center().y + 12.0),
         );
         let commit = ui.interact(commit_rect, ui.scope_id().with("changes_commit"), Sense::click());
-        let fill = if commit.hovered() { ui_theme::SURFACE_SEL } else { ui_theme::CHIP_BG };
+        let fill = if commit.hovered() { ui_theme::SURFACE_SEL } else { ui_theme::BG };
         ui.painter().rect(
             commit_rect,
             CornerRadius::same(ui_theme::RADIUS_PILL),
@@ -512,7 +512,11 @@ impl ChangesPane {
                 _ => "Revert",
             };
             let go = egui::Button::new(egui::RichText::new(label).color(if job.destructive() { Color32::WHITE } else { ui_theme::TEXT }))
-                .fill(if job.destructive() { ui_theme::ERROR.gamma_multiply(0.7) } else { ui_theme::BUTTON_BG })
+                .fill(if job.destructive() { ui_theme::ERROR } else { ui_theme::BG })
+                .stroke(Stroke::new(
+                    1.0,
+                    if job.destructive() { ui_theme::ERROR } else { ui_theme::BORDER },
+                ))
                 .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL));
             let go_resp = ui.add(go);
             ui_theme::paint_focus_if_keyboard(ui.painter(), &go_resp);
@@ -596,7 +600,7 @@ impl ChangesPane {
         }
         let collapsed = self.collapsed.contains(&change.path);
         let radius = if collapsed { CornerRadius::same(6) } else { CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 } };
-        ui.painter().rect(head, radius, ui_theme::CHIP_BG, Stroke::new(1.0, ui_theme::CHIP_BORDER), egui::StrokeKind::Inside);
+        ui.painter().rect(head, radius, ui_theme::BG, Stroke::new(1.0, ui_theme::CHIP_BORDER), egui::StrokeKind::Inside);
         let chevron = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
         let p = ui.painter().with_clip_rect(head);
         p.text(egui::pos2(head.left() + 14.0, head.center().y), Align2::CENTER_CENTER, chevron.codepoint().to_string(), FontId::new(12.0, icons()), ui_theme::TEXT_MUTED);

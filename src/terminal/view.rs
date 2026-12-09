@@ -531,9 +531,9 @@ fn show_external_url_confirm(
         .order(egui::Order::Foreground)
         .frame(
             egui::Frame::NONE
-                .fill(ui_theme::SURFACE_2)
-                .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
-                .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
+                .fill(ui_theme::BG)
+                .stroke(Stroke::new(1.0, ui_theme::BORDER))
+                .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
                 .inner_margin(12.0),
         )
         .show(ctx, |ui| {
@@ -825,14 +825,23 @@ fn finish_paste_confirm(
 }
 
 fn dialog_pill_btn(ui: &mut Ui, label: &str) -> egui::Response {
-    egui::Frame::NONE
-        .fill(ui_theme::SURFACE_2)
-        .stroke(Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER))
-        .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
-        .inner_margin(egui::Margin::symmetric(12, 5))
-        .show(ui, |ui| ui.label(ui_theme::text_title(label)))
-        .response
-        .interact(Sense::click())
+    let font = FontId::new(ui_theme::SIZE_UI, egui::FontFamily::Proportional);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ui_theme::TEXT);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(24.0, 10.0), Sense::click());
+    let fill = if resp.hovered() { ui_theme::SURFACE_2 } else { ui_theme::BG };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        fill,
+        Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        ui_theme::TEXT,
+    );
+    resp
 }
 
 fn show_paste_confirm(
@@ -854,7 +863,7 @@ fn show_paste_confirm(
         .order(egui::Order::Foreground)
         .frame(
             egui::Frame::NONE
-                .fill(ui_theme::SURFACE_1)
+                .fill(ui_theme::BG)
                 .stroke(Stroke::new(1.0, ui_theme::BORDER))
                 .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
                 .shadow(ui_theme::popup_shadow())
@@ -1297,10 +1306,10 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
     );
     let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("ankar_search_bar"));
     let painter = ui.ctx().layer_painter(layer);
-    painter.rect_filled(rect, CornerRadius::same(4), ui_theme::CHIP_BG);
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_INPUT), ui_theme::BG);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(ui_theme::RADIUS_INPUT),
         Stroke::new(1.0, ui_theme::CHIP_BORDER),
         egui::StrokeKind::Inside,
     );
@@ -1372,7 +1381,7 @@ fn search_button(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0, ui.available_height().max(16.0)), Sense::click());
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), ui_theme::SURFACE_SEL);
+            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::SURFACE_SEL);
     }
     ui.painter().text(
         rect.center(),

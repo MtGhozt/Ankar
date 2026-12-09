@@ -381,3 +381,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** The ~200 ms width slide calls `hold_layout(true)` and `request_repaint` only while `motion::slide` is running. `resize_now` runs once when the slide finishes. Other motion uses the same rule: repaint only while `sample` / `toast_motion` / `animate_bool` says the value is still moving.
 
 **If it comes back:** ConPTY resize log spam while the sidebar animates. `sidebar_drawn_width` must hold layout until `sidebar_slide` is `None`.
+
+## 2026-12-09 — Gray fills and a red heatmap peak at rest
+
+**Symptom:** Toasts, the find bar, paste and link dialogs, Home's prompt, stats cards, and the file-drop scrim sat on `#111` or `#181818` with no selection. The usage heatmap painted its busiest hour red.
+
+**Cause:** Those paints reused `SURFACE_1`, `CHIP_BG`, or `BUTTON_BG` as a resting fill, and `heat_color` returned `NEEDS` for the peak cell. Gray is only for hover or selected; red is only for something that needs you.
+
+**Fix:** Resting controls and cards are `#000` with a 1 px `#262626` stroke. The heatmap stays on the `#262626`→`#EDEDED` ramp. Settings was not restyled (prompt 51).
+
+**If it comes back:** A card or chip that is gray before hover. `docs/visual-audit.md`; `heat_color` in `stats/charts.rs`.

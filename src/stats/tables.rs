@@ -391,7 +391,7 @@ pub(super) fn draw_agents(
         let y = rect.center().y;
         if selected || resp.hovered() {
             let bg = if selected { ui_theme::SURFACE_2 } else { ui_theme::HOVER };
-            ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
+            ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), bg);
         }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

@@ -104,9 +104,9 @@ impl Inbox {
                         });
                         let label = if self.this_tab_only { "This tab" } else { "All tabs" };
                         let chip = egui::Button::new(egui::RichText::new(label).size(ui_theme::SIZE_UI_SMALL).color(ui_theme::TEXT_MUTED))
-                            .fill(ui_theme::CHIP_BG)
+                            .fill(ui_theme::BG)
                             .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
-                            .corner_radius(CornerRadius::same(4));
+                            .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL));
                         if ui.add(chip).on_hover_text("Show notifications from all tabs or only this one").clicked() {
                             self.this_tab_only = !self.this_tab_only;
                         }
@@ -142,7 +142,7 @@ fn row(ui: &mut egui::Ui, item: &Item, lang: Language) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
     let p = ui.painter().with_clip_rect(rect);
     if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(4), ui_theme::HOVER);
+        p.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
     }
     let dot = match item.kind {
         Kind::Done => ui_theme::STATUS_DOT_OK,

@@ -550,8 +550,14 @@ fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], s
 
 fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeSpawn>, lang: Language) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
-    let fill = if resp.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
-    ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(ui_theme::RADIUS_ROW), fill);
+    let fill = if resp.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BG };
+    ui.painter().rect(
+        rect.shrink(1.0),
+        CornerRadius::same(ui_theme::RADIUS_ROW),
+        fill,
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,

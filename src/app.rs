@@ -1665,9 +1665,9 @@ fn paint_zoom_toast(ctx: &Context, toast: &mut Option<(f32, std::time::Instant)>
     rect = rect.translate(egui::vec2(shift, 0.0));
     painter.rect(
         rect,
-        CornerRadius::same(6),
-        ui_theme::BUTTON_BG.gamma_multiply(motion.alpha),
-        Stroke::new(1.0, ui_theme::CHROME_DIVIDER.gamma_multiply(motion.alpha)),
+        CornerRadius::same(ui_theme::RADIUS_CARD),
+        ui_theme::BG.gamma_multiply(motion.alpha),
+        Stroke::new(1.0, ui_theme::BORDER.gamma_multiply(motion.alpha)),
         egui::StrokeKind::Inside,
     );
     painter.galley(rect.center() - galley.size() / 2.0, galley, ui_theme::TEXT.gamma_multiply(motion.alpha));
@@ -1707,9 +1707,9 @@ fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Inst
     rect = rect.translate(egui::vec2(shift, 0.0));
     painter.rect(
         rect,
-        CornerRadius::same(6),
-        ui_theme::BUTTON_BG.gamma_multiply(motion.alpha),
-        Stroke::new(1.0, ui_theme::CHROME_DIVIDER.gamma_multiply(motion.alpha)),
+        CornerRadius::same(ui_theme::RADIUS_CARD),
+        ui_theme::BG.gamma_multiply(motion.alpha),
+        Stroke::new(1.0, ui_theme::BORDER.gamma_multiply(motion.alpha)),
         egui::StrokeKind::Inside,
     );
     painter.galley(
@@ -1911,13 +1911,13 @@ fn paint_pane_zoom_chip(ui: &egui::Ui, pane_rect: egui::Rect) -> bool {
     let fill = if resp.hovered() {
         ui_theme::SURFACE_SEL
     } else {
-        ui_theme::CHIP_BG
+        ui_theme::BG
     };
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, CornerRadius::same(4), fill);
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(ui_theme::RADIUS_PILL),
         Stroke::new(1.0, ui_theme::CHIP_BORDER),
         egui::StrokeKind::Inside,
     );
@@ -1993,12 +1993,12 @@ fn pane_under_pointer(
 
 fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect, file_count: usize) {
     const DROP_DOT_PX: f32 = 16.0 / 7.0;
-    const OVERLAY_ALPHA: u8 = 178; // ~70 % of #111
+    const OVERLAY_ALPHA: u8 = 178; // ~70 % black scrim
     const DASH: f32 = 3.0;
     const GAP: f32 = 4.0;
 
     let painter = ui.painter();
-    let fill = egui::Color32::from_rgba_unmultiplied(0x11, 0x11, 0x11, OVERLAY_ALPHA);
+    let fill = egui::Color32::from_black_alpha(OVERLAY_ALPHA);
     painter.rect_filled(rect, CornerRadius::ZERO, fill);
 
     let border = Stroke::new(ui_theme::STROKE, ui_theme::TEXT.gamma_multiply(0.55));

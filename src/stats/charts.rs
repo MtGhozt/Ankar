@@ -113,12 +113,9 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-fn heat_color(level: u8, peak_cell: bool) -> Color32 {
+fn heat_color(level: u8) -> Color32 {
     if level == 0 {
         return HEAT_LO;
-    }
-    if peak_cell && level >= 4 {
-        return crate::ui_theme::NEEDS;
     }
     let t = (level as f32 / 4.0).clamp(0.0, 1.0);
     lerp_color(HEAT_LO, HEAT_HI, t)
@@ -353,8 +350,7 @@ pub(super) fn draw_heatmap(
             let x = origin.x + h as f32 * (lay.cell + lay.gap);
             let center = pos2(x + lay.cell * 0.5, y + lay.cell * 0.5);
             let level = heat_level(n, max);
-            let peak_cell = max > 0 && n == max && wd == best_wd && h == best_h;
-            painter.circle_filled(center, dot_r, heat_color(level, peak_cell));
+            painter.circle_filled(center, dot_r, heat_color(level));
             if hovered == Some((wd, h)) {
                 painter.circle_stroke(center, dot_r, Stroke::new(1.0, MUTED));
             }
@@ -384,7 +380,7 @@ pub(super) fn draw_heatmap(
         - lay.gap;
     let leg_r = HEAT_LEGEND_SQ * 0.38;
     for level in (0..5u8).rev() {
-        painter.circle_filled(pos2(x - half_sq, ly), leg_r, heat_color(level, false));
+        painter.circle_filled(pos2(x - half_sq, ly), leg_r, heat_color(level));
         x -= HEAT_LEGEND_STEP;
     }
     painter.text(

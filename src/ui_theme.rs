@@ -25,6 +25,7 @@ pub const SURFACE_SUNKEN: Color32 = SURFACE_1;
 pub const INPUT_BG: Color32 = SURFACE_1;
 /// Hover and raised.
 pub const SURFACE_2: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
+#[allow(dead_code)] // Resting controls use BG. Gray is hover or selected only.
 pub const BUTTON_BG: Color32 = SURFACE_2;
 pub const SURFACE_SEL: Color32 = SURFACE_2;
 pub const SEGMENT_ACTIVE: Color32 = SURFACE_2;
@@ -51,6 +52,7 @@ pub const KBD_BG: Color32 = SURFACE_1;
 #[allow(dead_code)]
 pub const KBD_BORDER: Color32 = BORDER;
 /// Footer chips and the popups over them.
+#[allow(dead_code)] // Resting chips use BG. This token is the old #111 chip fill.
 pub const CHIP_BG: Color32 = SURFACE_1;
 pub const CHIP_BORDER: Color32 = BORDER;
 /// Chrome stroke width in logical px.

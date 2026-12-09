@@ -534,7 +534,7 @@ fn prompt_row(
     painter.rect_filled(
         rect,
         CornerRadius::same(ui_theme::RADIUS_INPUT),
-        ui_theme::SURFACE_1,
+        ui_theme::BG,
     );
     painter.rect_stroke(
         rect,
@@ -679,10 +679,10 @@ fn launcher_cell(
         ui_theme::BG
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_CTRL), fill);
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(ui_theme::RADIUS_CTRL),
+        CornerRadius::same(ui_theme::RADIUS_PILL),
         Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
         egui::StrokeKind::Inside,
     );

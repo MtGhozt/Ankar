@@ -34,7 +34,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   the host shown (`terminal/links.rs` deceptive-host tests). Other schemes, UNC paths, and controls
   in the target are rejected (`terminal/links.rs` unit tests).
 - Palette: dark, saturated ANSI colours in the spirit of Warp; foreground `#d4d4d4`.
-- Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px. The "12 px" toast (and the config error toast) slides in from the right and fades out; repaint only while that motion runs.
+- Zoom: Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel, 8..32 px. The "12 px" toast (and the config error toast) is a black card with a 1 px `#262626` outline; it slides in from the right and fades out. Repaint only while that motion runs.
   `font_size` in config.toml (debounced after wheel, immediate on keyboard reset).
 - Resize: 80 ms debounce on shrink, grid and PTY together; a larger wanted size applies the
   same frame as the pane rect; last frame held until the app redraws; minimized or tiny
@@ -230,7 +230,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
   not forwarded to the shell); Ctrl+, is consumed the same way.
 - Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right
-  split pane (same slot as file viewer / changes), including while Home is focused; range pills
+  split pane (same slot as file viewer / changes), including while Home is focused; KPI cards and
+  the range track are black with a 1 px outline. Range pills
   All, 90 days, 30 days, and 7 days stay on one horizontal row; one scrollable page.
   Esc clears an agent filter first, then closes; vector × close control (tooltip Close (Esc));
   Ctrl+Shift+I or the icon
@@ -241,7 +242,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   archived drawer, settings, agent usage, etc.) use thin floating scroll bars (4 px, 7 px on hover,
   dim dormant handle, right content margin); the terminal grid does not.
   Charts (`stats/charts.rs`): tokens by day, **When they work** 7×24 heatmap with circular cells on
-  the gray ramp `#262626`→`#EDEDED` (busiest hour red); cells scale with card width (9–14 px,
+  the gray ramp `#262626`→`#EDEDED` (no red); cells scale with card width (9–14 px,
   fixed 9–10 px labels). Dot-matrix page title, KPI values, and section headers; active-time KPI
   shows a tick ring; range pills invert when selected. Tables (`stats/tables.rs`): MODELS (top 6 +
   "N more"), **BY AGENT** rows of dots (task count at end; tooltips keep input/output/time). Agent
