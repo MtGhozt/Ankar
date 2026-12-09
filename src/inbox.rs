@@ -2,12 +2,23 @@
 //! notifications (agent done, sessions that exited with an error), newest first, at most 100,
 //! in memory only. Clicking one focuses its tab.
 
+use crate::footer::{measure_status_label, paint_status_label};
+use crate::i18n::{self, Key as I18nKey, Language};
 use crate::ui_theme::{self, Icon};
 use egui::{Align2, CornerRadius, FontFamily, FontId, Frame, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::VecDeque;
 
 pub const MAX_ITEMS: usize = 100;
 const WIDTH: f32 = 340.0;
+const ROW_H: f32 = 52.0;
+
+fn toast_header(kind: Kind, lang: Language) -> String {
+    let key = match kind {
+        Kind::Done => I18nKey::Waiting,
+        Kind::Error => I18nKey::Exited,
+    };
+    i18n::t(lang, key).to_uppercase()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -59,7 +70,13 @@ impl Inbox {
     }
 
     /// Draws the panel under `icon` (its right edge aligned); returns the tab to focus.
-    pub fn show(&mut self, ctx: &egui::Context, icon: Rect, active_tab: Option<u64>) -> Option<u64> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        icon: Rect,
+        active_tab: Option<u64>,
+        lang: Language,
+    ) -> Option<u64> {
         if !self.open {
             return None;
         }
@@ -106,7 +123,7 @@ impl Inbox {
                         egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for item in &items {
-                                if row(ui, item).clicked() {
+                                if row(ui, item, lang).clicked() {
                                     focus = Some(item.tab_id);
                                 }
                             }
@@ -124,8 +141,8 @@ impl Inbox {
     }
 }
 
-fn row(ui: &mut egui::Ui, item: &Item) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, 42.0), Sense::click());
+fn row(ui: &mut egui::Ui, item: &Item, lang: Language) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
     let p = ui.painter().with_clip_rect(rect);
     if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(4), ui_theme::HOVER);
@@ -134,12 +151,26 @@ fn row(ui: &mut egui::Ui, item: &Item) -> egui::Response {
         Kind::Done => ui_theme::STATUS_DOT_OK,
         Kind::Error => ui_theme::ERROR,
     };
-    p.circle_filled(Pos2::new(rect.left() + 10.0, rect.top() + 14.0), 3.0, dot);
+    p.circle_filled(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), 3.0, dot);
+    let text_x = rect.left() + 22.0;
+    let header = toast_header(item.kind, lang);
+    let header_color = match item.kind {
+        Kind::Done => ui_theme::TEXT_MUTED,
+        Kind::Error => ui_theme::NEEDS,
+    };
+    let dm = measure_status_label(&header);
+    paint_status_label(&p, Pos2::new(text_x, rect.top() + 8.0), &header, header_color);
     let font = |size| FontId::new(size, FontFamily::Proportional);
-    p.text(Pos2::new(rect.left() + 22.0, rect.top() + 14.0), Align2::LEFT_CENTER, &item.text, font(ui_theme::SIZE_UI), ui_theme::TEXT);
     p.text(
-        Pos2::new(rect.left() + 22.0, rect.top() + 30.0),
-        Align2::LEFT_CENTER,
+        Pos2::new(text_x, rect.top() + 8.0 + dm.y + 4.0),
+        Align2::LEFT_TOP,
+        &item.text,
+        font(ui_theme::SIZE_UI),
+        ui_theme::TEXT,
+    );
+    p.text(
+        Pos2::new(text_x, rect.bottom() - 6.0),
+        Align2::LEFT_BOTTOM,
         format!("{} · {}", item.time, item.tab_name),
         font(ui_theme::SIZE_UI_SMALL),
         ui_theme::TEXT_FAINT,
@@ -175,7 +206,9 @@ mod tests {
         let frame = |inbox: &mut Inbox, events: Vec<egui::Event>| {
             let raw = egui::RawInput { events, ..Default::default() };
             let mut focus = None;
-            let mut out = ctx.run_ui(raw, |ui| focus = inbox.show(ui.ctx(), icon, Some(1)));
+            let mut out = ctx.run_ui(raw, |ui| {
+                focus = inbox.show(ui.ctx(), icon, Some(1), Language::En);
+            });
             out.textures_delta.clear();
             focus
         };

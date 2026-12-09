@@ -176,11 +176,13 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Sessions sidebar: `#111` rounded panel, dot-matrix uppercase section and group titles
   (accented names use the UI font), session rows with a dim cwd or status line and a
   right-side glyph (working = three static dots, waiting = red, idle = gray, exited = hollow).
-  Filter pills size to their text, wrap, and fall back to counts when a label does not fit one row.
+  Filter pills size to their text, wrap, and fall back to counts when a label does not fit one row;
+  **Waiting** / **Working** labels use dot-matrix when the full pill row fits.
   Search and new-session share one row. Launcher strip: monochrome dot glyphs in pills, no badge ring.
   Working terminal pane sits in a rounded `#000`
-  frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (red
-  for Waiting only).
+  frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (IDLE /
+  WAITING / WORKING / EXITED; red for Waiting only). Notifications inbox rows use a dot-matrix
+  status header (WAITING / EXITED) above the body line.
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).
   Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus
@@ -216,8 +218,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   All, 90 days, 30 days, and 7 days stay on one horizontal row; one scrollable page.
   Esc clears an agent filter first, then closes; vector × close control (tooltip Close (Esc));
   Ctrl+Shift+I or the icon
-  toggles. While metadata loads, KPIs, charts, and MODELS/AGENTS tables draw skeleton placeholders
-  (not a blank page). The page measures its width once and caps at 1100 px: under 600 px one KPI column,
+  toggles.   While metadata loads, KPIs and charts show a dim **loading…** line (EN/ES); MODELS/AGENTS
+  tables draw skeleton placeholders (not a blank page). MODELS row bars use the same dotted
+  style as BY AGENT. The page measures its width once and caps at 1100 px: under 600 px one KPI column,
   under 900 two, otherwise four side by side with the charts. UI scroll areas (sidebar sessions and
   archived drawer, settings, agent usage, etc.) use thin floating scroll bars (4 px, 7 px on hover,
   dim dormant handle, right content margin); the terminal grid does not.

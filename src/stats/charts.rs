@@ -153,7 +153,28 @@ fn section_title(ui: &mut Ui, title: &str, right: &str, width: f32) {
     ui.add_space(8.0);
 }
 
-pub(super) fn draw_tokens_by_day(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: Language) {
+pub(super) fn draw_tokens_by_day(
+    ui: &mut Ui,
+    snap: &StatsSnapshot,
+    width: f32,
+    lang: Language,
+    first_load: bool,
+) {
+    if first_load {
+        section_title(ui, i18n::t(lang, Key::StatsTokensByDay), "", width);
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(width, PLOT_H + DATES_H),
+            Sense::hover(),
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            i18n::t(lang, Key::StatsLoading),
+            FontId::proportional(11.0),
+            MUTED,
+        );
+        return;
+    }
     let days_with = snap.days.iter().filter(|d| d.input + d.output > 0).count();
     let ordered: Vec<String> = match snap.range.days() {
         Some(d) => ordered_range_days(d as usize),
@@ -265,7 +286,31 @@ pub(super) fn draw_tokens_by_day(ui: &mut Ui, snap: &StatsSnapshot, width: f32, 
     }
 }
 
-pub(super) fn draw_heatmap(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: Language) {
+pub(super) fn draw_heatmap(
+    ui: &mut Ui,
+    snap: &StatsSnapshot,
+    width: f32,
+    lang: Language,
+    first_load: bool,
+) {
+    let layout = heatmap_layout(width);
+    if first_load {
+        section_title(
+            ui,
+            i18n::t(lang, Key::StatsWhenTheyWork),
+            "",
+            width,
+        );
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, layout.total_h), Sense::hover());
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            i18n::t(lang, Key::StatsLoading),
+            FontId::proportional(11.0),
+            MUTED,
+        );
+        return;
+    }
     let (best_wd, best_h, best_n) = peak_activity(&snap.activity);
     let right = if best_n > 0 {
         i18n::fill_many(

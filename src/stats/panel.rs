@@ -219,6 +219,7 @@ impl StatsPanel {
             draw_kpi_row(
                 ui,
                 if missing { None } else { Some(&snap) },
+                missing,
                 range,
                 plan,
                 leaf_spacing,
@@ -237,8 +238,8 @@ impl StatsPanel {
                 plan.columns,
                 20,
                 leaf_spacing,
-                |ui, w| charts::draw_tokens_by_day(ui, &snap, w, lang),
-                |ui, w| charts::draw_heatmap(ui, &snap, w, lang),
+                |ui, w| charts::draw_tokens_by_day(ui, &snap, w, lang, missing),
+                |ui, w| charts::draw_heatmap(ui, &snap, w, lang, missing),
             );
 
             ui.add_space(14.0);
@@ -665,6 +666,7 @@ fn draw_header(
 fn draw_kpi_row(
     ui: &mut Ui,
     snap: Option<&StatsSnapshot>,
+    first_load: bool,
     range: StatsRange,
     plan: StatsLayout,
     leaf_spacing: Vec2,
@@ -677,13 +679,21 @@ fn draw_kpi_row(
             ui.add_space(KPI_GAP);
         }
         place_row(ui, row, &widths[..cols], KPI_GAP, leaf_spacing, |ui, w, i| {
-            draw_metric(ui, snap, range, row * cols + i, w, lang);
+            draw_metric(ui, snap, first_load, range, row * cols + i, w, lang);
         });
     }
 }
 
 /// Card `i` of the top row.
-fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, _range: StatsRange, i: usize, w: f32, lang: Language) {
+fn draw_metric(
+    ui: &mut Ui,
+    snap: Option<&StatsSnapshot>,
+    first_load: bool,
+    _range: StatsRange,
+    i: usize,
+    w: f32,
+    lang: Language,
+) {
     let (title, value, delta, sub, tip, tick_ring, tick_minute) = match (i, snap) {
         (0, Some(snap)) => (
             t(lang, Key::InputTokens),
@@ -750,15 +760,30 @@ fn draw_metric(ui: &mut Ui, snap: Option<&StatsSnapshot>, _range: StatsRange, i:
                 2 => t(lang, Key::Tasks),
                 _ => t(lang, Key::AgentTime),
             },
-            "—".into(),
+            if first_load {
+                t(lang, Key::StatsLoading).into()
+            } else {
+                "—".into()
+            },
             None,
-            "…".into(),
+            String::new(),
             String::new(),
             false,
             0,
         ),
     };
-    metric_card(ui, w, &value, delta, &sub, title, &tip, tick_ring, tick_minute);
+    metric_card(
+        ui,
+        w,
+        &value,
+        delta,
+        &sub,
+        title,
+        &tip,
+        tick_ring,
+        tick_minute,
+        snap.is_none(),
+    );
 }
 
 /// Two bordered boxes. Equal `columns` stack; unequal columns sit on one row.
@@ -816,6 +841,7 @@ fn metric_card(
     tip: &str,
     tick_ring: bool,
     tick_minute: u32,
+    value_loading: bool,
 ) {
     let (card, response) = ui.allocate_exact_size(Vec2::new(width, KPI_H), Sense::hover());
     let mut title_right = card.right() - 12.0;
@@ -866,7 +892,15 @@ fn metric_card(
     );
     let painter = ui.painter();
     let value_top = card.top() + 30.0;
-    if dotmatrix_fits(value, STATS_VALUE_DOT_PX) {
+    if value_loading {
+        painter.text(
+            egui::pos2(card.left() + 12.0, value_top),
+            Align2::LEFT_TOP,
+            value,
+            FontId::proportional(13.0),
+            MUTED,
+        );
+    } else if dotmatrix_fits(value, STATS_VALUE_DOT_PX) {
         paint_dotmatrix_upper(
             painter,
             egui::pos2(card.left() + 12.0, value_top),

@@ -7,11 +7,11 @@ pub fn session_status_changed(session_name: &str, status: SessionStatus, window_
     }
     let (summary, body) = match status {
         SessionStatus::Waiting => (
-            "Ankar — done",
+            "WAITING",
             format!("{session_name} finished working"),
         ),
         SessionStatus::Finished => (
-            "Ankar — finished",
+            "EXITED",
             format!("{session_name} has exited"),
         ),
         SessionStatus::Idle | SessionStatus::Active => return,

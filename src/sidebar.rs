@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::dir_picker::{DirPicker, DirPickerChoice};
 use crate::dotmatrix;
+use crate::footer::{measure_status_label, paint_status_label, session_status_label};
 use crate::files::{FileTreeSpawn, FileViewer};
 use crate::i18n::{self, t, Key};
 use crate::launchers;
@@ -871,15 +872,39 @@ fn draw_filter_bar(
         let g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT);
         g.size().x + PILL_PAD
     };
+    let pill_w = |(filter, name, n): &(SessionFilter, &str, usize)| -> f32 {
+        match filter {
+            SessionFilter::All => width_of(&format!("{name} {n}")),
+            SessionFilter::Waiting | SessionFilter::Working => {
+                let upper = match filter {
+                    SessionFilter::Waiting => t(lang, Key::Waiting).to_uppercase(),
+                    SessionFilter::Working => t(lang, Key::Working).to_uppercase(),
+                    SessionFilter::All => unreachable!(),
+                };
+                let count_s = format!(" {n}");
+                measure_status_label(&upper).x
+                    + ui
+                        .painter()
+                        .layout_no_wrap(count_s, font.clone(), ui_theme::TEXT)
+                        .size()
+                        .x
+                    + PILL_PAD
+            }
+        }
+    };
     let full: Vec<String> = specs.iter().map(|(_, name, n)| format!("{name} {n}")).collect();
     let counts: Vec<String> = specs.iter().map(|(_, _, n)| n.to_string()).collect();
     let row = ui.available_rect_before_wrap();
     let available = (row.width() - 12.0).max(0.0);
-    let full_w: Vec<f32> = full.iter().map(|s| width_of(s)).collect();
+    let full_w: Vec<f32> = specs.iter().map(pill_w).collect();
     let full_rows = fit_pills(&full_w, available);
     let collapse = full_rows.len() != 1 || full_rows.iter().any(|r| r.ellipsis);
     let labels = if collapse { &counts } else { &full };
-    let widths: Vec<f32> = labels.iter().map(|s| width_of(s)).collect();
+    let widths: Vec<f32> = if collapse {
+        specs.iter().map(|(_, _, n)| width_of(&n.to_string())).collect()
+    } else {
+        specs.iter().map(pill_w).collect()
+    };
     let rows = if collapse { fit_pills(&widths, available) } else { full_rows };
     let n_rows = rows.len().max(1);
     let bar_h = n_rows as f32 * FILTER_H + (n_rows - 1) as f32 * PILL_GAP;
@@ -906,12 +931,44 @@ fn draw_filter_bar(
                 *filter = specs[idx].0;
             }
             let color = if selected { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
-            let shown = if packed.ellipsis {
-                ellipsize(ui, &labels[idx], font.clone(), (seg.width() - 12.0).max(0.0))
+            if !collapse
+                && matches!(specs[idx].0, SessionFilter::Waiting | SessionFilter::Working)
+                && !packed.ellipsis
+            {
+                let upper = match specs[idx].0 {
+                    SessionFilter::Waiting => t(lang, Key::Waiting).to_uppercase(),
+                    SessionFilter::Working => t(lang, Key::Working).to_uppercase(),
+                    SessionFilter::All => unreachable!(),
+                };
+                let count_s = specs[idx].2.to_string();
+                let dm = measure_status_label(&upper);
+                let count_w = painter
+                    .layout_no_wrap(format!(" {count_s}"), font.clone(), color)
+                    .size()
+                    .x;
+                let total = dm.x + count_w;
+                let start = seg.center().x - total / 2.0;
+                paint_status_label(
+                    painter,
+                    egui::pos2(start, seg.center().y - dm.y * 0.5),
+                    &upper,
+                    color,
+                );
+                painter.text(
+                    egui::pos2(start + dm.x, seg.center().y),
+                    Align2::LEFT_CENTER,
+                    count_s,
+                    font.clone(),
+                    color,
+                );
             } else {
-                labels[idx].clone()
-            };
-            painter.text(seg.center(), Align2::CENTER_CENTER, shown, font.clone(), color);
+                let shown = if packed.ellipsis {
+                    ellipsize(ui, &labels[idx], font.clone(), (seg.width() - 12.0).max(0.0))
+                } else {
+                    labels[idx].clone()
+                };
+                painter.text(seg.center(), Align2::CENTER_CENTER, shown, font.clone(), color);
+            }
             x += w + PILL_GAP;
         }
     }
@@ -1241,7 +1298,7 @@ fn draw_session_row(
     let selected = idx == workspace.active_tab;
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual(tab, config);
     let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 18.0));
-    let (sub, sub_color) = subtitle_for(tab, config.language);
+    let (status_sub, sub, sub_color) = subtitle_for(tab, config.language);
 
     let full = ui.available_rect_before_wrap();
     let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::click());
@@ -1341,14 +1398,25 @@ fn draw_session_row(
                 ui_theme::TEXT,
             );
         }
-        let sub_text = ellipsize(ui, &sub, sub_font.clone(), sub_w);
-        painter.text(
-            egui::pos2(text_left, sub_y),
-            Align2::LEFT_CENTER,
-            sub_text,
-            sub_font.clone(),
-            sub_color,
-        );
+        if let Some(status) = status_sub {
+            let label = session_status_label(status, config.language);
+            let dm = measure_status_label(&label);
+            paint_status_label(
+                painter,
+                egui::pos2(text_left, sub_y - dm.y * 0.5),
+                &label,
+                sub_color,
+            );
+        } else {
+            let sub_text = ellipsize(ui, &sub, sub_font.clone(), sub_w);
+            painter.text(
+                egui::pos2(text_left, sub_y),
+                Align2::LEFT_CENTER,
+                sub_text,
+                sub_font.clone(),
+                sub_color,
+            );
+        }
 
         if row_hovered {
             let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
@@ -1515,28 +1583,30 @@ fn launcher_letter(name: &str) -> char {
     }
 }
 
-fn subtitle_for(tab: &crate::layout::Tab, lang: crate::i18n::Language) -> (String, Color32) {
+fn subtitle_for(
+    tab: &crate::layout::Tab,
+    lang: crate::i18n::Language,
+) -> (Option<SessionStatus>, String, Color32) {
     if let Some(leaf) = tab.cwd.as_ref().and_then(|p| p.file_name()) {
         let leaf = leaf.to_string_lossy();
         if !leaf.is_empty() {
-            return (leaf.into_owned(), ui_theme::TEXT_MUTED);
+            return (None, leaf.into_owned(), ui_theme::TEXT_MUTED);
         }
     }
-    let text = match tab.status {
-        SessionStatus::Active => t(lang, Key::Working).to_string(),
-        SessionStatus::Idle => t(lang, Key::Idle).to_string(),
-        SessionStatus::Waiting => t(lang, Key::Waiting).to_string(),
-        SessionStatus::Finished => match tab.exit_code {
-            Some(code) if code != 0 => i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string()),
-            _ => t(lang, Key::Done).to_string(),
-        },
-    };
+    if tab.status == SessionStatus::Finished {
+        if let Some(code) = tab.exit_code.filter(|&c| c != 0) {
+            let text = i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string());
+            return (None, text, ui_theme::TEXT_MUTED);
+        }
+    }
     let color = if tab.status == SessionStatus::Idle {
         ui_theme::TEXT_FAINT
+    } else if tab.status == SessionStatus::Waiting {
+        ui_theme::NEEDS
     } else {
         ui_theme::TEXT_MUTED
     };
-    (text, color)
+    (Some(tab.status), String::new(), color)
 }
 
 fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus) {

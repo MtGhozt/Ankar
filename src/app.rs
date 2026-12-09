@@ -687,7 +687,7 @@ impl eframe::App for AnkarApp {
                 if clicks.inbox {
                     self.inbox.toggle();
                 }
-                if let Some(id) = self.inbox.show(ui.ctx(), clicks.inbox_rect, active_id) {
+                if let Some(id) = self.inbox.show(ui.ctx(), clicks.inbox_rect, active_id, self.config.language) {
                     if let Some(i) = self.workspace.tabs.iter().position(|t| t.id == id) {
                         self.workspace.active_tab = i;
                         self.workspace.showing_home = false;

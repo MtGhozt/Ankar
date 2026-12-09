@@ -246,20 +246,7 @@ fn header_row(ui: &mut Ui, labels: [&str; 3], width: f32) {
     }
 }
 
-fn paint_bar(ui: &Ui, c: &Cols, y: f32, frac: f32, color: Color32) {
-    if frac <= 0.0 {
-        return;
-    }
-    let span = c.bar_r - c.bar_l;
-    if span < 8.0 {
-        return;
-    }
-    let w = (frac.clamp(0.0, 1.0) * span).min(span);
-    let r = Rect::from_min_size(pos2(c.bar_l, y - 3.0), Vec2::new(w, 6.0));
-    ui.painter().rect_filled(r, CornerRadius::same(3), color);
-}
-
-fn paint_agent_dot_rows(ui: &Ui, left: f32, right: f32, y: f32, frac: f32, color: Color32) {
+fn paint_dot_frac_bar(ui: &Ui, left: f32, right: f32, y: f32, frac: f32, color: Color32) {
     let span = right - left;
     if span < 8.0 || frac <= 0.0 {
         return;
@@ -355,7 +342,14 @@ pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: L
         let name_x = if is_more { rect.left() + 6.0 } else { c.name_x };
         ui.painter().text(pos2(name_x, y), Align2::LEFT_CENTER, name, FontId::proportional(12.0), color);
         if !is_more {
-            paint_bar(ui, &c, y, m.tokens.total() as f32 / max as f32, fam.color());
+            paint_dot_frac_bar(
+                ui,
+                c.bar_l,
+                c.bar_r,
+                y,
+                m.tokens.total() as f32 / max as f32,
+                fam.color(),
+            );
             resp.on_hover_text(format!("{} / {}", m.provider, m.model));
         }
         paint_numbers(
@@ -446,7 +440,7 @@ pub(super) fn draw_agents(
         let bar_l = name_x + name_w + 10.0;
         if max_tasks > 0 && a.tasks > 0 {
             let frac = a.tasks as f32 / max_tasks as f32;
-            paint_agent_dot_rows(ui, bar_l, bar_r, y, frac, fade(ui_theme::TEXT));
+            paint_dot_frac_bar(ui, bar_l, bar_r, y, frac, fade(ui_theme::TEXT));
         }
         let count = format_with_commas(a.tasks);
         ui.painter().text(

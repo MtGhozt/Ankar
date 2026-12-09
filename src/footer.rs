@@ -18,7 +18,8 @@ const FOOTER_BOTTOM_MARGIN: f32 = 8.0;
 const FOOTER_BLOCK_PAD: f32 = 6.0;
 const CHIP_H: f32 = 18.0;
 const FOOTER_BLOCK_H: f32 = 1.0 + FOOTER_BLOCK_PAD + CHIP_H + FOOTER_BLOCK_PAD;
-const STATUS_DOT_PX: f32 = 16.0 / 7.0;
+pub(crate) const STATUS_WORD_DOT_PX: f32 = 16.0 / 7.0;
+const STATUS_DOT_PX: f32 = STATUS_WORD_DOT_PX;
 
 /// Bottom panel: margin under the chip block, then the block (top rule + padded chips).
 pub const FOOTER_H: f32 = FOOTER_BOTTOM_MARGIN + FOOTER_BLOCK_H;
@@ -149,18 +150,27 @@ impl ShellFooter {
     }
 }
 
-fn status_word(status: SessionStatus, lang: Language) -> String {
+/// Uppercase dot-matrix label for a tab status (WORKING / WAITING / IDLE / EXITED).
+pub(crate) fn session_status_label(status: SessionStatus, lang: Language) -> String {
     let key = match status {
         SessionStatus::Active => I18nKey::Working,
         SessionStatus::Waiting => I18nKey::Waiting,
         SessionStatus::Idle => I18nKey::Idle,
-        SessionStatus::Finished => I18nKey::Done,
+        SessionStatus::Finished => I18nKey::Exited,
     };
     t(lang, key).to_uppercase()
 }
 
+pub(crate) fn measure_status_label(label: &str) -> Vec2 {
+    dotmatrix::measure(label, STATUS_WORD_DOT_PX)
+}
+
+pub(crate) fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label: &str, color: Color32) {
+    dotmatrix::paint(painter, pos, label, STATUS_WORD_DOT_PX, color);
+}
+
 fn paint_shell_status(ui: &Ui, row: Rect, status: SessionStatus, lang: Language) {
-    let word = status_word(status, lang);
+    let word = session_status_label(status, lang);
     let size = dotmatrix::measure(&word, STATUS_DOT_PX);
     let pos = egui::pos2(row.right() - size.x, row.center().y - size.y * 0.5);
     let color = if status == SessionStatus::Waiting {
@@ -168,7 +178,7 @@ fn paint_shell_status(ui: &Ui, row: Rect, status: SessionStatus, lang: Language)
     } else {
         ui_theme::TEXT
     };
-    dotmatrix::paint(ui.painter(), pos, &word, STATUS_DOT_PX, color);
+    paint_status_label(ui.painter(), pos, &word, color);
 }
 
 /// Rounded chip (#1a1a1a fill, 1 px #333 border, 11 px text); clickable, advances `x` past it.
