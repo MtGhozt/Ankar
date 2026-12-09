@@ -311,3 +311,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** The sidebar pass compares focusable widget rects, painted shapes, and text-galley boxes to the card, not the clip. Launcher buttons stay inside the card. The test is ignored until the gutter is fixed.
 
 **If it comes back:** Plus button or the view switch past the card at width 220, 280, or 340. `sidebar_content_stays_inside_the_panel` in `layout_guard.rs`.
+
+## 2026-12-09 — Files on Home did not open the viewer
+
+**Symptom:** With Home focused, clicking a file in the Files sidebar loaded nothing; the viewer never appeared.
+
+**Cause:** The central panel returned after painting Home and never handled `files.just_opened` or pinned `pane_tab` to a terminal tab.
+
+**Fix:** `layout::home_file_viewer_tab_index` picks the last active terminal tab (or none when there are no tabs); `AnkarApp::focus_file_viewer_from_home` leaves Home, opens a tab when needed, and attaches the viewer pane there.
+
+**If it comes back:** File click on Home with a terminal tab already open. `home_file_viewer_tab_index` tests; `focus_file_viewer_from_home` in `app.rs`.

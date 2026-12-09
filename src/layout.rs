@@ -73,6 +73,15 @@ pub fn apply_config_pins(tabs: &mut [Tab], pinned_sessions: &[String]) {
     }
 }
 
+/// Terminal tab index for the file viewer while Home is focused (`None` → open a new tab).
+pub fn home_file_viewer_tab_index(tab_count: usize, active_tab: usize) -> Option<usize> {
+    if tab_count == 0 {
+        None
+    } else {
+        Some(active_tab.min(tab_count - 1))
+    }
+}
+
 pub fn new_session_cwd(active: Option<&std::path::Path>) -> PathBuf {
     active
         .filter(|p| p.is_dir())
@@ -907,6 +916,14 @@ mod tests {
             let split = row.iter().position(|p| !p).unwrap_or(row.len());
             assert!(row[..split].iter().all(|p| *p) && row[split..].iter().all(|p| !*p));
         }
+    }
+
+    #[test]
+    fn home_file_viewer_uses_last_terminal_tab_or_needs_a_new_one() {
+        use super::home_file_viewer_tab_index;
+        assert_eq!(home_file_viewer_tab_index(0, 0), None);
+        assert_eq!(home_file_viewer_tab_index(3, 1), Some(1));
+        assert_eq!(home_file_viewer_tab_index(2, 9), Some(1));
     }
 
     #[test]

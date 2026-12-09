@@ -967,15 +967,21 @@ fn paint_stats_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32)
 
 fn paint_inbox_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     let stroke = Stroke::new(BAR_ICON_STROKE, color);
-    painter.rect_stroke(
-        egui::Rect::from_center_size(center + egui::vec2(0.0, 1.0), egui::vec2(10.0, 8.0)),
-        CornerRadius::same(2),
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    let bell_top = center + egui::vec2(0.0, -5.0);
-    painter.line_segment([egui::pos2(center.x - 5.0, center.y - 3.0), bell_top], stroke);
-    painter.line_segment([bell_top, egui::pos2(center.x + 5.0, center.y - 3.0)], stroke);
+    let apex = center + egui::vec2(0.0, -6.0);
+    let shoulder_l = center + egui::vec2(-4.0, -1.5);
+    let shoulder_r = center + egui::vec2(4.0, -1.5);
+    let neck_l = center + egui::vec2(-4.5, 2.0);
+    let neck_r = center + egui::vec2(4.5, 2.0);
+    let flare_l = center + egui::vec2(-6.0, 4.5);
+    let flare_r = center + egui::vec2(6.0, 4.5);
+    painter.line_segment([shoulder_l, apex], stroke);
+    painter.line_segment([apex, shoulder_r], stroke);
+    painter.line_segment([shoulder_l, neck_l], stroke);
+    painter.line_segment([shoulder_r, neck_r], stroke);
+    painter.line_segment([neck_l, flare_l], stroke);
+    painter.line_segment([neck_r, flare_r], stroke);
+    painter.line_segment([flare_l, flare_r], stroke);
+    painter.circle_filled(center + egui::vec2(0.0, 3.5), 1.0, color);
 }
 
 fn plus_in_track(ui: &mut egui::Ui, track_h: f32, tip: &str) -> egui::Response {

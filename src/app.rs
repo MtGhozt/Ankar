@@ -9,7 +9,7 @@ use crate::i18n::{t, Key as Msg};
 use crate::inbox::Inbox;
 use crate::window_watch::WindowWatch;
 use crate::launchers;
-use crate::layout::{LayoutNode, SplitDir, Workspace};
+use crate::layout::{home_file_viewer_tab_index, new_session_cwd, LayoutNode, SplitDir, Workspace};
 use crate::logos::LogoAtlas;
 use crate::palette::{CommandPalette, PaletteAction};
 use crate::settings::{SettingsAction, SettingsModal};
@@ -272,6 +272,37 @@ impl AnkarApp {
             self.files.pane_ratio = 0.5;
         }
         self.changes.open_here();
+    }
+
+    /// File tree click while Home is focused: show the viewer on the last terminal tab.
+    fn focus_file_viewer_from_home(&mut self, ctx: &Context) {
+        if !std::mem::take(&mut self.files.just_opened) {
+            return;
+        }
+        let tab_count = self.workspace.tabs.len();
+        let active = self.workspace.active_tab;
+        let tab_id = match home_file_viewer_tab_index(tab_count, active) {
+            None => {
+                let profile = crate::shell::default_profile();
+                let cwd = new_session_cwd(self.workspace.active_tab().and_then(|t| t.cwd.as_deref()));
+                match self.workspace.open_tab(ctx, &profile, Some(cwd)) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        log::warn!("file viewer from home failed to open a tab: {e}");
+                        return;
+                    }
+                }
+            }
+            Some(idx) => {
+                self.workspace.active_tab = idx;
+                self.workspace.showing_home = false;
+                self.workspace.tabs[idx].id
+            }
+        };
+        self.changes.close();
+        self.stats.close();
+        self.settings.close();
+        self.pane_tab = Some(tab_id);
     }
 
     fn apply_settings_action(&mut self, ctx: &Context, action: SettingsAction) {
@@ -898,6 +929,9 @@ impl eframe::App for AnkarApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(ui_theme::BG))
             .show(ui, |ui| {
+                if self.workspace.showing_home {
+                    self.focus_file_viewer_from_home(ui.ctx());
+                }
                 let on_home = self.workspace.showing_home;
                 let home_side_pane = self.stats.open || self.settings.open;
                 let pause_home_prompt = home_side_pane;
