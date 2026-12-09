@@ -173,9 +173,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
   **ANKAR**, sidebar toggle, and a `#111` pill track (active tab `#EDEDED` / black text); close
   caption hover is red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
-- Sessions sidebar: `#111` rounded panel, uppercase dim group titles, right-side status dots
-  (working = three white dots stepping ~2 Hz only while the window is focused and that row’s
-  agent is Working), filter row as outline pills. Working terminal pane sits in a rounded `#000`
+- Sessions sidebar: `#111` rounded panel, dot-matrix uppercase section and group titles
+  (accented names use the UI font), session rows with a dim cwd or status line and a
+  right-side glyph (working = three static dots, waiting = red, idle = gray, exited = hollow).
+  Filter pills size to their text, wrap, and fall back to counts when a label does not fit one row.
+  Search and new-session share one row. Launcher strip: monochrome dot glyphs in pills, no badge ring.
+  Working terminal pane sits in a rounded `#000`
   frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (red
   for Waiting only).
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).

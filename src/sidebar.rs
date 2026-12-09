@@ -1,7 +1,8 @@
 use crate::config::Config;
-use crate::i18n::{self, t, Key};
-use crate::files::{FileTreeSpawn, FileViewer};
 use crate::dir_picker::{DirPicker, DirPickerChoice};
+use crate::dotmatrix;
+use crate::files::{FileTreeSpawn, FileViewer};
+use crate::i18n::{self, t, Key};
 use crate::launchers;
 use crate::layout::{SessionStatus, Workspace};
 use crate::logos::LogoAtlas;
@@ -9,11 +10,10 @@ use crate::persist::{self, ArchivedSession};
 use crate::ui_theme::{self, Icon};
 use egui::{
     Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Rect, RichText,
-    Sense, Stroke, TextureHandle, Ui, Vec2,
+    Sense, Stroke, Ui, Vec2,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 /// Stable focus id for the sidebar search field.
 #[inline]
@@ -56,22 +56,72 @@ const ROW_H: f32 = 40.0;
 const STATUS_INSET: f32 = 12.0;
 /// Gap between the time label and the status dot.
 const STATUS_GAP: f32 = 8.0;
-/// Natural width of the search field and the filter pills (mockup); they never stretch.
-const CONTROL_W: f32 = 297.33;
+/// Space under the Sessions/Files switch before the search row.
+const TOP_GAP: f32 = 8.0;
+const SEARCH_H: f32 = 30.0;
+const BLOCK_GAP: f32 = 6.0;
+const FILTER_H: f32 = 26.0;
+const SECTION_H: f32 = 20.0;
+/// Gap between filter pills. [`fit_pills`] uses the same value.
+const PILL_GAP: f32 = 6.0;
+const PILL_PAD: f32 = 16.0;
+/// Dot pitch for section titles: 7 rows × pitch = 16 px.
+const SECTION_DOT: f32 = 16.0 / 7.0;
 
-/// 6 px left inset, 5 px right.
-fn control_width(row_w: f32) -> f32 {
-    (row_w - 11.0).min(CONTROL_W)
+/// One packed row of pill indices. `ellipsis` when that row's only pill is wider than the row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub indices: Vec<usize>,
+    pub ellipsis: bool,
 }
 
-/// New session button and the folder button right of it, together as wide as the search field.
-fn action_rects(row: Rect) -> (Rect, Rect) {
-    const FOLDER: f32 = 30.0;
-    const GAP: f32 = 7.33;
-    let new_w = (control_width(row.width()) - GAP - FOLDER).min(260.0);
-    let new_rect = Rect::from_min_size(egui::pos2(row.left() + 6.0, row.top()), Vec2::new(new_w, 30.0));
-    let folder = Rect::from_min_size(egui::pos2(new_rect.right() + GAP, row.top()), Vec2::splat(FOLDER));
-    (new_rect, folder)
+/// Greedy left-to-right pack. A pill wider than `available` sits alone with [`Row::ellipsis`].
+pub fn fit_pills(widths: &[f32], available: f32) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut current = Vec::new();
+    let mut used = 0.0;
+    for (i, &w) in widths.iter().enumerate() {
+        let w = w.max(0.0);
+        if available <= 0.0 || w > available {
+            if !current.is_empty() {
+                rows.push(Row {
+                    indices: std::mem::take(&mut current),
+                    ellipsis: false,
+                });
+                used = 0.0;
+            }
+            rows.push(Row {
+                indices: vec![i],
+                ellipsis: true,
+            });
+            continue;
+        }
+        let need = if current.is_empty() { w } else { used + PILL_GAP + w };
+        if !current.is_empty() && need > available {
+            rows.push(Row {
+                indices: std::mem::take(&mut current),
+                ellipsis: false,
+            });
+            used = 0.0;
+        }
+        let need = if current.is_empty() { w } else { used + PILL_GAP + w };
+        current.push(i);
+        used = need;
+    }
+    if !current.is_empty() {
+        rows.push(Row {
+            indices: current,
+            ellipsis: false,
+        });
+    }
+    rows
+}
+
+/// Y of the session list when the filter bar occupies `filter_rows` (at least one).
+fn sessions_list_top(filter_rows: usize) -> f32 {
+    let n = filter_rows.max(1) as f32;
+    let filters = n * FILTER_H + (n - 1.0) * PILL_GAP;
+    SWITCH_ROW_H + TOP_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP + SECTION_H
 }
 
 /// Vertical centres and x anchors inside a session row.
@@ -143,14 +193,11 @@ pub struct SidebarState {
     /// Set by the rename field when it loses focus: `true` commits, `false` (Esc) cancels.
     rename_finished: Option<bool>,
     pub confirm_delete: Option<usize>,
-    last_relative_tick: Instant,
-    cached_now: Instant,
     pub new_session_picker: DirPicker,
 }
 
 impl Default for SidebarState {
     fn default() -> Self {
-        let now = Instant::now();
         Self {
             archived: Vec::new(),
             show: true,
@@ -164,20 +211,8 @@ impl Default for SidebarState {
             rename_just_started: false,
             rename_finished: None,
             confirm_delete: None,
-            last_relative_tick: now,
-            cached_now: now,
             new_session_picker: DirPicker::default(),
         }
-    }
-}
-
-impl SidebarState {
-    fn now(&mut self) -> Instant {
-        if self.last_relative_tick.elapsed() >= Duration::from_secs(1) {
-            self.cached_now = Instant::now();
-            self.last_relative_tick = self.cached_now;
-        }
-        self.cached_now
     }
 }
 
@@ -191,7 +226,6 @@ pub fn draw(
     allow_config_save: bool,
 ) {
     let sidebar_rect = ui.max_rect();
-    let _ = sidebar.now();
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let painter = ui.painter().clone();
     let panel = sidebar_rect.shrink2(Vec2::splat(ui_theme::CHROME_INSET));
@@ -205,8 +239,6 @@ pub fn draw(
     // midterm footer: launchers y 951–974, archived baseline 1016 in 1033 window → ~92 / ~46 from bottom.
     let divider_launcher_y = sidebar_rect.bottom() - 92.0;
     let divider_archived_y = sidebar_rect.bottom() - 46.0;
-    let filter_bottom_y = sidebar_rect.top() + SWITCH_ROW_H + 113.33;
-    let scroll_h = (divider_launcher_y - filter_bottom_y).max(60.0);
     let mut activate = None;
     let mut archive_idx = None;
     let mut close_idx = None;
@@ -289,113 +321,21 @@ pub fn draw(
         }
         return;
     }
-    // --- Top actions: New session 260×30 at mockup x 6, folder 30×30 beside it ---
-    ui.add_space(7.33);
+    // Search and new-session share one row. The chord stays on the + tooltip.
+    ui.add_space(TOP_GAP);
     let row = ui.available_rect_before_wrap();
-    let (actions_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), 30.0), Sense::hover());
-    let side_l = 6.0;
-    let (new_rect, folder_button_rect) = action_rects(actions_rect);
-
-    {
-        let folder = ui
-            .interact(folder_button_rect, search_field_id().with("new_in_folder"), Sense::click())
-            .on_hover_text(t(config.language, Key::NewSessionInFolder));
-        let fill = if folder.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
-        painter.rect_filled(folder_button_rect, CornerRadius::same(ui_theme::RADIUS_ROW), fill);
-        paint_button_top_highlight(&painter, folder_button_rect, ui_theme::RADIUS_ROW);
-        painter.text(
-            folder_button_rect.center(),
-            Align2::CENTER_CENTER,
-            Icon::FolderPlus.codepoint().to_string(),
-            FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-            ui_theme::TEXT,
-        );
-        ui_theme::paint_focus_if_keyboard(ui.painter(), &folder);
-        if folder.clicked() {
-            toggle_session_folder_picker = true;
-        }
-    }
-
-    {
-        let new_resp = ui.interact(
-            new_rect,
-            search_field_id().with("new_session"),
-            Sense::click(),
-        );
-        let fill = if new_resp.hovered() {
-            ui_theme::ROW_HOVER
-        } else {
-            ui_theme::BUTTON_BG
-        };
-        painter.rect_filled(new_rect, CornerRadius::same(ui_theme::RADIUS_ROW), fill);
-        paint_button_top_highlight(&painter, new_rect, ui_theme::RADIUS_ROW);
-        let y_mid = new_rect.center().y;
-        let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
-        // Icon at mockup (18, 52) → x = bar_left + 12 from new_rect left (=18-6).
-        painter.text(
-            egui::pos2(new_rect.left() + 12.0, y_mid),
-            Align2::LEFT_CENTER,
-            Icon::SquarePen.codepoint().to_string(),
-            FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-            ui_theme::TEXT,
-        );
-        // Label at x 42.67 → +36.67 from new_rect left.
-        let label_rect = painter.text(
-            egui::pos2(new_rect.left() + 36.67, y_mid),
-            Align2::LEFT_CENTER,
-            t(config.language, Key::NewSession),
-            font.clone(),
-            ui_theme::TEXT,
-        );
-        // Shortcut right edge at x 254.7 (mockup); shrink string if it would collide.
-        let shortcut_right = (new_rect.left() + (254.7 - 6.0)).min(new_rect.right() - 8.0);
-        let mut shortcut = "Ctrl+Shift+T";
-        let mut sg = painter.layout_no_wrap(
-            shortcut.to_owned(),
-            font.clone(),
-            ui_theme::TEXT_MUTED,
-        );
-        if shortcut_right - sg.size().x < label_rect.right() + 8.0 {
-            shortcut = "⇧^T";
-            sg = painter.layout_no_wrap(
-                shortcut.to_owned(),
-                font.clone(),
-                ui_theme::TEXT_MUTED,
-            );
-        }
-        // At the narrowest sidebar even the short form can collide with the label: drop it.
-        if shortcut_right - sg.size().x >= label_rect.right() + 8.0 {
-            painter.galley(
-                egui::pos2(shortcut_right - sg.size().x, y_mid - sg.size().y * 0.5),
-                sg,
-                ui_theme::TEXT_MUTED,
-            );
-        }
-        if new_resp.clicked() {
-            new_session = true;
-        }
-        new_resp.context_menu(|ui| {
-            if ui.button(t(config.language, Key::NewSessionInFolder)).clicked() {
-                toggle_session_folder_picker = true;
-                ui.close();
-            }
-        });
-    }
-
-    // Gap mockup: buttons bottom 75.33 → search top 86 = 10.67
-    ui.add_space(10.67);
-
-    // --- Search: 297.33×29.33, kbd chip 20.67×18.67 ---
-    let search_id = search_field_id();
-    let row = ui.available_rect_before_wrap();
-    let (search_row, _) = ui.allocate_exact_size(Vec2::new(row.width(), 29.33), Sense::click());
-    let search_w = control_width(search_row.width());
-    let search_rect = Rect::from_min_size(
-        egui::pos2(search_row.left() + side_l, search_row.top()),
-        Vec2::new(search_w, 29.33),
+    let (search_row, _) = ui.allocate_exact_size(Vec2::new(row.width(), SEARCH_H), Sense::hover());
+    let side = 6.0;
+    let plus_w = 28.0_f32.min((search_row.width() - side * 2.0).max(0.0));
+    let plus_rect = Rect::from_min_size(
+        egui::pos2(search_row.right() - side - plus_w, search_row.top()),
+        Vec2::new(plus_w, SEARCH_H),
     );
-    let s = search_rect.width() / 297.33;
-    let map_sx = |mx: f32| search_rect.left() + (mx - 6.0) * s;
+    let search_right = (plus_rect.left() - PILL_GAP).max(search_row.left() + side);
+    let search_rect = Rect::from_min_max(
+        egui::pos2(search_row.left() + side, search_row.top()),
+        egui::pos2(search_right, search_row.top() + SEARCH_H),
+    );
 
     painter.rect(
         search_rect,
@@ -404,53 +344,27 @@ pub fn draw(
         Stroke::new(1.0, ui_theme::INPUT_BORDER),
         egui::StrokeKind::Inside,
     );
-
-    // Search icon at mockup (18, 93.3).
-    painter.text(
-        egui::pos2(map_sx(18.0), search_rect.center().y),
-        Align2::LEFT_CENTER,
-        Icon::Search.codepoint().to_string(),
-        FontId::new(12.5, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-        ui_theme::TEXT_MUTED,
-    );
-
-    // Shortcut kbd chip, right edge where the mockup's 20.67×18.67 chip at (279.33, 91.33) ends.
-    // Inter has no ⌃ glyph, so the chord is spelled out.
-    let kbd_scale = s.clamp(0.9, 1.15);
-    let kbd_h = 18.67 * kbd_scale;
-    let kbd_right = map_sx(279.33) + 20.67 * kbd_scale;
-    let kbd_galley = painter.layout_no_wrap(
-        "Ctrl+Shift+L".to_owned(),
-        FontId::new(10.0, FontFamily::Proportional),
-        ui_theme::TEXT_MUTED,
-    );
-    let kbd_w = kbd_galley.size().x + 10.0;
-    let kbd_rect = Rect::from_center_size(
-        egui::pos2(kbd_right - kbd_w * 0.5, search_rect.center().y),
-        Vec2::new(kbd_w, kbd_h),
-    );
-    // The chord is a hint, not a label: shown only while hovering or typing in the field.
-    if ui.rect_contains_pointer(search_rect) || ui.memory(|m| m.has_focus(search_id)) {
-        painter.rect(
-            kbd_rect,
-            CornerRadius::same(ui_theme::RADIUS_KBD),
-            ui_theme::KBD_BG,
-            Stroke::new(1.0, ui_theme::KBD_BORDER),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(
-            kbd_rect.center() - kbd_galley.size() * 0.5,
-            kbd_galley,
+    let icon_room = search_rect.width() >= 36.0;
+    if icon_room {
+        painter.text(
+            egui::pos2(search_rect.left() + 10.0, search_rect.center().y),
+            Align2::LEFT_CENTER,
+            Icon::Search.codepoint().to_string(),
+            FontId::new(12.5, FontFamily::Name(ui_theme::FONT_ICONS.into())),
             ui_theme::TEXT_MUTED,
         );
     }
 
-    // Text field between icon and kbd.
-    let edit_left = map_sx(42.67);
-    let edit_right = kbd_rect.left() - 6.0;
+    let search_id = search_field_id();
+    let edit_left = if icon_room {
+        search_rect.left() + 28.0
+    } else {
+        search_rect.left() + 6.0
+    };
+    let edit_right = (search_rect.right() - 6.0).max(edit_left);
     let edit_rect = Rect::from_min_max(
         egui::pos2(edit_left, search_rect.top()),
-        egui::pos2(edit_right.max(edit_left + 40.0), search_rect.bottom()),
+        egui::pos2(edit_right, search_rect.bottom()),
     );
     let mut edit_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -480,16 +394,45 @@ pub fn draw(
         sidebar.search.clear();
         resp.surrender_focus();
     }
-    if search_row.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
+    let pointer = ui.input(|i| i.pointer.interact_pos().unwrap_or_default());
+    if search_rect.contains(pointer)
         && ui.input(|i| i.pointer.primary_clicked())
         && !resp.has_focus()
-        && !kbd_rect.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
     {
         resp.request_focus();
     }
+    resp.on_hover_text(format!("{} (Ctrl+Shift+L)", t(config.language, Key::FocusSessionSearch)));
 
-    // Gap mockup: search bottom 115.33 → filter top 123.33 = 8
-    ui.add_space(8.0);
+    let plus = ui
+        .interact(plus_rect, search_field_id().with("new_session"), Sense::click())
+        .on_hover_text(t(config.language, Key::NewTabChord));
+    let plus_fill = if plus.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BUTTON_BG };
+    painter.rect(
+        plus_rect,
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        plus_fill,
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        plus_rect.center(),
+        Align2::CENTER_CENTER,
+        "+",
+        FontId::new(16.0, FontFamily::Proportional),
+        ui_theme::TEXT,
+    );
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &plus);
+    if plus.clicked() {
+        new_session = true;
+    }
+    plus.context_menu(|ui| {
+        if ui.button(t(config.language, Key::NewSessionInFolder)).clicked() {
+            toggle_session_folder_picker = true;
+            ui.close();
+        }
+    });
+
+    ui.add_space(BLOCK_GAP);
 
     // Counts for filters
     let n_all = workspace.tabs.len();
@@ -504,9 +447,11 @@ pub fn draw(
         .filter(|t| t.status == SessionStatus::Active)
         .count();
 
-    draw_filter_bar(ui, &mut sidebar.filter, n_all, n_waiting, n_working, config.language);
-
-    ui.add_space(8.0);
+    let filter_rows = draw_filter_bar(ui, &mut sidebar.filter, n_all, n_waiting, n_working, config.language);
+    ui.add_space(BLOCK_GAP);
+    draw_section_title(ui, t(config.language, Key::Sessions));
+    let list_top = sidebar_rect.top() + sessions_list_top(filter_rows);
+    let scroll_h = (divider_launcher_y - list_top).max(0.0);
 
     // Collect filtered indices
     let q = sidebar.search.to_lowercase();
@@ -539,7 +484,7 @@ pub fn draw(
     }
 
     let list_rect = Rect::from_min_max(
-        egui::pos2(sidebar_rect.left(), filter_bottom_y),
+        egui::pos2(sidebar_rect.left(), list_top),
         egui::pos2(sidebar_rect.right(), divider_launcher_y),
     );
     let slide = ui.ctx().animate_bool_with_time_and_easing(
@@ -661,41 +606,37 @@ pub fn draw(
         egui::pos2(sidebar_rect.right(), divider_archived_y - 1.0),
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(launcher_rect), |ui| {
+        ui.set_clip_rect(launcher_rect);
         ui.set_width(ui.available_width());
         let launchers = config.launchers.clone();
         let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
-        // midterm: first box (16.67, …) 22×22; centers pitch ≈ 35.
-        let mut x = sidebar_rect.left() + 16.67;
+        let n = launchers.len();
+        if n == 0 {
+            return;
+        }
+        let pad = 8.0;
+        let avail = (launcher_rect.width() - pad * 2.0).max(1.0);
+        let n_f = n as f32;
+        let gap = 4.0_f32.min(avail / (n_f * 4.0));
+        let slot_w = ((avail - gap * (n_f - 1.0)) / n_f).max(1.0);
+        let side = slot_w.min(launcher_rect.height() - 6.0).clamp(1.0, 28.0);
         let y_center = launcher_rect.center().y;
-        // Squeeze the pitch so every launcher still fits on a narrow sidebar.
-        let pitch = 35.0_f32
-            .min((sidebar_rect.width() - 16.67 - 8.0 - 22.0) / launchers.len().saturating_sub(1).max(1) as f32);
+        let mut x = launcher_rect.left() + pad;
         for launcher in &launchers {
-            let btn_rect = Rect::from_min_size(
-                egui::pos2(x, y_center - 11.0),
-                Vec2::splat(22.0),
+            let btn_rect = Rect::from_center_size(
+                egui::pos2(x + slot_w * 0.5, y_center),
+                Vec2::splat(side),
             );
-            let tip = logos.launcher_tooltip(&launcher.name, &launcher.command, &launcher.args);
-            let detail = tip
-                .strip_prefix(&format!("{}\n", launcher.name))
-                .unwrap_or(tip.as_str());
-            let hover = format!("{}\n{detail}", launcher.name);
             let installed = logos.is_installed(&launcher.command);
-            // Painted into the 22 px box shrunk by 2 on each side.
-            let tex = logos.get(ui.ctx(), launcher.logo_key(), 18.0);
-            paint_launcher_button(ui, btn_rect, tex.as_ref(), launcher, installed);
             let resp = ui
                 .interact(btn_rect, ui.scope_id().with(&launcher.name), Sense::click())
-                .on_hover_text(hover);
+                .on_hover_text(logos.launcher_tooltip(
+                    &launcher.name,
+                    &launcher.command,
+                    &launcher.args,
+                ));
             ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-            if resp.hovered() {
-                ui.painter().rect_filled(
-                    btn_rect.expand(2.0),
-                    CornerRadius::same(ui_theme::RADIUS_KBD),
-                    ui_theme::ROW_HOVER,
-                );
-                paint_launcher_button(ui, btn_rect, tex.as_ref(), launcher, installed);
-            }
+            paint_launcher_button(ui, btn_rect, launcher, installed, resp.hovered());
             if resp.clicked() {
                 if installed || logos.recheck(&launcher.command) {
                     let _ = launchers::run_launcher(ui.ctx(), workspace, launcher, cwd.clone());
@@ -721,7 +662,7 @@ pub fn draw(
                     );
                 }
             }
-            x += pitch;
+            x += slot_w + gap;
         }
     });
 
@@ -732,37 +673,44 @@ pub fn draw(
     ui.scope_builder(egui::UiBuilder::new().max_rect(archived_rect), |ui| {
         ui.set_width(ui.available_width());
         let arch_count = sidebar.archived.len();
-        let row_h = 28.0;
-        // midterm: archive icon 18px at x 11.33; "Archived" 13px at x 36; count right @ 293.3.
+        let row_h = ROW_H.min(archived_rect.height().max(1.0));
         let (arch_row, arch_resp) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
         {
             let painter = ui.painter();
-            let y_mid = arch_row.center().y;
-            painter.text(
-                egui::pos2(arch_row.left() + 11.33, y_mid),
-                Align2::LEFT_CENTER,
-                Icon::Archive.codepoint().to_string(),
-                FontId::new(18.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-                ui_theme::TEXT_MUTED,
-            );
-            painter.text(
-                egui::pos2(arch_row.left() + 36.0, y_mid),
-                Align2::LEFT_CENTER,
-                t(config.language, Key::Archived),
-                FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
-                ui_theme::TEXT_MUTED,
-            );
-            if arch_count > 0 {
-                let count_x = arch_row.left() + (293.3_f32).min(arch_row.width() - 10.0);
-                painter.text(
-                    egui::pos2(count_x, y_mid),
-                    Align2::RIGHT_CENTER,
-                    format!("{arch_count}"),
-                    FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
-                    ui_theme::TEXT_MUTED,
+            let l = row_layout(arch_row, 0.0);
+            let text_left = arch_row.left() + 12.0;
+            let text_w = (arch_row.right() - 10.0 - text_left).max(0.0);
+            let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+            let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+            if ui.rect_contains_pointer(arch_row) {
+                let bg = Rect::from_min_max(
+                    egui::pos2(arch_row.left() + 6.0, arch_row.top() + 1.0),
+                    egui::pos2(arch_row.right() - 2.0, arch_row.bottom() - 1.0),
                 );
+                painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
             }
+            let title = ellipsize(ui, t(config.language, Key::Archived), title_font.clone(), text_w);
+            painter.text(
+                egui::pos2(text_left, l.title_y),
+                Align2::LEFT_CENTER,
+                title,
+                title_font,
+                ui_theme::TEXT,
+            );
+            let sub = if arch_count == 0 {
+                t(config.language, Key::NoArchivedSessions).to_string()
+            } else {
+                arch_count.to_string()
+            };
+            let sub = ellipsize(ui, &sub, sub_font.clone(), text_w);
+            painter.text(
+                egui::pos2(text_left, l.sub_y),
+                Align2::LEFT_CENTER,
+                sub,
+                sub_font,
+                ui_theme::TEXT_MUTED,
+            );
         }
         let arch_resp = arch_resp.on_hover_text(t(config.language, Key::Archived));
         ui_theme::paint_focus_if_keyboard(ui.painter(), &arch_resp);
@@ -790,11 +738,11 @@ pub fn draw(
         sidebar.new_session_picker.toggle_new_session();
     }
     if sidebar.new_session_picker.is_open() {
-        let anchor = folder_button_rect.left_bottom() + Vec2::new(0.0, 4.0);
+        let anchor = plus_rect.left_bottom() + Vec2::new(0.0, 4.0);
         let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
         if let Some(DirPickerChoice::Spawn(spawn)) = sidebar
             .new_session_picker
-            .show(ui.ctx(), anchor, folder_button_rect, None, &launcher_names, config.language)
+            .show(ui.ctx(), anchor, plus_rect, None, &launcher_names, config.language)
         {
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
@@ -912,99 +860,62 @@ fn draw_filter_bar(
     n_waiting: usize,
     n_working: usize,
     lang: crate::i18n::Language,
-) {
-    let focused = ui.ctx().input(|i| i.focused);
-    let animate_working = focused && n_working > 0;
-    if animate_working {
-        ui.ctx().request_repaint_after(Duration::from_millis(500));
-    }
-    let time = if animate_working {
-        ui.input(|i| i.time) as f32
-    } else {
-        0.0
-    };
-
-    let row = ui.available_rect_before_wrap();
-    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), 28.0), Sense::hover());
-    let side_l = 6.0;
-    let bar_w = control_width(row_rect.width());
-    let bar_left = row_rect.left() + side_l;
-    let gap = 6.0;
-    let seg_w = ((bar_w - gap * 2.0) / 3.0).max(48.0);
-    let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
-    let painter = ui.painter();
-    let segments = [
-        (SessionFilter::All, t(lang, Key::All), n_all, false),
-        (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting, false),
-        (SessionFilter::Working, t(lang, Key::Working), n_working, animate_working),
+) -> usize {
+    let specs = [
+        (SessionFilter::All, t(lang, Key::All), n_all),
+        (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting),
+        (SessionFilter::Working, t(lang, Key::Working), n_working),
     ];
-
-    for (idx, (seg_filter, label, count, spin)) in segments.iter().enumerate() {
-        let seg_rect = Rect::from_min_size(
-            egui::pos2(bar_left + idx as f32 * (seg_w + gap), row_rect.top()),
-            Vec2::new(seg_w, 28.0),
-        );
-        let selected = *filter == *seg_filter;
-        let pill = CornerRadius::same(ui_theme::RADIUS_PILL);
-        painter.rect(
-            seg_rect,
-            pill,
-            if selected {
-                ui_theme::SURFACE_2
-            } else {
-                Color32::TRANSPARENT
-            },
-            Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER),
-            egui::StrokeKind::Inside,
-        );
-        let id = ui.scope_id().with(format!("filter_{idx}"));
-        let resp = ui.interact(seg_rect, id, Sense::click());
-        if resp.clicked() {
-            *filter = *seg_filter;
-        }
-        let text_color = if selected {
-            ui_theme::TEXT
-        } else {
-            ui_theme::TEXT_MUTED
-        };
-        let y_mid = seg_rect.center().y;
-        let label_g = painter.layout_no_wrap((*label).to_owned(), font.clone(), text_color);
-        let show_count = *seg_filter == SessionFilter::All || *count > 0;
-        let count_g = show_count
-            .then(|| painter.layout_no_wrap(count.to_string(), font.clone(), ui_theme::TEXT_MUTED));
-        let icon_w = match seg_filter {
-            SessionFilter::Waiting => 12.0,
-            SessionFilter::Working => 22.0,
-            SessionFilter::All => 0.0,
-        };
-        let extra = count_g.as_ref().map_or(0.0, |g| 4.0 + g.size().x);
-        let total = icon_w + label_g.size().x + extra;
-        let start = if total > seg_rect.width() - 8.0 {
-            seg_rect.left() + 8.0
-        } else {
-            (seg_rect.center().x - total * 0.5).max(seg_rect.left() + 8.0)
-        };
-        let label_h = label_g.size().y;
-        let label_w = label_g.size().x;
-        let text_x = start + icon_w;
-        if *seg_filter == SessionFilter::Waiting {
-            painter.circle_filled(egui::pos2(start + 3.5, y_mid), 3.5, ui_theme::FILTER_WAITING_DOT);
-        } else if *seg_filter == SessionFilter::Working {
-            paint_working_dots(painter, egui::pos2(start + 10.0, y_mid), time, *spin);
-        }
-        painter.galley(
-            egui::pos2(text_x, y_mid - label_h * 0.5),
-            label_g,
-            text_color,
-        );
-        if let Some(g) = count_g {
-            painter.galley(
-                egui::pos2(text_x + label_w + 4.0, y_mid - g.size().y * 0.5),
-                g,
-                ui_theme::TEXT_MUTED,
+    let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let width_of = |label: &str| -> f32 {
+        let g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT);
+        g.size().x + PILL_PAD
+    };
+    let full: Vec<String> = specs.iter().map(|(_, name, n)| format!("{name} {n}")).collect();
+    let counts: Vec<String> = specs.iter().map(|(_, _, n)| n.to_string()).collect();
+    let row = ui.available_rect_before_wrap();
+    let available = (row.width() - 12.0).max(0.0);
+    let full_w: Vec<f32> = full.iter().map(|s| width_of(s)).collect();
+    let full_rows = fit_pills(&full_w, available);
+    let collapse = full_rows.len() != 1 || full_rows.iter().any(|r| r.ellipsis);
+    let labels = if collapse { &counts } else { &full };
+    let widths: Vec<f32> = labels.iter().map(|s| width_of(s)).collect();
+    let rows = if collapse { fit_pills(&widths, available) } else { full_rows };
+    let n_rows = rows.len().max(1);
+    let bar_h = n_rows as f32 * FILTER_H + (n_rows - 1) as f32 * PILL_GAP;
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), bar_h), Sense::hover());
+    let left = row_rect.left() + 6.0;
+    let painter = ui.painter();
+    for (r_i, packed) in rows.iter().enumerate() {
+        let mut x = left;
+        let y = row_rect.top() + r_i as f32 * (FILTER_H + PILL_GAP);
+        for &idx in &packed.indices {
+            let natural = widths[idx];
+            let w = if packed.ellipsis { available.max(1.0) } else { natural };
+            let seg = Rect::from_min_size(egui::pos2(x, y), Vec2::new(w.min(available.max(1.0)), FILTER_H));
+            let selected = *filter == specs[idx].0;
+            painter.rect(
+                seg,
+                CornerRadius::same(ui_theme::RADIUS_PILL),
+                if selected { ui_theme::SURFACE_2 } else { Color32::TRANSPARENT },
+                Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER),
+                egui::StrokeKind::Inside,
             );
+            let resp = ui.interact(seg, ui.scope_id().with(("filter", idx)), Sense::click());
+            if resp.clicked() {
+                *filter = specs[idx].0;
+            }
+            let color = if selected { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
+            let shown = if packed.ellipsis {
+                ellipsize(ui, &labels[idx], font.clone(), (seg.width() - 12.0).max(0.0))
+            } else {
+                labels[idx].clone()
+            };
+            painter.text(seg.center(), Align2::CENTER_CENTER, shown, font.clone(), color);
+            x += w + PILL_GAP;
         }
     }
+    n_rows
 }
 
 fn draw_archived_drawer(
@@ -1228,6 +1139,13 @@ fn draw_archived_row(
     let _ = resp;
 }
 
+fn draw_section_title(ui: &mut Ui, name: &str) {
+    let row = ui.available_rect_before_wrap();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), SECTION_H), Sense::hover());
+    let x = rect.left() + 13.0;
+    paint_matrix_label(ui, egui::pos2(x, rect.center().y), name, (rect.right() - x - 8.0).max(0.0));
+}
+
 fn draw_group_header(
     ui: &mut Ui,
     name: &str,
@@ -1235,17 +1153,12 @@ fn draw_group_header(
     interactive: bool,
     mut on_toggle: impl FnMut(),
 ) {
-    // midterm: group header 12px #838383 at x 13.33; compact before first row (+28 to title).
     let row = ui.available_rect_before_wrap();
-    let (hdr_rect, resp) = ui.allocate_exact_size(Vec2::new(row.width(), 20.0), Sense::click());
+    let (hdr_rect, resp) = ui.allocate_exact_size(Vec2::new(row.width(), SECTION_H), Sense::click());
     let painter = ui.painter();
-    let mut x = hdr_rect.left() + 13.33;
+    let mut x = hdr_rect.left() + 13.0;
     if interactive {
-        let chev = if collapsed {
-            Icon::ChevronRight
-        } else {
-            Icon::ChevronDown
-        };
+        let chev = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
         painter.text(
             egui::pos2(hdr_rect.left() + 4.0, hdr_rect.center().y),
             Align2::LEFT_CENTER,
@@ -1255,17 +1168,57 @@ fn draw_group_header(
         );
         x = hdr_rect.left() + 18.0;
     }
-    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-    painter.text(
-        egui::pos2(x, hdr_rect.center().y),
-        Align2::LEFT_CENTER,
-        ellipsize(ui, &name.to_uppercase(), font.clone(), hdr_rect.right() - x - 8.0),
-        font,
-        ui_theme::TEXT_FAINT,
-    );
+    paint_matrix_label(ui, egui::pos2(x, hdr_rect.center().y), name, (hdr_rect.right() - x - 8.0).max(0.0));
     if interactive && resp.clicked() {
         on_toggle();
     }
+}
+
+/// ASCII (after uppercasing) is dot-matrix. Anything else, including accents, stays in the UI font.
+fn paint_matrix_label(ui: &Ui, center_left: egui::Pos2, text: &str, max_w: f32) {
+    let upper: String = text.chars().map(|c| c.to_ascii_uppercase()).collect();
+    let ascii = upper.chars().all(|c| {
+        matches!(c, 'A'..='Z' | '0'..='9' | ':' | '.' | ',' | '-' | '/' | '%' | '+' | '!' | '?' | ' ')
+    });
+    if ascii {
+        let shown = truncate_matrix(&upper, max_w);
+        let h = dotmatrix::measure(&shown, SECTION_DOT).y;
+        dotmatrix::paint(
+            ui.painter(),
+            egui::pos2(center_left.x, center_left.y - h * 0.5),
+            &shown,
+            SECTION_DOT,
+            ui_theme::TEXT_FAINT,
+        );
+    } else {
+        let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+        let shown = ellipsize(ui, &upper, font.clone(), max_w);
+        ui.painter().text(
+            center_left,
+            Align2::LEFT_CENTER,
+            shown,
+            font,
+            ui_theme::TEXT_FAINT,
+        );
+    }
+}
+
+fn truncate_matrix(text: &str, max_w: f32) -> String {
+    if max_w <= 0.0 {
+        return String::new();
+    }
+    if dotmatrix::measure(text, SECTION_DOT).x <= max_w {
+        return text.to_string();
+    }
+    let mut n = text.chars().count();
+    while n > 0 {
+        n -= 1;
+        let s: String = text.chars().take(n).collect();
+        if s.is_empty() || dotmatrix::measure(&s, SECTION_DOT).x <= max_w {
+            return s;
+        }
+    }
+    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1288,8 +1241,6 @@ fn draw_session_row(
     let selected = idx == workspace.active_tab;
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual(tab, config);
     let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 18.0));
-    let now = sidebar.cached_now;
-    let rel = relative_time(now.duration_since(tab.status_changed_at));
     let (sub, sub_color) = subtitle_for(tab, config.language);
 
     let full = ui.available_rect_before_wrap();
@@ -1299,21 +1250,21 @@ fn draw_session_row(
 
     let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-    let time_galley = ui
-        .painter()
-        .layout_no_wrap(rel, sub_font.clone(), ui_theme::TEXT_MUTED);
-    let l = row_layout(row_rect, time_galley.size().x);
+    let l = row_layout(row_rect, 0.0);
     // Icon 26.7 box at x 10.67; glyph ≈18 centered.
     let icon_rect = Rect::from_center_size(
         egui::pos2(row_rect.left() + 10.67 + 13.35, l.icon_y),
         Vec2::splat(26.7),
     );
-    let (title_y, sub_y, time_right) = (l.title_y, l.sub_y, l.time_right);
+    let (title_y, sub_y) = (l.title_y, l.sub_y);
     let text_left = row_rect.left() + 42.67;
-    // The title stops short of the time, and of the pin/archive buttons while hovered.
-    let title_end = if row_hovered { l.pin_x - 13.0 } else { time_right - time_galley.size().x - 8.0 };
-    let text_w = (title_end - text_left).max(40.0);
-    let sub_w = (time_right - text_left).max(40.0);
+    let title_end = if row_hovered {
+        l.pin_x - 13.0
+    } else {
+        l.time_right - 8.0
+    };
+    let text_w = (title_end - text_left).max(0.0);
+    let sub_w = (l.time_right - text_left).max(0.0);
 
     if sidebar.rename_idx == Some(idx) {
         let edit_rect = Rect::from_min_size(
@@ -1378,8 +1329,7 @@ fn draw_session_row(
                 agent_color,
             );
         }
-        let is_active_tab = idx == workspace.active_tab && tab.status == SessionStatus::Active;
-        paint_session_status(ui, l.status_center, tab.status, is_active_tab);
+        paint_session_status(ui, l.status_center, tab.status);
 
         if sidebar.rename_idx != Some(idx) {
             let title = ellipsize(ui, tab.shown_name(), title_font.clone(), text_w);
@@ -1400,12 +1350,6 @@ fn draw_session_row(
             sub_color,
         );
 
-        // Time on the title line; hover reveals archive/pin just left of it.
-        painter.galley(
-            egui::pos2(time_right - time_galley.size().x, title_y - time_galley.size().y * 0.5),
-            time_galley,
-            ui_theme::TEXT_MUTED,
-        );
         if row_hovered {
             let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
             let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, title_y), Vec2::splat(18.0));
@@ -1485,126 +1429,136 @@ fn draw_session_row(
         }
     });
 
-    if tab.status == SessionStatus::Active && resp.rect.intersects(ui.clip_rect()) {
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(100));
-    }
 }
 
 fn paint_launcher_button(
     ui: &Ui,
     rect: Rect,
-    tex: Option<&TextureHandle>,
     launcher: &crate::config::Launcher,
     installed: bool,
+    hovered: bool,
 ) {
     let painter = ui.painter();
-    let img_rect = rect.shrink(2.0);
-    if let Some(tex) = tex {
-        let tint = if installed {
-            Color32::WHITE
-        } else {
-            Color32::from_white_alpha(110)
-        };
-        painter.image(
-            tex.id(),
-            img_rect,
-            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            tint,
-        );
+    painter.rect(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        if hovered { ui_theme::SURFACE_2 } else { ui_theme::BUTTON_BG },
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let color = if installed { ui_theme::TEXT } else { ui_theme::TEXT_FAINT };
+    let dot = ((rect.height() - 8.0) / 7.0).max(0.6);
+    if let Some(rows) = launcher_bitmap(launcher) {
+        dotmatrix::paint_bitmap_cols(painter, rect.center(), &rows, 7, dot, color);
     } else {
-        let ic = Icon::from_name(&launcher.icon).unwrap_or(Icon::Bot);
-        let mut color =
-            ui_theme::parse_hex_color(&launcher.color).unwrap_or(ui_theme::TEXT_MUTED);
-        if !installed {
-            color = color.gamma_multiply(0.45);
-        }
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            ic.codepoint().to_string(),
-            FontId::new(18.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-            color,
-        );
+        let ch = launcher_letter(&launcher.name);
+        dotmatrix::paint_bitmap(painter, rect.center(), dotmatrix::glyph(ch), dot, color);
     }
-    if installed {
-        // Installed ring at the icon's top-right. White, not green.
-        let badge = egui::pos2(rect.right() - 1.0, rect.top() + 1.0);
-        painter.circle_filled(badge, 4.5, ui_theme::SIDEBAR_BG);
-        painter.circle_stroke(badge, 4.5, Stroke::new(2.0, ui_theme::LAUNCHER_BADGE));
+}
+
+/// Original 7×7 marks. Bit 6 is the left column. Not traced from vendor logos.
+fn launcher_bitmap(launcher: &crate::config::Launcher) -> Option<[u8; 7]> {
+    let mut hay = String::new();
+    hay.push_str(&launcher.name.to_lowercase());
+    hay.push(' ');
+    hay.push_str(&launcher.command.to_lowercase());
+    hay.push(' ');
+    for arg in &launcher.args {
+        hay.push_str(&arg.to_lowercase());
+        hay.push(' ');
+    }
+    const OPENCODE: [u8; 7] = [
+        0b1100011, 0b1100011, 0b1100011, 0b1110111, 0b1100011, 0b1100011, 0b1100011,
+    ];
+    const CURSOR: [u8; 7] = [
+        0b1110000, 0b1111000, 0b1111100, 0b1111110, 0b1111100, 0b1101100, 0b1000100,
+    ];
+    const JUNIE: [u8; 7] = [
+        0b0001000, 0b0001000, 0b1011101, 0b0111110, 0b1011101, 0b0001000, 0b0001000,
+    ];
+    const COPILOT: [u8; 7] = [
+        0b0011100, 0b0110110, 0b1100011, 0b0000000, 0b0011100, 0b0110110, 0b1100011,
+    ];
+    const POWERSHELL: [u8; 7] = [
+        0b0000000, 0b0110000, 0b0011000, 0b0001100, 0b0011000, 0b0110000, 0b0000000,
+    ];
+    const WSL: [u8; 7] = [
+        0b1111111, 0b1000001, 0b1011101, 0b1010101, 0b1011101, 0b1000001, 0b1111111,
+    ];
+    if hay.contains("opencode") {
+        Some(OPENCODE)
+    } else if hay.contains("cursor") {
+        Some(CURSOR)
+    } else if hay.contains("junie") {
+        Some(JUNIE)
+    } else if hay.contains("copilot") {
+        Some(COPILOT)
+    } else if hay.contains("powershell") || hay.contains("pwsh") {
+        Some(POWERSHELL)
+    } else if hay.contains("wsl") {
+        Some(WSL)
+    } else {
+        None
+    }
+}
+
+fn launcher_letter(name: &str) -> char {
+    let ch = name
+        .chars()
+        .find(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .unwrap_or('?');
+    if dotmatrix::glyph(ch).iter().any(|b| *b != 0) {
+        ch
+    } else {
+        '?'
     }
 }
 
 fn subtitle_for(tab: &crate::layout::Tab, lang: crate::i18n::Language) -> (String, Color32) {
-    let activity_ok = tab.activity.as_ref().filter(|a| {
-        let t = a.trim();
-        // Don't show absolute paths as the activity line.
-        !(t.chars().nth(1) == Some(':') || t.starts_with('/') || t.starts_with('\\'))
-    });
-    match tab.status {
-        SessionStatus::Active => {
-            if let Some(a) = activity_ok {
-                (a.clone(), ui_theme::TEXT_MUTED)
-            } else {
-                (t(lang, Key::Working).into(), ui_theme::TEXT_MUTED)
-            }
-        }
-        SessionStatus::Idle => (t(lang, Key::Idle).into(), ui_theme::TEXT_FAINT),
-        SessionStatus::Waiting => (t(lang, Key::Waiting).into(), ui_theme::TEXT_MUTED),
-        SessionStatus::Finished => {
-            if let Some(code) = tab.exit_code {
-                if code == 0 {
-                    (t(lang, Key::Done).into(), ui_theme::OK)
-                } else {
-                    (i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string()), ui_theme::ERROR)
-                }
-            } else {
-                (t(lang, Key::Done).into(), ui_theme::OK)
-            }
+    if let Some(leaf) = tab.cwd.as_ref().and_then(|p| p.file_name()) {
+        let leaf = leaf.to_string_lossy();
+        if !leaf.is_empty() {
+            return (leaf.into_owned(), ui_theme::TEXT_MUTED);
         }
     }
-}
-
-fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus, animate_working: bool) {
-    let painter = ui.painter();
-    let focused = ui.ctx().input(|i| i.focused);
-    let spin = animate_working && focused && status == SessionStatus::Active;
-    if spin {
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(500));
-    }
-    let time = if spin {
-        ui.input(|i| i.time) as f32
-    } else {
-        0.0
+    let text = match tab.status {
+        SessionStatus::Active => t(lang, Key::Working).to_string(),
+        SessionStatus::Idle => t(lang, Key::Idle).to_string(),
+        SessionStatus::Waiting => t(lang, Key::Waiting).to_string(),
+        SessionStatus::Finished => match tab.exit_code {
+            Some(code) if code != 0 => i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string()),
+            _ => t(lang, Key::Done).to_string(),
+        },
     };
-    match status {
-        SessionStatus::Active => {
-            paint_working_dots(painter, center, time, spin);
-        }
-        SessionStatus::Waiting => {
-            painter.circle_filled(center, 4.0, ui_theme::WAITING);
-        }
-        SessionStatus::Idle | SessionStatus::Finished => {
-            painter.circle_filled(center, 4.0, ui_theme::TEXT_FAINT);
-        }
-    }
+    let color = if tab.status == SessionStatus::Idle {
+        ui_theme::TEXT_FAINT
+    } else {
+        ui_theme::TEXT_MUTED
+    };
+    (text, color)
 }
 
-fn relative_time(d: Duration) -> String {
-    let secs = d.as_secs();
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else if secs < 86400 {
-        format!("{}h", secs / 3600)
-    } else {
-        format!("{}d", secs / 86400)
+fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus) {
+    let painter = ui.painter();
+    match status {
+        SessionStatus::Active => paint_working_dots(painter, center),
+        SessionStatus::Waiting => {
+            painter.circle_filled(center, 3.5, ui_theme::FILTER_WAITING_DOT);
+        }
+        SessionStatus::Idle => {
+            painter.circle_filled(center, 3.5, ui_theme::TEXT_FAINT);
+        }
+        SessionStatus::Finished => {
+            painter.circle_stroke(center, 3.5, Stroke::new(1.25, ui_theme::TEXT_FAINT));
+        }
     }
 }
 
 fn ellipsize(ui: &Ui, text: &str, font_id: FontId, max_width: f32) -> String {
+    if max_width <= 0.0 {
+        return String::new();
+    }
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font_id.clone(), ui_theme::TEXT);
@@ -1627,36 +1581,22 @@ fn ellipsize(ui: &Ui, text: &str, font_id: FontId, max_width: f32) -> String {
     ELLIPSIS.to_string()
 }
 
-fn paint_button_top_highlight(painter: &egui::Painter, rect: Rect, radius: u8) {
-    let inset = radius as f32 + 1.0;
-    if rect.width() > inset * 2.0 {
-        painter.hline(
-            rect.left() + inset..=rect.right() - inset,
-            rect.top() + 1.0,
-            Stroke::new(1.0, ui_theme::BUTTON_HIGHLIGHT),
-        );
-    }
-}
-
-/// Three small white dots; one bright step every ~500 ms when `animate` is true.
-fn paint_working_dots(painter: &egui::Painter, center: egui::Pos2, time: f32, animate: bool) {
-    let phase = if animate {
-        (time * 2.0).floor() as u32 % 3
-    } else {
-        0
-    };
-    let pitch = 5.0;
-    let dot_r = 1.6;
+/// Three small dots for Working. Static: the row repaints when status changes, not on a timer.
+fn paint_working_dots(painter: &egui::Painter, center: egui::Pos2) {
+    let pitch = 4.5;
     let left = center.x - pitch;
     for i in 0..3 {
-        let alpha = if i as u32 == phase && animate { 255 } else { 90 };
-        let c = Color32::from_rgba_unmultiplied(ui_theme::TEXT.r(), ui_theme::TEXT.g(), ui_theme::TEXT.b(), alpha);
-        painter.circle_filled(egui::pos2(left + i as f32 * pitch, center.y), dot_r, c);
+        painter.circle_filled(
+            egui::pos2(left + i as f32 * pitch, center.y),
+            1.5,
+            ui_theme::TEXT,
+        );
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn empty_workspace() -> Workspace {
         Workspace {
@@ -1717,22 +1657,30 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_button_sits_right_of_new_session_and_ends_with_the_search_field() {
-        for width in [180.0, 309.33, 420.0] {
-            let row = Rect::from_min_size(egui::pos2(0.0, 40.0), Vec2::new(width, 30.0));
-            let (new, folder) = action_rects(row);
-            assert!(folder.left() > new.right(), "width {width}");
-            assert!((folder.right() - (6.0 + control_width(width))).abs() < 0.01, "width {width}");
-            assert_eq!(folder.size(), Vec2::splat(30.0));
-            assert!(new.width() <= 260.0 && new.width() > 100.0);
-        }
+    fn pills_fit_in_one_row() {
+        let rows = fit_pills(&[20.0, 30.0, 40.0], 200.0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].indices, vec![0, 1, 2]);
+        assert!(!rows[0].ellipsis);
     }
 
     #[test]
-    fn search_and_filters_keep_their_natural_width() {
-        assert_eq!(control_width(420.0), CONTROL_W);
-        assert_eq!(control_width(309.33), CONTROL_W.min(309.33 - 11.0));
-        assert_eq!(control_width(180.0), 169.0);
+    fn pills_wrap_when_the_row_is_short() {
+        let rows = fit_pills(&[40.0, 40.0, 40.0], 90.0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].indices, vec![0, 1]);
+        assert_eq!(rows[1].indices, vec![2]);
+        assert!(rows.iter().all(|r| !r.ellipsis));
+    }
+
+    #[test]
+    fn a_single_too_wide_pill_gets_ellipsis() {
+        let rows = fit_pills(&[120.0, 20.0], 50.0);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].ellipsis);
+        assert_eq!(rows[0].indices, vec![0]);
+        assert!(!rows[1].ellipsis);
+        assert_eq!(rows[1].indices, vec![1]);
     }
 
     #[test]
@@ -1772,7 +1720,7 @@ mod tests {
             frame(&ctx, &mut sidebar, Vec::new());
         }
 
-        let list_top = SWITCH_ROW_H + 113.33;
+        let list_top = sessions_list_top(1);
         let header_mid_y = list_top + 17.0;
         let close_x = 360.0 - 16.0;
         click(&ctx, &mut sidebar, egui::pos2(close_x, header_mid_y));

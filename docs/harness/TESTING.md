@@ -17,7 +17,7 @@ As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
 
 - Bugs start with a failing test that reproduces the report. Run it red, then fix.
 - Contrast: `ui_theme::contrast_ratio` (`text_and_dim_contrast_on_bg`: text on `BG` ≥ 7:1, dim ≥ 4.5:1).
-- Keep logic in pure functions and test those: layout maths (`sidebar::row_layout`,
+- Keep logic in pure functions and test those: layout maths (`sidebar::row_layout`, `sidebar::fit_pills`,
   `files::pane_split`, `app::strip_slots`, `ui_theme::cell_size`, `resize::hold_frame`),
   parsers (`osc`, `terminal::safe` paste/link/title filters, `gitinfo::parse_head/parse_porcelain_z/parse_numstat_z`,
   `changes::parse_unified/compare_url`),   decisions (`status::next_status`, `stats::panel::stats_layout`,

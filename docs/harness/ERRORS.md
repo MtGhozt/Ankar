@@ -271,3 +271,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `paste_action` keeps text as today, pastes Explorer paths (quoted when they contain spaces) through the normal paste path, and otherwise writes Ctrl+V (`0x16`, or a kitty sequence when that protocol is reporting). Right-click and Ctrl+Shift+V use the same choice.
 
 **If it comes back:** Image paste still silent, or a copied file lands as nothing. `paste_action` / `forward_plain_ctrl_v` / `PasteImage` in `terminal/view.rs`. Kitty bytes: `ctrl_v_bytes`. modifyOtherKeys is not stored by alacritty's Term.
+
+## 2026-12-08 — Sidebar pills and launcher badges spilled out
+
+**Symptom:** Filter pills, the search chord, and launcher icons drew past the sidebar edge. Installed launchers had a white ring over the icon. Working dots kept requesting repaints.
+
+**Cause:** Filter segments used a minimum width wider than a narrow column, and launcher buttons kept a fixed pitch plus a badge circle. The working glyph animated on a timer.
+
+**Fix:** `sidebar::fit_pills` sizes pills to their text, wraps, and ellipsizes a single too-wide pill; narrow columns show counts. Launchers are monochrome dot glyphs in pills with no badge. Working is three static dots.
+
+**If it comes back:** Chrome past the sidebar edge at width 180. `fit_pills` tests; launcher paint in `sidebar.rs`.

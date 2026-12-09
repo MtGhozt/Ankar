@@ -37,8 +37,11 @@ pub const BAR_H: f32 = 37.0;
 pub const INPUT_BORDER: Color32 = BORDER;
 pub const DIVIDER: Color32 = BORDER;
 pub const SIDEBAR_DIVIDER: Color32 = DIVIDER;
+#[allow(dead_code)] // Design alias. The sidebar no longer paints a top highlight or kbd chip.
 pub const BUTTON_HIGHLIGHT: Color32 = SURFACE_2;
+#[allow(dead_code)]
 pub const KBD_BG: Color32 = SURFACE_1;
+#[allow(dead_code)]
 pub const KBD_BORDER: Color32 = BORDER;
 /// Footer chips and the popups over them.
 pub const CHIP_BG: Color32 = SURFACE_1;
@@ -58,11 +61,13 @@ pub const NEEDS: Color32 = Color32::from_rgb(0xE5, 0x31, 0x2B);
 /// Same as [`NEEDS`]. Not a general highlight.
 pub const ACCENT: Color32 = NEEDS;
 /// Success is white.
+#[allow(dead_code)] // Design alias of TEXT. Session subtitles use the dim tokens.
 pub const OK: Color32 = TEXT;
 pub const STATUS_DOT_OK: Color32 = TEXT;
 pub const WAITING: Color32 = NEEDS;
 pub const FILTER_WAITING_DOT: Color32 = NEEDS;
 pub const WORKING_RING: Color32 = TEXT_MUTED;
+#[allow(dead_code)] // Design alias. Launcher pills no longer draw a badge ring.
 pub const LAUNCHER_BADGE: Color32 = TEXT;
 pub const ERROR: Color32 = NEEDS;
 /// Added counts stay white; removed counts are dim. No green or red.

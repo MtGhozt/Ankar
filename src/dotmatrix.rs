@@ -130,17 +130,30 @@ pub fn paint(painter: &Painter, pos: Pos2, text: &str, dot_px: f32, color: Color
 
 /// Draws a single 5×7 bitmap centered on `center` (same row bit order as [`glyph`]).
 pub fn paint_bitmap(painter: &Painter, center: Pos2, rows: [u8; ROWS], dot_px: f32, color: Color32) -> Rect {
-    if dot_px <= 0.0 {
+    paint_bitmap_cols(painter, center, &rows, COLS, dot_px, color)
+}
+
+/// Centered bitmap. `cols` is 1..=8; bit `cols - 1` is the left column.
+pub fn paint_bitmap_cols(
+    painter: &Painter,
+    center: Pos2,
+    rows: &[u8],
+    cols: usize,
+    dot_px: f32,
+    color: Color32,
+) -> Rect {
+    let cols = cols.clamp(1, 8);
+    if dot_px <= 0.0 || rows.is_empty() {
         return Rect::from_center_size(center, Vec2::ZERO);
     }
-    let size = Vec2::new(COLS as f32 * dot_px, ROWS as f32 * dot_px);
+    let size = Vec2::new(cols as f32 * dot_px, rows.len() as f32 * dot_px);
     let pos = center - size * 0.5;
     let rect = Rect::from_min_size(pos, size);
     let ppp = painter.pixels_per_point();
     let radius = snap(dot_px * (DOT_SCALE * 0.5), ppp);
-    for (row, bits) in rows.into_iter().enumerate() {
-        for col in 0..COLS {
-            if bits & (1 << (COLS - 1 - col)) == 0 {
+    for (row, bits) in rows.iter().copied().enumerate() {
+        for col in 0..cols {
+            if bits & (1 << (cols - 1 - col)) == 0 {
                 continue;
             }
             let center = Pos2::new(
