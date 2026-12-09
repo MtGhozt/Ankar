@@ -706,6 +706,7 @@ impl eframe::App for AnkarApp {
                     &mut self.show_profile_menu,
                     &self.config,
                     &mut self.logos,
+                    self.sidebar.show,
                     BarRight {
                         changes: changes.map(|c| (c, changes_shown)),
                         inbox_open: self.inbox.is_open(),
@@ -713,6 +714,9 @@ impl eframe::App for AnkarApp {
                         updates: &mut self.updates,
                     },
                 );
+                if clicks.reopen_sidebar {
+                    self.sidebar.show = true;
+                }
                 if clicks.stats {
                     self.stats.toggle();
                 }
@@ -2346,7 +2350,7 @@ mod tests {
     #[test]
     fn logo_sits_top_left_and_tabs_follow_it() {
         let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1100.0, TAB_BAR_H));
-        let s = strip_slots(bar);
+        let s = strip_slots(bar, false);
         assert!((36.0..=38.0).contains(&TAB_BAR_H), "Warp-like strip height");
         assert_eq!(s.content, bar, "the title bar has no bottom divider");
         let logo_mid = (s.logo.top() + s.logo.bottom()) * 0.5;

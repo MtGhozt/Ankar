@@ -94,7 +94,12 @@ const PILL_GAP: f32 = 6.0;
 const PILL_PAD: f32 = 16.0;
 const SWITCH_H: f32 = 26.0;
 const SEG_PAD_X: f32 = 12.0;
-const TOGGLE_SIDE: f32 = 28.0;
+pub(crate) const TOGGLE_SIDE: f32 = 28.0;
+
+/// Title-bar reopen control: only when the sidebar column is hidden.
+pub fn show_reopen_sidebar_button(sidebar_show: bool) -> bool {
+    !sidebar_show
+}
 
 /// One packed row of pill indices. `ellipsis` when that row's only pill is wider than the row.
 #[derive(Clone, Debug, PartialEq)]
@@ -312,8 +317,14 @@ fn row_layout(row: Rect) -> RowLayout {
     }
 }
 /// Hide control: black circle, 1 px border, muted panel icon. Same hit size as before.
-pub fn sidebar_toggle(ui: &mut Ui, rect: Rect, open: bool, lang: crate::i18n::Language) -> egui::Response {
-    let resp = ui.interact(rect, ui.scope_id().with("sidebar_toggle"), Sense::click());
+pub fn sidebar_toggle(
+    ui: &mut Ui,
+    rect: Rect,
+    open: bool,
+    lang: crate::i18n::Language,
+    id_salt: &str,
+) -> egui::Response {
+    let resp = ui.interact(rect, ui.scope_id().with(id_salt), Sense::click());
     let fill = if resp.hovered() {
         ui_theme::SURFACE_2
     } else {
@@ -518,7 +529,7 @@ pub fn draw(
             sidebar.view = view;
         }
     }
-    if sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
+    if sidebar_toggle(ui, slots.toggle, sidebar.show, config.language, "sidebar_toggle").clicked() {
         sidebar.show = false;
     }
 
@@ -2101,6 +2112,12 @@ mod tests {
         assert_eq!(rows[0].indices, vec![0]);
         assert!(!rows[1].ellipsis);
         assert_eq!(rows[1].indices, vec![1]);
+    }
+
+    #[test]
+    fn reopen_sidebar_button_only_when_hidden() {
+        assert!(!show_reopen_sidebar_button(true));
+        assert!(show_reopen_sidebar_button(false));
     }
 
     #[test]

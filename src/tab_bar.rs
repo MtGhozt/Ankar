@@ -3,6 +3,7 @@
 
 use crate::changes;
 use crate::config::Config;
+use crate::sidebar::{self, show_reopen_sidebar_button};
 use crate::i18n::{t, Key as Msg};
 use crate::layout::{SessionStatus, Workspace};
 use crate::logos::LogoAtlas;
@@ -13,6 +14,8 @@ use egui::{Color32, Context, CornerRadius, Key, Modifiers, Sense, Stroke, Vec2};
 /// Dot pitch so the title-bar logo is at least 16 px tall.
 const LOGO_DOT_PX: f32 = 16.0 / 7.0;
 const LOGO_EDGE_INSET: f32 = 18.0;
+const LOGO_TOGGLE_GAP: f32 = 6.0;
+const TOGGLE_TABS_GAP: f32 = 8.0;
 
 /// Tab pill width clamps (title-sized pills inside the track).
 const TAB_FONT: f32 = ui_theme::SIZE_UI + 1.0;
@@ -100,6 +103,7 @@ pub(crate) fn draw_tab_bar(
     show_menu: &mut bool,
     config: &Config,
     logos: &mut LogoAtlas,
+    sidebar_show: bool,
     right: BarRight<'_>,
 ) -> BarClicks {
     let BarRight {
@@ -123,7 +127,8 @@ pub(crate) fn draw_tab_bar(
     let mut clicks = BarClicks::default();
     let active = workspace.active_tab;
 
-    let slots = strip_slots(bar_rect);
+    let show_reopen = show_reopen_sidebar_button(sidebar_show);
+    let slots = strip_slots(bar_rect, show_reopen);
     let content = slots.content;
     let changes_label = changes.map(|((added, removed), open)| (changes::bar_label(ui, added, removed), open));
     let changes_w = changes_label.as_ref().map_or(0.0, |(g, _)| g.size().x + 32.0 + 6.0);
@@ -161,6 +166,13 @@ pub(crate) fn draw_tab_bar(
                 LOGO_DOT_PX,
                 ui_theme::TEXT,
             );
+            if show_reopen {
+                let toggle = title_bar_reopen_toggle(slots.logo, content);
+                if sidebar::sidebar_toggle(ui, toggle, false, config.language, "title_bar_sidebar_toggle").clicked()
+                {
+                    clicks.reopen_sidebar = true;
+                }
+            }
         },
     );
 
@@ -192,8 +204,13 @@ pub(crate) fn draw_tab_bar(
             egui::pos2(track_left + cluster_w, content.center().y + track_h * 0.5),
         );
         ui.painter().rect_filled(track, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::SURFACE_1);
+        let drag_lead_left = if show_reopen {
+            slots.logo.right() + LOGO_TOGGLE_GAP + sidebar::TOGGLE_SIDE
+        } else {
+            slots.logo.right()
+        };
         let drag_lead = egui::Rect::from_min_max(
-            egui::pos2(slots.logo.right(), content.top()),
+            egui::pos2(drag_lead_left, content.top()),
             egui::pos2(track.left(), content.bottom()),
         );
         if drag_lead.width() > 0.5 {
@@ -533,6 +550,7 @@ pub(crate) struct BarRight<'a> {
 
 /// Right-hand tab-bar buttons clicked this frame.
 pub(crate) struct BarClicks {
+    pub(crate) reopen_sidebar: bool,
     pub(crate) stats: bool,
     pub(crate) settings: bool,
     pub(crate) changes: bool,
@@ -544,6 +562,7 @@ pub(crate) struct BarClicks {
 impl Default for BarClicks {
     fn default() -> Self {
         Self {
+            reopen_sidebar: false,
             stats: false,
             settings: false,
             changes: false,
@@ -563,7 +582,7 @@ pub(crate) struct StripSlots {
     pub(crate) tabs_left: f32,
 }
 
-pub(crate) fn strip_slots(bar: egui::Rect) -> StripSlots {
+pub(crate) fn strip_slots(bar: egui::Rect, show_reopen: bool) -> StripSlots {
     let content = bar;
     let logo_size = dotmatrix::measure("ANKAR", LOGO_DOT_PX);
     let logo = egui::Rect::from_min_size(
@@ -573,11 +592,26 @@ pub(crate) fn strip_slots(bar: egui::Rect) -> StripSlots {
         ),
         logo_size,
     );
+    let tabs_left = if show_reopen {
+        logo.right() + LOGO_TOGGLE_GAP + sidebar::TOGGLE_SIDE + TOGGLE_TABS_GAP
+    } else {
+        logo.right() + 12.0
+    };
     StripSlots {
         content,
         logo,
-        tabs_left: logo.right() + 12.0,
+        tabs_left,
     }
+}
+
+fn title_bar_reopen_toggle(logo: egui::Rect, content: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(
+        egui::pos2(
+            logo.right() + LOGO_TOGGLE_GAP + sidebar::TOGGLE_SIDE * 0.5,
+            content.center().y,
+        ),
+        egui::Vec2::splat(sidebar::TOGGLE_SIDE),
+    )
 }
 
 /// 1 px outline around the chromeless window, the same gray as the dividers it meets.
@@ -748,7 +782,7 @@ fn paint_tab_title(
 /// 16 px inner boxes for settings, stats, and inbox (left → right).
 #[cfg(test)]
 pub(crate) fn title_bar_tool_icon_boxes(bar: egui::Rect) -> [egui::Rect; 3] {
-    let content = strip_slots(bar).content;
+    let content = strip_slots(bar, false).content;
     let mut right = content.right() - 3.0 * WIN_BTN_W - 6.0;
     let mut boxes = [egui::Rect::NOTHING; 3];
     for slot in &mut boxes {

@@ -115,6 +115,7 @@ mod tests {
                         &mut show_menu,
                         &config,
                         &mut logos,
+                        sidebar.show,
                         BarRight {
                             changes: None,
                             inbox_open: false,
