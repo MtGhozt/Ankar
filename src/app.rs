@@ -688,7 +688,7 @@ impl eframe::App for AnkarApp {
             let panel = egui::Panel::left("sidebar_v6")
                 .exact_size(width)
                 .resizable(false)
-                .frame(Frame::NONE.fill(ui_theme::SIDEBAR_BG))
+                .frame(Frame::NONE.fill(ui_theme::BG))
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -845,7 +845,16 @@ impl eframe::App for AnkarApp {
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
                     let display = shown_cwd.as_deref().or(cwd.as_deref());
-                    match self.footer.draw(ui, rect, display, &git, &self.git, self.config.language) {
+                    let shell_status = self.workspace.active_tab().map(|t| t.status);
+                    match self.footer.draw(
+                        ui,
+                        rect,
+                        display,
+                        &git,
+                        &self.git,
+                        self.config.language,
+                        shell_status,
+                    ) {
                         Some(FooterAction::Cd(dir)) if accept_cd => {
                             let here = self.workspace.active_tab().map(|t| (t.id, t.focused_pane, t.cwd.clone()));
                             self.cd_active_shell(&dir);
@@ -903,13 +912,15 @@ impl eframe::App for AnkarApp {
                         (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
                     };
                     if let Some(term_rect) = term_rect {
+                        let (frame_rect, inner) = terminal_chrome_rect(term_rect);
+                        ui_theme::paint_terminal_frame(ui.painter(), frame_rect);
                         if ui.input(|i| {
                             i.pointer.any_pressed()
-                                && i.pointer.interact_pos().is_some_and(|p| term_rect.contains(p))
+                                && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))
                         }) {
                             self.stats.focused = false;
                         }
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                         crate::home::draw(
                             &mut child,
                             &mut self.workspace,
@@ -1028,11 +1039,13 @@ impl eframe::App for AnkarApp {
                     (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
                 };
                 if let Some(term_rect) = term_rect {
-                    if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| term_rect.contains(p))) {
+                    let (frame_rect, inner) = terminal_chrome_rect(term_rect);
+                    ui_theme::paint_terminal_frame(ui.painter(), frame_rect);
+                    if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))) {
                         self.files.pane_focused = false;
                         self.stats.focused = false;
                     }
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                     let mut open_file = None;
                     let ui_lang = self.config.language;
                     let ratio_changed =
@@ -1556,6 +1569,12 @@ fn handle_shortcuts(
         }
     });
     pinned
+}
+
+fn terminal_chrome_rect(area: egui::Rect) -> (egui::Rect, egui::Rect) {
+    let frame = area.shrink(ui_theme::CHROME_INSET);
+    let inner = frame.shrink(ui_theme::STROKE);
+    (frame, inner)
 }
 
 /// Subtle "ZOOM" chip on a zoomed pane; click to unzoom.
@@ -2151,7 +2170,8 @@ mod tests {
         assert_eq!(s.content.bottom(), TAB_BAR_H - 1.0, "1 px divider below the content");
         assert_eq!(s.toggle.center().y, s.content.center().y);
         assert_eq!(s.toggle.top() - s.content.top(), s.content.bottom() - s.toggle.bottom());
-        assert!(s.toggle.left() >= 8.0 && s.toggle.left() <= 12.0, "away from the window edge");
+        assert!(s.logo.left() >= 8.0 && s.logo.left() <= 12.0, "logo at the window edge");
+        assert!(s.toggle.left() > s.logo.right(), "toggle follows the logo");
         assert!(s.tabs_left > s.toggle.right() && s.tabs_left - s.toggle.right() <= 8.0, "first tab right after it");
     }
 

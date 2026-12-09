@@ -7,8 +7,12 @@ use crate::i18n::{t, Key as Msg};
 use crate::layout::{SessionStatus, Workspace};
 use crate::logos::LogoAtlas;
 use crate::sidebar::SidebarState;
+use crate::dotmatrix;
 use crate::ui_theme::{self, Icon};
 use egui::{Color32, Context, CornerRadius, Key, Modifiers, Sense, Stroke, Vec2};
+
+/// Dot pitch so the title-bar logo is at least 16 px tall.
+const LOGO_DOT_PX: f32 = 16.0 / 7.0;
 
 const TAB_WIDTH: f32 = 224.0;
 /// Compact Home chip, drawn before the real tabs. It is not a tab.
@@ -155,11 +159,29 @@ pub(crate) fn draw_tab_bar(
         ui.set_min_height(content.height());
         ui.spacing_mut().item_spacing.x = 0.0;
 
-        // The toggle always sits at the window's top-left; the sidebar hangs below the bar.
+        dotmatrix::paint(
+            ui.painter(),
+            slots.logo.left_top(),
+            "ANKAR",
+            LOGO_DOT_PX,
+            ui_theme::TEXT,
+        );
+        // The toggle sits after the logo; the sidebar hangs below the bar.
         if crate::sidebar::sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
             sidebar.show = !sidebar.show;
         }
         ui.add_space(slots.tabs_left - content.left());
+
+        let track_h = (content.height() - 8.0).max(22.0);
+        let tabs_count = workspace.tabs.len();
+        let tabs_span = HOME_TAB_W + tab_w * tabs_count as f32;
+        let track_left = slots.tabs_left - 4.0;
+        let track_right = slots.tabs_left + tabs_span + 41.0;
+        let track = egui::Rect::from_center_size(
+            egui::pos2((track_left + track_right) * 0.5, content.center().y),
+            egui::vec2((track_right - track_left).max(0.0), track_h),
+        );
+        ui.painter().rect_filled(track, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::SURFACE_1);
 
         let mut rects: Vec<egui::Rect> = Vec::new();
         let mut drag_from = None;
@@ -169,36 +191,25 @@ pub(crate) fn draw_tab_bar(
         let (home_rect, _) =
             ui.allocate_exact_size(Vec2::new(HOME_TAB_W, content.height()), Sense::hover());
         let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
-        let home_fill = if workspace.showing_home {
-            ui_theme::ROW_SELECTED
-        } else {
-            ui_theme::BG
-        };
-        ui.painter()
-            .rect_filled(home_rect, CornerRadius::ZERO, home_fill);
-        if home_resp.hovered() && !workspace.showing_home {
+        let home_active = workspace.showing_home;
+        let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
+        if home_active {
             ui.painter()
-                .rect_filled(home_rect, CornerRadius::ZERO, ui_theme::HOVER);
+                .rect_filled(home_rect, home_radius, ui_theme::TAB_ACTIVE_BG);
+        } else if home_resp.hovered() {
+            ui.painter().rect_filled(home_rect, home_radius, ui_theme::HOVER);
         }
         ui.painter().text(
             home_rect.center(),
             egui::Align2::CENTER_CENTER,
             t(config.language, Msg::Home),
             egui::FontId::proportional(ui_theme::SIZE_UI),
-            if workspace.showing_home {
-                ui_theme::TEXT
+            if home_active {
+                ui_theme::TAB_ACTIVE_FG
             } else {
-                ui_theme::TEXT_MUTED
+                ui_theme::TEXT
             },
         );
-        // No X and no drag. Middle-click is not a close.
-        if !workspace.tabs.is_empty() && (workspace.showing_home || active != 0) {
-            ui.painter().vline(
-                home_rect.right(),
-                egui::Rangef::new(home_rect.center().y - 7.33, home_rect.center().y + 7.33),
-                Stroke::new(1.0, ui_theme::TAB_SEP),
-            );
-        }
         if home_resp.clicked() {
             home_clicked = true;
         }
@@ -208,10 +219,11 @@ pub(crate) fn draw_tab_bar(
             let (icon, color, logo_key) = crate::logos::agent_visual(tab, config);
             let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 16.0));
             let fill = if selected {
-                ui_theme::ROW_SELECTED
+                ui_theme::TAB_ACTIVE_BG
             } else {
-                ui_theme::BG
+                Color32::TRANSPARENT
             };
+            let pill_r = CornerRadius::same(ui_theme::RADIUS_PILL);
 
             // `content` stops above the divider, which runs unbroken under every tab.
             // Hover allocation, then a stable id so a drag follows the tab after it moves.
@@ -225,26 +237,25 @@ pub(crate) fn draw_tab_bar(
             );
             rects.push(rect);
             let body = rect;
-            ui.painter().rect_filled(body, CornerRadius::ZERO, fill);
-
-            // Separator only between two inactive tabs.
-            if i > 0 {
-                let prev_active = i - 1 == active;
-                if !selected && !prev_active {
-                    let sep_x = rect.left();
-                    ui.painter().vline(
-                        sep_x,
-                        egui::Rangef::new(rect.center().y - 7.33, rect.center().y + 7.33),
-                        Stroke::new(1.0, ui_theme::TAB_SEP),
-                    );
-                }
+            if fill != Color32::TRANSPARENT {
+                ui.painter().rect_filled(body, pill_r, fill);
             }
 
             // Not `resp.hovered()`: that turns false while the pointer is on the close button.
             let tab_hovered = ui.rect_contains_pointer(rect);
             if tab_hovered && !selected {
-                ui.painter().rect_filled(body, CornerRadius::ZERO, ui_theme::HOVER);
+                ui.painter().rect_filled(body, pill_r, ui_theme::HOVER);
             }
+            let title_color = if selected {
+                ui_theme::TAB_ACTIVE_FG
+            } else {
+                ui_theme::TEXT
+            };
+            let muted_title = if selected {
+                ui_theme::TAB_ACTIVE_FG
+            } else {
+                ui_theme::TEXT_MUTED
+            };
 
             // The X is painted on hover only (midterm), but its slot is always reserved:
             // titles stop before `close_rect`, so the X never lands on top of text.
@@ -310,15 +321,13 @@ pub(crate) fn draw_tab_bar(
                     &title,
                     egui::pos2(title_x, rect.center().y),
                     title_right - title_x,
-                    ui_theme::TEXT,
-                    ui_theme::ROW_SELECTED,
+                    title_color,
+                    ui_theme::TAB_ACTIVE_BG,
                 );
             } else {
                 // Centered: icon + 1px gap + title.
                 let font = egui::FontId::proportional(ui_theme::SIZE_UI);
-                let galley = ui.fonts_mut(|f| {
-                    f.layout_no_wrap(title.clone(), font.clone(), ui_theme::TEXT_MUTED)
-                });
+                let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.clone(), font.clone(), muted_title));
                 let content_w = 16.0 + 1.0 + galley.size().x;
                 // A title that does not fit between the left edge and the X slot is
                 // left-aligned and faded out instead of centered under the X.
@@ -341,16 +350,20 @@ pub(crate) fn draw_tab_bar(
                     ui.painter().galley(
                         egui::pos2(start_x + 17.0, title_baseline_center(rect, &galley)),
                         galley,
-                        ui_theme::TEXT_MUTED,
+                        muted_title,
                     );
                 } else {
-                    let fade_to = if tab_hovered { ui_theme::HOVER } else { ui_theme::BG };
+                    let fade_to = if tab_hovered {
+                        ui_theme::HOVER
+                    } else {
+                        ui_theme::SURFACE_1
+                    };
                     paint_tab_title_fade(
                         ui,
                         &title,
                         egui::pos2(start_x + 17.0, rect.center().y),
                         title_right - (start_x + 17.0),
-                        ui_theme::TEXT_MUTED,
+                        muted_title,
                         fade_to,
                     );
                 }
@@ -493,7 +506,7 @@ pub(crate) fn draw_tab_bar(
             if resp.hovered() || inbox_open {
                 ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
             }
-            crate::inbox::paint_inbox_icon(ui.painter(), rect.center(), ui_theme::TEXT_MUTED);
+            crate::inbox::paint_inbox_icon(ui.painter(), rect.center(), ui_theme::TEXT);
             resp = resp.on_hover_text(t(config.language, Msg::Notifications));
             ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
             clicks.inbox = resp.clicked();
@@ -561,6 +574,8 @@ impl Default for BarClicks {
 pub(crate) struct StripSlots {
     /// The bar above its 1 px bottom divider: everything centres on this.
     pub(crate) content: egui::Rect,
+    /// Dot-matrix title at the window's top-left.
+    pub(crate) logo: egui::Rect,
     pub(crate) toggle: egui::Rect,
     /// x where the first tab starts.
     pub(crate) tabs_left: f32,
@@ -568,11 +583,21 @@ pub(crate) struct StripSlots {
 
 pub(crate) fn strip_slots(bar: egui::Rect) -> StripSlots {
     let content = egui::Rect::from_min_max(bar.min, egui::pos2(bar.right(), bar.bottom() - 1.0));
+    let logo_size = dotmatrix::measure("ANKAR", LOGO_DOT_PX);
+    let logo = egui::Rect::from_min_size(
+        egui::pos2(content.left() + 10.0, content.center().y - logo_size.y * 0.5),
+        logo_size,
+    );
     let toggle = egui::Rect::from_center_size(
-        egui::pos2(content.left() + 10.0 + 14.0, content.center().y),
+        egui::pos2(logo.right() + 6.0 + 14.0, content.center().y),
         Vec2::splat(28.0),
     );
-    StripSlots { content, toggle, tabs_left: toggle.right() + 6.0 }
+    StripSlots {
+        content,
+        logo,
+        toggle,
+        tabs_left: toggle.right() + 6.0,
+    }
 }
 
 /// 1 px outline around the chromeless window, the same gray as the dividers it meets.
@@ -799,16 +824,10 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
     let close = kind == WinButton::Close;
     let hot = resp.hovered();
     if hot {
-        let fill = if close { ui_theme::SURFACE_2 } else { ui_theme::SURFACE_SEL };
+        let fill = if close { ui_theme::NEEDS } else { ui_theme::SURFACE_SEL };
         ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     }
-    let color = if hot && close {
-        Color32::WHITE
-    } else if hot {
-        ui_theme::TEXT
-    } else {
-        ui_theme::TEXT_MUTED
-    };
+    let color = if hot { Color32::WHITE } else { ui_theme::TEXT };
     let stroke = Stroke::new(1.0, color);
     let ppp = ui.ctx().pixels_per_point();
     // Half-pixel centre keeps 1 px strokes crisp.
@@ -854,7 +873,7 @@ fn settings_title_icon(ui: &mut egui::Ui, tip: &str) -> egui::Response {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
     }
-    paint_settings_gear(ui.painter(), rect.center(), ui_theme::TEXT_MUTED);
+    paint_settings_gear(ui.painter(), rect.center(), ui_theme::TEXT);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
 }
@@ -883,7 +902,7 @@ fn tab_bar_right_icon(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Respons
         egui::Align2::CENTER_CENTER,
         kind.codepoint().to_string(),
         egui::FontId::new(18.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
-        ui_theme::TEXT_MUTED,
+        ui_theme::TEXT,
     );
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)

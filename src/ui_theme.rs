@@ -34,7 +34,6 @@ pub const CHROME_DIVIDER: Color32 = BORDER;
 pub const TOGGLE_OPEN_BG: Color32 = SURFACE_2;
 /// Height of the full-width caption bar (tabs), divider included.
 pub const BAR_H: f32 = 37.0;
-pub const TAB_SEP: Color32 = BORDER;
 pub const INPUT_BORDER: Color32 = BORDER;
 pub const DIVIDER: Color32 = BORDER;
 pub const SIDEBAR_DIVIDER: Color32 = DIVIDER;
@@ -64,7 +63,6 @@ pub const STATUS_DOT_OK: Color32 = TEXT;
 pub const WAITING: Color32 = NEEDS;
 pub const FILTER_WAITING_DOT: Color32 = NEEDS;
 pub const WORKING_RING: Color32 = TEXT_MUTED;
-pub const WORKING_RING_DIM: Color32 = TEXT_MUTED;
 pub const LAUNCHER_BADGE: Color32 = TEXT;
 pub const ERROR: Color32 = NEEDS;
 /// Added counts stay white; removed counts are dim. No green or red.
@@ -512,6 +510,11 @@ pub const RADIUS_CTRL: u8 = RADIUS_INPUT;
 pub const RADIUS_ROW: u8 = 6;
 pub const RADIUS_POPUP: u8 = RADIUS_CARD;
 pub const RADIUS_KBD: u8 = RADIUS_PILL;
+/// Gap between window edge and rounded chrome panels (sidebar, terminal).
+pub const CHROME_INSET: f32 = 8.0;
+/// Active tab pill on the `#111` track.
+pub const TAB_ACTIVE_BG: Color32 = TEXT;
+pub const TAB_ACTIVE_FG: Color32 = BG;
 
 pub const FONT_MEDIUM: &str = "medium";
 pub const FONT_ICONS: &str = "icons";
@@ -655,6 +658,20 @@ pub fn popup_shadow() -> Shadow {
 /// True when the widget is focused via Tab or already has keyboard focus.
 pub fn keyboard_focused(resp: &Response) -> bool {
     resp.has_focus() || resp.highlighted()
+}
+
+/// Rounded `#000` terminal surface with a `#262626` outline (mockup working chrome).
+pub fn paint_terminal_frame(painter: &Painter, rect: Rect) {
+    if rect.width() < 4.0 || rect.height() < 4.0 {
+        return;
+    }
+    painter.rect(
+        rect,
+        CornerRadius::same(RADIUS_CARD),
+        BG,
+        Stroke::new(STROKE, BORDER),
+        egui::StrokeKind::Inside,
+    );
 }
 
 pub fn paint_focus_ring(painter: &Painter, rect: Rect) {

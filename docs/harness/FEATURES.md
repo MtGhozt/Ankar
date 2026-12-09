@@ -169,8 +169,14 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Chrome
 
-- Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
-  sidebar toggle at the top-left; 1 px #262626 outline round the window (not when maximized).
+- Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
+  **ANKAR**, sidebar toggle, and a `#111` pill track (active tab `#EDEDED` / black text); close
+  caption hover is red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
+- Sessions sidebar: `#111` rounded panel, uppercase dim group titles, right-side status dots
+  (working = three white dots stepping ~2 Hz only while the window is focused and that row’s
+  agent is Working), filter row as outline pills. Working terminal pane sits in a rounded `#000`
+  frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (red
+  for Waiting only).
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).
   Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus

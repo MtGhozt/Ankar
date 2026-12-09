@@ -52,8 +52,10 @@ fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Conf
 /// Sessions | Files icon row at the top of the sidebar.
 const SWITCH_ROW_H: f32 = 34.0;
 const ROW_H: f32 = 40.0;
-/// Session row: the relative time ends this far from the row's right edge (296 at the default width).
-const TIME_INSET: f32 = 13.33;
+/// Session row: status dot centre is this far from the right edge.
+const STATUS_INSET: f32 = 12.0;
+/// Gap between the time label and the status dot.
+const STATUS_GAP: f32 = 8.0;
 /// Natural width of the search field and the filter pills (mockup); they never stretch.
 const CONTROL_W: f32 = 297.33;
 
@@ -78,20 +80,23 @@ struct RowLayout {
     title_y: f32,
     sub_y: f32,
     time_right: f32,
+    status_center: egui::Pos2,
     archive_x: f32,
     pin_x: f32,
 }
 
-/// The time hugs the right edge at any width; on hover archive and pin sit just left of it.
+/// Time sits left of the status dot; on hover archive and pin sit just left of the time.
 fn row_layout(row: Rect, time_w: f32) -> RowLayout {
     let mid = row.center().y;
-    let time_right = row.right() - TIME_INSET;
+    let status_center = egui::pos2(row.right() - STATUS_INSET, mid);
+    let time_right = status_center.x - STATUS_GAP;
     let archive_x = time_right - time_w - 6.0 - 9.0;
     RowLayout {
         icon_y: mid,
         title_y: mid - 8.33,
         sub_y: mid + 8.33,
         time_right,
+        status_center,
         archive_x,
         pin_x: archive_x - 20.0,
     }
@@ -189,6 +194,14 @@ pub fn draw(
     let _ = sidebar.now();
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let painter = ui.painter().clone();
+    let panel = sidebar_rect.shrink2(Vec2::splat(ui_theme::CHROME_INSET));
+    painter.rect(
+        panel,
+        CornerRadius::same(ui_theme::RADIUS_CARD),
+        ui_theme::SIDEBAR_BG,
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
     // midterm footer: launchers y 951–974, archived baseline 1016 in 1033 window → ~92 / ~46 from bottom.
     let divider_launcher_y = sidebar_rect.bottom() - 92.0;
     let divider_archived_y = sidebar_rect.bottom() - 46.0;
@@ -900,58 +913,50 @@ fn draw_filter_bar(
     n_working: usize,
     lang: crate::i18n::Language,
 ) {
-    if n_working > 0 {
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(100));
+    let focused = ui.ctx().input(|i| i.focused);
+    let animate_working = focused && n_working > 0;
+    if animate_working {
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    // Frozen at 0 with nothing working: the icon is static (any other repaint must not spin it).
-    let time = if n_working > 0 { ui.input(|i| i.time) as f32 } else { 0.0 };
+    let time = if animate_working {
+        ui.input(|i| i.time) as f32
+    } else {
+        0.0
+    };
 
-    // midterm: container x=6, w=297.33, h=28, padding 2, 3×96.67 segments.
     let row = ui.available_rect_before_wrap();
     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), 28.0), Sense::hover());
     let side_l = 6.0;
     let bar_w = control_width(row_rect.width());
-    let bar = Rect::from_min_size(
-        egui::pos2(row_rect.left() + side_l, row_rect.top()),
-        Vec2::new(bar_w, 28.0),
-    );
-    // Scale mockup x coords (designed for bar at x=6, w=297.33) onto current bar.
-    let s = bar.width() / 297.33;
-    let map_x = |mx: f32| bar.left() + (mx - 6.0) * s;
-    let y_mid = bar.center().y;
-
-    let painter = ui.painter();
-    painter.rect(
-        bar,
-        CornerRadius::same(ui_theme::RADIUS_ROW),
-        ui_theme::INPUT_BG,
-        Stroke::new(1.0, ui_theme::INPUT_BORDER),
-        egui::StrokeKind::Inside,
-    );
-
-    let inner = bar.shrink(2.0);
-    let seg_w = inner.width() / 3.0;
+    let bar_left = row_rect.left() + side_l;
+    let gap = 6.0;
+    let seg_w = ((bar_w - gap * 2.0) / 3.0).max(48.0);
     let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let painter = ui.painter();
     let segments = [
-        (SessionFilter::All, t(lang, Key::All), n_all),
-        (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting),
-        (SessionFilter::Working, t(lang, Key::Working), n_working),
+        (SessionFilter::All, t(lang, Key::All), n_all, false),
+        (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting, false),
+        (SessionFilter::Working, t(lang, Key::Working), n_working, animate_working),
     ];
 
-    for (idx, (seg_filter, label, count)) in segments.iter().enumerate() {
+    for (idx, (seg_filter, label, count, spin)) in segments.iter().enumerate() {
         let seg_rect = Rect::from_min_size(
-            inner.min + Vec2::new(idx as f32 * seg_w, 0.0),
-            Vec2::new(seg_w, inner.height()),
+            egui::pos2(bar_left + idx as f32 * (seg_w + gap), row_rect.top()),
+            Vec2::new(seg_w, 28.0),
         );
         let selected = *filter == *seg_filter;
-        if selected {
-            painter.rect_filled(
-                seg_rect,
-                CornerRadius::same(5),
-                ui_theme::SEGMENT_ACTIVE,
-            );
-        }
+        let pill = CornerRadius::same(ui_theme::RADIUS_PILL);
+        painter.rect(
+            seg_rect,
+            pill,
+            if selected {
+                ui_theme::SURFACE_2
+            } else {
+                Color32::TRANSPARENT
+            },
+            Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER),
+            egui::StrokeKind::Inside,
+        );
         let id = ui.scope_id().with(format!("filter_{idx}"));
         let resp = ui.interact(seg_rect, id, Sense::click());
         if resp.clicked() {
@@ -962,91 +967,42 @@ fn draw_filter_bar(
         } else {
             ui_theme::TEXT_MUTED
         };
-
-        // Narrow sidebar: the mockup x positions no longer fit, so just center
-        // label + count in the segment (no dot / spinner) and clip to it.
-        if seg_w < 90.0 {
-            let p = painter.with_clip_rect(seg_rect);
-            let label_g = p.layout_no_wrap((*label).to_owned(), font.clone(), text_color);
-            let count_g = (*seg_filter == SessionFilter::All || *count > 0)
-                .then(|| p.layout_no_wrap(count.to_string(), font.clone(), ui_theme::TEXT_MUTED));
-            let total = label_g.size().x + count_g.as_ref().map_or(0.0, |g| 3.0 + g.size().x);
-            let x = (seg_rect.center().x - total * 0.5).max(seg_rect.left() + 2.0);
-            let y = y_mid - label_g.size().y * 0.5;
-            let count_x = x + label_g.size().x + 3.0;
-            p.galley(egui::pos2(x, y), label_g, text_color);
-            if let Some(g) = count_g {
-                p.galley(egui::pos2(count_x, y), g, ui_theme::TEXT_MUTED);
-            }
-            continue;
+        let y_mid = seg_rect.center().y;
+        let label_g = painter.layout_no_wrap((*label).to_owned(), font.clone(), text_color);
+        let show_count = *seg_filter == SessionFilter::All || *count > 0;
+        let count_g = show_count
+            .then(|| painter.layout_no_wrap(count.to_string(), font.clone(), ui_theme::TEXT_MUTED));
+        let icon_w = match seg_filter {
+            SessionFilter::Waiting => 12.0,
+            SessionFilter::Working => 22.0,
+            SessionFilter::All => 0.0,
+        };
+        let extra = count_g.as_ref().map_or(0.0, |g| 4.0 + g.size().x);
+        let total = icon_w + label_g.size().x + extra;
+        let start = if total > seg_rect.width() - 8.0 {
+            seg_rect.left() + 8.0
+        } else {
+            (seg_rect.center().x - total * 0.5).max(seg_rect.left() + 8.0)
+        };
+        let label_h = label_g.size().y;
+        let label_w = label_g.size().x;
+        let text_x = start + icon_w;
+        if *seg_filter == SessionFilter::Waiting {
+            painter.circle_filled(egui::pos2(start + 3.5, y_mid), 3.5, ui_theme::FILTER_WAITING_DOT);
+        } else if *seg_filter == SessionFilter::Working {
+            paint_working_dots(painter, egui::pos2(start + 10.0, y_mid), time, *spin);
         }
-
-        match seg_filter {
-            SessionFilter::All => {
-                // "All" @ x 42.67, count @ x 62.67 — both 13px.
-                let label_rect = painter.text(
-                    egui::pos2(map_x(42.67), y_mid),
-                    Align2::LEFT_CENTER,
-                    *label,
-                    font.clone(),
-                    text_color,
-                );
-                painter.text(
-                    egui::pos2(label_rect.right() + 3.0, y_mid),
-                    Align2::LEFT_CENTER,
-                    format!("{count}"),
-                    font.clone(),
-                    ui_theme::TEXT_MUTED,
-                );
-            }
-            SessionFilter::Waiting => {
-                // Needs-you dot centered at (128.7, mid); label @ x 139.33.
-                painter.circle_filled(
-                    egui::pos2(map_x(128.7), y_mid),
-                    3.5 * s.clamp(0.85, 1.25),
-                    ui_theme::FILTER_WAITING_DOT,
-                );
-                let label_rect = painter.text(
-                    egui::pos2(map_x(139.33), y_mid),
-                    Align2::LEFT_CENTER,
-                    *label,
-                    font.clone(),
-                    text_color,
-                );
-                // Count hidden when 0 (spec).
-                if *count > 0 {
-                    painter.text(
-                        egui::pos2(label_rect.right() + 3.0, y_mid),
-                        Align2::LEFT_CENTER,
-                        format!("{count}"),
-                        font.clone(),
-                        ui_theme::TEXT_MUTED,
-                    );
-                }
-            }
-            SessionFilter::Working => {
-                // Spinner Ø13 at mockup icon box (212, …); label @ 229.33, count @ 284.67.
-                let ring_r = 6.5 * s.clamp(0.85, 1.25);
-                let ring_c = egui::pos2(map_x(212.0) + ring_r, y_mid);
-                paint_working_spinner(painter, ring_c, ring_r, ui_theme::WORKING_RING, time);
-                let label_rect = painter.text(
-                    egui::pos2(map_x(229.33), y_mid),
-                    Align2::LEFT_CENTER,
-                    *label,
-                    font.clone(),
-                    text_color,
-                );
-                if *count > 0 {
-                    let count_x = map_x(284.67).max(label_rect.right() + 3.0);
-                    painter.text(
-                        egui::pos2(count_x, y_mid),
-                        Align2::LEFT_CENTER,
-                        format!("{count}"),
-                        font.clone(),
-                        ui_theme::TEXT_MUTED,
-                    );
-                }
-            }
+        painter.galley(
+            egui::pos2(text_x, y_mid - label_h * 0.5),
+            label_g,
+            text_color,
+        );
+        if let Some(g) = count_g {
+            painter.galley(
+                egui::pos2(text_x + label_w + 4.0, y_mid - g.size().y * 0.5),
+                g,
+                ui_theme::TEXT_MUTED,
+            );
         }
     }
 }
@@ -1062,7 +1018,13 @@ fn draw_archived_drawer(
 ) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(drawer_rect), |ui| {
         ui.set_clip_rect(clip_rect);
-        ui.painter().rect_filled(drawer_rect, CornerRadius::ZERO, ui_theme::SIDEBAR_BG);
+        ui.painter().rect(
+            drawer_rect,
+            CornerRadius::same(ui_theme::RADIUS_CARD),
+            ui_theme::SIDEBAR_BG,
+            Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
         const HEADER_H: f32 = 34.0;
         let (header_rect, _) =
             ui.allocate_exact_size(Vec2::new(drawer_rect.width(), HEADER_H), Sense::hover());
@@ -1297,9 +1259,9 @@ fn draw_group_header(
     painter.text(
         egui::pos2(x, hdr_rect.center().y),
         Align2::LEFT_CENTER,
-        ellipsize(ui, name, font.clone(), hdr_rect.right() - x - 8.0),
+        ellipsize(ui, &name.to_uppercase(), font.clone(), hdr_rect.right() - x - 8.0),
         font,
-        ui_theme::TEXT_MUTED,
+        ui_theme::TEXT_FAINT,
     );
     if interactive && resp.clicked() {
         on_toggle();
@@ -1416,8 +1378,8 @@ fn draw_session_row(
                 agent_color,
             );
         }
-        let badge_center = egui::pos2(icon_rect.right() - 2.0, icon_rect.top() + 3.0);
-        paint_status_badge(ui, badge_center, tab.status);
+        let is_active_tab = idx == workspace.active_tab && tab.status == SessionStatus::Active;
+        paint_session_status(ui, l.status_center, tab.status, is_active_tab);
 
         if sidebar.rename_idx != Some(idx) {
             let title = ellipsize(ui, tab.shown_name(), title_font.clone(), text_w);
@@ -1603,24 +1565,28 @@ fn subtitle_for(tab: &crate::layout::Tab, lang: crate::i18n::Language) -> (Strin
     }
 }
 
-fn paint_status_badge(ui: &Ui, center: egui::Pos2, status: SessionStatus) {
-    // Spec: Done Ø8 #53BE6B; Working dashed ring Ø9 #909090; both with 1.5px sidebar_bg halo.
-    let ring_bg = ui_theme::SIDEBAR_BG;
-    let time = ui.input(|i| i.time) as f32;
+fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus, animate_working: bool) {
     let painter = ui.painter();
+    let focused = ui.ctx().input(|i| i.focused);
+    let spin = animate_working && focused && status == SessionStatus::Active;
+    if spin {
+        ui.ctx()
+            .request_repaint_after(Duration::from_millis(500));
+    }
+    let time = if spin {
+        ui.input(|i| i.time) as f32
+    } else {
+        0.0
+    };
     match status {
-        SessionStatus::Idle => {}
         SessionStatus::Active => {
-            painter.circle_filled(center, 4.5 + 1.5, ring_bg);
-            paint_working_spinner(painter, center, 4.5, ui_theme::WORKING_RING_DIM, time);
+            paint_working_dots(painter, center, time, spin);
         }
         SessionStatus::Waiting => {
-            painter.circle_filled(center, 4.0 + 1.5, ring_bg);
             painter.circle_filled(center, 4.0, ui_theme::WAITING);
         }
-        SessionStatus::Finished => {
-            painter.circle_filled(center, 4.0 + 1.5, ring_bg);
-            painter.circle_filled(center, 4.0, ui_theme::STATUS_DOT_OK);
+        SessionStatus::Idle | SessionStatus::Finished => {
+            painter.circle_filled(center, 4.0, ui_theme::TEXT_FAINT);
         }
     }
 }
@@ -1672,25 +1638,20 @@ fn paint_button_top_highlight(painter: &egui::Painter, rect: Rect, radius: u8) {
     }
 }
 
-/// Filter-chip Working glyph: 8 dots on a ring with alpha fade (matches `i_working.png`).
-fn paint_working_spinner(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    radius: f32,
-    color: Color32,
-    time: f32,
-) {
-    const N: u32 = 8;
-    let rot = time * 1.8;
-    let dot_r = (radius * 0.28).clamp(1.2, 2.4);
-    for i in 0..N {
-        let a = rot + i as f32 * (std::f32::consts::TAU / N as f32);
-        // Brightest at the head; fade clockwise like the midterm asset.
-        let t = 1.0 - (i as f32 / N as f32);
-        let alpha = (0.18 + 0.82 * t).clamp(0.15, 1.0);
-        let c = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0) as u8);
-        let p = center + Vec2::new(a.cos(), a.sin()) * radius;
-        painter.circle_filled(p, dot_r, c);
+/// Three small white dots; one bright step every ~500 ms when `animate` is true.
+fn paint_working_dots(painter: &egui::Painter, center: egui::Pos2, time: f32, animate: bool) {
+    let phase = if animate {
+        (time * 2.0).floor() as u32 % 3
+    } else {
+        0
+    };
+    let pitch = 5.0;
+    let dot_r = 1.6;
+    let left = center.x - pitch;
+    for i in 0..3 {
+        let alpha = if i as u32 == phase && animate { 255 } else { 90 };
+        let c = Color32::from_rgba_unmultiplied(ui_theme::TEXT.r(), ui_theme::TEXT.g(), ui_theme::TEXT.b(), alpha);
+        painter.circle_filled(egui::pos2(left + i as f32 * pitch, center.y), dot_r, c);
     }
 }
 #[cfg(test)]
@@ -1743,7 +1704,10 @@ mod tests {
         for width in [180.0, 309.33, 420.0] {
             let row = Rect::from_min_size(egui::pos2(0.0, 100.0), Vec2::new(width, ROW_H));
             let l = row_layout(row, 14.0);
-            assert!((l.time_right - (row.right() - TIME_INSET)).abs() < 1e-3, "width {width}");
+            assert!(
+                (l.status_center.x - (row.right() - STATUS_INSET)).abs() < 1e-3,
+                "width {width}"
+            );
             assert!(l.archive_x + 9.0 <= l.time_right - 14.0, "archive left of the time");
             assert!(l.pin_x + 9.0 <= l.archive_x - 9.0, "pin left of archive");
             let (top_pad, bottom_pad) = (l.title_y - row.top(), row.bottom() - l.sub_y);

@@ -3,7 +3,9 @@
 //! facts come from the app's [`crate::changes::GitWatch`].
 
 use crate::changes::{GitSnapshot, GitWatch};
-use crate::i18n::Language;
+use crate::dotmatrix;
+use crate::i18n::{t, Key as I18nKey, Language};
+use crate::layout::SessionStatus;
 use crate::dir_picker::{self, DirPicker};
 use crate::gitinfo;
 use crate::ui_theme::{self, Icon};
@@ -16,6 +18,7 @@ const FOOTER_BOTTOM_MARGIN: f32 = 8.0;
 const FOOTER_BLOCK_PAD: f32 = 6.0;
 const CHIP_H: f32 = 18.0;
 const FOOTER_BLOCK_H: f32 = 1.0 + FOOTER_BLOCK_PAD + CHIP_H + FOOTER_BLOCK_PAD;
+const STATUS_DOT_PX: f32 = 16.0 / 7.0;
 
 /// Bottom panel: margin under the chip block, then the block (top rule + padded chips).
 pub const FOOTER_H: f32 = FOOTER_BOTTOM_MARGIN + FOOTER_BLOCK_H;
@@ -59,6 +62,7 @@ fn append(job: &mut LayoutJob, text: &str, color: Color32) {
 
 impl ShellFooter {
     /// Paints the footer into `rect`; reports a cd from the picker or a click on the changes chip.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         ui: &mut Ui,
@@ -67,6 +71,7 @@ impl ShellFooter {
         git: &GitSnapshot,
         watch: &GitWatch,
         lang: Language,
+        session_status: Option<SessionStatus>,
     ) -> Option<FooterAction> {
         let block_bottom = rect.bottom() - FOOTER_BOTTOM_MARGIN;
         let block_top = block_bottom - FOOTER_BLOCK_H;
@@ -137,8 +142,33 @@ impl ShellFooter {
                 action = Some(FooterAction::OpenChanges);
             }
         }
+        if let Some(status) = session_status {
+            paint_shell_status(ui, row, status, lang);
+        }
         action
     }
+}
+
+fn status_word(status: SessionStatus, lang: Language) -> String {
+    let key = match status {
+        SessionStatus::Active => I18nKey::Working,
+        SessionStatus::Waiting => I18nKey::Waiting,
+        SessionStatus::Idle => I18nKey::Idle,
+        SessionStatus::Finished => I18nKey::Done,
+    };
+    t(lang, key).to_uppercase()
+}
+
+fn paint_shell_status(ui: &Ui, row: Rect, status: SessionStatus, lang: Language) {
+    let word = status_word(status, lang);
+    let size = dotmatrix::measure(&word, STATUS_DOT_PX);
+    let pos = egui::pos2(row.right() - size.x, row.center().y - size.y * 0.5);
+    let color = if status == SessionStatus::Waiting {
+        ui_theme::NEEDS
+    } else {
+        ui_theme::TEXT
+    };
+    dotmatrix::paint(ui.painter(), pos, &word, STATUS_DOT_PX, color);
 }
 
 /// Rounded chip (#1a1a1a fill, 1 px #333 border, 11 px text); clickable, advances `x` past it.
@@ -150,7 +180,11 @@ fn chip(ui: &mut Ui, x: &mut f32, row: Rect, icon: Option<ChipIcon>, job: Layout
     *x = rect.right() + 6.0;
     let resp = ui.interact(rect, ui.scope_id().with(("footer_chip", id)), Sense::click());
     let painter = ui.painter().with_clip_rect(rect);
-    let fill = if resp.hovered() { ui_theme::SURFACE_SEL } else { ui_theme::CHIP_BG };
+    let fill = if resp.hovered() {
+        ui_theme::SURFACE_SEL
+    } else {
+        Color32::TRANSPARENT
+    };
     painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
     painter.rect_stroke(rect, CornerRadius::same(ui_theme::RADIUS_PILL), Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER), egui::StrokeKind::Inside);
     let icon_center = egui::pos2(rect.left() + 8.0 + 5.5, rect.center().y);

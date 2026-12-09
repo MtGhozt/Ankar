@@ -4,9 +4,6 @@
 //! Below that, paint an uppercase label with the UI font. One line: anything outside the
 //! table (including lowercase) is a blank cell the same width as a space.
 //!
-//! Nothing in the UI calls this yet; later steps paint with [`paint`].
-#![allow(dead_code)]
-
 use egui::{Color32, Painter, Pos2, Rect, Vec2};
 
 const COLS: usize = 5;
