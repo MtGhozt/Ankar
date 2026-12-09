@@ -267,6 +267,21 @@ Notes:
 - Under the **&lt; 100 MB** Private goal for 3 tabs (vs § baseline **96.3** and prompt 46 **94.5**).
 - Home-only and split focused/unfocused CPU were not re-measured in this pass.
 
+## Prompt 50 (2026-12-09, step 7)
+
+Same counters as § baseline 2026-12-06: `Get-Process ankar` Private / WS; idle CPU is `TotalProcessorTime` over **10 s** (percent of one core). `cargo build --release`, `target\release\ankar.exe` **12,852,224** bytes (sandbox `CARGO_TARGET_DIR` when set). Isolated `%TEMP%\ankar-p50-ram\Roaming\ankar` (`check_updates = false`, no `sessions.json`), `--window-size=1280x800`, **~35 s** idle before the read.
+
+| Scenario | ankar Private | ankar WS | Idle CPU (10 s) |
+|---|---:|---:|---|
+| 1 PowerShell tab (fresh config, default shell) | 113.0 | 93.0 | 0% / 0% |
+| 3 PowerShell tabs idle | not measured | not measured | not measured |
+
+Notes:
+
+- The 3-tab protocol needs **Ctrl+Shift+T** twice with the window foregrounded; `SendKeys` returned **Access is denied** in the agent shell, so three tabs were not opened.
+- The 1-tab reading is above the § baseline **83.6** band (release build r15 vs current tree, possible extra chrome/state); not comparable to prompt 48's **91.1** for three tabs. Matias should re-run the prompt 48 method for a valid 3-tab line.
+- Not verified by eye.
+
 ## Idle CPU 2026-12-09 (prompt 44)
 
 Same counter as § Idle CPU 2026-12-06: `Get-Process` `TotalProcessorTime` over 10 s, 16 logical processors, percent of one core then of the machine. Release `ankar.exe`, `--window-size=1280x800`, isolated APPDATA (`check_updates = false`), one shell in this repo. After: the window was the foreground window (`GetForegroundWindow`). Before is the prompt 43 focused sample (the 5 s poll); that binary was replaced by this build, so it was not sampled again. Not verified by eye.

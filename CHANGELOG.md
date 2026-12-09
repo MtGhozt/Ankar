@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Black chrome (prompt 50):** controls at rest are black with a 1 px `#262626` outline; `#181818` only on hover or selection. Settings use shared outline controls (`settings_controls`); context menus and popups match; Home pinned/recent cards and launcher pills follow the grid; short ease-out motion (~120–250 ms) repaints only while animating.
 - File viewer: `file:line` jumps scroll the target line to about one-third down the pane.
 - Git footer/sidebar facts update when the work tree or `.git` changes instead of polling every five seconds.
 - Terminal cursor blinks while the focused pane is active; **Settings → General → Cursor blink** (solid when idle).

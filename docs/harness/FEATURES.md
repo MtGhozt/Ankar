@@ -184,6 +184,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Chrome
 
+- Prompt 50 identity: surfaces at rest are `#000` with 1 px `#262626` outlines; `#181818` only while hovered or selected (Settings `settings_controls`, segmented sidebar filters, Home cards/launchers, menu rows). Popups and context menus use black chrome; UI motion is ~120–250 ms ease-out and requests repaints only while running (`docs/harness/DESIGN.md`).
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
   **ANKAR** and a `#111` pill track sized to the tab cluster (active tab
   `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is

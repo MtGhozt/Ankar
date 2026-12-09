@@ -4,6 +4,12 @@ Digest for agents. User-facing history: `CHANGELOG.md` at the repo root.
 
 ## [Unreleased]
 
+### Prompt 50
+
+- **Design** (`docs/harness/DESIGN.md`): identity (black + outline; gray only hover/selected), motion rules, segmented controls, menus/popups, Home cards + launcher grid.
+- **Chrome**: `settings_controls` (segmented, toggles, menus); restyled context menus/popups; Home launcher grid and outline project cards; sliding segment thumbs and sidebar motion (`motion.rs`).
+- **RAM** (`docs/ram.md` § prompt 50): 3-tab protocol not driven (SendKeys denied in agent shell); 1-tab fresh isolated config **113.0** MB Private, **93.0** WS, **0%** CPU over 10 s.
+
 ### Prompt 49
 
 - **Sidebar:** pure black (`#000`) flush column; dot-matrix **SESSIONS** / **FILES** title restored; no title-row or footer-band divider lines; round hide toggle; filter-pill status glyphs match rows; **Archived** archive-box icon.

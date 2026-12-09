@@ -126,3 +126,9 @@ Before calling a UI step done, compare against the approved mockup image element
 Prompt 44's cursor-blink step landed while another chat still had untracked `settings_controls.rs` and in-progress settings/home edits; commits could have picked up the wrong paths.
 
 Finish or stash unrelated WIP before a multi-step prompt; `git status` and stage only files the step names. Do not rely on untracked modules until that step adds them.
+
+## 2026-12-09 — Gray means selected: controls at rest are black with an outline
+
+Prompt 50 chrome reused `#111` fills on panels and cards at rest; the mockup rule is black + 1 px `#262626` with `#181818` only for hover or selection.
+
+At rest: `BG` fill and `BORDER` stroke. Use `SURFACE_2` only while hovered or selected (segment thumb, menu row, card hover). See `docs/harness/DESIGN.md` identity section.
