@@ -1252,8 +1252,16 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
     ui_theme::paint_focus_if_keyboard(ui.painter(), &new_resp);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &folder);
     let mut open_picker = folder.clicked();
-    new_resp.context_menu(|ui| {
-        if ui.button(t(lang, Key::NewSessionInFolder)).clicked() {
+    let _ = ui_theme::show_context_menu(&new_resp, |ui| {
+        if ui_theme::menu_row(
+            ui,
+            Some(Icon::FolderPlus),
+            t(lang, Key::NewSessionInFolder),
+            None,
+            ui_theme::TEXT,
+        )
+        .clicked()
+        {
             open_picker = true;
             ui.close();
         }
@@ -1632,6 +1640,16 @@ fn session_menu_label(item: SessionMenuItem, lang: crate::i18n::Language) -> &'s
     }
 }
 
+fn session_menu_icon(item: SessionMenuItem) -> Icon {
+    match item {
+        SessionMenuItem::Rename => Icon::SquarePen,
+        SessionMenuItem::Pin => Icon::Pin,
+        SessionMenuItem::Unpin => Icon::PinOff,
+        SessionMenuItem::Archive => Icon::Archive,
+        SessionMenuItem::Close => Icon::X,
+    }
+}
+
 /// Context menu that stays open until the item is chosen.
 /// `Response::context_menu` closes on the parent row's click before the button runs.
 fn session_context_menu(
@@ -1646,22 +1664,30 @@ fn session_context_menu(
         SessionMenuItem::Archive,
         SessionMenuItem::Close,
     ];
+    let menu_id = resp.id.with("session_menu");
     egui::Popup::from_response(resp)
         .kind(egui::PopupKind::Menu)
         .layout(egui::Layout::top_down_justified(egui::Align::Min))
-        .style(egui::menu::menu_style)
-        .gap(0.0)
+        .style(ui_theme::ankar_menu_style)
+        .frame(ui_theme::popup_chrome_frame())
+        .gap(4.0)
+        .align(egui::RectAlign::BOTTOM_END)
         .open_memory(resp.secondary_clicked().then_some(egui::SetOpenCommand::Bool(true)))
         .at_pointer_fixed()
         .show(|ui| {
-            ui.set_min_width(148.0);
+            ui_theme::apply_popup_open_anim(ui, menu_id);
+            ui.set_min_width(168.0);
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             for item in items {
-                let width = ui.available_width().max(148.0);
-                let button = ui.add(
-                    egui::Button::new(session_menu_label(item, lang)).min_size(egui::vec2(width, 0.0)),
+                let row = ui_theme::menu_row(
+                    ui,
+                    Some(session_menu_icon(item)),
+                    session_menu_label(item, lang),
+                    None,
+                    ui_theme::TEXT,
                 );
-                let hit = button.clicked()
-                    || (button.hovered() && ui.input(|i| i.pointer.primary_clicked()));
+                let hit = row.clicked()
+                    || (row.hovered() && ui.input(|i| i.pointer.primary_clicked()));
                 if hit {
                     picked = Some(item);
                     ui.close();

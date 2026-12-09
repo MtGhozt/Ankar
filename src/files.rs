@@ -277,7 +277,7 @@ impl FileViewer {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| root.display().to_string());
                 let root_resp = tree_row(ui, None, Icon::Folder, &root_name, true, false);
-                root_resp.context_menu(|ui| {
+                let _ = ui_theme::show_context_menu(&root_resp, |ui| {
                     tree_context_menu(ui, &root, true, launcher_names, &mut clicked, &mut spawn, lang);
                 });
                 ui.indent(("tree_root", &root), |ui| {
@@ -375,15 +375,17 @@ impl FileViewer {
         for dy in [-4.0, 0.0, 4.0] {
             painter.circle_filled(menu.center() + Vec2::new(0.0, dy), 1.3, ui_theme::TEXT_MUTED);
         }
-        egui::Popup::menu(&m).show(|ui| {
+        let _ = ui_theme::show_menu_popup(&m, |ui| {
             let label = if self.maximized { "Restore pane" } else { "Maximize pane" };
-            if ui.button(label).clicked() {
+            if ui_theme::menu_row(ui, Some(Icon::Square), label, None, ui_theme::TEXT).clicked() {
                 self.maximized = !self.maximized;
             }
-            if ui.button("Copy file path").clicked() {
+            if ui_theme::menu_row(ui, Some(Icon::Copy), "Copy file path", None, ui_theme::TEXT).clicked() {
                 ui.ctx().copy_text(path.display().to_string());
             }
-            if ui.button("Reveal in Explorer").clicked() {
+            if ui_theme::menu_row(ui, Some(Icon::Folder), "Reveal in Explorer", None, ui_theme::TEXT)
+                .clicked()
+            {
                 reveal_in_explorer(&path, false);
             }
         });
@@ -651,7 +653,7 @@ pub(crate) fn tree_context_menu(
     lang: Language,
 ) {
     for (label, kind) in tree_menu_labels(!is_dir, launcher_names, lang) {
-        if ui.button(label).clicked() {
+        if ui_theme::menu_row(ui, None, label, None, ui_theme::TEXT).clicked() {
             match kind {
                 TreeMenuKind::Open => *open = Some(path.to_path_buf()),
                 TreeMenuKind::NewTerminal => {
@@ -853,7 +855,7 @@ fn draw_tree(
             let open = expanded.contains(&entry.path);
             let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
             let resp = tree_row(ui, Some(chevron), Icon::Folder, &entry.name, false, entry.ignored);
-            resp.context_menu(|ui| {
+            let _ = ui_theme::show_context_menu(&resp, |ui| {
                 tree_context_menu(ui, &entry.path, true, launcher_names, clicked, spawn, lang);
             });
             if resp.clicked() {
@@ -881,7 +883,7 @@ fn draw_tree(
         } else {
             let is_sel = selected == Some(&entry.path);
             let resp = tree_row(ui, None, Icon::File, &entry.name, is_sel, entry.ignored);
-            resp.context_menu(|ui| {
+            let _ = ui_theme::show_context_menu(&resp, |ui| {
                 tree_context_menu(ui, &entry.path, false, launcher_names, clicked, spawn, lang);
             });
             if resp.clicked() {

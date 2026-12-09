@@ -390,9 +390,8 @@ impl ChangesPane {
             self.hide_files = !self.hide_files;
         }
         let menu = icon_button(ui, btn(3.0), '\u{22EE}', FontFamily::Proportional, "More", false);
-        egui::Popup::menu(&menu).show(|ui| {
-            let discard = egui::RichText::new("Discard all").color(ui_theme::ERROR);
-            if ui.button(discard).clicked() {
+        let _ = ui_theme::show_menu_popup(&menu, |ui| {
+            if ui_theme::menu_row(ui, None, "Discard all", None, ui_theme::ERROR).clicked() {
                 self.confirm = Some(Job::DiscardAll);
             }
         });
@@ -419,15 +418,15 @@ impl ChangesPane {
             FontId::new(12.0, icons()),
             ui_theme::TEXT_MUTED,
         );
-        egui::Popup::menu(&commit).show(|ui| {
-            if ui.button("Commit").clicked() {
+        let _ = ui_theme::show_menu_popup(&commit, |ui| {
+            if ui_theme::menu_row(ui, None, "Commit", None, ui_theme::TEXT).clicked() {
                 self.commit_msg = Some(String::new());
                 self.focus_commit = true;
             }
-            if ui.button("Push").clicked() {
+            if ui_theme::menu_row(ui, None, "Push", None, ui_theme::TEXT).clicked() {
                 self.confirm = Some(Job::Push);
             }
-            if ui.button("Create PR").clicked() {
+            if ui_theme::menu_row(ui, None, "Create PR", None, ui_theme::TEXT).clicked() {
                 self.start(ui.ctx(), snap, Job::OpenPr);
             }
         });

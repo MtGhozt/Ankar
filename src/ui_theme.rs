@@ -1,9 +1,11 @@
 //! Midterm UI tokens.
 
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Rect,
-    Response, RichText, Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Visuals,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, InnerResponse,
+    Painter, Rect, Response, RichText, Sense, Shadow, Stroke, Style, TextStyle, Theme,
+    ThemePreference, Ui, Visuals,
 };
+use egui::{Align2, Frame};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -516,6 +518,13 @@ pub const RADIUS_PILL: u8 = 127;
 pub const RADIUS_CTRL: u8 = RADIUS_INPUT;
 pub const RADIUS_ROW: u8 = 6;
 pub const RADIUS_POPUP: u8 = RADIUS_CARD;
+/// Context menus and anchored popups (cd picker, palette, …).
+pub const RADIUS_POPUP_CHROME: u8 = 10;
+pub const POPUP_INNER_PAD: f32 = 8.0;
+pub const MENU_ROW_H: f32 = 28.0;
+pub const MENU_ICON_PX: f32 = 14.0;
+const POPUP_OPEN_SEC: f32 = 0.12;
+const POPUP_SLIDE_PX: f32 = 4.0;
 pub const RADIUS_KBD: u8 = RADIUS_PILL;
 /// Gap between window edge and rounded chrome panels (sidebar, terminal).
 pub const CHROME_INSET: f32 = 8.0;
@@ -660,6 +669,121 @@ pub fn popup_shadow() -> Shadow {
         spread: 0,
         color: Color32::from_black_alpha(160),
     }
+}
+
+/// Black fill, 1 px border, 10 px radius — shared by menus and anchored popups.
+pub fn popup_chrome_frame() -> Frame {
+    Frame::NONE
+        .fill(BG)
+        .stroke(Stroke::new(STROKE, BORDER))
+        .corner_radius(CornerRadius::same(RADIUS_POPUP_CHROME))
+        .shadow(popup_shadow())
+        .inner_margin(POPUP_INNER_PAD)
+}
+
+pub fn ankar_menu_style(style: &mut Style) {
+    egui::menu::menu_style(style);
+    style.spacing.item_spacing = egui::vec2(0.0, 0.0);
+    style.spacing.button_padding = egui::vec2(0.0, 0.0);
+}
+
+/// Fade in and slide up slightly (~120 ms) when a popup opens.
+pub fn apply_popup_open_anim(ui: &mut Ui, anim_id: Id) {
+    let key = anim_id.with("popup_open_at");
+    let now = ui.input(|i| i.time);
+    let mut start = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(now);
+    if now - start > 1.0 {
+        start = now;
+        ui.data_mut(|d| d.insert_temp(key, start));
+    } else if ui.data(|d| d.get_temp::<f64>(key).is_none()) {
+        ui.data_mut(|d| d.insert_temp(key, start));
+    }
+    let age = (now - start) as f32;
+    let t = (age / POPUP_OPEN_SEC).clamp(0.0, 1.0);
+    let ease = t * (2.0 - t);
+    ui.multiply_opacity(ease);
+    let slide = (1.0 - ease) * POPUP_SLIDE_PX;
+    if slide > 0.05 {
+        ui.add_space(slide);
+    }
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+}
+
+pub fn show_context_menu<R>(
+    response: &Response,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> Option<InnerResponse<R>> {
+    let id = response.id.with("ctx_menu");
+    egui::Popup::context_menu(response)
+        .frame(popup_chrome_frame())
+        .style(ankar_menu_style)
+        .show(|ui| {
+            apply_popup_open_anim(ui, id);
+            content(ui)
+        })
+}
+
+pub fn show_menu_popup<R>(
+    response: &Response,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> Option<InnerResponse<R>> {
+    let id = response.id.with("drop_menu");
+    egui::Popup::menu(response)
+        .frame(popup_chrome_frame())
+        .style(ankar_menu_style)
+        .show(|ui| {
+            apply_popup_open_anim(ui, id);
+            content(ui)
+        })
+}
+
+/// One menu row: optional leading icon, label, optional dim shortcut on the right.
+pub fn menu_row(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: impl AsRef<str>,
+    shortcut: Option<&str>,
+    text_color: Color32,
+) -> Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, MENU_ROW_H), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_ROW), SURFACE_2);
+    }
+    let font = FontId::new(SIZE_UI, FontFamily::Proportional);
+    let mut x = rect.left();
+    if let Some(ic) = icon {
+        ui.painter().text(
+            egui::pos2(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            ic.codepoint().to_string(),
+            FontId::new(MENU_ICON_PX, FontFamily::Name(FONT_ICONS.into())),
+            text_color,
+        );
+        x += MENU_ICON_PX + 8.0;
+    } else {
+        x += 4.0;
+    }
+    ui.painter().text(
+        egui::pos2(x, rect.center().y),
+        Align2::LEFT_CENTER,
+        label.as_ref(),
+        font.clone(),
+        text_color,
+    );
+    if let Some(sc) = shortcut {
+        ui.painter().text(
+            egui::pos2(rect.right(), rect.center().y),
+            Align2::RIGHT_CENTER,
+            sc,
+            font,
+            TEXT_MUTED,
+        );
+    }
+    resp
 }
 
 /// True when the widget is focused via Tab or already has keyboard focus.
@@ -824,6 +948,8 @@ fn apply_spacing(s: &mut Style) {
     s.spacing.item_spacing = egui::vec2(6.0, 3.0);
     s.spacing.button_padding = egui::vec2(8.0, 4.0);
     s.spacing.interact_size.y = 26.0;
+    s.spacing.menu_margin = egui::Margin::same(POPUP_INNER_PAD as i8);
+    s.animation_time = POPUP_OPEN_SEC;
     s.spacing.scroll = scroll_style();
 }
 
@@ -952,7 +1078,7 @@ fn visuals() -> Visuals {
     v.window_shadow = Shadow::NONE;
     v.popup_shadow = popup_shadow();
     v.window_corner_radius = CornerRadius::same(RADIUS_POPUP);
-    v.menu_corner_radius = CornerRadius::same(RADIUS_POPUP);
+    v.menu_corner_radius = CornerRadius::same(RADIUS_POPUP_CHROME);
     v.faint_bg_color = HOVER;
     v.extreme_bg_color = SURFACE_SUNKEN;
     v.text_edit_bg_color = Some(SURFACE_SUNKEN);

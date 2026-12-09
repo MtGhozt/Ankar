@@ -240,7 +240,7 @@ fn paint_branch_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 }
 
 const MENU_W: f32 = 360.0;
-const MENU_ROW_H: f32 = 24.0;
+const MENU_ROW_H: f32 = ui_theme::MENU_ROW_H;
 const MENU_ROWS: usize = 10;
 
 /// Local-branch list above the footer chip. Listing and `git switch` run on `ankar-git-job`.
@@ -344,18 +344,15 @@ impl BranchMenu {
         let esc = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let anchor = dir_picker::clamp_footer_popup_anchor(ctx, anchor);
         let mut pick = None;
-        let area = egui::Area::new(egui::Id::unique("footer_branch_menu"))
+        let area_id = egui::Id::unique("footer_branch_menu");
+        let area = egui::Area::new(area_id)
             .order(egui::Order::Foreground)
             .pivot(Align2::LEFT_BOTTOM)
             .fixed_pos(anchor)
             .show(ctx, |ui| {
-                Frame::NONE
-                    .fill(ui_theme::SURFACE_2)
-                    .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
-                    .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                    .shadow(ui_theme::popup_shadow())
-                    .inner_margin(4.0)
+                ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
+                        ui_theme::apply_popup_open_anim(ui, area_id);
                         ui.set_width(MENU_W);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         let edit = egui::TextEdit::singleline(&mut self.query)
@@ -396,7 +393,8 @@ impl BranchMenu {
                                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(MENU_W, MENU_ROW_H), Sense::click());
                                     let on = name == current;
                                     if resp.hovered() {
-                                        ui.painter().rect_filled(rect, CornerRadius::same(4), ui_theme::ROW_HOVER);
+                                        ui.painter()
+                                            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
                                     }
                                     let color = if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
                                     let label = if on { format!("\u{2713} {name}") } else { format!("   {name}") };

@@ -2,7 +2,7 @@
 //! Redirects are accepted only for the GitHub hosts in `parse_download_url`.
 
 use crate::i18n::{self, t, Key, Language};
-use egui::{CornerRadius, CursorIcon, Sense, Stroke, Ui, Vec2};
+use egui::{CornerRadius, CursorIcon, Sense, Ui, Vec2};
 use serde::Deserialize;
 use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -253,13 +253,9 @@ impl UpdateState {
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(egui::pos2(anchor.right(), anchor.bottom() + 4.0))
             .show(ui.ctx(), |ui| {
-                egui::Frame::NONE
-                    .fill(crate::ui_theme::SURFACE_1)
-                    .stroke(Stroke::new(1.0, crate::ui_theme::BORDER))
-                    .corner_radius(CornerRadius::same(crate::ui_theme::RADIUS_POPUP))
-                    .shadow(crate::ui_theme::popup_shadow())
-                    .inner_margin(14.0)
+                crate::ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
+                        crate::ui_theme::apply_popup_open_anim(ui, popover_id);
                         ui.set_min_width(220.0);
                         ui.set_max_width(260.0);
                         ui.label(crate::ui_theme::text_title(i18n::fill(

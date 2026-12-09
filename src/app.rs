@@ -160,8 +160,7 @@ impl AnkarApp {
             workspace.showing_home = true;
             if let Some(section) = job.page.strip_prefix("settings/") {
                 let leaf = section.rsplit('/').next().unwrap_or(section);
-                // shortcut: Settings still has General and Shortcuts only; other sections open General.
-                settings.open_section(leaf == "keyboard" || leaf == "shortcuts");
+                settings.open_section(leaf);
             }
         }
         #[cfg(debug_assertions)]
@@ -863,17 +862,14 @@ impl eframe::App for AnkarApp {
             Vec::new()
         };
         if self.show_profile_menu {
-            egui::Area::new(egui::Id::unique("profile_menu"))
+            let profile_menu_id = egui::Id::unique("profile_menu");
+            egui::Area::new(profile_menu_id)
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, TAB_BAR_H + 2.0))
                 .show(ui.ctx(), |ui| {
-                    Frame::NONE
-                        .fill(ui_theme::SURFACE_1)
-                        .stroke(Stroke::new(1.0, ui_theme::BORDER))
-                        .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
-                        .shadow(ui_theme::popup_shadow())
-                        .inner_margin(8.0)
+                    ui_theme::popup_chrome_frame()
                         .show(ui, |ui| {
+                            ui_theme::apply_popup_open_anim(ui, profile_menu_id);
                             ui.set_min_width(180.0);
                             ui.label(ui_theme::text_sub(t(self.config.language, Msg::Profiles)));
                             let profiles = self.workspace.profiles.clone();

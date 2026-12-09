@@ -5,7 +5,7 @@
 use crate::footer::{measure_status_label, paint_status_label};
 use crate::i18n::{self, Key as I18nKey, Language};
 use crate::ui_theme::{self, Icon};
-use egui::{Align2, CornerRadius, FontFamily, FontId, Frame, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, CornerRadius, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::VecDeque;
 
 pub const MAX_ITEMS: usize = 100;
@@ -82,18 +82,15 @@ impl Inbox {
         }
         let mut focus = None;
         let mut close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-        let area = egui::Area::new(egui::Id::unique("notifications_inbox"))
+        let inbox_id = egui::Id::unique("notifications_inbox");
+        let area = egui::Area::new(inbox_id)
             .order(egui::Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
             .fixed_pos(Pos2::new(icon.right(), icon.bottom() + 6.0))
             .show(ctx, |ui| {
-                Frame::NONE
-                    .fill(ui_theme::SURFACE_2)
-                    .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
-                    .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                    .shadow(ui_theme::popup_shadow())
-                    .inner_margin(10.0)
+                ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
+                        ui_theme::apply_popup_open_anim(ui, inbox_id);
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                         ui.horizontal(|ui| {

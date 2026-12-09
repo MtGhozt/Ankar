@@ -64,13 +64,9 @@ impl CommandPalette {
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(left, top))
             .show(ui.ctx(), |ui| {
-                egui::Frame::NONE
-                    .fill(ui_theme::SURFACE_1)
-                    .stroke(Stroke::new(1.0, ui_theme::BORDER))
-                    .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
-                    .shadow(ui_theme::popup_shadow())
-                    .inner_margin(0.0)
+                ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
+                        ui_theme::apply_popup_open_anim(ui, egui::Id::unique("command_palette_anim"));
                         ui.set_min_width(width);
                         ui.set_max_width(width);
 
@@ -139,20 +135,21 @@ impl CommandPalette {
                                     let row = egui::Frame::NONE
                                         .fill(fill)
                                         .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                                        .inner_margin(egui::Margin::symmetric(12, 6))
+                                        .inner_margin(egui::Margin::symmetric(8, 0))
                                         .show(ui, |ui| {
-                                            ui.set_min_height(20.0);
+                                            ui.set_min_height(ui_theme::MENU_ROW_H);
                                             ui.horizontal(|ui| {
                                                 if let Some(ic) = item.icon {
                                                     ui.label(ui_theme::icon(
                                                         ic,
-                                                        16.0,
-                                                        ui_theme::TEXT_MUTED,
+                                                        ui_theme::MENU_ICON_PX,
+                                                        ui_theme::TEXT,
                                                     ));
+                                                    ui.add_space(8.0);
                                                 }
                                                 ui.label(
                                                     RichText::new(item.label.clone())
-                                                        .size(ui_theme::SIZE_TITLE)
+                                                        .size(ui_theme::SIZE_UI)
                                                         .color(ui_theme::TEXT),
                                                 );
                                                 if !item.shortcut.is_empty() {
@@ -161,22 +158,9 @@ impl CommandPalette {
                                                             egui::Align::Center,
                                                         ),
                                                         |ui| {
-                                                            egui::Frame::NONE
-                                                                .stroke(Stroke::new(
-                                                                    1.0,
-                                                                    ui_theme::BORDER,
-                                                                ))
-                                                                .corner_radius(CornerRadius::same(
-                                                                    ui_theme::RADIUS_KBD,
-                                                                ))
-                                                                .inner_margin(
-                                                                    egui::Margin::symmetric(4, 1),
-                                                                )
-                                                                .show(ui, |ui| {
-                                                                    ui.label(ui_theme::text_kbd(
-                                                                        item.shortcut.clone(),
-                                                                    ));
-                                                                });
+                                                            ui.label(ui_theme::text_sub(
+                                                                item.shortcut.clone(),
+                                                            ));
                                                         },
                                                     );
                                                 }

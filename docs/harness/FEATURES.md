@@ -122,6 +122,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
   recomputed when any tab's cwd changes (OSC 7). Pinned group first.
 - Rows: 20 px logo, title (pin after it when pinned), dim subtitle `2m · working`. Status glyph on the right (three dots / red dot / gray dot); hover replaces it with pin and archive, vertically centred. Selected fill `#181818`.
+  Right-click menu: black chrome, 28 px rows with 14 px icons (rename, pin/unpin, archive, close);
+  opens up-left so it does not cover the hover pin/archive icons.
 - New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and one full-width All/Waiting/Working/Idle control (~28 px, equal segments, label + count centered, selected `#181818`). Waiting has a red dot, Working has three dots. A segment that does not fit drops to its number.
   Project headers are dim uppercase UI type with a chevron. Launcher pills are black with a 1 px border (~18 px logo, 13 px name) and wrap.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
@@ -222,7 +224,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
   follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
   titles and table column headers follow the UI language too.
-- Command palette (Ctrl+K or Ctrl+Shift+K): same popup chrome as Settings; uppercase dim group headings;
+- Command palette (Ctrl+K or Ctrl+Shift+K): black popup chrome (`#000`, 1 px `#262626`, 10 px radius, 28 px
+  rows, dim shortcuts on the right); uppercase dim group headings;
   tabs, profiles, launchers, actions, archived sessions,
   "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
   not forwarded to the shell); Ctrl+, is consumed the same way.

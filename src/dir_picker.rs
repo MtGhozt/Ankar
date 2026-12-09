@@ -50,7 +50,7 @@ fn new_session_cwd(current: &Path, row: Option<&Path>) -> PathBuf {
 
 /// Search row, divider, and frame inner margin — everything above the scroll list.
 fn popup_chrome_height() -> f32 {
-    4.0 * 2.0 + 6.0 * 2.0 + ui_theme::SIZE_UI + 4.0 + 5.0
+    ui_theme::POPUP_INNER_PAD * 2.0 + 6.0 * 2.0 + ui_theme::SIZE_UI + 4.0 + 5.0
 }
 
 /// Upper bound on footer cd popup height (`LEFT_BOTTOM` pivot): search row + divider + scroll cap.
@@ -380,13 +380,9 @@ impl DirPicker {
             .fixed_pos(anchor)
             .default_size(popup_size)
             .show(ctx, |ui| {
-                Frame::NONE
-                    .fill(ui_theme::SURFACE_2)
-                    .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
-                    .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                    .shadow(ui_theme::popup_shadow())
-                    .inner_margin(4.0)
+                ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
+                        ui_theme::apply_popup_open_anim(ui, area_id);
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         if self.new_session {
@@ -485,7 +481,7 @@ impl DirPicker {
         if self.new_session {
             if let Some(dir) = self.dir.clone() {
                 let path = new_session_cwd(&dir, Some(&row_path(&dir, row, &self.entries)));
-                resp.context_menu(|ui| {
+                let _ = ui_theme::show_context_menu(&resp, |ui| {
                     let mut open = None;
                     tree_context_menu(ui, &path, true, launcher_names, &mut open, spawn, lang);
                 });
@@ -538,7 +534,7 @@ fn row_path(dir: &Path, row: Row, entries: &[Entry]) -> PathBuf {
 fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], spawn: &mut Option<FileTreeSpawn>, lang: Language) {
     let cwd = new_session_cwd(dir, None);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
-    resp.context_menu(|ui| {
+    let _ = ui_theme::show_context_menu(&resp, |ui| {
         let mut open = None;
         tree_context_menu(ui, &cwd, true, launcher_names, &mut open, spawn, lang);
     });
