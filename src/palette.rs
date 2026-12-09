@@ -190,7 +190,7 @@ impl CommandPalette {
                                         ui.painter().rect_stroke(
                                             resp.rect,
                                             CornerRadius::same(ui_theme::RADIUS_ROW),
-                                            Stroke::new(1.5, ui_theme::ACCENT),
+                                            Stroke::new(ui_theme::STROKE, ui_theme::TEXT),
                                             egui::StrokeKind::Inside,
                                         );
                                     }

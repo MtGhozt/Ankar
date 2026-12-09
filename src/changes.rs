@@ -772,8 +772,8 @@ fn paint_diff(ui: &mut Ui, width: f32, diff: &FileDiff) {
         }
         let p = ui.painter().with_clip_rect(rect.shrink2(Vec2::new(1.0, 0.0)));
         let (bg, sign, fg) = match line.kind {
-            LineKind::Added => (Color32::from_rgba_unmultiplied(0x53, 0xBE, 0x6B, 34), "+", ui_theme::TEXT),
-            LineKind::Removed => (Color32::from_rgba_unmultiplied(0xE5, 0x69, 0x5B, 34), "-", ui_theme::TEXT),
+            LineKind::Added => (ui_theme::TEXT.gamma_multiply(0.08), "+", ui_theme::TEXT),
+            LineKind::Removed => (ui_theme::TEXT_FAINT.gamma_multiply(0.55), "-", ui_theme::TEXT),
             LineKind::Hunk => (ui_theme::SURFACE_1, "", ui_theme::TEXT_FAINT),
             LineKind::Context => (Color32::TRANSPARENT, " ", ui_theme::TERM_FG),
         };

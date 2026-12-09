@@ -14,7 +14,6 @@ use std::sync::mpsc::{self, Receiver};
 
 const FOOTER_BOTTOM_MARGIN: f32 = 8.0;
 const FOOTER_BLOCK_PAD: f32 = 6.0;
-const FOOTER_BLOCK_BORDER: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
 const CHIP_H: f32 = 18.0;
 const FOOTER_BLOCK_H: f32 = 1.0 + FOOTER_BLOCK_PAD + CHIP_H + FOOTER_BLOCK_PAD;
 
@@ -73,7 +72,7 @@ impl ShellFooter {
         let block_top = block_bottom - FOOTER_BLOCK_H;
         let block = Rect::from_min_max(egui::pos2(rect.left(), block_top), egui::pos2(rect.right(), block_bottom));
         ui.painter()
-            .hline(block.x_range(), block_top, Stroke::new(1.0, FOOTER_BLOCK_BORDER));
+            .hline(block.x_range(), block_top, Stroke::new(ui_theme::STROKE, ui_theme::BORDER));
         let row_top = block_top + 1.0 + FOOTER_BLOCK_PAD;
         let row = Rect::from_min_max(
             egui::pos2(block.left() + FOOTER_BLOCK_PAD, row_top),
@@ -152,8 +151,8 @@ fn chip(ui: &mut Ui, x: &mut f32, row: Rect, icon: Option<ChipIcon>, job: Layout
     let resp = ui.interact(rect, ui.scope_id().with(("footer_chip", id)), Sense::click());
     let painter = ui.painter().with_clip_rect(rect);
     let fill = if resp.hovered() { ui_theme::SURFACE_SEL } else { ui_theme::CHIP_BG };
-    painter.rect_filled(rect, CornerRadius::same(4), fill);
-    painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, ui_theme::CHIP_BORDER), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
+    painter.rect_stroke(rect, CornerRadius::same(ui_theme::RADIUS_PILL), Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER), egui::StrokeKind::Inside);
     let icon_center = egui::pos2(rect.left() + 8.0 + 5.5, rect.center().y);
     match icon {
         Some(ChipIcon::Glyph(icon)) => {

@@ -100,11 +100,11 @@ fn heat_level(n: u32, max: u32) -> u8 {
 
 fn heat_color(level: u8) -> Color32 {
     match level {
-        0 => Color32::from_rgb(0x21, 0x21, 0x21),
-        1 => Color32::from_rgb(0x5A, 0x5A, 0x5A),
-        2 => Color32::from_rgb(0x8E, 0x8E, 0x8E),
-        3 => Color32::from_rgb(0xAB, 0xAB, 0xAB),
-        _ => Color32::from_rgb(0xC2, 0xC2, 0xC2),
+        0 => crate::ui_theme::SURFACE_2,
+        1 => crate::ui_theme::TEXT_FAINT,
+        2 => crate::ui_theme::TEXT_MUTED,
+        3 => crate::ui_theme::TEXT.gamma_multiply(0.75),
+        _ => crate::ui_theme::TEXT,
     }
 }
 

@@ -7,6 +7,10 @@ use super::{tables, AgentFilter, StatsSnapshot};
 use crate::config::Config;
 use crate::i18n::{self, t, Key, Language};
 use crate::logos::LogoAtlas;
+pub(super) use crate::ui_theme::{
+    BORDER as CARD_BORDER, TEXT, TEXT as BAR_OUT, TEXT_FAINT as BAR_IN, TEXT_MUTED as MUTED,
+};
+use crate::ui_theme;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke,
     TextWrapMode, Ui, Vec2,
@@ -16,20 +20,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
-const CARD_BG: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0C);
-pub(super) const CARD_BORDER: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
-pub(super) const MUTED: Color32 = Color32::from_rgb(0x83, 0x83, 0x83);
-pub(super) const TEXT: Color32 = Color32::from_rgb(0xE7, 0xE7, 0xE7);
-const SEG_BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x10);
-const SEG_ACTIVE: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
-const BADGE_POS_FG: Color32 = Color32::from_rgb(0x5B, 0xAF, 0x78);
-const BADGE_POS_BG: Color32 = Color32::from_rgb(0x0D, 0x2D, 0x15);
-const BADGE_NEG_FG: Color32 = Color32::from_rgb(0xE5, 0x69, 0x5B);
-const BADGE_NEG_BG: Color32 = Color32::from_rgb(0x2A, 0x0F, 0x0F);
-const SPARK_BAR: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3A);
-pub(super) const BAR_IN: Color32 = Color32::from_rgb(0x3E, 0x3E, 0x3E);
-pub(super) const BAR_OUT: Color32 = Color32::from_rgb(0x4A, 0x9F, 0xFF);
+const BG: Color32 = ui_theme::BG;
+const CARD_BG: Color32 = ui_theme::SURFACE_1;
+const SEG_BG: Color32 = ui_theme::SURFACE_1;
+const SEG_ACTIVE: Color32 = ui_theme::SURFACE_2;
+const BADGE_POS_FG: Color32 = ui_theme::TEXT;
+const BADGE_POS_BG: Color32 = ui_theme::SURFACE_2;
+const BADGE_NEG_FG: Color32 = ui_theme::TEXT_MUTED;
+const BADGE_NEG_BG: Color32 = ui_theme::SURFACE_1;
+const SPARK_BAR: Color32 = ui_theme::TEXT_FAINT;
 pub struct StatsPanel {
     pub open: bool,
     pub range: StatsRange,
@@ -485,8 +484,8 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
         if close_resp.hovered() {
             ui.painter().rect_filled(
                 close_rect,
-                CornerRadius::same(4),
-                Color32::from_rgb(0x1A, 0x1A, 0x1A),
+                CornerRadius::same(ui_theme::RADIUS_PILL),
+                ui_theme::HOVER,
             );
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -499,7 +498,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
             ui.set_min_width(strip_w);
             Frame::NONE
                 .fill(SEG_BG)
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
                 .inner_margin(Margin::symmetric(2, 2))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -509,7 +508,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
                             let active = panel.range == r;
                             let resp = Frame::NONE
                                 .fill(if active { SEG_ACTIVE } else { Color32::TRANSPARENT })
-                                .corner_radius(CornerRadius::same(4))
+                                .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
                                 .inner_margin(Margin::symmetric(8, 2))
                                 .show(ui, |ui| {
                                     ui.label(
@@ -763,7 +762,7 @@ fn boxed(ui: &mut Ui, outer_w: f32, min_h: f32, add: impl FnOnce(&mut Ui, f32)) 
     Frame::NONE
         .fill(CARD_BG)
         .stroke(Stroke::new(1.0, CARD_BORDER))
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(ui_theme::RADIUS_CARD))
         .inner_margin(12.0)
         .show(ui, |ui| {
             ui.set_min_size(Vec2::new(inner_w, min_h));
@@ -798,10 +797,10 @@ fn metric_card(
     });
     {
         let painter = ui.painter();
-        painter.rect_filled(card, CornerRadius::same(8), CARD_BG);
+        painter.rect_filled(card, CornerRadius::same(ui_theme::RADIUS_CARD), CARD_BG);
         painter.rect_stroke(
             card,
-            CornerRadius::same(8),
+            CornerRadius::same(ui_theme::RADIUS_CARD),
             Stroke::new(1.0, CARD_BORDER),
             egui::StrokeKind::Inside,
         );

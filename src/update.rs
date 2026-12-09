@@ -213,7 +213,7 @@ impl UpdateState {
         } else {
             crate::ui_theme::ACCENT.gamma_multiply(0.16)
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(11), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(crate::ui_theme::RADIUS_PILL), bg);
         ui.painter().galley(
             egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
             galley,
@@ -270,7 +270,7 @@ impl UpdateState {
                         let link = ui.add(
                             egui::Button::new(
                                 egui::RichText::new(t(lang, Key::ReleaseNotes))
-                                    .color(crate::ui_theme::ACCENT),
+                                    .color(crate::ui_theme::TEXT),
                             )
                             .frame(false),
                         );
@@ -309,7 +309,7 @@ impl UpdateState {
                                     let frac = (p.got as f32 / total as f32).clamp(0.0, 1.0);
                                     ui.add(
                                         egui::ProgressBar::new(frac)
-                                            .fill(crate::ui_theme::ACCENT)
+                                            .fill(crate::ui_theme::TEXT)
                                             .show_percentage(),
                                     );
                                 }

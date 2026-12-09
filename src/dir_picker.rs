@@ -13,7 +13,6 @@ const WIDTH: f32 = 360.0;
 const ROW_H: f32 = 24.0;
 const HINT_H: f32 = 16.0;
 const WANTED_ROWS: usize = 8;
-const SELECTED: Color32 = Color32::from_rgb(0x1E, 0x9F, 0xD6);
 
 /// Path header, "Open here", and the hint. Outside the scroll list.
 fn session_picker_extra() -> f32 {
@@ -497,7 +496,7 @@ impl DirPicker {
         }
         let on = can_pick && i == self.selected;
         if on {
-            ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), SELECTED);
+            ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::SURFACE_2);
             if scroll_here {
                 resp.scroll_to_me(None);
             }

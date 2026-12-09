@@ -9,63 +9,70 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-// --- Surfaces (midterm global tokens) ---
+// --- Surfaces. Cards `#111111`, hover/raised `#181818`. ---
 pub const BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
-/// Sidebar, inactive tabs, tab bar (`sidebar_bg` / `tabbar_bg`).
-pub const SURFACE_1: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0C);
+/// Cards, sidebar, inactive tabs, inputs.
+pub const SURFACE_1: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 pub const SIDEBAR_BG: Color32 = SURFACE_1;
-pub const SURFACE_SUNKEN: Color32 = Color32::from_rgb(0x08, 0x08, 0x08);
-pub const INPUT_BG: Color32 = SURFACE_SUNKEN;
+pub const SURFACE_SUNKEN: Color32 = SURFACE_1;
+pub const INPUT_BG: Color32 = SURFACE_1;
+/// Hover and raised.
 pub const SURFACE_2: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
 pub const BUTTON_BG: Color32 = SURFACE_2;
-pub const SURFACE_SEL: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
-pub const SEGMENT_ACTIVE: Color32 = SURFACE_SEL;
-pub const ROW_HOVER: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
-pub const ROW_SELECTED: Color32 = BUTTON_BG;
-pub const HOVER: Color32 = ROW_HOVER;
-pub const PRESSED: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
+pub const SURFACE_SEL: Color32 = SURFACE_2;
+pub const SEGMENT_ACTIVE: Color32 = SURFACE_2;
+pub const ROW_HOVER: Color32 = SURFACE_2;
+pub const ROW_SELECTED: Color32 = SURFACE_2;
+pub const HOVER: Color32 = SURFACE_2;
+pub const PRESSED: Color32 = SURFACE_2;
 
-// --- Lines ---
-pub const BORDER: Color32 = Color32::from_rgb(0x1C, 0x1C, 0x1C);
-/// The one gray line: window outline, under the tab bar and at the sidebar's right edge.
-pub const CHROME_DIVIDER: Color32 = Color32::from_gray(0x2E);
+// --- Lines (`#262626`, 1px, or none) ---
+pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+/// Window outline, under the tab bar, and the sidebar's right edge.
+pub const CHROME_DIVIDER: Color32 = BORDER;
 /// Box behind the sidebar toggle while the sidebar is open.
-pub const TOGGLE_OPEN_BG: Color32 = Color32::from_rgb(0x1C, 0x1C, 0x1C);
+pub const TOGGLE_OPEN_BG: Color32 = SURFACE_2;
 /// Height of the full-width caption bar (tabs), divider included.
 pub const BAR_H: f32 = 37.0;
-pub const TAB_SEP: Color32 = Color32::from_rgb(0x15, 0x15, 0x15);
-pub const INPUT_BORDER: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
-pub const DIVIDER: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
+pub const TAB_SEP: Color32 = BORDER;
+pub const INPUT_BORDER: Color32 = BORDER;
+pub const DIVIDER: Color32 = BORDER;
 pub const SIDEBAR_DIVIDER: Color32 = DIVIDER;
-pub const DIVIDER_ACTIVE: Color32 = Color32::from_gray(0x3A);
-pub const BUTTON_HIGHLIGHT: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x1E);
-pub const KBD_BG: Color32 = INPUT_BORDER;
-pub const KBD_BORDER: Color32 = BUTTON_HIGHLIGHT;
-/// Footer chips and popups over them (Warp look).
-pub const CHIP_BG: Color32 = Color32::from_gray(0x1A);
-pub const CHIP_BORDER: Color32 = Color32::from_gray(0x33);
+pub const BUTTON_HIGHLIGHT: Color32 = SURFACE_2;
+pub const KBD_BG: Color32 = SURFACE_1;
+pub const KBD_BORDER: Color32 = BORDER;
+/// Footer chips and the popups over them.
+pub const CHIP_BG: Color32 = SURFACE_1;
+pub const CHIP_BORDER: Color32 = BORDER;
+/// Chrome stroke width in logical px.
+pub const STROKE: f32 = 1.0;
 
 // --- Text ---
-pub const TEXT: Color32 = Color32::from_rgb(0xE7, 0xE7, 0xE7);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x83, 0x83, 0x83);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x5A);
+pub const TEXT: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x8C, 0x8C, 0x8C);
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x4A, 0x4A, 0x4A);
+pub const DIVIDER_ACTIVE: Color32 = TEXT_FAINT;
 
-// --- Status + accent ---
-pub const OK: Color32 = Color32::from_rgb(0x6F, 0xA7, 0x7D);
-pub const STATUS_DOT_OK: Color32 = Color32::from_rgb(0x53, 0xBE, 0x6B);
-pub const WAITING: Color32 = Color32::from_rgb(0xE9, 0xB6, 0x32);
-pub const FILTER_WAITING_DOT: Color32 = Color32::from_rgb(0x45, 0x45, 0x45);
-pub const WORKING_RING: Color32 = Color32::from_rgb(0x85, 0x85, 0x85);
-pub const WORKING_RING_DIM: Color32 = Color32::from_rgb(0x90, 0x90, 0x90);
-pub const LAUNCHER_BADGE: Color32 = Color32::from_rgb(0x65, 0xB1, 0x77);
-pub const ERROR: Color32 = Color32::from_rgb(0xE5, 0x69, 0x5B);
-pub const ACCENT: Color32 = Color32::from_rgb(0x0F, 0x8C, 0xEC);
-/// Lines added / removed in diff counts.
-pub const DIFF_ADD: Color32 = STATUS_DOT_OK;
-pub const DIFF_DEL: Color32 = ERROR;
-/// Cursor when the app set no OSC 12 colour: the Ankar accent blue.
+// --- Needs you (`#E5312B`) and neutrals ---
+/// Waiting agent, error, unsaved/pinned marker, update pill. Nothing else uses this hue.
+pub const NEEDS: Color32 = Color32::from_rgb(0xE5, 0x31, 0x2B);
+/// Same as [`NEEDS`]. Not a general highlight.
+pub const ACCENT: Color32 = NEEDS;
+/// Success is white.
+pub const OK: Color32 = TEXT;
+pub const STATUS_DOT_OK: Color32 = TEXT;
+pub const WAITING: Color32 = NEEDS;
+pub const FILTER_WAITING_DOT: Color32 = NEEDS;
+pub const WORKING_RING: Color32 = TEXT_MUTED;
+pub const WORKING_RING_DIM: Color32 = TEXT_MUTED;
+pub const LAUNCHER_BADGE: Color32 = TEXT;
+pub const ERROR: Color32 = NEEDS;
+/// Added counts stay white; removed counts are dim. No green or red.
+pub const DIFF_ADD: Color32 = TEXT;
+pub const DIFF_DEL: Color32 = TEXT_MUTED;
+/// Default terminal cursor when the app set no OSC 12 colour. Not UI chrome.
 pub const CURSOR: Color32 = Color32::from_rgb(0x76, 0x99, 0xFE);
-/// Default terminal foreground (`#D4D4D4`).
+/// Default terminal foreground (`#D4D4D4`). Not UI chrome.
 pub const TERM_FG: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD4);
 /// Unfocused pane dim overlay (black @ 0.4).
 pub const PANE_DIM: Color32 = Color32::from_black_alpha(102);
@@ -495,10 +502,16 @@ pub fn term_col_x(content_left: f32, col: u16, ppp: f32) -> f32 {
     snap(content_left + col as f32 * cell_w(), ppp)
 }
 
-pub const RADIUS_CTRL: u8 = 8;
+/// Cards and popups.
+pub const RADIUS_CARD: u8 = 14;
+/// Inputs. On a ~24px control this is already a pill.
+pub const RADIUS_INPUT: u8 = 12;
+/// Chips and short buttons. Half of any control up to 254px tall.
+pub const RADIUS_PILL: u8 = 127;
+pub const RADIUS_CTRL: u8 = RADIUS_INPUT;
 pub const RADIUS_ROW: u8 = 6;
-pub const RADIUS_POPUP: u8 = 10;
-pub const RADIUS_KBD: u8 = 4;
+pub const RADIUS_POPUP: u8 = RADIUS_CARD;
+pub const RADIUS_KBD: u8 = RADIUS_PILL;
 
 pub const FONT_MEDIUM: &str = "medium";
 pub const FONT_ICONS: &str = "icons";
@@ -647,10 +660,33 @@ pub fn keyboard_focused(resp: &Response) -> bool {
 pub fn paint_focus_ring(painter: &Painter, rect: Rect) {
     painter.rect_stroke(
         rect.expand(2.0),
-        CornerRadius::same(RADIUS_KBD),
-        Stroke::new(1.5, ACCENT),
+        CornerRadius::same(RADIUS_INPUT),
+        Stroke::new(STROKE, TEXT),
         egui::StrokeKind::Outside,
     );
+}
+
+/// WCAG relative luminance (sRGB).
+#[cfg(test)]
+pub fn relative_luminance(c: Color32) -> f32 {
+    fn lin(channel: u8) -> f32 {
+        let s = channel as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// Contrast ratio of two colours, ≥ 1.
+#[cfg(test)]
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let l1 = relative_luminance(a);
+    let l2 = relative_luminance(b);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 pub fn paint_focus_if_keyboard(painter: &Painter, resp: &Response) {
@@ -844,7 +880,7 @@ fn visuals() -> Visuals {
     v.override_text_color = None;
     v.panel_fill = SURFACE_1;
     v.window_fill = SURFACE_1;
-    v.window_stroke = Stroke::new(1.0, BORDER);
+    v.window_stroke = Stroke::new(STROKE, BORDER);
     v.window_shadow = Shadow::NONE;
     v.popup_shadow = popup_shadow();
     v.window_corner_radius = CornerRadius::same(RADIUS_POPUP);
@@ -853,36 +889,36 @@ fn visuals() -> Visuals {
     v.extreme_bg_color = SURFACE_SUNKEN;
     v.text_edit_bg_color = Some(SURFACE_SUNKEN);
     v.code_bg_color = SURFACE_SUNKEN;
-    v.hyperlink_color = ACCENT;
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.30);
-    v.selection.stroke = Stroke::new(1.0, TEXT);
+    v.hyperlink_color = TEXT;
+    v.selection.bg_fill = TEXT.gamma_multiply(0.28);
+    v.selection.stroke = Stroke::new(STROKE, TEXT);
 
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = SURFACE_1;
     w.noninteractive.weak_bg_fill = SURFACE_1;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_MUTED);
+    w.noninteractive.bg_stroke = Stroke::new(STROKE, BORDER);
+    w.noninteractive.fg_stroke = Stroke::new(STROKE, TEXT_MUTED);
 
     // Flat buttons: transparent at rest.
     w.inactive.bg_fill = Color32::TRANSPARENT;
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
     w.inactive.bg_stroke = Stroke::NONE;
-    w.inactive.fg_stroke = Stroke::new(1.0, TEXT_MUTED);
+    w.inactive.fg_stroke = Stroke::new(STROKE, TEXT_MUTED);
 
     w.hovered.bg_fill = HOVER;
     w.hovered.weak_bg_fill = HOVER;
     w.hovered.bg_stroke = Stroke::NONE;
-    w.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    w.hovered.fg_stroke = Stroke::new(STROKE, TEXT);
 
     w.active.bg_fill = PRESSED;
     w.active.weak_bg_fill = PRESSED;
-    w.active.bg_stroke = Stroke::new(1.5, ACCENT);
-    w.active.fg_stroke = Stroke::new(1.0, TEXT);
+    w.active.bg_stroke = Stroke::new(STROKE, TEXT);
+    w.active.fg_stroke = Stroke::new(STROKE, TEXT);
 
     w.open.bg_fill = SURFACE_2;
     w.open.weak_bg_fill = SURFACE_2;
     w.open.bg_stroke = Stroke::NONE;
-    w.open.fg_stroke = Stroke::new(1.0, TEXT);
+    w.open.fg_stroke = Stroke::new(STROKE, TEXT);
 
     for wv in [
         &mut w.noninteractive,
@@ -939,6 +975,23 @@ mod tests {
                 _ => false,
             }
         })
+    }
+
+    #[test]
+    fn text_and_dim_contrast_on_bg() {
+        assert!(
+            contrast_ratio(TEXT, BG) >= 7.0,
+            "text on bg {}",
+            contrast_ratio(TEXT, BG)
+        );
+        assert!(
+            contrast_ratio(TEXT_MUTED, BG) >= 4.5,
+            "dim on bg {}",
+            contrast_ratio(TEXT_MUTED, BG)
+        );
+        assert_eq!(OK, TEXT);
+        assert_eq!(ACCENT, NEEDS);
+        assert_eq!(WAITING, NEEDS);
     }
 
     #[test]

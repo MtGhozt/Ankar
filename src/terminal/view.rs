@@ -1326,8 +1326,8 @@ fn paint_search_hits(
     active: usize,
     ppp: f32,
 ) {
-    let subtle = Color32::from_rgba_unmultiplied(255, 214, 90, 52);
-    let current = Color32::from_rgba_unmultiplied(255, 186, 40, 140);
+    let subtle = ui_theme::TEXT.gamma_multiply(0.16);
+    let current = ui_theme::TEXT.gamma_multiply(0.40);
     let paint = |shapes: &mut Vec<Shape>, parts: &[GridHit], color: Color32| {
         for hit in parts {
             let row = hit.line + display_offset;
@@ -1498,7 +1498,7 @@ fn paint_grid(
             let y2 = y + cell_h - 1.0;
             shapes.push(Shape::LineSegment {
                 points: [Pos2::new(x, y2), Pos2::new(x1, y2)],
-                stroke: Stroke::new(1.0, ui_theme::ACCENT),
+                stroke: Stroke::new(ui_theme::STROKE, ui_theme::TEXT),
             });
         }
     }

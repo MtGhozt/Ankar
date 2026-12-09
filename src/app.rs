@@ -1659,7 +1659,7 @@ fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(1.5, ui_theme::ACCENT.gamma_multiply(0.55)),
+        Stroke::new(ui_theme::STROKE, ui_theme::TEXT.gamma_multiply(0.55)),
         egui::StrokeKind::Inside,
     );
 }

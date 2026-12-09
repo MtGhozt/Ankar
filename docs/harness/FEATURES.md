@@ -20,7 +20,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   cell's background; a first-row pill stays one cell tall (12 px). PTY row count comes from the
   full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
-- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first only when `confirm_multiline_paste` is on (default off; Settings → General). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it. With no text, Explorer file paths (clipboard or drag onto a terminal pane) paste as space-separated full paths (quoted when a path contains a space); the pane under the pointer gets the drop, otherwise the focused pane. While dragging files, the target pane shows a subtle accent outline. An image or any other format sends Ctrl+V to the program (kitty CSI `u` when that protocol is on) and does not open a dialog.
+- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first only when `confirm_multiline_paste` is on (default off; Settings → General). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it. With no text, Explorer file paths (clipboard or drag onto a terminal pane) paste as space-separated full paths (quoted when a path contains a space); the pane under the pointer gets the drop, otherwise the focused pane. While dragging files, the target pane shows a subtle white outline. An image or any other format sends Ctrl+V to the program (kitty CSI `u` when that protocol is on) and does not open a dialog.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
   Files sidebar moved to Ctrl+Shift+O.
@@ -140,7 +140,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Shell footer
 
 - Under plain shell tabs, Warp-style chips (#1a1a1a, 1 px #333, 11 px): folder + cwd, drawn
-  git-branch icon + branch, file icon + changed files with +N green / -N red.
+  git-branch icon + branch, file icon + changed files with +N in white and -N dim.
 - Chips sit in a block about 8 px above the window bottom, with about 6 px padding and a 1 px
   `#2a2a2a` top border. Popups (cd picker, branch menu) open upward and stay on screen.
 - The shown cwd follows the live shell (prompt OSC 7 / 9;9, or the window title). A picker cd shows that folder immediately and stays
@@ -161,7 +161,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   the viewer. Header: repo, branch, counts, Commit menu (Commit / Push / Create PR), ⋮
   (Discard all, red confirm), hide file navigation, maximize, X.
 - "Uncommitted changes": one collapsible card per file with path, copy path, +N -N, revert
-  (asks first), open in viewer; unified diff with line numbers, green/red lines; binaries say
+  (asks first), open in viewer; unified diff with line numbers, neutral add/remove bands; binaries say
   "Binary file - no diff available". File column on the right scrolls to a card.
 - Commit is `git commit -a -m`; Push asks first; Create PR opens
   `github.com/<owner>/<repo>/compare/<branch>` in the browser. All git runs on threads; facts
@@ -170,11 +170,11 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 ## Chrome
 
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with the
-  sidebar toggle at the top-left; 1 px #2E2E2E outline round the window (not when maximized).
+  sidebar toggle at the top-left; 1 px #262626 outline round the window (not when maximized).
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).
   Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus
-  (accent ring), Enter activates the focused control, Esc closes. Tab in a focused terminal
+  (white focus ring), Enter activates the focused control, Esc closes. Tab in a focused terminal
   still goes to the shell.
 - Right of the tabs: settings (vector gear, Ctrl+,), "± +N -N" (in a git repo), inbox, stats,
   caption buttons. Debug builds show a small **DEV** label on the bar and store config, sessions,

@@ -1000,7 +1000,7 @@ fn draw_filter_bar(
                 );
             }
             SessionFilter::Waiting => {
-                // Dot Ø7 #454545 centered at (128.7, mid); label @ x 139.33.
+                // Needs-you dot centered at (128.7, mid); label @ x 139.33.
                 painter.circle_filled(
                     egui::pos2(map_x(128.7), y_mid),
                     3.5 * s.clamp(0.85, 1.25),
@@ -1566,7 +1566,7 @@ fn paint_launcher_button(
         );
     }
     if installed {
-        // Green ring Ø9, stroke 2 #65B177 at icon top-right.
+        // Installed ring at the icon's top-right. White, not green.
         let badge = egui::pos2(rect.right() - 1.0, rect.top() + 1.0);
         painter.circle_filled(badge, 4.5, ui_theme::SIDEBAR_BG);
         painter.circle_stroke(badge, 4.5, Stroke::new(2.0, ui_theme::LAUNCHER_BADGE));

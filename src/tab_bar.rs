@@ -24,8 +24,7 @@ const RIGHT_ICONS_W: f32 = 22.0 + 6.0 + 3.0 * WIN_BTN_W;
 /// Notifications icon and its gap, left of the stats icon.
 const INBOX_W: f32 = 22.0 + 6.0;
 pub(crate) const TAB_BAR_H: f32 = ui_theme::BAR_H;
-/// Caption-button hover for close, as in Windows.
-const CLOSE_RED: Color32 = Color32::from_rgb(0xE8, 0x11, 0x23);
+/// Caption-button hover for close. Neutral: red is only "needs you".
 /// Invisible grab zones on the window edges (the OS frame is gone).
 const EDGE_GRAB: f32 = 4.0;
 const CORNER_GRAB: f32 = 10.0;
@@ -412,7 +411,7 @@ pub(crate) fn draw_tab_bar(
                     ui.painter().vline(
                         rect.left(),
                         rect.y_range(),
-                        Stroke::new(2.0, ui_theme::ACCENT),
+                        Stroke::new(2.0, ui_theme::TEXT),
                     );
                 }
                 workspace.reorder_tabs(from, to);
@@ -509,7 +508,7 @@ pub(crate) fn draw_tab_bar(
                 ui.label(
                     egui::RichText::new("DEV")
                         .size(ui_theme::SIZE_UI_SMALL)
-                        .color(ui_theme::ACCENT),
+                        .color(ui_theme::TEXT_MUTED),
                 );
             }
             updates.draw_bar_pill(ui, config.language);
@@ -641,7 +640,8 @@ fn paint_tab_icon(
                 let a = rot + i as f32 * (std::f32::consts::TAU / N as f32);
                 let t = 1.0 - (i as f32 / N as f32);
                 let alpha = (0.18 + 0.82 * t).clamp(0.15, 1.0);
-                let c = Color32::from_rgba_unmultiplied(0x90, 0x90, 0x90, (alpha * 255.0) as u8);
+                let [r, g, b, _] = ui_theme::WORKING_RING.to_array();
+                let c = Color32::from_rgba_unmultiplied(r, g, b, (alpha * 255.0) as u8);
                 let p = badge + Vec2::new(a.cos(), a.sin()) * 3.0;
                 ui.painter().circle_filled(p, 1.0, c);
             }
@@ -799,7 +799,7 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
     let close = kind == WinButton::Close;
     let hot = resp.hovered();
     if hot {
-        let fill = if close { CLOSE_RED } else { ui_theme::SURFACE_SEL };
+        let fill = if close { ui_theme::SURFACE_2 } else { ui_theme::SURFACE_SEL };
         ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     }
     let color = if hot && close {

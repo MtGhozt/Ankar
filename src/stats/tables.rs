@@ -9,23 +9,6 @@ use crate::logos::{self, LogoAtlas};
 use crate::ui_theme;
 use egui::{pos2, Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Sense, Ui, Vec2};
 
-const PROVIDER_ANTHROPIC: Color32 = Color32::from_rgb(0xBB, 0x5E, 0x4C);
-const PROVIDER_GOOGLE: Color32 = Color32::from_rgb(0x41, 0x78, 0xD3);
-const PROVIDER_OPENAI: Color32 = Color32::from_rgb(0x30, 0x98, 0x7F);
-const PROVIDER_XAI: Color32 = Color32::from_rgb(0x9A, 0x9A, 0x9A);
-const PROVIDER_OTHER: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x5A);
-const PROVIDER_DEEPSEEK: Color32 = Color32::from_rgb(0x3D, 0x6B, 0x8E);
-const PROVIDER_MOONSHOT: Color32 = Color32::from_rgb(0x6B, 0x5B, 0x8E);
-const PROVIDER_QWEN: Color32 = Color32::from_rgb(0x8E, 0x6B, 0x3D);
-const PROVIDER_MINIMAX: Color32 = Color32::from_rgb(0x5E, 0x7A, 0x6B);
-const PROVIDER_MISTRAL: Color32 = Color32::from_rgb(0x7A, 0x5E, 0x5E);
-const PROVIDER_META: Color32 = Color32::from_rgb(0x4A, 0x6B, 0x9A);
-const PROVIDER_ZAI: Color32 = Color32::from_rgb(0x6E, 0x6E, 0x55);
-const PROVIDER_ZEN_FREE: Color32 = Color32::from_rgb(0x55, 0x6E, 0x6E);
-const SEP: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
-const HOVER: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
-const SELECTED: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
-const AGENT_BAR: Color32 = Color32::from_rgb(0x89, 0x89, 0x89);
 
 const ROW_H: f32 = 20.5;
 const NUM_COL_W: f32 = 58.0;
@@ -93,21 +76,8 @@ impl Family {
     }
 
     fn color(self) -> Color32 {
-        match self {
-            Self::Anthropic => PROVIDER_ANTHROPIC,
-            Self::Google => PROVIDER_GOOGLE,
-            Self::OpenAi => PROVIDER_OPENAI,
-            Self::Xai => PROVIDER_XAI,
-            Self::DeepSeek => PROVIDER_DEEPSEEK,
-            Self::Moonshot => PROVIDER_MOONSHOT,
-            Self::Qwen => PROVIDER_QWEN,
-            Self::MiniMax => PROVIDER_MINIMAX,
-            Self::Mistral => PROVIDER_MISTRAL,
-            Self::Meta => PROVIDER_META,
-            Self::Zai => PROVIDER_ZAI,
-            Self::OpenCodeZenFree => PROVIDER_ZEN_FREE,
-            Self::Other => PROVIDER_OTHER,
-        }
+        let _ = self;
+        ui_theme::TEXT
     }
 }
 
@@ -249,7 +219,7 @@ fn table_title(ui: &mut Ui, title: &str, right: &str, width: f32) {
     super::panel::title_row(ui, width, title, right);
     ui.add_space(4.0);
     let (line, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
-    ui.painter().rect_filled(line, CornerRadius::ZERO, SEP);
+    ui.painter().rect_filled(line, CornerRadius::ZERO, ui_theme::BORDER);
     ui.add_space(6.0);
 }
 
@@ -329,7 +299,7 @@ pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: L
     let shares = family_shares(&snap.models);
     let total: u64 = shares.iter().map(|s| s.1).sum();
     let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
-    ui.painter().rect_filled(bar, CornerRadius::same(2), SEP);
+    ui.painter().rect_filled(bar, CornerRadius::same(2), ui_theme::BORDER);
     let mut x = bar.left();
     for (i, (fam, n)) in shares.iter().enumerate() {
         let last = i + 1 == shares.len();
@@ -438,7 +408,7 @@ pub(super) fn draw_agents(
         let c = cols(rect);
         let y = rect.center().y;
         if selected || resp.hovered() {
-            let bg = if selected { SELECTED } else { HOVER };
+            let bg = if selected { ui_theme::SURFACE_2 } else { ui_theme::HOVER };
             ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
         }
         if resp.hovered() {
@@ -479,7 +449,7 @@ pub(super) fn draw_agents(
 
         let (has_tokens, w) = agent_weight(a);
         if let Some(frac) = agent_bar_frac(has_tokens, w, max_tokens) {
-            paint_bar(ui, &c, y, frac, fade(AGENT_BAR));
+            paint_bar(ui, &c, y, frac, fade(ui_theme::TEXT));
         }
         let tok = |f: fn(&Tokens) -> u64| {
             a.tokens.as_ref().map_or_else(|| "—".to_string(), |t| format_tokens(f(t)))

@@ -7,11 +7,6 @@ use crate::layout::Workspace;
 use crate::sysinfo::Snapshot;
 use egui::{Color32, CornerRadius, Sense};
 
-const HOME_BG: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0a);
-const LOGO: Color32 = Color32::from_rgb(0x6a, 0xb8, 0x7a);
-const PROMPT: Color32 = Color32::from_rgb(0x5c, 0xa8, 0x6a);
-const RULE: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-
 /// Braille Ankar dragon. Every character is U+2800..U+28FF; do not trim.
 const MARK: &[&str] = &[
     "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⣀⡤⠴⠊⠀⠀⠀⠀⠀⠀",
@@ -79,7 +74,7 @@ pub fn draw(
     pause_prompt_focus: bool,
 ) {
     ui.painter()
-        .rect_filled(ui.max_rect(), CornerRadius::ZERO, HOME_BG);
+        .rect_filled(ui.max_rect(), CornerRadius::ZERO, crate::ui_theme::BG);
 
     let snap = crate::sysinfo::snapshot();
     let host = snap
@@ -113,7 +108,7 @@ pub fn draw(
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for line in MARK {
-                        line_label(ui, line, size, LOGO);
+                        line_label(ui, line, size, crate::ui_theme::TEXT);
                     }
                 });
                 paint_specs(ui, &host, &rows, size, config);
@@ -129,7 +124,7 @@ pub fn draw(
 fn fetch_header(ui: &mut egui::Ui, host: &str, size: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        line_label(ui, host, size, PROMPT);
+        line_label(ui, host, size, crate::ui_theme::TEXT);
         line_label(ui, ":~$ ", size, crate::ui_theme::TEXT_MUTED);
         line_label(ui, "ankarfetch", size, crate::ui_theme::TERM_FG);
     });
@@ -155,7 +150,7 @@ fn paint_specs(
             }
         });
         let dashes = "-".repeat(host.chars().count().clamp(16, 48));
-        line_label(ui, &dashes, size, RULE);
+        line_label(ui, &dashes, size, crate::ui_theme::BORDER);
         for (key, value) in rows {
             let shown = if *key == "Terminal" {
                 t(config.language, Key::Terminal)
@@ -164,7 +159,7 @@ fn paint_specs(
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                line_label(ui, &format!("{shown}: "), size, crate::ui_theme::ACCENT);
+                line_label(ui, &format!("{shown}: "), size, crate::ui_theme::TEXT);
                 line_label(ui, value, size, crate::ui_theme::TERM_FG);
             });
         }
@@ -199,7 +194,7 @@ fn prompt_line(
         egui::Layout::left_to_right(egui::Align::Center).with_main_justify(false),
         |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        line_label(ui, host, size, PROMPT);
+        line_label(ui, host, size, crate::ui_theme::TEXT);
         line_label(ui, ":~$ ", size, crate::ui_theme::TEXT_MUTED);
         let id = ui.make_persistent_id("home_prompt");
         let mut line = ui.data(|d| d.get_temp::<String>(id).unwrap_or_default());
