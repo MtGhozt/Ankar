@@ -49,11 +49,17 @@ Short controls use `RADIUS_PILL` (127 px) so they read as capsules up to 254 px 
 
 Filter pills use the UI font with **label + count** (e.g. **All 3**), wrap to multiple rows (6 px gap) when the sidebar is narrow, and collapse to counts only when a full label row does not fit.
 
-Title tabs are width-to-title pills (`TAB_PILL_MIN` 72 … `TAB_PILL_MAX` 220) in one centered `#111` track sized to the tab cluster (no extra empty dark pill); truncated titles ellipsis, then marquee on hover; **+** lives inside the track.
+Title tabs are width-to-title pills (`TAB_PILL_MIN` 140 … `TAB_PILL_MAX` 220) in one centered `#111` track sized to the tab cluster (no extra empty dark pill); truncated titles ellipsis, then marquee on hover; **+** lives inside the track.
+
+## Title-bar anatomy
+
+Left cluster: dot-matrix **ANKAR**, then (only while the sidebar column is hidden) the same round panel toggle as the sidebar hide control — black circle, 1 px `BORDER`, muted panel icon, hover `SURFACE_2`, Show-sidebar tooltip; click reopens the column. When the sidebar is visible that control is not in the title bar (hide stays on the sidebar switch row).
+
+Centre: cluster-sized `#111` tab track and pills (see **Pills**). Right: changes chip when open, optional update pill, then caption buttons and vector tool icons (**Title-bar tool icons**).
 
 ## Sidebar column anatomy
 
-The column is flush to the window (`SURFACE_1`, **1 px** `BORDER` against the pane), width **220–420** px (persisted). No inset card.
+The column is flush to the window (`#000` / `SIDEBAR_BG`), width **220–420** px (persisted). **1 px** `BORDER` on the right edge against the pane only — no inset card and no horizontal rules under the dot-matrix title or above the launcher / **Archived** bands (search keeps its underline).
 
 - **Title:** dot-matrix **SESSIONS** or **FILES** (UI language, uppercased), laid out with `dotmatrix::measure`. Switching views cross-fades the dots for 200 ms and repaints only during that fade.
 - **Switch:** under the title. Sessions / Files pill (`>_` and file glyphs) and a black circle hide control (`BG` fill, 1 px `BORDER`, `TEXT_MUTED` icon, hover `SURFACE_2`). Tooltip closes the whole sidebar.

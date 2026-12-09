@@ -4,9 +4,14 @@ Digest for agents. User-facing history: `CHANGELOG.md` at the repo root.
 
 ## [Unreleased]
 
+### Prompt 49
+
+- **Sidebar:** pure black (`#000`) flush column; dot-matrix **SESSIONS** / **FILES** title restored; no title-row or footer-band divider lines; round hide toggle; filter-pill status glyphs match rows; **Archived** archive-box icon.
+- **Title bar:** round **Show sidebar** toggle beside **ANKAR** when the column is hidden; wider tab pills (`TAB_PILL_MIN` 140).
+
 ### Prompt 48
 
-- **Sidebar:** flush `#111` column; top row Sessions/Files pill and hide toggle; full-width **New session**
+- **Sidebar:** flush column; top row Sessions/Files pill and hide toggle; full-width **New session**
   pill with directory picker; no **SESSIONS** title; ~20 px row logos; `2m · working` subtitles;
   hover pin/archive; wrapping launcher pills (logo + name); **Archived** drawer. `docs/sidebar.md`
   checklist (all items ticked).

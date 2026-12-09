@@ -114,3 +114,9 @@ Prompt 48 flush sidebar chrome drew past the card while `layout_guard` stayed gr
 The sidebar column clip is not the same as the flush panel rect; comparing widgets to `clip_rect` misses overflow in the gutter.
 
 Measure sidebar shapes, widgets, and galleys against the panel rect (widths **220 / 280 / 340** in `sidebar_content_stays_inside_the_panel`).
+
+## 2026-12-09 — Matched structure, missed details
+
+Prompt 49 got the sidebar layout and title bar in place but shipped wrong fills, leftover divider lines, and icon mismatches until compared to the mockup pixel-by-pixel.
+
+Before calling a UI step done, compare against the approved mockup image element by element: background colour, rules/lines, icons, and glyphs — not just control placement.
