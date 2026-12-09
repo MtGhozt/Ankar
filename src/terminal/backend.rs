@@ -31,7 +31,7 @@ fn term_config(scrollback_lines: usize) -> term::Config {
         scrolling_history: scrollback_lines,
         default_cursor_style: CursorStyle {
             shape: CursorShape::Beam,
-            blinking: false,
+            blinking: true,
         },
         ..term::Config::default()
     }
@@ -204,6 +204,8 @@ pub struct Snapshot {
     pub cursor: Point,
     /// DECSCUSR shape; `Hidden` when DECTCEM is off.
     pub cursor_shape: CursorShape,
+    /// DECSET / DECSCUSR blinking preference (steady when false).
+    pub cursor_blinking: bool,
     /// OSC 12 override, if the app set one.
     pub cursor_color: Option<Rgb>,
     pub display_offset: usize,
@@ -218,6 +220,7 @@ impl Default for Snapshot {
             cells: Vec::new(),
             cursor: Point::new(Line(0), Column(0)),
             cursor_shape: CursorShape::Hidden,
+            cursor_blinking: true,
             cursor_color: None,
             display_offset: 0,
             selection: None,
@@ -352,6 +355,7 @@ pub struct TerminalSession {
     pty_thread: Option<PtyThread>,
     /// When the user last sent Enter: work starts with a submitted command or prompt.
     last_submit: Option<Instant>,
+    last_input: Instant,
     pub colors: TermColors,
     scrollback_lines: usize,
     history_capped: bool,
@@ -631,6 +635,7 @@ impl TerminalSession {
             id,
             pty_thread: Some(pty_thread),
             last_submit: None,
+            last_input: Instant::now(),
             colors,
             scrollback_lines: history,
             history_capped: false,
@@ -761,6 +766,7 @@ impl TerminalSession {
         if bytes.is_empty() {
             return;
         }
+        self.last_input = Instant::now();
         if bytes.contains(&b'\r') {
             self.last_submit = Some(Instant::now());
         }
@@ -885,6 +891,7 @@ impl TerminalSession {
 
         self.snapshot.cursor = content.cursor.point;
         self.snapshot.cursor_shape = content.cursor.shape;
+        self.snapshot.cursor_blinking = term.cursor_style().blinking;
         self.snapshot.cursor_color = content.colors[NamedColor::Cursor];
         self.snapshot.display_offset = content.display_offset;
         self.snapshot.selection = selection;
@@ -1017,6 +1024,10 @@ impl TerminalSession {
             .lock()
             .map(|t| *t)
             .unwrap_or_else(|_| Instant::now())
+    }
+
+    pub fn cursor_activity_at(&self) -> Instant {
+        self.last_input.max(self.last_output_at())
     }
 
     /// Move the viewport so `grid_line` sits on the centre row, or as close as the

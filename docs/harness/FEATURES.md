@@ -89,8 +89,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   or, after Enter, while a child prints; Waiting once that work stops; Finished on exit.
   An unfocused or minimized window does not schedule redraws. Git refreshes when the work tree
   or `.git` changes (object, target, and node_modules churn ignored) and on a 60 s fallback while
-  focused, and repaints only if the branch or file list changed. The terminal cursor
-  does not blink. Sidebar ages ("12s") advance on the next redraw.
+  focused, and repaints only if the branch or file list changed. The terminal cursor blinks
+  (~530 ms on/off) while the window and pane are focused when `cursor_blink` is on (default;
+  Settings → General), goes steady after 10 s without input, and stays steady when the program
+  turns blinking off (DECSCUSR / DEC mode). Sidebar ages ("12s") advance on the next redraw.
 - A pane whose process exited is dimmed with "Process exited (code N) - Enter to restart";
   Enter starts that same program again.
   Toasts only for long agent work that ends while unfocused (off by default).

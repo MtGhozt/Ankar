@@ -1,39 +1,128 @@
-//! Settings & shortcuts pane (Ctrl+, or title-bar gear). Same right split slot as agent usage.
+//! Settings page. Full central area; the sessions sidebar hides while it is open.
 
 use crate::config::Config;
 use crate::dotmatrix;
 use crate::i18n::{self, t, Key, Language};
+use crate::settings_controls as ctl;
 use crate::shell::ShellProfile;
 use crate::shortcuts::reference_shortcuts;
 use crate::ui_theme::{self, Icon, BG, TEXT};
-use egui::{
-    Color32, CornerRadius, CursorIcon, Key as EKey, Modifiers, Rect, Response, RichText, Sense, Stroke, TextStyle,
-    Ui, Vec2,
-};
+use egui::{Color32, CornerRadius, Key as EKey, Modifiers, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
-const SETTINGS_HEADER_SUBTITLE_GAP: f32 = 4.0;
-const BOOL_BOX: f32 = 14.0;
+const NAV_W: f32 = 200.0;
+pub(crate) const SETTINGS_PANE_MIN_W: f32 = 420.0;
+const TITLE_DOT_PX: f32 = 16.0 / 7.0;
 
-fn pointing_hand_on_hover(ui: &Ui, resp: &Response) {
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Section {
+    #[default]
+    Appearance,
+    General,
+    Terminal,
+    Sessions,
+    Notifications,
+    Keyboard,
+    Files,
+    Updates,
+}
+
+const SECTIONS: [Section; 8] = [
+    Section::Appearance,
+    Section::General,
+    Section::Terminal,
+    Section::Sessions,
+    Section::Notifications,
+    Section::Keyboard,
+    Section::Files,
+    Section::Updates,
+];
+
+fn section_from_leaf(leaf: &str) -> Section {
+    match leaf {
+        "keyboard" | "shortcuts" => Section::Keyboard,
+        "general" => Section::General,
+        "terminal" => Section::Terminal,
+        "sessions" | "sidebar" => Section::Sessions,
+        "notifications" | "notification" => Section::Notifications,
+        "files" | "file" => Section::Files,
+        "updates" | "about" => Section::Updates,
+        _ => Section::Appearance,
     }
 }
 
-pub(crate) const SETTINGS_PANE_MIN_W: f32 = 420.0;
+fn section_meta(section: Section) -> (&'static str, &'static str) {
+    match section {
+        Section::Appearance => ("Appearance", "Colors, fonts, cursor and window."),
+        Section::General => ("General", "Language, cursor blink and layout defaults."),
+        Section::Terminal => ("Terminal", "Shell profile and paste."),
+        Section::Sessions => ("Sessions & Sidebar", "Projects, pins and the session list."),
+        Section::Notifications => ("Notifications", "Toasts when a long job finishes."),
+        Section::Keyboard => ("Keyboard", "Click a shortcut to rebind it. Esc cancels."),
+        Section::Files => ("Files", "Viewer and links."),
+        Section::Updates => ("Updates & About", "Update check and the config file."),
+    }
+}
 
-const TITLE_DOT_PX: f32 = 16.0 / 7.0;
+fn section_icon(section: Section) -> Icon {
+    match section {
+        Section::Appearance => Icon::Circle,
+        Section::General => Icon::LoaderCircle,
+        Section::Terminal => Icon::Terminal,
+        Section::Sessions => Icon::PanelLeft,
+        Section::Notifications => Icon::Activity,
+        Section::Keyboard => Icon::Square,
+        Section::Files => Icon::Folder,
+        Section::Updates => Icon::LoaderCircle,
+    }
+}
 
-#[derive(Default)]
+fn section_for_query(current: Section, query: &str, rows: &[(Section, &str)]) -> Section {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return current;
+    }
+    let hit = |section: Section| {
+        rows.iter()
+            .any(|(s, label)| *s == section && label.to_lowercase().contains(&q))
+    };
+    if hit(current) {
+        current
+    } else {
+        rows.iter()
+            .find(|(_, label)| label.to_lowercase().contains(&q))
+            .map(|(s, _)| *s)
+            .unwrap_or(current)
+    }
+}
+
 pub struct SettingsModal {
     pub open: bool,
-    /// Opened this frame: the app moves the pane to the active tab and closes the other panes.
     pub just_opened: bool,
-    /// Last click landed in the pane: Esc closes it instead of reaching the terminal.
     pub focused: bool,
-    shortcuts_tab: bool,
-    shortcut_filter: String,
+    section: Section,
+    query: String,
+    query_applied: String,
+    line_height: f32,
+    cursor_shape: usize,
+    files_ignore: String,
     dirty: bool,
+}
+
+impl Default for SettingsModal {
+    fn default() -> Self {
+        Self {
+            open: false,
+            just_opened: false,
+            focused: false,
+            section: Section::Appearance,
+            query: String::new(),
+            query_applied: String::new(),
+            line_height: 1.2,
+            cursor_shape: 0,
+            files_ignore: String::new(),
+            dirty: false,
+        }
+    }
 }
 
 pub enum SettingsAction {
@@ -41,112 +130,14 @@ pub enum SettingsAction {
     OpenConfigInViewer,
 }
 
-/// Dot-matrix title, subtitle row, and close. Returns true when close was clicked.
+/// Layout guard paints this into a clipped rect.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn draw_settings_header(ui: &mut Ui, width: f32, language: Language) -> bool {
     let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
-    let subtitle = t(language, Key::SettingsTitle);
-    let sub_h = ui.text_style_height(&TextStyle::Small);
-    let header_h = title_line + SETTINGS_HEADER_SUBTITLE_GAP + sub_h;
-    let header_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(width, header_h));
-    let mut closed = false;
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .id_salt("settings_header")
-            .max_rect(header_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Min)),
-        |ui| {
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .id_salt("settings_title_col")
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                |ui| {
-                    ui.set_max_width((width - 40.0).max(120.0));
-                    let (title_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(ui.available_width(), title_line), Sense::hover());
-                    let title = t(language, Key::Settings).to_uppercase();
-                    dotmatrix::paint(
-                        ui.painter(),
-                        title_rect.left_top(),
-                        &title,
-                        TITLE_DOT_PX,
-                        TEXT,
-                    );
-                    ui.add_space(SETTINGS_HEADER_SUBTITLE_GAP);
-                    ui.label(ui_theme::text_sub(subtitle));
-                },
-            );
-            ui.allocate_ui_with_layout(
-                Vec2::new((width * 0.3).max(36.0), title_line),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    let close = ui
-                        .small_button(ui_theme::icon(Icon::X, 14.0, ui_theme::TEXT_MUTED))
-                        .on_hover_text(t(language, Key::CloseEsc));
-                    pointing_hand_on_hover(ui, &close);
-                    ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
-                    if close.clicked() {
-                        closed = true;
-                    }
-                },
-            );
-        },
-    );
-    closed
-}
-
-fn bool_setting(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
-    let row_h = BOOL_BOX.max(ui.text_style_height(&TextStyle::Body));
-    let (rect, mut resp) = ui.allocate_at_least(Vec2::new(ui.available_width(), row_h), Sense::click());
-    if resp.clicked() {
-        *value = !*value;
-        resp.mark_changed();
-    }
-    let box_rect =
-        Rect::from_center_size(egui::pos2(rect.left() + BOOL_BOX * 0.5, rect.center().y), Vec2::splat(BOOL_BOX));
-    let painter = ui.painter();
-    let radius = CornerRadius::same(3);
-    if *value {
-        painter.rect_filled(box_rect, radius, ui_theme::SURFACE_2);
-        painter.rect_stroke(
-            box_rect,
-            radius,
-            Stroke::new(ui_theme::STROKE, ui_theme::TEXT),
-            egui::epaint::StrokeKind::Inside,
-        );
-        let c = box_rect.center();
-        painter.line_segment(
-            [
-                egui::pos2(box_rect.left() + 3.0, c.y),
-                egui::pos2(c.x - 1.0, box_rect.bottom() - 3.5),
-            ],
-            Stroke::new(1.5, ui_theme::TEXT),
-        );
-        painter.line_segment(
-            [
-                egui::pos2(c.x - 1.0, box_rect.bottom() - 3.5),
-                egui::pos2(box_rect.right() - 2.5, box_rect.top() + 3.0),
-            ],
-            Stroke::new(1.5, ui_theme::TEXT),
-        );
-    } else {
-        painter.rect_stroke(
-            box_rect,
-            radius,
-            Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
-            egui::epaint::StrokeKind::Inside,
-        );
-    }
-    let label_galley = {
-        let font_id = TextStyle::Body.resolve(ui.style());
-        painter.layout_no_wrap(label.to_string(), font_id, ui_theme::TEXT)
-    };
-    let label_pos = egui::pos2(
-        box_rect.right() + 8.0,
-        rect.center().y - label_galley.size().y * 0.5,
-    );
-    painter.galley(label_pos, label_galley, ui_theme::TEXT);
-    pointing_hand_on_hover(ui, &resp);
-    resp
+    let (title_rect, _) = ui.allocate_exact_size(Vec2::new(width, title_line), Sense::hover());
+    dotmatrix::paint(ui.painter(), title_rect.left_top(), "SETTINGS", TITLE_DOT_PX, TEXT);
+    ui.label(ui_theme::text_sub(t(language, Key::SettingsTitle)));
+    false
 }
 
 impl SettingsModal {
@@ -160,21 +151,27 @@ impl SettingsModal {
         }
     }
 
-    /// Screenshot tool: open Settings on Shortcuts (`keyboard` / `shortcuts`) or General.
-    pub fn open_section(&mut self, shortcuts: bool) {
+    /// Screenshot tool: `settings/<section>` (`shortcuts` opens Keyboard).
+    pub fn open_section(&mut self, leaf: &str) {
         self.open = true;
         self.just_opened = true;
         self.focused = true;
-        self.shortcuts_tab = shortcuts;
+        self.section = section_from_leaf(leaf);
     }
 
-    /// Esc closes the pane. Returns true when it closed.
     pub fn esc(&mut self) -> bool {
         self.close();
         true
     }
 
-    /// Draws the pane into `rect`. Returns `(closed, action)`.
+    pub fn close(&mut self) {
+        self.open = false;
+        self.just_opened = false;
+        self.focused = false;
+        self.query.clear();
+        self.query_applied.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw_pane(
         &mut self,
@@ -200,87 +197,473 @@ impl SettingsModal {
             ui.memory_mut(|m| m.request_focus(id));
         }
         ui.painter().rect_filled(rect, CornerRadius::ZERO, BG);
-
-        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(22.0)));
-        inner.set_clip_rect(rect.intersect(ui.clip_rect()));
-
-        let mut closed = false;
-        let mut action = None;
-        egui::ScrollArea::vertical()
-            .id_salt("settings_page")
-            .auto_shrink([false, false])
-            .show(&mut inner, |ui| {
-                let width = ui.available_width();
-                if draw_settings_header(ui, width, config.language) {
-                    closed = true;
-                }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    tab_chip(ui, t(config.language, Key::Shortcuts), self.shortcuts_tab, || {
-                        self.shortcuts_tab = true;
-                    });
-                    tab_chip(ui, t(config.language, Key::General), !self.shortcuts_tab, || {
-                        self.shortcuts_tab = false;
-                    });
-                });
-                ui.add_space(12.0);
-                if self.shortcuts_tab {
-                    draw_shortcuts(ui, &mut self.shortcut_filter, config.language);
-                } else {
-                    action = draw_general(
-                        ui,
-                        config,
-                        profiles,
-                        config_path,
-                        can_save,
-                        &mut self.dirty,
-                        updates,
-                    );
-                }
-            });
-
-        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) && self.focused {
-            closed = true;
+        let catalog = catalog(config.language);
+        let refs: Vec<(Section, &str)> = catalog.iter().map(|(s, l)| (*s, l.as_str())).collect();
+        if self.query != self.query_applied {
+            self.section = section_for_query(self.section, &self.query, &refs);
+            self.query_applied.clone_from(&self.query);
         }
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(16.0)));
+        inner.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let full = inner.available_rect_before_wrap();
+        let nav = Rect::from_min_size(full.min, Vec2::new(NAV_W, full.height()));
+        let content = Rect::from_min_max(egui::pos2(nav.right() + 28.0, full.top()), full.max);
+        let mut nav_ui = inner.new_child(egui::UiBuilder::new().max_rect(nav));
+        self.draw_nav(&mut nav_ui);
+        let mut content_ui = inner.new_child(egui::UiBuilder::new().max_rect(content));
+        let action = self.draw_content(
+            &mut content_ui,
+            config,
+            profiles,
+            config_path,
+            can_save,
+            updates,
+        );
+        let closed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) && self.focused;
         if closed {
             self.close();
         }
         (closed, action)
     }
 
-    pub fn close(&mut self) {
-        self.open = false;
-        self.just_opened = false;
-        self.focused = false;
-        self.shortcut_filter.clear();
+    fn draw_nav(&mut self, ui: &mut Ui) {
+        let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
+        let (title_rect, _) = ui.allocate_exact_size(Vec2::new(NAV_W - 8.0, title_line), Sense::hover());
+        dotmatrix::paint(ui.painter(), title_rect.left_top(), "SETTINGS", TITLE_DOT_PX, TEXT);
+        ui.add_space(14.0);
+        ctl::search_pill(ui, &mut self.query, "Search settings");
+        ui.add_space(12.0);
+        let n = reference_shortcuts().len();
+        for section in SECTIONS {
+            let badge = (section == Section::Keyboard).then_some(n);
+            if nav_row(
+                ui,
+                section_icon(section),
+                section_meta(section).0,
+                badge,
+                self.section == section,
+            ) {
+                self.section = section;
+                self.query_applied.clone_from(&self.query);
+            }
+        }
+    }
+
+    fn draw_content(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        profiles: &[ShellProfile],
+        config_path: &std::path::Path,
+        can_save: bool,
+        updates: &mut crate::update::UpdateState,
+    ) -> Option<SettingsAction> {
+        let (title, subtitle) = section_meta(self.section);
+        let reset_label = if self.section == Section::Keyboard {
+            "Reset all"
+        } else {
+            "Reset section"
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).size(22.0).strong().color(TEXT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ctl::outline_button(ui, Some(Icon::LoaderCircle), reset_label).clicked() {
+                    self.reset_section(config);
+                }
+            });
+        });
+        ui.label(ui_theme::text_sub(subtitle));
+        ui.add_space(8.0);
+        let q = self.query.trim().to_lowercase();
+        let show = |label: &str| q.is_empty() || label.to_lowercase().contains(&q);
+        let mut action = None;
+        egui::ScrollArea::vertical()
+            .id_salt("settings_rows")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                action = match self.section {
+                    Section::Appearance => self.draw_appearance(ui, config, &show),
+                    Section::General => self.draw_general(ui, config, &show),
+                    Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
+                    Section::Sessions => {
+                        if show("Pinned sessions") {
+                            ctl::row(ui, "Pinned sessions", "Pins stay on the left of the tab strip.", |_| {});
+                        }
+                        None
+                    }
+                    Section::Notifications => self.draw_notifications(ui, config, &show),
+                    Section::Keyboard => self.draw_keyboard(ui, config.language, &show),
+                    Section::Files => self.draw_files(ui, config, &show),
+                    Section::Updates => self.draw_updates(ui, config, config_path, updates, &show),
+                };
+            });
+        if self.dirty && can_save {
+            if let Err(e) = config.save() {
+                log::warn!("settings save failed: {e}");
+            } else {
+                self.dirty = false;
+            }
+        }
+        action
+    }
+
+    fn reset_section(&mut self, config: &mut Config) {
+        match self.section {
+            Section::Appearance => {
+                config.font_size = ui_theme::DEFAULT_TERM_FONT;
+                config.accent = "#0F8CEC".into();
+                self.line_height = 1.2;
+                self.cursor_shape = 0;
+                self.dirty = true;
+            }
+            Section::General => {
+                config.cursor_blink = true;
+                config.dim_inactive_panes = true;
+                config.sidebar_width = Config::clamp_sidebar_width(309.33);
+                self.dirty = true;
+            }
+            Section::Terminal => {
+                config.confirm_multiline_paste = false;
+                self.dirty = true;
+            }
+            Section::Notifications => {
+                config.notifications = true;
+                self.dirty = true;
+            }
+            Section::Files => {
+                config.osc52_write = true;
+                self.files_ignore.clear();
+                self.dirty = true;
+            }
+            Section::Updates => {
+                config.check_updates = true;
+                self.dirty = true;
+            }
+            Section::Keyboard | Section::Sessions => {}
+        }
+    }
+
+    fn draw_appearance(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        if show("Preview") {
+            ctl::section_label(ui, "Preview");
+            draw_preview(ui, config.font_size, self.line_height, self.cursor_shape);
+        }
+        if show("Accent color") {
+            ctl::section_label(ui, "Color");
+            let accent = config.accent.clone();
+            ctl::row(
+                ui,
+                "Accent color",
+                "Focus rings, selection and cursor tint. Red stays reserved for needs you.",
+                |ui| {
+                    if let Some(id) = ctl::swatches(ui, &accent, &SWATCHES) {
+                        config.accent = id.to_string();
+                        self.dirty = true;
+                    }
+                },
+            );
+        }
+        if show("Terminal font") || show("Font size") || show("Line height") {
+            ctl::section_label(ui, "Text");
+        }
+        if show("Terminal font") {
+            ctl::row(ui, "Terminal font", "Monospace font used in terminal panes.", |ui| {
+                let _ = ctl::select(ui, "term_font", "Hack", &["Hack".to_string()]);
+            });
+        }
+        if show("Font size") {
+            let (min, max) = (ui_theme::MIN_TERM_FONT, ui_theme::MAX_TERM_FONT);
+            ctl::row(ui, "Font size", "Also Ctrl+= / Ctrl+- / Ctrl+0.", |ui| {
+                let text = format!("{:.0} px", config.font_size);
+                if ctl::slider(ui, &mut config.font_size, min..=max, &text) {
+                    self.dirty = true;
+                }
+            });
+        }
+        if show("Line height") {
+            ctl::row(ui, "Line height", "Space between terminal rows.", |ui| {
+                let text = format!("{:.2}", self.line_height);
+                let _ = ctl::slider(ui, &mut self.line_height, 1.0..=2.0, &text);
+            });
+        }
+        if show("Cursor shape") {
+            ctl::section_label(ui, "Cursor");
+        }
+        if show("Cursor shape") {
+            ctl::row(ui, "Cursor shape", "Used unless the program sets its own.", |ui| {
+                if let Some(i) = ctl::segmented(ui, &["Block", "Bar", "Underline"], self.cursor_shape) {
+                    self.cursor_shape = i;
+                }
+            });
+        }
+        None
+    }
+
+    fn draw_general(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        let blink_label = t(config.language, Key::BlinkingCursor);
+        let blink_hint = t(config.language, Key::BlinkingCursorHint);
+        if show(blink_label) {
+            ctl::row(ui, blink_label, blink_hint, |ui| {
+                if ctl::toggle(ui, &mut config.cursor_blink) {
+                    self.dirty = true;
+                }
+            });
+        }
+        let language = t(config.language, Key::Language);
+        if show("Default sidebar width") || show("Dim inactive panes") || show(language) {
+            ctl::section_label(ui, "Window & layout");
+        }
+        if show("Default sidebar width") {
+            ctl::row(ui, "Default sidebar width", "Width the sidebar opens with.", |ui| {
+                let text = format!("{:.0} px", config.sidebar_width);
+                if ctl::slider(ui, &mut config.sidebar_width, 180.0..=420.0, &text) {
+                    config.sidebar_width = Config::clamp_sidebar_width(config.sidebar_width);
+                    self.dirty = true;
+                }
+            });
+        }
+        if show("Dim inactive panes") {
+            ctl::row(ui, "Dim inactive panes", "Unfocused splits draw dimmer.", |ui| {
+                if ctl::toggle(ui, &mut config.dim_inactive_panes) {
+                    self.dirty = true;
+                }
+            });
+        }
+        if show(language) {
+            let current = i18n::endonym(config.language).to_string();
+            let opts = vec![
+                i18n::endonym(Language::En).to_string(),
+                i18n::endonym(Language::Es).to_string(),
+            ];
+            ctl::row(ui, language, "", |ui| {
+                if let Some(i) = ctl::select(ui, "ui_language", &current, &opts) {
+                    config.language = [Language::En, Language::Es][i];
+                    self.dirty = true;
+                }
+            });
+        }
+        None
+    }
+
+    fn draw_terminal(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        profiles: &[ShellProfile],
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        let profile = t(config.language, Key::DefaultProfile);
+        let paste = t(config.language, Key::ConfirmMultilinePaste);
+        if show(profile) {
+            let current = profiles
+                .iter()
+                .find(|p| p.id == config.default_shell)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| config.default_shell.clone());
+            let opts: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
+            ctl::row(ui, profile, "Shell used for a new session.", |ui| {
+                if let Some(i) = ctl::select(ui, "default_shell", &current, &opts) {
+                    if let Some(p) = profiles.get(i) {
+                        config.default_shell = p.id.clone();
+                        self.dirty = true;
+                    }
+                }
+            });
+        }
+        if show(paste) {
+            ctl::row(ui, paste, "", |ui| {
+                if ctl::toggle(ui, &mut config.confirm_multiline_paste) {
+                    self.dirty = true;
+                }
+            });
+        }
+        None
+    }
+
+    fn draw_notifications(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        if show("Desktop notifications") {
+            ctl::row(
+                ui,
+                "Desktop notifications",
+                "Toast when a long job finishes while Ankar is unfocused.",
+                |ui| {
+                    if ctl::toggle(ui, &mut config.notifications) {
+                        self.dirty = true;
+                    }
+                },
+            );
+        }
+        None
+    }
+
+    fn draw_keyboard(
+        &mut self,
+        ui: &mut Ui,
+        lang: Language,
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        let n = reference_shortcuts().len();
+        ctl::search_pill(ui, &mut self.query, "Search shortcuts");
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(ui_theme::text_sub(format!("{n} shortcuts")));
+            });
+        });
+        ui.add_space(8.0);
+        let mut last = None;
+        for row in reference_shortcuts() {
+            let label = t(lang, row.label);
+            if !show(label) {
+                continue;
+            }
+            if last != Some(row.group) {
+                last = Some(row.group);
+                ctl::section_label(ui, t(lang, row.group));
+            }
+            let chord = chord_text(lang, row.chord);
+            ctl::row(ui, label, "", |ui| {
+                for part in chord.split('+') {
+                    let part = part.trim();
+                    if !part.is_empty() {
+                        ctl::key_cap(ui, part);
+                    }
+                }
+            });
+        }
+        None
+    }
+
+    fn draw_files(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        if show("Ignore pattern") {
+            ctl::row(ui, "Ignore pattern", "Not saved yet.", |ui| {
+                ctl::underline_text(ui, &mut self.files_ignore, "glob");
+            });
+        }
+        if show("OSC 52 clipboard write") {
+            ctl::row(
+                ui,
+                "OSC 52 clipboard write",
+                "Programs may write the clipboard. Reads stay refused.",
+                |ui| {
+                    if ctl::toggle(ui, &mut config.osc52_write) {
+                        self.dirty = true;
+                    }
+                },
+            );
+        }
+        None
+    }
+
+    fn draw_updates(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        config_path: &std::path::Path,
+        updates: &mut crate::update::UpdateState,
+        show: &dyn Fn(&str) -> bool,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+        let check = t(config.language, Key::CheckUpdatesStartup);
+        if show(check) {
+            ctl::row(ui, check, "", |ui| {
+                if ctl::toggle(ui, &mut config.check_updates) {
+                    self.dirty = true;
+                }
+            });
+            updates.draw_settings(ui, config.language);
+            ui.add_space(8.0);
+        }
+        let file = t(config.language, Key::ConfigFile);
+        if show(file) || show("config") {
+            ctl::section_label(ui, file);
+            ui.label(ui_theme::text_sub(config_path.display().to_string()));
+            ui.horizontal(|ui| {
+                let name = config_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "config.toml".into());
+                if ctl::outline_button(
+                    ui,
+                    None,
+                    &i18n::fill(config.language, Key::OpenNamed, "{name}", &name),
+                )
+                .clicked()
+                {
+                    action = Some(SettingsAction::OpenConfigInExplorer);
+                }
+                if ctl::outline_button(ui, None, t(config.language, Key::ViewInAnkar)).clicked() {
+                    action = Some(SettingsAction::OpenConfigInViewer);
+                }
+            });
+        }
+        action
     }
 }
 
-fn tab_chip(ui: &mut Ui, label: &str, active: bool, on_click: impl FnOnce()) {
-    let fill = if active {
-        ui_theme::SURFACE_2
-    } else {
-        Color32::TRANSPARENT
-    };
-    let text = if active {
-        ui_theme::TEXT
-    } else {
-        ui_theme::TEXT_MUTED
-    };
-    let resp = egui::Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER))
-        .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
-        .inner_margin(egui::Margin::symmetric(12, 5))
-        .show(ui, |ui| ui.label(RichText::new(label).size(ui_theme::SIZE_TITLE).color(text)))
-        .response
-        .interact(Sense::click());
-    pointing_hand_on_hover(ui, &resp);
-    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-    let enter = ui.input(|i| i.key_pressed(EKey::Enter));
-    if resp.clicked() || (ui_theme::keyboard_focused(&resp) && enter) {
-        on_click();
+const SWATCHES: [ctl::Swatch; 4] = [
+    ctl::Swatch { color: Color32::from_rgb(0xED, 0xED, 0xED), id: "#EDEDED" },
+    ctl::Swatch { color: Color32::from_rgb(0x0F, 0x8C, 0xEC), id: "#0F8CEC" },
+    ctl::Swatch { color: Color32::from_rgb(0xC4, 0xA8, 0x82), id: "#C4A882" },
+    ctl::Swatch { color: Color32::from_rgb(0x8C, 0x8C, 0x8C), id: "#8C8C8C" },
+];
+
+fn catalog(lang: Language) -> Vec<(Section, String)> {
+    let _ = (
+        t(lang, Key::SettingsTitle),
+        t(lang, Key::General),
+        t(lang, Key::Shortcuts),
+        t(lang, Key::FilterShortcuts),
+        t(lang, Key::TerminalFont),
+        t(lang, Key::BundledMono),
+        t(lang, Key::FontSize),
+    );
+    let mut rows = vec![
+        (Section::Appearance, "Preview".into()),
+        (Section::Appearance, "Accent color".into()),
+        (Section::Appearance, "Terminal font".into()),
+        (Section::Appearance, "Font size".into()),
+        (Section::Appearance, "Line height".into()),
+        (Section::Appearance, "Cursor shape".into()),
+        (Section::General, t(lang, Key::BlinkingCursor).into()),
+        (Section::General, "Default sidebar width".into()),
+        (Section::General, "Dim inactive panes".into()),
+        (Section::General, t(lang, Key::Language).into()),
+        (Section::Terminal, t(lang, Key::DefaultProfile).into()),
+        (Section::Terminal, t(lang, Key::ConfirmMultilinePaste).into()),
+        (Section::Sessions, "Pinned sessions".into()),
+        (Section::Notifications, "Desktop notifications".into()),
+        (Section::Files, "Ignore pattern".into()),
+        (Section::Files, "OSC 52 clipboard write".into()),
+        (Section::Updates, t(lang, Key::CheckUpdatesStartup).into()),
+        (Section::Updates, t(lang, Key::ConfigFile).into()),
+    ];
+    for section in SECTIONS {
+        rows.push((section, section_meta(section).0.to_string()));
     }
+    for row in reference_shortcuts() {
+        rows.push((Section::Keyboard, t(lang, row.label).to_string()));
+    }
+    rows
 }
 
 fn chord_text(lang: Language, chord: &str) -> &str {
@@ -291,164 +674,95 @@ fn chord_text(lang: Language, chord: &str) -> &str {
     }
 }
 
-fn draw_shortcuts(ui: &mut Ui, filter: &mut String, lang: Language) {
+fn draw_preview(ui: &mut Ui, font_size: f32, line_height: f32, cursor: usize) {
+    let shape = ["block", "bar", "underline"][cursor.min(2)];
+    // horizontal keeps the caption one row; a bare right_to_left layout takes the whole scroll height.
     ui.horizontal(|ui| {
-        ui.label(ui_theme::icon(Icon::Search, 14.0, ui_theme::TEXT_MUTED));
-        ui.add(
-            egui::TextEdit::singleline(filter)
-                .hint_text(t(lang, Key::FilterShortcuts))
-                .desired_width(f32::INFINITY),
-        );
-    });
-    ui.add_space(10.0);
-    let q = filter.trim().to_lowercase();
-    let mut last_group = None;
-    for row in reference_shortcuts() {
-        let label = t(lang, row.label);
-        let group = t(lang, row.group);
-        let chord = chord_text(lang, row.chord);
-        if !q.is_empty()
-            && !label.to_lowercase().contains(&q)
-            && !chord.to_lowercase().contains(&q)
-            && !group.to_lowercase().contains(&q)
-        {
-            continue;
-        }
-        if last_group != Some(row.group) {
-            last_group = Some(row.group);
-            ui.add_space(6.0);
-            ui.label(ui_theme::text_sub(group.to_uppercase()));
-            ui.add_space(4.0);
-        }
-        ui.horizontal(|ui| {
-            ui.set_min_height(22.0);
-            ui.add_enabled(false, egui::Label::new(ui_theme::text_title(label)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !chord.is_empty() {
-                    kbd_chip(ui, chord);
-                }
-            });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(ui_theme::text_sub(format!(
+                "Hack · {font_size:.0} px · line height {line_height:.1} · {shape} cursor"
+            )));
         });
-    }
-}
-
-fn kbd_chip(ui: &mut Ui, text: &str) {
+    });
     egui::Frame::NONE
-        .stroke(Stroke::new(1.0, ui_theme::BORDER))
-        .corner_radius(CornerRadius::same(ui_theme::RADIUS_KBD))
-        .inner_margin(egui::Margin::symmetric(6, 2))
-        .show(ui, |ui| ui.label(ui_theme::text_kbd(text)));
+        .stroke(Stroke::new(ui_theme::STROKE, ui_theme::BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            for (text, color) in [
+                ("PS C:\\Programacion\\Terminal> cargo build --release", TEXT),
+                ("PS C:\\Programacion\\Terminal> git diff --stat src/ui/sidebar.rs", TEXT),
+                ("+ 42  - 7   src/ui/sidebar.rs", Color32::from_rgb(0x3D, 0xDC, 0x97)),
+                ("PS C:\\Programacion\\Terminal> ", TEXT),
+            ] {
+                ui.label(RichText::new(text).font(font.clone()).color(color));
+            }
+        });
 }
 
-fn draw_general(
-    ui: &mut Ui,
-    config: &mut Config,
-    profiles: &[ShellProfile],
-    config_path: &std::path::Path,
-    can_save: bool,
-    dirty: &mut bool,
-    updates: &mut crate::update::UpdateState,
-) -> Option<SettingsAction> {
-    let mut action = None;
-    let lang = config.language;
-    ui.label(ui_theme::text_sub(t(lang, Key::Language).to_uppercase()));
-    let lang_box = egui::ComboBox::from_id_salt("ui_language")
-        .selected_text(i18n::endonym(config.language))
-        .show_ui(ui, |ui| {
-            for choice in [Language::En, Language::Es] {
-                let pick = ui.selectable_value(&mut config.language, choice, i18n::endonym(choice));
-                pointing_hand_on_hover(ui, &pick);
-                if pick.changed() {
-                    *dirty = true;
-                }
-            }
-        });
-    pointing_hand_on_hover(ui, &lang_box.response);
-    ui.add_space(12.0);
-    ui.label(ui_theme::text_sub(t(lang, Key::DefaultProfile).to_uppercase()));
-    let current = config.default_shell.clone();
-    let shell_box = egui::ComboBox::from_id_salt("default_shell")
-        .selected_text(
-            profiles
-                .iter()
-                .find(|p| p.id == current)
-                .map(|p| p.name.as_str())
-                .unwrap_or(&current),
-        )
-        .show_ui(ui, |ui| {
-            for p in profiles {
-                let pick = ui.selectable_value(&mut config.default_shell, p.id.clone(), p.name.as_str());
-                pointing_hand_on_hover(ui, &pick);
-                if pick.changed() {
-                    *dirty = true;
-                }
-            }
-        });
-    pointing_hand_on_hover(ui, &shell_box.response);
-    ui.add_space(12.0);
-    ui.label(ui_theme::text_sub(t(lang, Key::TerminalFont).to_uppercase()));
-    ui.horizontal(|ui| {
-        ui.label(ui_theme::text_title("Hack"));
-        ui.label(ui_theme::text_sub(t(lang, Key::BundledMono)));
-    });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label(ui_theme::text_sub(t(lang, Key::FontSize)));
-        let mut size = config.font_size;
-        let size_resp = ui.add(
-            egui::DragValue::new(&mut size)
-                .range(ui_theme::MIN_TERM_FONT..=ui_theme::MAX_TERM_FONT)
-                .speed(0.25),
+fn nav_row(ui: &mut Ui, icon: Icon, label: &str, badge: Option<usize>, selected: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if selected || resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(8), ui_theme::SURFACE_2);
+    }
+    let ig = ui.painter().layout_no_wrap(
+        icon.codepoint().to_string(),
+        egui::FontId::new(14.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
+        ui_theme::TEXT_MUTED,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5),
+        ig,
+        ui_theme::TEXT_MUTED,
+    );
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        TEXT,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    if let Some(n) = badge {
+        let g = ui.painter().layout_no_wrap(
+            n.to_string(),
+            egui::TextStyle::Small.resolve(ui.style()),
+            ui_theme::TEXT_MUTED,
         );
-        pointing_hand_on_hover(ui, &size_resp);
-        if size_resp.changed() {
-            config.font_size = size;
-            *dirty = true;
-        }
-    });
-    ui.add_space(12.0);
-    let mut confirm_paste = config.confirm_multiline_paste;
-    let paste_toggle = bool_setting(ui, &mut confirm_paste, t(lang, Key::ConfirmMultilinePaste));
-    pointing_hand_on_hover(ui, &paste_toggle);
-    if paste_toggle.changed() {
-        config.confirm_multiline_paste = confirm_paste;
-        *dirty = true;
+        ui.painter().galley(
+            egui::pos2(rect.right() - g.size().x - 10.0, rect.center().y - g.size().y * 0.5),
+            g,
+            ui_theme::TEXT_MUTED,
+        );
     }
-    ui.add_space(6.0);
-    let mut check_updates = config.check_updates;
-    let toggle = bool_setting(ui, &mut check_updates, t(lang, Key::CheckUpdatesStartup));
-    pointing_hand_on_hover(ui, &toggle);
-    if toggle.changed() {
-        config.check_updates = check_updates;
-        *dirty = true;
+    resp.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_jumps_to_the_category_that_has_the_row() {
+        let rows = [
+            (Section::Appearance, "Font size"),
+            (Section::Terminal, "Default profile"),
+        ];
+        assert_eq!(section_for_query(Section::Appearance, "profile", &rows), Section::Terminal);
+        assert_eq!(section_for_query(Section::Terminal, "font", &rows), Section::Appearance);
+        assert_eq!(section_for_query(Section::Appearance, "", &rows), Section::Appearance);
     }
-    ui.add_space(6.0);
-    updates.draw_settings(ui, lang);
-    ui.add_space(12.0);
-    ui.label(ui_theme::text_sub(t(lang, Key::ConfigFile).to_uppercase()));
-    ui.horizontal_wrapped(|ui| {
-        let name = config_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "config.toml".into());
-        ui.label(ui_theme::text_sub(config_path.display().to_string()));
-        let open_fs = ui.button(i18n::fill(lang, Key::OpenNamed, "{name}", &name));
-        pointing_hand_on_hover(ui, &open_fs);
-        if open_fs.clicked() {
-            action = Some(SettingsAction::OpenConfigInExplorer);
-        }
-        let open_view = ui.button(t(lang, Key::ViewInAnkar));
-        pointing_hand_on_hover(ui, &open_view);
-        if open_view.clicked() {
-            action = Some(SettingsAction::OpenConfigInViewer);
-        }
-    });
-    if *dirty && can_save {
-        if let Err(e) = config.save() {
-            log::warn!("settings save failed: {e}");
-        } else {
-            *dirty = false;
-        }
+
+    #[test]
+    fn screenshot_leaf_picks_a_category() {
+        assert_eq!(section_from_leaf("keyboard"), Section::Keyboard);
+        assert_eq!(section_from_leaf("shortcuts"), Section::Keyboard);
+        assert_eq!(section_from_leaf("nope"), Section::Appearance);
     }
-    action
 }

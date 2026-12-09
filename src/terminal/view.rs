@@ -1,4 +1,5 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
+use super::cursor_blink;
 use super::bindings::{ctrl_v_bytes, map_key, KeyAction};
 use super::links::{self, LinkAt};
 use super::resize::{grid_size_for_rect, DEBOUNCE};
@@ -155,6 +156,8 @@ impl TerminalView {
             Some(search) if search.is_open() => (search.hits(), search.active()),
             _ => (&[][..], 0),
         };
+        let window_focused = ui.input(|i| i.focused);
+        let pane_active = focused && response.has_focus() && window_focused;
         paint_grid(
             ui,
             &response,
@@ -164,10 +167,29 @@ impl TerminalView {
             metrics,
             content,
             focused,
+            window_focused,
+            pane_active,
+            config.cursor_blink,
             hits,
             active,
             hover.as_ref().map(|link| (link.row, link.start, link.end)),
         );
+        let snap = session.snapshot();
+        let idle_ms = session
+            .cursor_activity_at()
+            .elapsed()
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        let blink = cursor_blink::cursor_blink_frame(
+            config.cursor_blink,
+            snap.cursor_blinking,
+            pane_active,
+            idle_ms,
+        );
+        if let Some(ms) = blink.schedule_after_ms {
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(ms.max(1)));
+        }
         if let Some(link) = &hover {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             paint_link_tooltip(ui, &response, link, content);
@@ -1370,12 +1392,26 @@ fn paint_grid(
     metrics: CellMetrics,
     content_area: Rect,
     focused: bool,
+    window_focused: bool,
+    pane_active: bool,
+    cursor_blink: bool,
     hits: &[Vec<GridHit>],
     active_hit: usize,
     link: Option<(u16, u16, u16)>,
 ) {
     let colors = session.colors.clone();
+    let idle_ms = session
+        .cursor_activity_at()
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64;
     let grid = session.sync();
+    let blink = cursor_blink::cursor_blink_frame(
+        cursor_blink,
+        grid.cursor_blinking,
+        pane_active,
+        idle_ms,
+    );
     let origin = content_area.min;
     let cell_w = metrics.width;
     let cell_h = metrics.height;
@@ -1398,7 +1434,8 @@ fn paint_grid(
         by_line.entry(row).or_default().push(cell);
     }
 
-    let cursor = host_cursor(grid, &colors, focused && ui.input(|i| i.focused));
+    let cursor = host_cursor(grid, &colors, focused && window_focused)
+        .filter(|_| blink.visible);
     let block_cursor = cursor
         .filter(|c| c.shape == CursorShape::Block)
         .map(|c| c.point);

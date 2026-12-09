@@ -1,4 +1,5 @@
 mod backend;
+mod cursor_blink;
 mod bindings;
 mod links;
 mod osc;

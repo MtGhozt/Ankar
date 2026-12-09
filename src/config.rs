@@ -109,6 +109,9 @@ pub struct Config {
     /// Dim unfocused split panes with a translucent overlay.
     #[serde(default = "default_true")]
     pub dim_inactive_panes: bool,
+    /// Blink the terminal cursor while the window and pane are focused (steady after 10 s idle).
+    #[serde(default = "default_true")]
+    pub cursor_blink: bool,
     /// Ask before a paste that contains a newline (opt-in). "Don't ask again" sets this false.
     #[serde(default)]
     pub confirm_multiline_paste: bool,
@@ -162,6 +165,7 @@ impl Default for Config {
             scrollback_lines: default_scrollback_lines(),
             sidebar_width: default_sidebar_width(),
             dim_inactive_panes: true,
+            cursor_blink: true,
             confirm_multiline_paste: false,
             osc52_write: true,
             check_updates: true,
@@ -423,6 +427,9 @@ sidebar_width = {sidebar_width}
 # Dim unfocused split panes
 dim_inactive_panes = {dim_inactive_panes}
 
+# Blink the terminal cursor while focused (steady after 10 s without input)
+cursor_blink = {cursor_blink}
+
 # Ask before pasting text that contains a newline (opt-in, off by default)
 confirm_multiline_paste = {confirm_multiline_paste}
 
@@ -467,6 +474,7 @@ color = "#8A8A8A"
             scrollback_lines = self.scrollback_lines,
             sidebar_width = self.sidebar_width,
             dim_inactive_panes = self.dim_inactive_panes,
+            cursor_blink = self.cursor_blink,
             confirm_multiline_paste = self.confirm_multiline_paste,
             osc52_write = self.osc52_write,
             check_updates = self.check_updates,
