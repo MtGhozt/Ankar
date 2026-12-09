@@ -8,6 +8,7 @@ mod launchers;
 mod layout;
 mod color_check;
 mod dir_picker;
+mod dotmatrix;
 mod folder_pick;
 mod footer;
 mod gitinfo;

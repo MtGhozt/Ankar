@@ -113,6 +113,9 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
   in the active tab's cwd and optionally sends the line; `sysinfo.rs` loads CPU/RAM/disk on a thread.
 - `i18n.rs` resolves `Key` strings from `language` in config (en/es). Charts in agent usage keep some
   English section titles outside the translated cards.
+- `dotmatrix.rs` is a 5×7 circle font (A–Z, digits, `:.,-/%+!?`, space): no font file, no texture.
+  `paint` / `measure` take a pitch in points. Use them only when the measured height is at least
+  16 px; shorter copy stays an uppercase UI label. Nothing calls it yet.
 
 ## Updates and PATH
 
