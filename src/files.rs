@@ -1,7 +1,7 @@
 use crate::i18n::{self, t, Key, Language};
 use crate::ui_theme::{self, Icon};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontId, Rect, Sense, Ui, Vec2};
+use egui::{Color32, FontId, Key as EKey, Modifiers, Rect, Sense, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -332,9 +332,19 @@ impl FileViewer {
         let mut action = PaneAction::None;
         let highlight = self.highlight_line;
         let pending_jump = self.jump_line;
-        let bg = ui.interact(rect, ui.scope_id().with("viewer_pane"), Sense::click());
-        if bg.clicked() || ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
-            self.pane_focused = true;
+        let pane_id = ui.scope_id().with("viewer_pane");
+        ui.interact(
+            rect,
+            pane_id,
+            Sense::click().union(Sense::focusable_noninteractive()),
+        );
+        if let Some(p) = ui
+            .input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten())
+        {
+            self.pane_focused = rect.contains(p);
+        }
+        if self.pane_focused {
+            ui.memory_mut(|m| m.request_focus(pane_id));
         }
         ui.painter().rect_filled(rect, 0.0, ui_theme::BG);
 
@@ -409,9 +419,35 @@ impl FileViewer {
                 // show_rows pitches by row_h + item_spacing.y. Zero the gap so jump_offset's row_h is the real pitch.
                 child.spacing_mut().item_spacing.y = 0.0;
                 let view_h = child.available_height();
+                let scroll_salt = egui::IdSalt::new(("file_content", &path));
+                let scroll_id = child.make_persistent_id(scroll_salt);
+                let mut scroll_y = egui::scroll_area::State::load(child.ctx(), scroll_id)
+                    .map(|s| s.clamped_offset().y)
+                    .unwrap_or(0.0);
+                if self.pane_focused && ui.memory(|m| m.has_focus(pane_id)) {
+                    child.input_mut(|i| {
+                        if i.key_pressed(EKey::ArrowDown) {
+                            scroll_y += row_h;
+                            i.consume_key(Modifiers::NONE, EKey::ArrowDown);
+                        }
+                        if i.key_pressed(EKey::ArrowUp) {
+                            scroll_y = (scroll_y - row_h).max(0.0);
+                            i.consume_key(Modifiers::NONE, EKey::ArrowUp);
+                        }
+                        if i.key_pressed(EKey::PageDown) {
+                            scroll_y += view_h * 0.9;
+                            i.consume_key(Modifiers::NONE, EKey::PageDown);
+                        }
+                        if i.key_pressed(EKey::PageUp) {
+                            scroll_y = (scroll_y - view_h * 0.9).max(0.0);
+                            i.consume_key(Modifiers::NONE, EKey::PageUp);
+                        }
+                    });
+                }
                 let mut scroll = egui::ScrollArea::both()
-                    .id_salt(("file_content", &path))
-                    .auto_shrink([false, false]);
+                    .id_salt(scroll_salt)
+                    .auto_shrink([false, false])
+                    .vertical_scroll_offset(scroll_y);
                 if let Some(line) = pending_jump.filter(|_| view_h > 0.0) {
                     let row = (line as usize)
                         .saturating_sub(1)

@@ -58,13 +58,15 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Home tab: permanent chip at the far left of the tab bar, before pinned tabs. Label "Home"; no
   close, drag, or archive. Not a shell tab — painting Home never starts ConPTY, and it is omitted
   from `sessions.json` (older saves still load). Midterm surface: local dot-matrix clock (repaint
-  once per minute), time-of-day greeting with the Windows user name, minute tick-ring, rounded
-  prompt row (`user@host ~` + `Ctrl+Shift+K` hint). Enter with a command opens a new tab on the
-  default shell profile in the active tab's cwd (or `C:\`) and sends the line; Enter on a blank
-  line opens that empty tab only. PINNED lists pinned sessions and pinned projects; RECENT lists
-  the other sessions and their projects (same pins as the sidebar). Card subtitle is branch or a
+  once per second), time-of-day greeting with the Windows user name, faint minute tick-ring with
+  a seconds hand, rounded prompt row (`user@host ~` + `Ctrl+Shift+K` hint). Enter with a command
+  opens a new tab on the default shell profile in the active tab's cwd (or `C:\`) and sends the
+  line; Enter on a blank line opens that empty tab only. PINNED lists pinned sessions and pinned
+  projects; RECENT lists the other sessions and their projects (same pins as the sidebar). Project
+  cards are black with a `#262626` outline (hover `#181818`). Card subtitle is branch or a
   relative age, then "1 session" / "N sessions" (idle when empty). Red NEEDS dot on a pinned card
-  when a tab is Waiting. Launcher pills match the sidebar launchers.
+  when a tab is Waiting. Launchers sit in a responsive equal-column grid (~140 px min, 40 px tall,
+  centered 22 px logo + 14 px label); sidebar launchers stay wrapped pills.
   Closing the last terminal tab focuses Home and does not start a shell; a brand-new workspace still
   opens one default shell.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.
@@ -74,6 +76,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Tab bar: double-click renames inline (Enter saves, Esc cancels, empty restores auto naming);
   custom title persists in `sessions.json` and wins over session name and OSC titles. Drag
   reorders within the pinned group or the unpinned group only; order is saved with the tab vec.
+  Tab through Home, session tabs, and tab X: white **1.5 px** focus ring (`ui_theme::FOCUS_STROKE`).
 - Pin a tab from the sidebar or Ctrl+Shift+P: it stays left of every unpinned tab, the tab-bar
   X, middle-click, Ctrl+Shift+W and the sidebar row close do nothing until it is unpinned, and
   the pin survives reorder and restart.
@@ -140,7 +143,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Tied to the tab it was opened in.
 - Header: muted path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X;
   icon hovers use `RADIUS_ROW`; Tab shows the white focus ring on X and ⋮.
-- Esc closes it when the last click was in the viewer.
+- Clicking the viewer takes keyboard focus from the terminal (click the terminal again to type).
+  Esc closes it while the viewer has focus. Arrow keys and Page Up/Page Down scroll the file.
 - syntect highlighting and file reads off the UI thread; line numbers; 256 KB / 5000 lines cap.
   `file:line` links scroll the target line to about the upper third and fade a gray row highlight
   over ~1.5 s. After colouring, the syntax set and theme are dropped on the worker thread (each

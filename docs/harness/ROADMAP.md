@@ -30,7 +30,6 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 
 ## QoL and accessibility
 
-- Visible keyboard focus ring on the tab bar.
 - Viewer pane as a real layout leaf (splits the focused pane, not the whole tab); persist its ratio.
 
 ## Done (prompt 42 — RAM / audit)
@@ -91,7 +90,6 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); see `docs/ram.md` § baseline 2026-12-06.
   Prompt 48 re-ran 3-tab idle (**91.1** MB private, § prompt 48); glow/GL window step (~64 MB on
   the test GPU) has no further cut documented.
-- Esc focus: clicking the viewer does not take keyboard focus from the terminal.
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
 - Group keys are case-sensitive now; collapsed groups saved in lowercase need re-collapsing.
 - Stats AGENTS subline shows "N agents" — no real concurrency metric yet.

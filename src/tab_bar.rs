@@ -225,6 +225,7 @@ pub(crate) fn draw_tab_bar(
 
         let (home_rect, _) = ui.allocate_exact_size(Vec2::new(home_w, track_h), Sense::hover());
         let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &home_resp);
         let home_active = workspace.showing_home;
         let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
         if home_active {
@@ -246,6 +247,7 @@ pub(crate) fn draw_tab_bar(
         );
         if home_resp.clicked() {
             home_clicked = true;
+            home_resp.request_focus();
         }
 
         for (i, tab) in workspace.tabs.iter().enumerate() {
@@ -368,8 +370,10 @@ pub(crate) fn draw_tab_bar(
                 );
             }
 
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
             let close_id = ui.scope_id().with("tab_close").with(tab.id);
             let close_resp = ui.interact(close_rect, close_id, Sense::click());
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &close_resp);
             if show_close {
                 if close_resp.hovered() {
                     ui.painter().rect_filled(
@@ -405,6 +409,7 @@ pub(crate) fn draw_tab_bar(
             } else if resp.clicked() && (tab.pinned || !close_resp.hovered()) {
                 bar_edit.last_click = Some(tab.id);
                 switch_to = Some(i);
+                resp.request_focus();
             }
             if !editing && resp.dragged() && !second_press && !resp.double_clicked() {
                 drag_from = Some(i);
