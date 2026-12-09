@@ -95,7 +95,8 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 - `changes::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
 - Right pane slot: viewer, changes, or stats panel (`stats/` charts and tables).
 - Overlays: palette, inbox panel, zoom toast, colour check, 1 px window outline.
-- Headless: `layout_guard.rs` clip/galley checks for sidebar, tab bar, settings header (TESTING.md).
+- Headless: `layout_guard.rs` panel/galley checks for sidebar (flush column rect, 220/280/340),
+  tab bar, settings header (TESTING.md).
 
 ## Persistence and files on disk
 

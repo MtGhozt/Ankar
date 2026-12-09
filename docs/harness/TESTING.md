@@ -31,9 +31,10 @@ As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
   `search::find_matches/wrap_step`).
 - Panels that are hard to click headlessly (changes pane, inbox): render a few frames with
   `run_ui` and fake state so egui's debug asserts (id clashes, layout) still run.
-- Chrome layout (`layout_guard.rs`): one headless frame per sidebar width (200 / 260 / 320) and
+- Chrome layout (`layout_guard.rs`): one headless frame per sidebar width (**220 / 280 / 340**) and
   window width (900 / 1280) painting real `sidebar::draw`, `tab_bar::draw_tab_bar`, and
-  `settings::draw_settings_header`; assert every shape stays inside its panel clip (1 px),
+  `settings::draw_settings_header`; assert every shape stays inside its **panel** rect (1 px;
+  sidebar pass uses the flush column, not the clip rect alone),
   title-bar tool icons stay inside 16 px boxes, and galleys on the same row do not overlap (1 px).
 - Terminal behaviour: drive `alacritty_terminal` directly with `ansi::Processor` on a `Term`
   and an mpsc event proxy; assert on the events and replies (see backend.rs tests).

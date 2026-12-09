@@ -131,8 +131,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## File viewer
 
-- Clicking a file (tree click, tree menu Open, or a changes card) opens a read-only pane right of the terminal
-  (50/50, draggable divider), reusing the open pane. Tied to the tab it was opened in.
+- Clicking a file (tree click, tree menu Open, a changes card, or a file in the Files sidebar while
+  Home is focused) opens a read-only pane right of the terminal (50/50, draggable divider),
+  reusing the open pane. Home uses the last active terminal tab (`layout::home_file_viewer_tab_index`).
+  Tied to the tab it was opened in.
 - Header: muted path, ⋮ menu (Maximize/Restore pane, Copy file path, Reveal in Explorer), X;
   icon hovers use `RADIUS_ROW`; Tab shows the white focus ring on X and ⋮.
 - Esc closes it when the last click was in the viewer.

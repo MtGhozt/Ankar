@@ -51,27 +51,34 @@ Filter pills use the UI font with **label + count** (e.g. **All 3**), wrap to mu
 
 Title tabs are width-to-title pills (`TAB_PILL_MIN` 72 … `TAB_PILL_MAX` 220) in one centered `#111` track sized to the tab cluster (no extra empty dark pill); truncated titles ellipsis, then marquee on hover; **+** lives inside the track.
 
+## Sidebar column anatomy
+
+The column is flush to the window (`SURFACE_1`, **1 px** `BORDER` against the pane), width **220–420** px (persisted). No inset card and no **SESSIONS** section title.
+
+- **Top row:** Sessions / Files pill and the hide control (tooltip closes the whole sidebar).
+- **New session:** full-width outline pill (pen, label, chord hint shrinks then drops when tight); folder segment opens the directory picker; right-click **New session in folder**; profile menu via Ctrl+Shift+N.
+- **Search:** underline field, Ctrl+Shift+L; filter pills All / Waiting / Working (UI label + count), wrap, then count-only when narrow.
+- **List:** dim uppercase UI **project** headers with a chevron (not dot-matrix). **Pinned** first; rows scroll in the column.
+- **Bottom:** wrapping launcher pills (logo + name, **~20 px** logos, same atlas as Home; faint when not installed). **Archived** footer (chevron, label, count) opens the slide-up drawer.
+
 ## Sidebar row anatomy
 
 Session rows are **40 px** tall (`ROW_H`). Archived rows use the same geometry.
 
 ```
 [ 6px inset bg, RADIUS_ROW 6 ]
-|←10.67→|[ 26.7 icon box, 18 glyph ]|←~4→| title (ellipsis)     | pin / archive / status (hover) |
-        |                            | subtitle (cwd / status)  | centred on one baseline       |
+|←pad→|[ ~20 logo ]|←gap→| title (ellipsis)              | pin / archive (hover) / status |
+      |              | subtitle e.g. 2m · working        |                              |
 ```
 
-- **Icon:** agent logo or `FONT_ICONS` glyph, centered in the 26.7 box; text starts at **42.67** px from the left edge.
-- **Subtitle:** 11 px-class UI (`SIZE_UI_SMALL`); agent tabs show a dim cwd or a red **NEEDS** waiting line; plain shells show cwd in `TEXT_MUTED`.
-- **Row actions** (right): pin, archive, and status share one vertical centre and fixed gap; shown on hover (status always). **Working** = three small static dots; **Waiting** = filled 3.5 px `NEEDS` circle; **Idle** = filled `TEXT_FAINT`; **Exited** = hollow `TEXT_FAINT` ring. Not the footer dot-matrix word.
-- **Hover / selected:** background inset 6 px from the row sides; selected uses `ROW_SELECTED`, hover `ROW_HOVER`.
-- **SESSIONS** section title: small measured dot-matrix (~16 px tall). **Project** group headers: dim uppercase UI font (`TEXT_MUTED`).
-- **Filter row:** UI-font pills (label + count), same as table above.
-- **Launcher strip:** coloured Home-style logos in square pills (up to 16 px), not 7×7 monochrome bitmaps; missing installs stay faint.
+- **Logo:** agent atlas entry or fallback glyph, **~20 px** on the left; title ellipsizes beside it.
+- **Subtitle:** 11 px-class UI (`SIZE_UI_SMALL`): `{age} ·` + activity (`working`, `idle`, `waiting`, `done`, `exited (code)`), or cwd when that reads better; waiting lines may use **NEEDS**.
+- **Row actions** (right): pin and archive on hover; status glyph always (vertically centred). **Working** = three static dots; **Waiting** = filled 3.5 px **NEEDS** circle; **Idle** = **TEXT_FAINT** dot; **Exited** = hollow **TEXT_FAINT** ring. Not the footer dot-matrix word.
+- **Hover / selected:** background inset 6 px from the row sides; selected `ROW_SELECTED`, hover `ROW_HOVER`.
 
 ## Title-bar tool icons
 
-Vector strokes (not dot-matrix): **settings** = tick-ring gear, **agent usage** = dotted bar chart, **inbox** = bell. **1.5 px** stroke (`BAR_ICON_STROKE`), **16 px** inner box, default `TEXT_MUTED`, hover `TEXT` (`#EDEDED`). Inbox keeps a red dot when it has notifications.
+Vector strokes (not dot-matrix): **settings** = tick-ring gear, **agent usage** = dotted bar chart, **inbox** = redrawn bell (bow + clapper). **1.5 px** stroke (`BAR_ICON_STROKE`), **16 px** inner box, default `TEXT_MUTED`, hover `TEXT` (`#EDEDED`). Inbox keeps a red dot when it has notifications.
 
 ## Dot-matrix glyph rules
 

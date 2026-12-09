@@ -4,6 +4,18 @@ Digest for agents. User-facing history: `CHANGELOG.md` at the repo root.
 
 ## [Unreleased]
 
+### Prompt 48
+
+- **Sidebar:** flush `#111` column; top row Sessions/Files pill and hide toggle; full-width **New session**
+  pill with directory picker; no **SESSIONS** title; ~20 px row logos; `2m · working` subtitles;
+  hover pin/archive; wrapping launcher pills (logo + name); **Archived** drawer. `docs/sidebar.md`
+  checklist (all items ticked).
+- **Layout guard:** sidebar overflow checked against the flush **panel** rect (220 / 280 / 340), not the
+  clip rect alone (`sidebar_content_stays_inside_the_panel`).
+- **Home / chrome:** opening a file from Home Files routes the viewer via `home_file_viewer_tab_index`;
+  inbox bell redrawn; logo/footer edge spacing.
+- **RAM** (`docs/ram.md` § prompt 48): 3 PowerShell tabs idle **91.1** MB Private.
+
 ### Prompt 42
 
 - **RAM / binary** (`docs/ram.md`): release Private MB Home 80.5, 1 tab 83.6, 3 tabs 96.3, 10 tabs

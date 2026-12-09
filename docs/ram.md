@@ -253,3 +253,16 @@ Notes:
 
 - Vs § baseline 2026-12-06: Home **80.5** → **90.5** private (+10 MB band; extra chrome/state vs strict Home protocol). 3 tabs **96.3** → **94.5** (−1.8 MB). Vs prompt 45 step 6 opportunistic reading (**91.4** private, 0% CPU): three-tab private is in the same band.
 - Focused vs unfocused CPU was not split for this pass.
+
+## Sidebar rebuild (2026-12-09, prompt 48 step 6)
+
+Same counters as § baseline 2026-12-06: `Get-Process ankar` Private / WS. `cargo build --release`, `target\release\ankar.exe` **12,727,296** bytes. Isolated `%TEMP%\ankar-p48-ram\Roaming\ankar` config (`check_updates = false` via `$env:APPDATA`), `--window-size=1280x800`, **~30 s** idle before each read. Three PowerShell tabs: default shell plus **Ctrl+Shift+T** twice (SendKeys with the window foregrounded; shell count not verified in Task Manager). Not verified by eye.
+
+| Scenario | ankar Private | ankar WS |
+|---|---:|---:|
+| 3 PowerShell tabs idle | 91.1 | 79.9 |
+
+Notes:
+
+- Under the **&lt; 100 MB** Private goal for 3 tabs (vs § baseline **96.3** and prompt 46 **94.5**).
+- Home-only and split focused/unfocused CPU were not re-measured in this pass.

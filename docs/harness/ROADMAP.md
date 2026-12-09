@@ -54,6 +54,14 @@ Open work, most important first. Remove items when done (and add them to FEATURE
   centred row actions. Title bar cluster track, tab marquee, vector 16 px tool icons. Settings
   measured header and off toggles. `layout_guard.rs` headless clip/galley guard. Not verified by eye.
 
+## Done (prompt 48 — sidebar rebuild)
+
+- Flush sidebar shell (Sessions/Files + hide, New session pill + picker, no **SESSIONS** title,
+  ~20 px logos, `2m · working` subtitles, launcher pills with names, Archived drawer).
+  `layout_guard` sidebar pass uses the panel rect (220/280/340). Files-from-Home viewer routing,
+  bell icon, edge spacing. `docs/sidebar.md` checklist; `docs/ram.md` § prompt 48 idle 3-tab
+  reading. Not verified by eye.
+
 ## Done (prompt 43 — idle CPU / RAM / links)
 
 - Unfocused and minimized idle CPU ~0% (job completion port, no idle repaint timer;
@@ -81,7 +89,7 @@ Open work, most important first. Remove items when done (and add them to FEATURE
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
 - RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); see `docs/ram.md` § baseline 2026-12-06.
-  Prompt 46 re-ran Home / 3-tab private on release (§ prompt 46); glow/GL window step (~64 MB on
+  Prompt 48 re-ran 3-tab idle (**91.1** MB private, § prompt 48); glow/GL window step (~64 MB on
   the test GPU) has no further cut documented.
 - Esc focus: clicking the viewer does not take keyboard focus from the terminal.
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).

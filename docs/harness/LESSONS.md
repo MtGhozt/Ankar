@@ -106,3 +106,11 @@ Keep the `New-Item dist` step before makensis in `release.yml`. Never point `Out
 Prompt 47 shipped sidebar and title-bar polish; `cargo test` was green but filter pills, icons, and settings header still drew past panel clips in the real window.
 
 After chrome layout changes, add or extend `src/layout_guard.rs` (shapes inside clip rects, galley non-overlap, 16 px title-bar icon boxes) and run it in the gate.
+
+## 2026-12-09 — Clip-rect layout checks hid overflow; measure against the panel rect
+
+Prompt 48 flush sidebar chrome drew past the card while `layout_guard` stayed green.
+
+The sidebar column clip is not the same as the flush panel rect; comparing widgets to `clip_rect` misses overflow in the gutter.
+
+Measure sidebar shapes, widgets, and galleys against the panel rect (widths **220 / 280 / 340** in `sidebar_content_stays_inside_the_panel`).
