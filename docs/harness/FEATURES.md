@@ -144,7 +144,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   git-branch icon + branch, file icon + changed files with +N in white and -N dim.
 - Chips sit in a block about 8 px above the window bottom, with about 6 px padding and a
   `CHROME_DIVIDER` top border. Popups (cd picker, branch menu) open upward and stay on screen.
-- The shown cwd follows the live shell (prompt OSC 7 / 9;9, or the window title). A picker cd shows that folder immediately and stays
+- The shown cwd is last OSC 7 / 9;9 (or title path), else the directory the pane was spawned in — chips stay while the session lives, including fullscreen TUIs that stop reporting cwd. A picker cd shows that folder immediately and stays
   until the shell reports a new path (or a different picker cd). Repeat picker cds within about
   a second are ignored.
 - The cwd chip opens the picker: "Search directories...", ".. (Parent Directory)", folders then

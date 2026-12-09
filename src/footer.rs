@@ -50,6 +50,11 @@ pub fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// Best directory for the footer: last OSC 7 report from the shell, else the launch directory.
+pub fn footer_cwd<'a>(last_osc7: Option<&'a Path>, launch_cwd: &'a Path) -> &'a Path {
+    last_osc7.unwrap_or(launch_cwd)
+}
+
 fn plain(text: &str, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     append(&mut job, text, color);
@@ -435,5 +440,13 @@ mod tests {
         assert_eq!(display_cwd(home, Some(home)), "~");
         assert_eq!(display_cwd(Path::new(r"D:\work"), Some(home)), r"D:\work");
         assert_eq!(display_cwd(Path::new(r"C:\Users\Matiasx"), Some(home)), r"C:\Users\Matiasx");
+    }
+
+    #[test]
+    fn footer_cwd_prefers_osc7_then_launch() {
+        let launch = Path::new(r"C:\repo");
+        let live = Path::new(r"C:\repo\pkg");
+        assert_eq!(footer_cwd(Some(live), launch), live);
+        assert_eq!(footer_cwd(None, launch), launch);
     }
 }

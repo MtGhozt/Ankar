@@ -311,7 +311,12 @@ impl AnkarApp {
             return (None, true);
         };
         let (tab_id, pane_id) = (tab.id, tab.focused_pane);
-        let Some(reported) = tab.cwd.clone() else {
+        let reported = tab
+            .sessions
+            .get(&pane_id)
+            .map(|s| footer::footer_cwd(s.cwd().as_deref(), s.launch_cwd()).to_path_buf())
+            .or_else(|| tab.cwd.clone());
+        let Some(reported) = reported else {
             if self.pending_matches(tab_id, pane_id) {
                 self.pending_cd = None;
             }
@@ -594,9 +599,11 @@ impl eframe::App for AnkarApp {
         {
             let mut cwd_dirty = false;
             for tab in &mut self.workspace.tabs {
-                let Some(new_cwd) = tab.sessions.get(&tab.focused_pane).and_then(|s| s.cwd()) else {
+                let Some(session) = tab.sessions.get(&tab.focused_pane) else {
                     continue;
                 };
+                let new_cwd =
+                    footer::footer_cwd(session.cwd().as_deref(), session.launch_cwd()).to_path_buf();
                 if tab.cwd.as_ref() != Some(&new_cwd) {
                     // The sidebar group follows the shell (OSC 7) into another project.
                     tab.project_key = persist::project_key_for(Some(&new_cwd));
@@ -840,26 +847,29 @@ impl eframe::App for AnkarApp {
         if self.workspace.tabs.is_empty() {
             self.workspace.showing_home = true;
         }
-        let shell_tab = if self.workspace.showing_home {
-            None
-        } else {
-            self.workspace
+        let show_shell_footer = !self.workspace.showing_home
+            && self
+                .workspace
                 .active_tab()
-                .filter(|t| t.command.is_none() && t.detected.is_none())
-                .map(|t| t.cwd.clone())
-        };
-        if shell_tab.is_some() != self.last_footer_shown {
-            self.last_footer_shown = shell_tab.is_some();
+                .is_some_and(|t| t.command.is_none() && t.detected.is_none());
+        if show_shell_footer != self.last_footer_shown {
+            self.last_footer_shown = show_shell_footer;
             resize_now(&mut self.workspace);
         }
-        if let Some(cwd) = shell_tab {
+        if show_shell_footer {
             egui::Panel::bottom("shell_footer")
                 .exact_size(footer::FOOTER_H)
                 .frame(Frame::NONE.fill(ui_theme::BG))
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
-                    let display = shown_cwd.as_deref().or(cwd.as_deref());
+                    let display = shown_cwd.as_deref().or_else(|| {
+                        self.workspace.active_tab().and_then(|t| {
+                            t.sessions
+                                .get(&t.focused_pane)
+                                .map(|s| s.launch_cwd())
+                        })
+                    });
                     let shell_status = self.workspace.active_tab().map(|t| t.status);
                     match self.footer.draw(
                         ui,

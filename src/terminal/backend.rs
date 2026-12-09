@@ -15,7 +15,7 @@ use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, CursorStyle, NamedColor, Rgb};
 use egui::Context;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -331,6 +331,8 @@ pub struct TerminalSession {
     visible: Arc<AtomicBool>,
     /// Latest absolute directory from OSC title (shell integration).
     cwd: Arc<Mutex<Option<PathBuf>>>,
+    /// Working directory this pane was spawned in (footer fallback when OSC 7 goes quiet).
+    launch_cwd: PathBuf,
     /// Latest non-cwd window title (agent activity).
     activity: Arc<Mutex<Option<String>>>,
     /// Latest OSC 7501 agent report (state / session id / title).
@@ -414,6 +416,10 @@ impl TerminalSession {
             .map_err(|e| anyhow::anyhow!("failed to open PTY for {program}: {e}"))?;
 
         let agent = Arc::new(Mutex::new(AgentInfo::default()));
+        let launch_cwd = cwd
+            .clone()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from(r"C:\"));
         let cwd_state = Arc::new(Mutex::new(cwd.clone()));
         let cwd_flag = cwd_state.clone();
         #[cfg(windows)]
@@ -613,6 +619,7 @@ impl TerminalSession {
             bell,
             visible,
             cwd: cwd_state,
+            launch_cwd,
             activity: activity_state,
             agent,
             exit_code: exit_code_state,
@@ -637,11 +644,13 @@ impl TerminalSession {
     pub fn restart(&mut self, ctx: &Context) {
         let program = self.program.clone();
         let args = self.args.clone();
+        let launch_cwd = self.launch_cwd.clone();
         let cwd = self.cwd();
         let id = self.id;
         let scrollback = self.scrollback_lines;
         match Self::spawn(id, ctx.clone(), &program, &args, cwd, scrollback) {
             Ok(mut fresh) => {
+                fresh.launch_cwd = launch_cwd;
                 fresh.suppress_enter = true;
                 *self = fresh;
             }
@@ -724,6 +733,10 @@ impl TerminalSession {
 
     pub fn cwd(&self) -> Option<PathBuf> {
         self.cwd.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn launch_cwd(&self) -> &Path {
+        &self.launch_cwd
     }
 
     pub fn activity(&self) -> Option<String> {

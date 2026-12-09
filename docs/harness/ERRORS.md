@@ -202,6 +202,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** Stale cwd in chrome; `src/shell.rs`, `terminal/osc.rs`, `terminal/backend.rs` prompt/cwd reporting.
 
+## 2026-12-08 — Footer path and branch vanish under fullscreen TUIs
+
+**Symptom:** In a plain shell tab, the footer cwd and branch chips disappeared while OpenCode or another alt-screen TUI ran.
+
+**Cause:** The footer panel only mounted when `tab.cwd` was set; the chip path relied on fresh OSC 7 updates with no fallback to the pane's launch directory.
+
+**Fix:** Keep the footer for live shell tabs; `footer::footer_cwd` uses last reported OSC 7 cwd or `TerminalSession::launch_cwd`; git polling follows that path.
+
+**If it comes back:** Blank footer under TUIs; `footer::footer_cwd`, `footer.rs` tests, `app.rs` shell footer panel, `terminal/backend.rs` `launch_cwd`.
+
 ## 2026-12-05 — Ctrl+click link tooltip at top of pane
 
 **Symptom:** Link URL tooltips for Ctrl+click hovered rows appeared pinned to the top of the pane instead of beside the row.
