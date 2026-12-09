@@ -55,12 +55,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Home tab: permanent chip at the far left of the tab bar, before pinned tabs. Label "Home"; no
   close, drag, or archive. Not a shell tab — painting Home never starts ConPTY, and it is omitted
-  from `sessions.json` (older saves still load). Fastfetch-style surface, top-left: Braille dragon
-  art left, `user@host` and system rows right (cached background read, ↻ refresh; memory and disk
-  show used/total with a percent). Eight-by-eight ANSI swatches from the terminal palette. A prompt
-  line under the block, baseline-aligned with the `user@host:~$` label: Enter with a command opens
-  a new tab on the default shell profile in the
-  active tab's cwd (or `C:\`) and sends the line; Enter on a blank line opens that empty tab only.
+  from `sessions.json` (older saves still load). Midterm surface: local dot-matrix clock (repaint
+  once per minute), time-of-day greeting with the Windows user name, minute tick-ring, rounded
+  prompt row (`user@host ~` + `Ctrl+Shift+K` hint). Enter with a command opens a new tab on the
+  default shell profile in the active tab's cwd (or `C:\`) and sends the line; Enter on a blank
+  line opens that empty tab only. PINNED / RECENT project cards (branch · sessions or idle; red
+  NEEDS dot on pinned when a tab is Waiting) and launcher pills match the sidebar launchers.
   Closing the last terminal tab focuses Home and does not start a shell; a brand-new workspace still
   opens one default shell.
 - Tabs with split panes (Ctrl+Shift+D / E), focus with Alt+arrows, close with Ctrl+Shift+W.

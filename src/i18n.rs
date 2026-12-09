@@ -71,6 +71,7 @@ pub enum Key {
     MissingName,
     Home,
     Refresh,
+    #[allow(dead_code)]
     Terminal,
     NewTabChord,
     Maximize,
@@ -196,6 +197,11 @@ pub enum Key {
     StatsColTasks,
     StatsColTime,
     ConfirmMultilinePaste,
+    HomeRecent,
+    HomeGoodMorning,
+    HomeGoodAfternoon,
+    HomeGoodEvening,
+    HomeSessions,
 }
 
 #[cfg(test)]
@@ -355,6 +361,11 @@ const ALL: &[Key] = &[
     Key::StatsColTasks,
     Key::StatsColTime,
     Key::ConfirmMultilinePaste,
+    Key::HomeRecent,
+    Key::HomeGoodMorning,
+    Key::HomeGoodAfternoon,
+    Key::HomeGoodEvening,
+    Key::HomeSessions,
 ];
 
 impl Key {
@@ -609,6 +620,20 @@ fn row(key: Key) -> (&'static str, &'static str) {
             "Confirm multiline paste",
             "Confirmar al pegar varias líneas",
         ),
+        Key::HomeRecent => ("Recent", "Recientes"),
+        Key::HomeGoodMorning => (
+            "GOOD MORNING, {name}",
+            "BUENOS DÍAS, {name}",
+        ),
+        Key::HomeGoodAfternoon => (
+            "GOOD AFTERNOON, {name}",
+            "BUENAS TARDES, {name}",
+        ),
+        Key::HomeGoodEvening => (
+            "GOOD EVENING, {name}",
+            "BUENAS NOCHES, {name}",
+        ),
+        Key::HomeSessions => ("{count} sessions", "{count} sesiones"),
     }
 }
 
@@ -647,7 +672,7 @@ mod tests {
     #[test]
     fn every_key_has_en_and_es() {
         assert_eq!(
-            Key::ConfirmMultilinePaste as usize + 1,
+            Key::HomeSessions as usize + 1,
             Key::all().len(),
             "Key::all must list every variant"
         );

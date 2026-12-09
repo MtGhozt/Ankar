@@ -2,35 +2,20 @@
 //! Painting this does not start a ConPTY. A PTY starts only when the prompt submits.
 
 use crate::config::Config;
-use crate::i18n::{t, Key};
-use crate::layout::Workspace;
+use crate::dotmatrix;
+use crate::i18n::{fill, t, Key, Language};
+use crate::layout::{SessionStatus, Workspace};
+use crate::logos::LogoAtlas;
 use crate::sysinfo::Snapshot;
-use egui::{Color32, CornerRadius, Sense};
-
-/// Braille Ankar dragon. Every character is U+2800..U+28FF; do not trim.
-const MARK: &[&str] = &[
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⣀⡤⠴⠊⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣤⣶⣶⠿⣿⣭⡁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⠖⠛⠋⠉⠉⠛⠳⡝⣧⠀⠀⠀⠀⠀⠀⣀⡀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡴⠋⠀⠀⠀⠀⠀⠀⠀⠀⠻⢾⢧⣀⣀⣠⠖⠋⣩⣍⡳⣄",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⠖⠋⢀⣠⠶⠚⠛⠛⠛⠒⠒⠀⠀⠀⠳⣭⣭⡤⠂⠚⠀⠀⠹⣾",
-    "⠀⠀⠀⠀⠀⢀⡤⠖⠋⠀⢀⡴⠋⣀⡴⠚⠛⢦⠀⠀⠀⠀⠀⠀⠀⠀⠉⠀⠀⠀⠀⠀⠀⣿",
-    "⣀⣠⡤⠖⠋⠉⠀⠀⠀⢀⣡⠴⡋⠁⠀⠀⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇",
-    "⠙⠲⢦⡤⠤⢤⠤⠶⠚⠉⠀⠀⠘⠦⠀⠀⠀⠈⠂⠀⠀⣠⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇",
-    "⠀⠀⠀⠙⠢⠼⣇⣀⠀⠀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣆⠃⠀⠀⠀⢸⡄⠀⠀⠀⠀⠀⡇",
-    "⠀⠀⠀⠀⠀⠀⠀⠉⠻⢭⣉⡑⠄⠀⠀⠀⣀⣀⣀⣀⣠⠟⠀⠀⠀⢘⡼⠁⠀⠀⠀⠀⢀⡇",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠉⠛⠻⣅⢬⡁⠤⠀⠀⠀⠀⢀⣰⣸⠁⠀⠀⠀⠀⠀⣸⠁",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⣧⠴⠶⠶⠂⣀⡴⢟⡵⠋⠀⠀⠀⠀⣠⠖⠁⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⣼⣿⣶⣴⣿⢳⠏⠀⠀⠀⠀⡠⠞⠁⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢻⣿⡿⠟⢫⢇⡞⠀⠀⠀⣠⠞⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠈⠀⢀⡞⠀⠀⢀⡴⠁⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⡇⣠⠔⠋⠀⢀⡴⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠉⠁⠀⡤⠚⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢦⣀⡼⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-];
+use crate::ui_theme::{self, Icon};
+use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Sense, Stroke, Ui, Vec2};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
 
 /// Key/value rows. Battery is omitted when the machine has none.
 /// `None` (first read still running) yields "—" for every value.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn info_rows(snap: Option<&Snapshot>) -> Vec<(&'static str, String)> {
     let text = |get: fn(&Snapshot) -> &str| snap.map(get).unwrap_or("—").to_string();
     let mut rows = vec![
@@ -55,8 +40,6 @@ pub fn info_rows(snap: Option<&Snapshot>) -> Vec<(&'static str, String)> {
     rows
 }
 
-/// `None` opens a plain shell (no bytes). Otherwise the typed line plus CR.
-/// ConPTY Enter is CR, the same byte the terminal key bindings send.
 fn command_bytes(line: &str) -> Option<Vec<u8>> {
     if line.trim().is_empty() {
         None
@@ -67,166 +50,515 @@ fn command_bytes(line: &str) -> Option<Vec<u8>> {
     }
 }
 
+#[derive(Clone)]
+struct ProjectCard {
+    name: String,
+    subline: String,
+    needs: bool,
+}
+
 pub fn draw(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
     config: &Config,
+    logos: &mut LogoAtlas,
     pause_prompt_focus: bool,
 ) {
     ui.painter()
-        .rect_filled(ui.max_rect(), CornerRadius::ZERO, crate::ui_theme::BG);
+        .rect_filled(ui.max_rect(), CornerRadius::ZERO, ui_theme::BG);
+
+    let (hour, minute, second) = local_hms();
+    let delay = Duration::from_secs(u64::from(60_u32.saturating_sub(second).max(1)));
+    ui.ctx().request_repaint_after(delay);
 
     let snap = crate::sysinfo::snapshot();
     let host = snap
         .as_ref()
         .map(|s| s.user_host.clone())
         .unwrap_or_else(|| "—".into());
-    let rows = info_rows(snap.as_ref());
-    let size = crate::ui_theme::term_font_size();
+    let prompt_host = prompt_label(&host);
 
     let full = ui.max_rect();
     let content = egui::Rect::from_min_max(
-        full.min + egui::vec2(16.0, 16.0),
-        egui::pos2(
-            (full.right() - 16.0).max(full.left() + 16.0),
-            (full.bottom() - 8.0).max(full.top() + 16.0),
-        ),
+        full.min + Vec2::splat(24.0),
+        full.max - Vec2::new(24.0, 16.0),
     );
     let mut page = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(content)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    egui::ScrollArea::both()
-        .id_salt("home_fetch")
+
+    egui::ScrollArea::vertical()
+        .id_salt("home_scroll")
         .auto_shrink([false, false])
         .show(&mut page, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            fetch_header(ui, &host, size);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 28.0;
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for line in MARK {
-                        line_label(ui, line, size, crate::ui_theme::TEXT);
-                    }
-                });
-                paint_specs(ui, &host, &rows, size, config);
-            });
-            prompt_line(ui, workspace, &host, size, pause_prompt_focus);
+            ui.spacing_mut().item_spacing.y = 20.0;
+            paint_hero(ui, config.language, hour, minute, content.width());
+            prompt_row(ui, workspace, &prompt_host, pause_prompt_focus);
+            let (pinned, recent) = project_cards(workspace, config);
+            section_header(ui, &t(config.language, Key::Pinned).to_uppercase());
+            card_grid(ui, workspace, &pinned, true, content.width());
+            section_header(ui, &t(config.language, Key::HomeRecent).to_uppercase());
+            card_grid(ui, workspace, &recent, false, content.width());
+            ui.add_space(8.0);
+            launcher_row(ui, workspace, config, logos);
         });
-    // The cache does not change again until a refresh finishes. Poll only then.
-    if snap.is_none() || crate::sysinfo::busy() {
-        crate::window_watch::wake_after(ui.ctx(), std::time::Duration::from_millis(300));
+}
+
+fn local_hms() -> (u32, u32, u32) {
+    #[cfg(windows)]
+    {
+        use std::mem::MaybeUninit;
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        unsafe {
+            let mut st = MaybeUninit::<SYSTEMTIME>::uninit();
+            GetLocalTime(st.as_mut_ptr());
+            let st = st.assume_init();
+            (st.wHour as u32, st.wMinute as u32, st.wSecond as u32)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (0, 0, 0)
     }
 }
 
-fn fetch_header(ui: &mut egui::Ui, host: &str, size: f32) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        line_label(ui, host, size, crate::ui_theme::TEXT);
-        line_label(ui, ":~$ ", size, crate::ui_theme::TEXT_MUTED);
-        line_label(ui, "ankarfetch", size, crate::ui_theme::TERM_FG);
-    });
+fn windows_user_upper() -> String {
+    std::env::var("USERNAME")
+        .unwrap_or_else(|_| String::from("USER"))
+        .to_ascii_uppercase()
 }
 
-fn paint_specs(
-    ui: &mut egui::Ui,
-    host: &str,
-    rows: &[(&str, String)],
-    size: f32,
-    config: &Config,
+fn greeting_key(hour: u32) -> Key {
+    match hour {
+        0..=11 => Key::HomeGoodMorning,
+        12..=16 => Key::HomeGoodAfternoon,
+        _ => Key::HomeGoodEvening,
+    }
+}
+
+fn prompt_label(user_host: &str) -> String {
+    let tilde = user_host.find('@').map_or(user_host, |i| &user_host[..i]);
+    let machine = user_host
+        .split_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or("localhost");
+    format!("{tilde}@{machine} ~")
+}
+
+fn paint_hero(ui: &mut Ui, lang: Language, hour: u32, minute: u32, content_w: f32) {
+    let dot_px = (content_w * 0.052).clamp(3.5, 6.5);
+    let greet_px = (dot_px * 0.38).clamp(2.0, 3.0);
+    let clock = format!("{hour:02}:{minute:02}");
+    let name = windows_user_upper();
+    let greeting = fill(lang, greeting_key(hour), "{name}", &name);
+    let greet_ascii = greeting
+        .chars()
+        .all(|c| c.is_ascii() && (c.is_ascii_uppercase() || c.is_ascii_digit() || " ,.-+'!?".contains(c)));
+
+    let row = ui.available_rect_before_wrap();
+    let greet_h = if greet_ascii {
+        dotmatrix::measure(&greeting, greet_px).y
+    } else {
+        ui_theme::SIZE_UI + 2.0
+    };
+    let hero_h = dotmatrix::measure(&clock, dot_px).y + greet_h + 12.0;
+    let ring_r = (hero_h * 0.55).clamp(48.0, 88.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), hero_h.max(ring_r * 2.0)), Sense::hover());
+    let painter = ui.painter();
+
+    let x = rect.left();
+    let mut y = rect.top();
+    dotmatrix::paint(painter, egui::pos2(x, y), &clock, dot_px, ui_theme::TEXT);
+    y += dotmatrix::measure(&clock, dot_px).y + 8.0;
+    if greet_ascii {
+        dotmatrix::paint(painter, egui::pos2(x, y), &greeting, greet_px, ui_theme::TEXT_MUTED);
+    } else {
+        painter.text(
+            egui::pos2(x, y),
+            Align2::LEFT_TOP,
+            &greeting,
+            FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+            ui_theme::TEXT_MUTED,
+        );
+    }
+
+    let center = egui::pos2(rect.right() - ring_r - 8.0, rect.center().y);
+    ui_theme::paint_tick_ring(
+        painter,
+        center,
+        ring_r,
+        minute,
+        ui_theme::TEXT_FAINT,
+        ui_theme::TEXT,
+    );
+}
+
+fn section_header(ui: &mut Ui, title: &str) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::hover());
+    let painter = ui.painter();
+    painter.text(
+        rect.left_top() + Vec2::new(0.0, 1.0),
+        Align2::LEFT_TOP,
+        title,
+        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        ui_theme::TEXT_MUTED,
+    );
+    let y = rect.bottom() - 2.0;
+    ui_theme::paint_dotted_divider(painter, y, rect.left()..rect.right(), ui_theme::TEXT_FAINT);
+    ui.add_space(10.0);
+}
+
+fn project_group_key(project_key: &str) -> String {
+    if project_key.is_empty() || project_key == "(no project)" {
+        return "C:".into();
+    }
+    let path = Path::new(project_key);
+    if let Some(name) = path.file_name() {
+        return name.to_string_lossy().into_owned();
+    }
+    match path.components().next() {
+        Some(std::path::Component::Prefix(p)) => p.as_os_str().to_string_lossy().into_owned(),
+        _ => "C:".into(),
+    }
+}
+
+#[derive(Clone)]
+struct ProjAgg {
+    repo_path: Option<String>,
+    sessions: usize,
+    waiting: bool,
+}
+
+fn project_cards(workspace: &Workspace, config: &Config) -> (Vec<ProjectCard>, Vec<ProjectCard>) {
+    let mut by_name: BTreeMap<String, ProjAgg> = BTreeMap::new();
+    for tab in &workspace.tabs {
+        let name = project_group_key(&tab.project_key);
+        let e = by_name.entry(name).or_insert(ProjAgg {
+            repo_path: None,
+            sessions: 0,
+            waiting: false,
+        });
+        e.sessions += 1;
+        if tab.status == SessionStatus::Waiting {
+            e.waiting = true;
+        }
+        if e.repo_path.is_none() && tab.project_key != "(no project)" {
+            e.repo_path = Some(tab.project_key.clone());
+        }
+    }
+
+    let subline = |agg: &ProjAgg, lang: Language| -> String {
+        if agg.sessions == 0 {
+            return t(lang, Key::Idle).to_ascii_lowercase();
+        }
+        let sessions =
+            fill(lang, Key::HomeSessions, "{count}", &agg.sessions.to_string());
+        let branch = agg
+            .repo_path
+            .as_deref()
+            .and_then(|p| crate::gitinfo::branch(Path::new(p)))
+            .unwrap_or_else(|| "—".into());
+        format!("{branch} · {sessions}")
+    };
+
+    let lang = config.language;
+    let mut pinned = Vec::new();
+    for name in &config.pinned_projects {
+        let agg = by_name.get(name.as_str()).cloned().unwrap_or(ProjAgg {
+            repo_path: None,
+            sessions: 0,
+            waiting: false,
+        });
+        pinned.push(ProjectCard {
+            name: name.clone(),
+            subline: subline(&agg, lang),
+            needs: agg.waiting,
+        });
+    }
+    let mut recent = Vec::new();
+    for (name, agg) in &by_name {
+        if config.pinned_projects.iter().any(|p| p == name) {
+            continue;
+        }
+        recent.push(ProjectCard {
+            name: name.clone(),
+            subline: subline(agg, lang),
+            needs: false,
+        });
+    }
+    (pinned, recent)
+}
+
+fn card_grid(
+    ui: &mut Ui,
+    workspace: &mut Workspace,
+    cards: &[ProjectCard],
+    pinned: bool,
+    content_w: f32,
 ) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
+    if cards.is_empty() {
+        ui.add_space(4.0);
+        return;
+    }
+    let min_w = if pinned { 148.0 } else { 200.0 };
+    let gap = 10.0;
+    let cols = ((content_w + gap) / (min_w + gap)).floor().max(1.0) as usize;
+    let card_w = ((content_w - gap * (cols.saturating_sub(1)) as f32) / cols as f32).max(min_w);
+
+    let mut i = 0;
+    while i < cards.len() {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            paint_bold(ui, host, size, crate::ui_theme::TERM_FG);
-            let refresh = ui
-                .add(egui::Label::new(mono("↻", size, crate::ui_theme::TEXT_MUTED)).sense(Sense::click()))
-                .on_hover_text(t(config.language, Key::Refresh));
-            if refresh.clicked() {
-                crate::sysinfo::refresh(config.default_shell.clone());
+            ui.spacing_mut().item_spacing.x = gap;
+            for _ in 0..cols {
+                if i >= cards.len() {
+                    break;
+                }
+                let name = cards[i].name.clone();
+                if project_card(ui, &cards[i], pinned, card_w).clicked() {
+                    focus_project(workspace, &name);
+                }
+                i += 1;
             }
         });
-        let dashes = "-".repeat(host.chars().count().clamp(16, 48));
-        line_label(ui, &dashes, size, crate::ui_theme::BORDER);
-        for (key, value) in rows {
-            let shown = if *key == "Terminal" {
-                t(config.language, Key::Terminal)
-            } else {
-                key
-            };
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                line_label(ui, &format!("{shown}: "), size, crate::ui_theme::TEXT);
-                line_label(ui, value, size, crate::ui_theme::TERM_FG);
-            });
-        }
-        ui.add_space(8.0);
-        paint_ansi(ui);
-    });
+    }
+    ui.add_space(4.0);
 }
 
-fn paint_ansi(ui: &mut egui::Ui) {
-    let ansi = crate::terminal::theme::TermColors::default().ansi;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0 * 8.0, 14.0 * 2.0), Sense::hover());
-    for (i, color) in ansi.iter().enumerate() {
-        let col = (i % 8) as f32;
-        let row = (i / 8) as f32;
-        let swatch = egui::Rect::from_min_size(
-            rect.min + egui::vec2(col * 18.0, row * 14.0),
-            egui::vec2(18.0, 14.0),
-        );
-        ui.painter()
-            .rect_filled(swatch, CornerRadius::ZERO, *color);
+fn project_card(ui: &mut Ui, card: &ProjectCard, pinned: bool, width: f32) -> egui::Response {
+    let h = 68.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
+    let painter = ui.painter();
+    let fill = if resp.hovered() {
+        ui_theme::SURFACE_2
+    } else {
+        ui_theme::SURFACE_1
+    };
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_CARD), fill);
+    let pad = 14.0;
+    let mut name_x = rect.left() + pad;
+    if pinned && card.needs {
+        let dot = egui::pos2(name_x + 3.0, rect.top() + pad + 6.0);
+        painter.circle_filled(dot, 3.5, ui_theme::NEEDS);
+        name_x += 12.0;
+    }
+    painter.text(
+        egui::pos2(name_x, rect.top() + pad),
+        Align2::LEFT_TOP,
+        &card.name,
+        FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+        ui_theme::TEXT,
+    );
+    painter.text(
+        egui::pos2(rect.left() + pad, rect.top() + pad + 22.0),
+        Align2::LEFT_TOP,
+        &card.subline,
+        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        ui_theme::TEXT_MUTED,
+    );
+    resp
+}
+
+fn focus_project(workspace: &mut Workspace, group: &str) {
+    if let Some(i) = workspace
+        .tabs
+        .iter()
+        .position(|t| project_group_key(&t.project_key) == group)
+    {
+        workspace.active_tab = i;
+        workspace.showing_home = false;
     }
 }
 
-fn prompt_line(
-    ui: &mut egui::Ui,
+fn prompt_row(
+    ui: &mut Ui,
     workspace: &mut Workspace,
-    host: &str,
-    size: f32,
+    prompt_host: &str,
     pause_prompt_focus: bool,
 ) {
-    ui.with_layout(
-        egui::Layout::left_to_right(egui::Align::Center).with_main_justify(false),
-        |ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        line_label(ui, host, size, crate::ui_theme::TEXT);
-        line_label(ui, ":~$ ", size, crate::ui_theme::TEXT_MUTED);
-        let id = ui.make_persistent_id("home_prompt");
-        let mut line = ui.data(|d| d.get_temp::<String>(id).unwrap_or_default());
-        let width = ui.available_width();
-        let width = if width.is_finite() { width.max(40.0) } else { 240.0 };
-        let font = egui::FontId::new(size, egui::FontFamily::Monospace);
-        let row_h = ui.fonts_mut(|f| f.row_height(&font));
-        ui.set_height(row_h);
-        let resp = ui.add_sized(
-            egui::vec2(width, row_h),
-            egui::TextEdit::singleline(&mut line)
-                .id(id)
-                .frame(egui::Frame::NONE)
-                .margin(egui::Margin::ZERO)
-                .font(font)
-                .text_color(crate::ui_theme::TERM_FG),
-        );
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
-        if resp.lost_focus() && enter {
-            let bytes = command_bytes(&line);
-            if launch(ui, workspace, bytes) {
-                line.clear();
-            }
-        } else if !pause_prompt_focus && !resp.has_focus() && !ui.ctx().text_edit_focused() {
-            resp.request_focus();
+    let width = ui.available_width();
+    let row_h = 40.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, row_h), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_INPUT),
+        ui_theme::SURFACE_1,
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_INPUT),
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        prompt_host,
+        FontId::new(ui_theme::SIZE_UI, FontFamily::Monospace),
+        ui_theme::TEXT_MUTED,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        "Ctrl+Shift+K",
+        FontId::new(ui_theme::SIZE_KBD, FontFamily::Proportional),
+        ui_theme::TEXT_FAINT,
+    );
+
+    let id = ui.make_persistent_id("home_prompt");
+    let mut line = ui.data(|d| d.get_temp::<String>(id).unwrap_or_default());
+    let edit_w = (rect.width() - 28.0 - 90.0).max(80.0);
+    let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Monospace);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 14.0 + prompt_host_width(ui, prompt_host), rect.center().y - 10.0),
+            Vec2::new(edit_w, 20.0),
+        )),
+    );
+    let resp = child.add(
+        egui::TextEdit::singleline(&mut line)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::symmetric(0, 0))
+            .font(font)
+            .text_color(ui_theme::TEXT),
+    );
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
+    if resp.lost_focus() && enter {
+        let bytes = command_bytes(&line);
+        if launch(ui, workspace, bytes) {
+            line.clear();
         }
-        ui.data_mut(|d| d.insert_temp(id, line));
+    } else if !pause_prompt_focus && !resp.has_focus() && !ui.ctx().text_edit_focused() {
+        resp.request_focus();
+    }
+    ui.data_mut(|d| d.insert_temp(id, line));
+}
+
+fn prompt_host_width(ui: &Ui, prompt_host: &str) -> f32 {
+    let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Monospace);
+    ui.fonts_mut(|f| f.layout_no_wrap(prompt_host.to_owned(), font, ui_theme::TEXT_MUTED).size().x)
+        + 6.0
+}
+
+fn launcher_row(ui: &mut Ui, workspace: &mut Workspace, config: &Config, logos: &mut LogoAtlas) {
+    let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        for launcher in &config.launchers {
+            let label = launcher.name.clone();
+            let resp = launcher_pill(ui, logos, launcher);
+            if resp.clicked() {
+                let installed = logos.is_installed(&launcher.command);
+                if installed || logos.recheck(&launcher.command) {
+                    let _ = crate::launchers::run_launcher(ui.ctx(), workspace, launcher, cwd.clone());
+                } else {
+                    let ps = crate::shell::ShellProfile::powershell();
+                    let cmd_line = if launcher.args.is_empty() {
+                        launcher.command.clone()
+                    } else {
+                        format!("{} {}", launcher.command, launcher.args.join(" "))
+                    };
+                    let cmd_quoted = crate::shell::ShellKind::quote_powershell_literal(&cmd_line);
+                    let script = format!(
+                        "Write-Host '{name} is not installed.' -ForegroundColor Yellow; Write-Host ('Command: ' + {cmd_quoted}) -ForegroundColor Cyan",
+                        name = launcher.name.replace('\'', "''"),
+                    );
+                    let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), script];
+                    let _ = workspace.open_command_tab(
+                        ui.ctx(),
+                        &fill(config.language, Key::MissingName, "{name}", &label),
+                        &ps.program,
+                        &args,
+                        cwd.clone(),
+                    );
+                }
+            }
+        }
     });
 }
 
-/// Opens the default shell in the active tab's folder (or `C:\`). Writes `bytes` when present.
-fn launch(ui: &egui::Ui, workspace: &mut Workspace, bytes: Option<Vec<u8>>) -> bool {
+fn launcher_pill(
+    ui: &mut Ui,
+    logos: &mut LogoAtlas,
+    launcher: &crate::config::Launcher,
+) -> egui::Response {
+    let tex = logos.get(ui.ctx(), launcher.logo_key(), 16.0);
+    let installed = logos.is_installed(&launcher.command);
+    let text = launcher.name.as_str();
+    let icon_w = 20.0;
+    let text_w = ui
+        .fonts_mut(|f| {
+            f.layout_no_wrap(
+                text.to_owned(),
+                FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+                ui_theme::TEXT,
+            )
+            .size()
+            .x
+        })
+        + icon_w
+        + 28.0;
+    let h = 32.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(text_w.max(88.0), h), Sense::click());
+    let fill = if resp.hovered() {
+        ui_theme::SURFACE_2
+    } else {
+        ui_theme::SURFACE_1
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_PILL),
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let ic_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        Vec2::splat(18.0),
+    );
+    if let Some(tex) = tex {
+        let tint = if installed {
+            Color32::WHITE
+        } else {
+            Color32::from_white_alpha(110)
+        };
+        painter.image(
+            tex.id(),
+            ic_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            tint,
+        );
+    } else {
+        let ic = Icon::from_name(&launcher.icon).unwrap_or(Icon::Bot);
+        let mut color = ui_theme::parse_hex_color(&launcher.color).unwrap_or(ui_theme::TEXT_MUTED);
+        if !installed {
+            color = color.gamma_multiply(0.45);
+        }
+        painter.text(
+            ic_rect.center(),
+            Align2::CENTER_CENTER,
+            ic.codepoint().to_string(),
+            FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            color,
+        );
+    }
+    painter.text(
+        egui::pos2(rect.left() + icon_w + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        ui_theme::TEXT,
+    );
+    resp
+}
+
+fn launch(ui: &Ui, workspace: &mut Workspace, bytes: Option<Vec<u8>>) -> bool {
     let cwd = crate::layout::new_session_cwd(workspace.active_tab().and_then(|t| t.cwd.as_deref()));
     let profile = crate::shell::default_profile();
     if let Err(e) = workspace.open_tab(ui.ctx(), &profile, Some(cwd)) {
@@ -243,26 +575,6 @@ fn launch(ui: &egui::Ui, workspace: &mut Workspace, bytes: Option<Vec<u8>>) -> b
         }
     }
     true
-}
-
-fn paint_bold(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
-    let font = egui::FontId::new(size, egui::FontFamily::Monospace);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, color));
-    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    // Hack has no bold face; a 1px overstrike is the bold.
-    ui.painter().galley(rect.min, galley.clone(), color);
-    ui.painter()
-        .galley(rect.min + egui::vec2(0.6, 0.0), galley, color);
-}
-
-fn line_label(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
-    ui.add(egui::Label::new(mono(text, size, color)).extend());
-}
-
-fn mono(text: &str, size: f32, color: Color32) -> egui::RichText {
-    egui::RichText::new(text)
-        .font(egui::FontId::new(size, egui::FontFamily::Monospace))
-        .color(color)
 }
 
 #[cfg(test)]

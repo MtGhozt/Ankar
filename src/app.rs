@@ -874,7 +874,13 @@ impl eframe::App for AnkarApp {
             .show(ui, |ui| {
                 let on_home = self.workspace.showing_home;
                 if on_home && !self.stats.open {
-                    crate::home::draw(ui, &mut self.workspace, &self.config, self.settings.open);
+                    crate::home::draw(
+                        ui,
+                        &mut self.workspace,
+                        &self.config,
+                        &mut self.logos,
+                        self.settings.open,
+                    );
                     return;
                 }
                 if on_home {
@@ -925,6 +931,7 @@ impl eframe::App for AnkarApp {
                             &mut child,
                             &mut self.workspace,
                             &self.config,
+                            &mut self.logos,
                             self.settings.open,
                         );
                     }

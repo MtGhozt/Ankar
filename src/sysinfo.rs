@@ -65,6 +65,7 @@ pub fn refresh(shell: String) {
 }
 
 /// True while a read is in flight (first load or the Home refresh button).
+#[allow(dead_code)]
 pub fn busy() -> bool {
     BUSY.load(Ordering::Acquire)
 }

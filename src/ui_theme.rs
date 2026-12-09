@@ -683,6 +683,47 @@ pub fn paint_focus_ring(painter: &Painter, rect: Rect) {
     );
 }
 
+/// Faint dotted rule: `dot` px circles every `pitch` px along `y`.
+pub fn paint_dotted_divider(
+    painter: &Painter,
+    y: f32,
+    x_range: std::ops::Range<f32>,
+    color: Color32,
+) {
+    const DOT: f32 = 1.5;
+    const PITCH: f32 = 6.0;
+    let r = DOT * 0.5;
+    let mut x = x_range.start;
+    while x < x_range.end {
+        painter.circle_filled(egui::pos2(x, y), r, color);
+        x += PITCH;
+    }
+}
+
+/// Sixty tick marks on a ring; `minute` (0–59) is drawn with `highlight`.
+pub fn paint_tick_ring(
+    painter: &Painter,
+    center: egui::Pos2,
+    radius: f32,
+    minute: u32,
+    faint: Color32,
+    highlight: Color32,
+) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let tick_len = (radius * 0.14).clamp(6.0, 12.0);
+    let inner = radius - tick_len;
+    for i in 0..60u32 {
+        let angle = TAU * i as f32 / 60.0 - FRAC_PI_2;
+        let (sin, cos) = angle.sin_cos();
+        let active = i == minute % 60;
+        let color = if active { highlight } else { faint };
+        let w = if active { 2.0 } else { 1.0 };
+        let p0 = center + egui::vec2(cos * inner, sin * inner);
+        let p1 = center + egui::vec2(cos * radius, sin * radius);
+        painter.line_segment([p0, p1], Stroke::new(w, color));
+    }
+}
+
 /// WCAG relative luminance (sRGB).
 #[cfg(test)]
 pub fn relative_luminance(c: Color32) -> f32 {
