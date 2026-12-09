@@ -183,12 +183,15 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus
   (white focus ring), Enter activates the focused control, Esc closes. Tab in a focused terminal
   still goes to the shell.
-- Right of the tabs: settings (vector gear, Ctrl+,), "± +N -N" (in a git repo), inbox, stats,
-  caption buttons. Debug builds show a small **DEV** label on the bar and store config, sessions,
-  logs, and update state under `%APPDATA%\Ankar-dev` instead of `%APPDATA%\ankar`.
-- Settings & shortcuts modal (title-bar vector gear or Ctrl+,): `#111` card (`SURFACE_1`, 14 px radius);
-  Shortcuts / General as outline tab pills; shortcut groups and General field labels are uppercase dim.
-  Esc, the header X, or a click outside closes it. Clickable controls use the pointing-hand cursor.
+- Right of the tabs: dot-matrix gear / chart / inbox icons (dim, `#EDEDED` on hover; inbox red dot
+  when it has notifications), then "± +N -N" (in a git repo), caption buttons. Debug builds show a
+  small dot-matrix **DEV** badge. Config, sessions, logs, and update state live under
+  `%APPDATA%\Ankar-dev` in debug instead of `%APPDATA%\ankar`.
+- Title tabs are width-to-title pills (min/max, ellipsis) in one centered `#111` track; active pill
+  is light gray with dark text; **+** sits inside the track.
+- Settings & shortcuts (title-bar gear or Ctrl+,): opens in the **right split pane** like agent
+  usage (Home or the active tab). Shortcuts / General outline pills inside the pane; Esc or the
+  header **×** closes. Clickable controls use the pointing-hand cursor.
   Shortcuts tab lists every app chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`

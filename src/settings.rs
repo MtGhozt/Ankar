@@ -1,11 +1,14 @@
-//! Settings & keyboard shortcuts modal (Ctrl+, or title-bar gear).
+//! Settings & shortcuts pane (Ctrl+, or title-bar gear). Same right split slot as agent usage.
 
 use crate::config::Config;
+use crate::dotmatrix;
 use crate::i18n::{self, t, Key, Language};
 use crate::shell::ShellProfile;
 use crate::shortcuts::reference_shortcuts;
-use crate::ui_theme::{self, Icon};
-use egui::{Color32, CornerRadius, CursorIcon, Key as EKey, Modifiers, Response, RichText, Sense, Stroke, Ui, Vec2};
+use crate::ui_theme::{self, Icon, BG, TEXT};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Key as EKey, Modifiers, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+};
 
 fn pointing_hand_on_hover(ui: &Ui, resp: &Response) {
     if resp.hovered() {
@@ -13,14 +16,20 @@ fn pointing_hand_on_hover(ui: &Ui, resp: &Response) {
     }
 }
 
+pub(crate) const SETTINGS_PANE_MIN_W: f32 = 420.0;
+
+const TITLE_DOT_PX: f32 = 16.0 / 7.0;
+
 #[derive(Default)]
 pub struct SettingsModal {
     pub open: bool,
+    /// Opened this frame: the app moves the pane to the active tab and closes the other panes.
+    pub just_opened: bool,
+    /// Last click landed in the pane: Esc closes it instead of reaching the terminal.
+    pub focused: bool,
     shortcuts_tab: bool,
     shortcut_filter: String,
     dirty: bool,
-    /// Opening click is still in this frame's pointer input.
-    block_outside_close: bool,
 }
 
 pub enum SettingsAction {
@@ -30,127 +39,131 @@ pub enum SettingsAction {
 
 impl SettingsModal {
     pub fn toggle(&mut self) {
-        self.open = !self.open;
         if self.open {
-            self.block_outside_close = true;
+            self.close();
         } else {
-            self.shortcut_filter.clear();
-            self.block_outside_close = false;
+            self.open = true;
+            self.just_opened = true;
+            self.focused = true;
         }
     }
 
-    pub fn draw(
+    /// Esc closes the pane. Returns true when it closed.
+    pub fn esc(&mut self) -> bool {
+        self.close();
+        true
+    }
+
+    /// Draws the pane into `rect`. Returns `(closed, action)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_pane(
         &mut self,
         ui: &mut Ui,
+        rect: Rect,
         config: &mut Config,
         profiles: &[ShellProfile],
         config_path: &std::path::Path,
         can_save: bool,
         updates: &mut crate::update::UpdateState,
-    ) -> Option<SettingsAction> {
+    ) -> (bool, Option<SettingsAction>) {
         if !self.open {
-            return None;
+            return (false, None);
         }
-        let block_outside = std::mem::take(&mut self.block_outside_close);
-
-        let screen = ui.ctx().viewport_rect();
-        let w = (screen.width() * 0.55).clamp(420.0, 720.0);
-        let h = (screen.height() * 0.62).clamp(360.0, 620.0);
-        let pos = screen.center() - Vec2::new(w * 0.5, h * 0.5);
-
-        let mut action = None;
-        let modal_id = ui.scope_id().with("ankar_settings");
-        let modal_rect = egui::Area::new(modal_id)
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::NONE
-                    .fill(ui_theme::SURFACE_1)
-                    .stroke(Stroke::new(1.0, ui_theme::BORDER))
-                    .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
-                    .shadow(ui_theme::popup_shadow())
-                    .inner_margin(14.0)
-                    .show(ui, |ui| {
-                        ui.set_min_width(w);
-                        ui.set_max_width(w);
-                        ui.set_min_height(h);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(ui_theme::text_title(t(config.language, Key::SettingsTitle)));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let close = ui
-                                            .small_button(ui_theme::icon(
-                                                Icon::X,
-                                                14.0,
-                                                ui_theme::TEXT_MUTED,
-                                            ))
-                                            .on_hover_text(t(config.language, Key::CloseEsc));
-                                        pointing_hand_on_hover(ui, &close);
-                                        ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
-                                        if close.clicked() {
-                                            self.close();
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                tab_chip(ui, t(config.language, Key::Shortcuts), self.shortcuts_tab, || {
-                                    self.shortcuts_tab = true;
-                                });
-                                tab_chip(ui, t(config.language, Key::General), !self.shortcuts_tab, || {
-                                    self.shortcuts_tab = false;
-                                });
-                            });
-                            ui.add_space(8.0);
-                            egui::ScrollArea::vertical()
-                                .max_height(h - 88.0)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if self.shortcuts_tab {
-                                        draw_shortcuts(ui, &mut self.shortcut_filter, config.language);
-                                    } else {
-                                        action = draw_general(
-                                            ui,
-                                            config,
-                                            profiles,
-                                            config_path,
-                                            can_save,
-                                            &mut self.dirty,
-                                            updates,
-                                        );
-                                    }
-                                });
-                        });
-                    })
-            })
-            .response
-            .rect;
-
-        if block_outside {
-            ui.memory_mut(|m| m.request_focus(modal_id));
-        }
-
-        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) {
-            self.close();
-        }
-        if !block_outside
-            && ui.ctx().input(|i| {
-                i.pointer.any_pressed()
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|p| !modal_rect.contains(p))
-            })
+        let id = ui.scope_id().with("settings_pane");
+        ui.interact(rect, id, Sense::click().union(Sense::focusable_noninteractive()));
+        if let Some(p) = ui
+            .input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten())
         {
+            self.focused = rect.contains(p);
+        }
+        if self.focused {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, BG);
+
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(22.0)));
+        inner.set_clip_rect(rect.intersect(ui.clip_rect()));
+
+        let mut closed = false;
+        let mut action = None;
+        egui::ScrollArea::vertical()
+            .id_salt("settings_page")
+            .auto_shrink([false, false])
+            .show(&mut inner, |ui| {
+                let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
+                let header_h = title_line.max(34.0);
+                let width = ui.available_width();
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt("settings_header")
+                        .max_rect(Rect::from_min_size(ui.cursor().min, Vec2::new(width, header_h)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(width * 0.7, header_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                let title = t(config.language, Key::Settings).to_uppercase();
+                                dotmatrix::paint(
+                                    ui.painter(),
+                                    ui.cursor().min,
+                                    &title,
+                                    TITLE_DOT_PX,
+                                    TEXT,
+                                );
+                                ui.label(ui_theme::text_sub(t(config.language, Key::SettingsTitle)));
+                            },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let close = ui
+                                .small_button(ui_theme::icon(Icon::X, 14.0, ui_theme::TEXT_MUTED))
+                                .on_hover_text(t(config.language, Key::CloseEsc));
+                            pointing_hand_on_hover(ui, &close);
+                            ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
+                            if close.clicked() {
+                                closed = true;
+                            }
+                        });
+                    },
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    tab_chip(ui, t(config.language, Key::Shortcuts), self.shortcuts_tab, || {
+                        self.shortcuts_tab = true;
+                    });
+                    tab_chip(ui, t(config.language, Key::General), !self.shortcuts_tab, || {
+                        self.shortcuts_tab = false;
+                    });
+                });
+                ui.add_space(12.0);
+                if self.shortcuts_tab {
+                    draw_shortcuts(ui, &mut self.shortcut_filter, config.language);
+                } else {
+                    action = draw_general(
+                        ui,
+                        config,
+                        profiles,
+                        config_path,
+                        can_save,
+                        &mut self.dirty,
+                        updates,
+                    );
+                }
+            });
+
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) && self.focused {
+            closed = true;
+        }
+        if closed {
             self.close();
         }
-        action
+        (closed, action)
     }
 
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         self.open = false;
+        self.just_opened = false;
+        self.focused = false;
         self.shortcut_filter.clear();
     }
 }

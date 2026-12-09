@@ -267,10 +267,24 @@ impl AnkarApp {
             self.pane_tab = None;
             return;
         }
-        if !self.files.pane_open && !self.changes.open && !self.stats.open {
+        if !self.files.pane_open && !self.changes.open && !self.stats.open && !self.settings.open {
             self.files.pane_ratio = 0.5;
         }
         self.changes.open_here();
+    }
+
+    fn apply_settings_action(&mut self, ctx: &Context, action: SettingsAction) {
+        let config_path = Config::config_path().unwrap_or_default();
+        match action {
+            SettingsAction::OpenConfigInExplorer => {
+                let _ = crate::procs::explorer().arg(&config_path).spawn();
+            }
+            SettingsAction::OpenConfigInViewer => {
+                if config_path.is_file() {
+                    self.files.open_in_pane(ctx, config_path, None);
+                }
+            }
+        }
     }
 
     /// Types `cd` with a shell-appropriate quoted path into the active tab (footer picker).
@@ -657,6 +671,7 @@ impl eframe::App for AnkarApp {
                     BarRight {
                         changes: changes.map(|c| (c, changes_shown)),
                         inbox_open: self.inbox.is_open(),
+                        inbox_needs: self.inbox.has_items(),
                         updates: &mut self.updates,
                     },
                 );
@@ -869,26 +884,38 @@ impl eframe::App for AnkarApp {
                 });
         }
 
+        let prev_font = self.config.font_size;
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(ui_theme::BG))
             .show(ui, |ui| {
                 let on_home = self.workspace.showing_home;
-                if on_home && !self.stats.open {
+                let home_side_pane = self.stats.open || self.settings.open;
+                let pause_home_prompt = home_side_pane;
+                if on_home && !home_side_pane {
                     crate::home::draw(
                         ui,
                         &mut self.workspace,
                         &self.config,
                         &mut self.logos,
-                        self.settings.open,
+                        pause_home_prompt,
                     );
                     return;
                 }
                 if on_home {
                     let pane_slot = HOME_PANE_TAB;
-                    if std::mem::take(&mut self.stats.just_opened) {
+                    let config_path = Config::config_path().unwrap_or_default();
+                    let stats_new = std::mem::take(&mut self.stats.just_opened);
+                    let settings_new = std::mem::take(&mut self.settings.just_opened);
+                    if stats_new || settings_new {
                         self.files.pane_ratio = 0.5;
                         self.files.close_pane();
                         self.changes.close();
+                        if stats_new {
+                            self.settings.close();
+                        }
+                        if settings_new {
+                            self.stats.close();
+                        }
                         self.pane_tab = Some(pane_slot);
                     }
                     let esc_pressed =
@@ -898,14 +925,23 @@ impl eframe::App for AnkarApp {
                         && self.pane_tab == Some(pane_slot)
                         && esc_pressed(ui)
                         && self.stats.esc();
+                    let settings_esc = self.settings.open
+                        && self.settings.focused
+                        && self.pane_tab == Some(pane_slot)
+                        && esc_pressed(ui)
+                        && self.settings.esc();
                     if stats_esc {
                         self.stats.close();
                         self.pane_tab = None;
                     }
-                    if !self.stats.open {
+                    if settings_esc {
+                        self.settings.close();
                         self.pane_tab = None;
                     }
-                    let pane = self.stats.open && self.pane_tab == Some(pane_slot);
+                    if !home_side_pane {
+                        self.pane_tab = None;
+                    }
+                    let pane = home_side_pane && self.pane_tab == Some(pane_slot);
                     let pane_layout = (pane, false);
                     if pane_layout != self.last_pane_layout {
                         self.last_pane_layout = pane_layout;
@@ -925,6 +961,7 @@ impl eframe::App for AnkarApp {
                                 && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))
                         }) {
                             self.stats.focused = false;
+                            self.settings.focused = false;
                         }
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                         crate::home::draw(
@@ -932,7 +969,7 @@ impl eframe::App for AnkarApp {
                             &mut self.workspace,
                             &self.config,
                             &mut self.logos,
-                            self.settings.open,
+                            pause_home_prompt,
                         );
                     }
                     if !pane {
@@ -950,9 +987,13 @@ impl eframe::App for AnkarApp {
                         if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
                             let ratio = (pos.x - area.left()) / area.width();
                             let half = files::PANE_DIVIDER * 0.5;
-                            let max_ratio = (1.0
-                                - (crate::stats::STATS_PANE_MIN_W + half) / area.width())
-                                .clamp(0.2, 0.8);
+                            let min_w = if self.stats.open {
+                                crate::stats::STATS_PANE_MIN_W
+                            } else {
+                                crate::settings::SETTINGS_PANE_MIN_W
+                            };
+                            let max_ratio =
+                                (1.0 - (min_w + half) / area.width()).clamp(0.2, 0.8);
                             self.files.pane_ratio = ratio.clamp(0.2, max_ratio);
                         }
                         if resp.drag_stopped() {
@@ -969,8 +1010,27 @@ impl eframe::App for AnkarApp {
                             Stroke::new(1.0, color),
                         );
                     }
-                    if self.stats.draw_pane(ui, viewer, &self.config, &mut self.logos) {
-                        self.pane_tab = None;
+                    if self.stats.open {
+                        if self.stats.draw_pane(ui, viewer, &self.config, &mut self.logos) {
+                            self.pane_tab = None;
+                        }
+                    } else if self.settings.open {
+                        let can_save = !self.config_load_failed;
+                        let (closed, action) = self.settings.draw_pane(
+                            ui,
+                            viewer,
+                            &mut self.config,
+                            &self.workspace.profiles,
+                            &config_path,
+                            can_save,
+                            &mut self.updates,
+                        );
+                        if let Some(action) = action {
+                            self.apply_settings_action(ui.ctx(), action);
+                        }
+                        if closed {
+                            self.pane_tab = None;
+                        }
                     }
                     return;
                 }
@@ -978,24 +1038,36 @@ impl eframe::App for AnkarApp {
                 let font_size = self.config.font_size;
                 let dim = self.config.dim_inactive_panes;
                 let active_id = self.workspace.tabs[active].id;
-                // The viewer, the changes pane and the stats pane share the right-hand slot:
-                // opening one closes the others.
+                // The viewer, changes, stats, and settings share the right-hand slot.
+                let config_path = Config::config_path().unwrap_or_default();
                 if std::mem::take(&mut self.stats.just_opened) {
-                    if !self.files.pane_open && !self.changes.open {
+                    if !self.files.pane_open && !self.changes.open && !self.settings.open {
                         self.files.pane_ratio = 0.5;
                     }
                     self.files.close_pane();
                     self.changes.close();
+                    self.settings.close();
+                    self.pane_tab = Some(active_id);
+                }
+                if std::mem::take(&mut self.settings.just_opened) {
+                    if !self.files.pane_open && !self.changes.open && !self.stats.open {
+                        self.files.pane_ratio = 0.5;
+                    }
+                    self.files.close_pane();
+                    self.changes.close();
+                    self.stats.close();
                     self.pane_tab = Some(active_id);
                 }
                 if std::mem::take(&mut self.files.just_opened) {
                     self.changes.close();
                     self.stats.close();
+                    self.settings.close();
                     self.pane_tab = Some(active_id);
                 }
                 if std::mem::take(&mut self.changes.just_opened) {
                     self.files.close_pane();
                     self.stats.close();
+                    self.settings.close();
                     self.pane_tab = Some(active_id);
                 }
                 let esc_pressed = |ui: &egui::Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
@@ -1008,8 +1080,14 @@ impl eframe::App for AnkarApp {
                     && self.pane_tab == Some(active_id)
                     && esc_pressed(ui)
                     && self.stats.esc();
+                let settings_esc = self.settings.open
+                    && self.settings.focused
+                    && self.pane_tab == Some(active_id)
+                    && esc_pressed(ui)
+                    && self.settings.esc();
                 if pane_esc
                     || stats_esc
+                    || settings_esc
                     || self.pane_tab.is_some_and(|id| {
                         id != HOME_PANE_TAB && !self.workspace.tabs.iter().any(|t| t.id == id)
                     })
@@ -1017,17 +1095,24 @@ impl eframe::App for AnkarApp {
                     self.files.close_pane();
                     self.changes.close();
                     self.stats.close();
+                    self.settings.close();
                     self.pane_tab = None;
                 }
                 if self.stats.open && self.pane_tab != Some(active_id) {
-                    // Switched tab: the pane belongs to the tab it opened in.
                     self.stats.close();
                 }
-                if !(self.files.pane_open || self.changes.open || self.stats.open) {
+                if self.settings.open && self.pane_tab != Some(active_id) {
+                    self.settings.close();
+                }
+                if !(self.files.pane_open || self.changes.open || self.stats.open || self.settings.open) {
                     self.pane_tab = None;
                 }
-                let pane = (self.files.pane_open || self.changes.open || self.stats.open) && self.pane_tab == Some(active_id);
-                let maximized = if self.stats.open {
+                let pane = (self.files.pane_open
+                    || self.changes.open
+                    || self.stats.open
+                    || self.settings.open)
+                    && self.pane_tab == Some(active_id);
+                let maximized = if self.stats.open || self.settings.open {
                     false
                 } else if self.changes.open {
                     self.changes.maximized
@@ -1051,6 +1136,7 @@ impl eframe::App for AnkarApp {
                     if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))) {
                         self.files.pane_focused = false;
                         self.stats.focused = false;
+                        self.settings.focused = false;
                     }
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                     let mut open_file = None;
@@ -1086,6 +1172,10 @@ impl eframe::App for AnkarApp {
                         let max_ratio = if self.stats.open {
                             let half = files::PANE_DIVIDER * 0.5;
                             (1.0 - (crate::stats::STATS_PANE_MIN_W + half) / area.width()).clamp(0.2, 0.8)
+                        } else if self.settings.open {
+                            let half = files::PANE_DIVIDER * 0.5;
+                            (1.0 - (crate::settings::SETTINGS_PANE_MIN_W + half) / area.width())
+                                .clamp(0.2, 0.8)
                         } else {
                             0.8
                         };
@@ -1099,6 +1189,23 @@ impl eframe::App for AnkarApp {
                 }
                 if self.stats.open {
                     if self.stats.draw_pane(ui, viewer, &self.config, &mut self.logos) {
+                        self.pane_tab = None;
+                    }
+                } else if self.settings.open {
+                    let can_save = !self.config_load_failed;
+                    let (closed, action) = self.settings.draw_pane(
+                        ui,
+                        viewer,
+                        &mut self.config,
+                        &self.workspace.profiles,
+                        &config_path,
+                        can_save,
+                        &mut self.updates,
+                    );
+                    if let Some(action) = action {
+                        self.apply_settings_action(ui.ctx(), action);
+                    }
+                    if closed {
                         self.pane_tab = None;
                     }
                 } else if self.changes.open {
@@ -1126,27 +1233,6 @@ impl eframe::App for AnkarApp {
             self.apply_palette_action(&ctx, action);
         }
 
-        let config_path = Config::config_path().unwrap_or_default();
-        let prev_font = self.config.font_size;
-        if let Some(action) = self.settings.draw(
-            ui,
-            &mut self.config,
-            &self.workspace.profiles,
-            &config_path,
-            !self.config_load_failed,
-            &mut self.updates,
-        ) {
-            match action {
-                SettingsAction::OpenConfigInExplorer => {
-                    let _ = crate::procs::explorer().arg(&config_path).spawn();
-                }
-                SettingsAction::OpenConfigInViewer => {
-                    if config_path.is_file() {
-                        self.files.open_in_pane(ui.ctx(), config_path.clone(), None);
-                    }
-                }
-            }
-        }
         if (self.config.font_size - prev_font).abs() > f32::EPSILON {
             ui_theme::set_term_font_size(self.config.font_size);
             resize_now(&mut self.workspace);

@@ -3,7 +3,7 @@
 //! in memory only. Clicking one focuses its tab.
 
 use crate::ui_theme::{self, Icon};
-use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, CornerRadius, FontFamily, FontId, Frame, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::VecDeque;
 
 pub const MAX_ITEMS: usize = 100;
@@ -46,6 +46,10 @@ impl Inbox {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub fn has_items(&self) -> bool {
+        !self.items.is_empty()
     }
 
     /// Newest first; only `active_tab`'s when the filter says so.
@@ -141,14 +145,6 @@ fn row(ui: &mut egui::Ui, item: &Item) -> egui::Response {
         ui_theme::TEXT_FAINT,
     );
     resp.on_hover_text("Go to tab")
-}
-
-/// Inbox tray drawn as strokes (the icon font is a subset without one).
-pub fn paint_inbox_icon(p: &egui::Painter, c: Pos2, color: Color32) {
-    let s = Stroke::new(1.3, color);
-    let pt = |x: f32, y: f32| c + Vec2::new(x, y);
-    p.add(egui::Shape::closed_line(vec![pt(-7.0, 1.0), pt(-4.5, -6.0), pt(4.5, -6.0), pt(7.0, 1.0), pt(7.0, 6.0), pt(-7.0, 6.0)], s));
-    p.add(egui::Shape::line(vec![pt(-7.0, 1.0), pt(-3.0, 1.0), pt(-1.8, 3.2), pt(1.8, 3.2), pt(3.0, 1.0), pt(7.0, 1.0)], s));
 }
 
 #[cfg(test)]

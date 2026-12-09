@@ -14,13 +14,15 @@ use egui::{Color32, Context, CornerRadius, Key, Modifiers, Sense, Stroke, Vec2};
 /// Dot pitch so the title-bar logo is at least 16 px tall.
 const LOGO_DOT_PX: f32 = 16.0 / 7.0;
 
-const TAB_WIDTH: f32 = 224.0;
-/// Compact Home chip, drawn before the real tabs. It is not a tab.
-const HOME_TAB_W: f32 = 64.0;
+/// Tab pill width clamps (title-sized pills inside the track).
+const TAB_PILL_MIN: f32 = 72.0;
+const TAB_PILL_MAX: f32 = 220.0;
+const TAB_TITLE_MAX: f32 = 140.0;
+/// Title-bar icon glyphs (~7 px tall) in the 22 px hit target.
+const BAR_ICON_DOT_PX: f32 = 22.0 / 7.0;
 /// Right-hand pane slot id while Agent usage is open on Home (not a tab id).
 pub(crate) const HOME_PANE_TAB: u64 = u64::MAX;
-/// Tabs shrink down to this when the bar is crowded; beyond that they are clipped.
-const MIN_TAB_WIDTH: f32 = 96.0;
+const TRACK_PAD: f32 = 3.0;
 /// Windows-style caption buttons.
 const WIN_BTN_W: f32 = 46.0;
 /// Fixed slot at the right edge: stats icon (22 px), gap, 3 caption buttons.
@@ -99,7 +101,12 @@ pub(crate) fn draw_tab_bar(
     logos: &mut LogoAtlas,
     right: BarRight<'_>,
 ) -> BarClicks {
-    let BarRight { changes, inbox_open, updates } = right;
+    let BarRight {
+        changes,
+        inbox_open,
+        inbox_needs,
+        updates,
+    } = right;
     let bar_rect = ui.max_rect();
     // Registered first, so every control added later wins the pointer; what is left of the
     // bar is the window's drag handle (double click toggles maximize).
@@ -133,14 +140,11 @@ pub(crate) fn draw_tab_bar(
         egui::pos2(content.right() - RIGHT_ICONS_W - INBOX_W - changes_w - pill_w, content.top()),
         content.max,
     );
-    let left_rect = egui::Rect::from_min_max(
-        content.min,
+    let chrome_rect = egui::Rect::from_min_max(content.min, egui::pos2(slots.tabs_left, content.bottom()));
+    let cluster_area = egui::Rect::from_min_max(
+        egui::pos2(slots.tabs_left, content.top()),
         egui::pos2(right_rect.left(), content.bottom()),
     );
-    // Toggle and gap before the first tab, then the "+" slot after the last one.
-    let fixed_left = slots.tabs_left - content.left() + 13.0 + 28.0;
-    let tab_w = ((left_rect.width() - fixed_left - HOME_TAB_W) / workspace.tabs.len().max(1) as f32)
-        .clamp(MIN_TAB_WIDTH, TAB_WIDTH);
 
     let edit_store = egui::Id::unique("ankar_tab_title_edit");
     let mut bar_edit = ui
@@ -152,34 +156,48 @@ pub(crate) fn draw_tab_bar(
 
     ui.scope_builder(
         egui::UiBuilder::new()
-            .max_rect(left_rect)
+            .max_rect(chrome_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
         |ui| {
-        ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+            ui.set_clip_rect(chrome_rect.intersect(ui.clip_rect()));
+            dotmatrix::paint(
+                ui.painter(),
+                slots.logo.left_top(),
+                "ANKAR",
+                LOGO_DOT_PX,
+                ui_theme::TEXT,
+            );
+            if crate::sidebar::sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
+                sidebar.show = !sidebar.show;
+            }
+        },
+    );
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(cluster_area)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+        ui.set_clip_rect(cluster_area.intersect(ui.clip_rect()));
         ui.set_min_height(content.height());
         ui.spacing_mut().item_spacing.x = 0.0;
 
-        dotmatrix::paint(
-            ui.painter(),
-            slots.logo.left_top(),
-            "ANKAR",
-            LOGO_DOT_PX,
-            ui_theme::TEXT,
-        );
-        // The toggle sits after the logo; the sidebar hangs below the bar.
-        if crate::sidebar::sidebar_toggle(ui, slots.toggle, sidebar.show, config.language).clicked() {
-            sidebar.show = !sidebar.show;
-        }
-        ui.add_space(slots.tabs_left - content.left());
-
-        let track_h = (content.height() - 8.0).max(22.0);
-        let tabs_count = workspace.tabs.len();
-        let tabs_span = HOME_TAB_W + tab_w * tabs_count as f32;
-        let track_left = slots.tabs_left - 4.0;
-        let track_right = slots.tabs_left + tabs_span + 41.0;
+        let track_h = (content.height() - 8.0).max(24.0);
+        let home_label = t(config.language, Msg::Home);
+        let home_w = home_pill_width(ui, home_label);
+        let pill_ws: Vec<f32> = workspace
+            .tabs
+            .iter()
+            .map(|tab| session_pill_width(ui, tab.bar_title()))
+            .collect();
+        let plus_w = 26.0;
+        let inner_w = home_w + pill_ws.iter().sum::<f32>() + plus_w;
+        let cluster_w = inner_w + TRACK_PAD * 2.0;
+        let lead = (ui.available_width() - cluster_w).max(0.0) * 0.5;
+        ui.add_space(lead);
         let track = egui::Rect::from_center_size(
-            egui::pos2((track_left + track_right) * 0.5, content.center().y),
-            egui::vec2((track_right - track_left).max(0.0), track_h),
+            egui::pos2(ui.min_rect().left() + cluster_w * 0.5, content.center().y),
+            egui::vec2(cluster_w, track_h),
         );
         ui.painter().rect_filled(track, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::SURFACE_1);
 
@@ -188,8 +206,7 @@ pub(crate) fn draw_tab_bar(
         let mut commit: Option<(u64, String)> = None;
         let double_delay = ui.ctx().options(|o| o.input_options.max_double_click_delay as f32);
 
-        let (home_rect, _) =
-            ui.allocate_exact_size(Vec2::new(HOME_TAB_W, content.height()), Sense::hover());
+        let (home_rect, _) = ui.allocate_exact_size(Vec2::new(home_w, track_h), Sense::hover());
         let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
         let home_active = workspace.showing_home;
         let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
@@ -215,6 +232,7 @@ pub(crate) fn draw_tab_bar(
         }
 
         for (i, tab) in workspace.tabs.iter().enumerate() {
+            let pill_w = pill_ws[i];
             let selected = !workspace.showing_home && i == active;
             let (icon, color, logo_key) = crate::logos::agent_visual(tab, config);
             let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 16.0));
@@ -227,8 +245,7 @@ pub(crate) fn draw_tab_bar(
 
             // `content` stops above the divider, which runs unbroken under every tab.
             // Hover allocation, then a stable id so a drag follows the tab after it moves.
-            let (rect, _) =
-                ui.allocate_exact_size(Vec2::new(tab_w, content.height()), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(pill_w, track_h), Sense::hover());
             let editing = bar_edit.id == Some(tab.id);
             let resp = ui.interact(
                 rect,
@@ -266,7 +283,7 @@ pub(crate) fn draw_tab_bar(
             );
             let title_right = close_rect.left() - 4.0;
 
-            let title = tab.bar_title().to_owned();
+            let title = ellipsize_title(ui, tab.bar_title(), TAB_TITLE_MAX);
 
             if editing {
                 let icon_x = rect.left() + 5.3;
@@ -451,9 +468,7 @@ pub(crate) fn draw_tab_bar(
             }
         }
 
-        // "+" right after the last tab (gap ≈ 13).
-        ui.add_space(13.0);
-        let plus = icon_square(ui, Icon::Plus, t(config.language, Msg::NewTabChord));
+        let plus = plus_in_track(ui, track_h, t(config.language, Msg::NewTabChord));
         if plus.clicked() {
             let profile = workspace.profile_by_id(&config.default_shell);
             let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
@@ -492,25 +507,24 @@ pub(crate) fn draw_tab_bar(
                 cmd(egui::ViewportCommand::Minimized(true));
             }
             ui.add_space(6.0);
-            if settings_title_icon(ui, t(config.language, Msg::SettingsChord)).clicked() {
+            if bar_dot_icon(ui, ICON_GEAR, t(config.language, Msg::SettingsChord)).clicked() {
                 clicks.settings = true;
             }
             ui.add_space(6.0);
-            // Midterm right icon: 18px activity.
-            if tab_bar_right_icon(ui, Icon::ChartColumn, t(config.language, Msg::AgentUsageChord)).clicked()
-            {
+            if bar_dot_icon(ui, ICON_CHART, t(config.language, Msg::AgentUsageChord)).clicked() {
                 clicks.stats = true;
             }
             ui.add_space(6.0);
-            let (rect, mut resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-            if resp.hovered() || inbox_open {
-                ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
+            let inbox_resp = bar_dot_icon(ui, ICON_INBOX, t(config.language, Msg::Notifications));
+            clicks.inbox = inbox_resp.clicked();
+            clicks.inbox_rect = inbox_resp.rect;
+            if inbox_needs && !inbox_open {
+                ui.painter().circle_filled(
+                    inbox_resp.rect.right_top() + egui::vec2(-4.0, 4.0),
+                    3.0,
+                    ui_theme::NEEDS,
+                );
             }
-            crate::inbox::paint_inbox_icon(ui.painter(), rect.center(), ui_theme::TEXT);
-            resp = resp.on_hover_text(t(config.language, Msg::Notifications));
-            ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-            clicks.inbox = resp.clicked();
-            clicks.inbox_rect = rect;
             if let Some((galley, open)) = changes_label {
                 ui.add_space(6.0);
                 clicks.changes = changes::bar_button(ui, galley, open).clicked();
@@ -518,10 +532,14 @@ pub(crate) fn draw_tab_bar(
             #[cfg(debug_assertions)]
             {
                 ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("DEV")
-                        .size(ui_theme::SIZE_UI_SMALL)
-                        .color(ui_theme::TEXT_MUTED),
+                let dev = ui.allocate_exact_size(Vec2::new(30.0, 22.0), Sense::hover()).0;
+                let dev_pitch = 10.0 / 7.0;
+                dotmatrix::paint(
+                    ui.painter(),
+                    egui::pos2(dev.left(), dev.center().y - 5.0 * dev_pitch),
+                    "DEV",
+                    dev_pitch,
+                    ui_theme::TEXT_MUTED,
                 );
             }
             updates.draw_bar_pill(ui, config.language);
@@ -545,6 +563,7 @@ pub(crate) fn draw_tab_bar(
 pub(crate) struct BarRight<'a> {
     pub(crate) changes: Option<((u32, u32), bool)>,
     pub(crate) inbox_open: bool,
+    pub(crate) inbox_needs: bool,
     pub(crate) updates: &'a mut crate::update::UpdateState,
 }
 
@@ -742,23 +761,6 @@ pub(crate) fn window_drag_handle(ui: &egui::Ui, rect: egui::Rect, id: egui::Id) 
     }
 }
 
-fn icon_square(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
-    }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        kind.codepoint().to_string(),
-        egui::FontId::new(14.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
-        ui_theme::TEXT_MUTED,
-    );
-    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-    resp.on_hover_text(tip)
-}
-
 /// Which window edge or corner a point at `pos` grabs (None inside, or when maximized).
 pub(crate) fn edge_at(pos: egui::Pos2, win: egui::Rect) -> Option<egui::viewport::ResizeDirection> {
     use egui::viewport::ResizeDirection::*;
@@ -866,44 +868,75 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
     resp.on_hover_text(tip)
 }
 
-/// Title-bar settings control (stroke gear, same slot as inbox / stats icons).
-fn settings_title_icon(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+/// 5×7 title-bar icons (gear, chart, inbox).
+const ICON_GEAR: [u8; 7] = [
+    0b00100, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00100,
+];
+const ICON_CHART: [u8; 7] = [
+    0b00100, 0b00100, 0b01110, 0b01110, 0b10101, 0b10101, 0b11111,
+];
+const ICON_INBOX: [u8; 7] = [
+    0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0b00000,
+];
+
+fn bar_dot_icon(ui: &mut egui::Ui, bitmap: [u8; 7], tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
-    }
-    paint_settings_gear(ui.painter(), rect.center(), ui_theme::TEXT);
+    let color = if resp.hovered() {
+        ui_theme::TEXT
+    } else {
+        ui_theme::TEXT_MUTED
+    };
+    dotmatrix::paint_bitmap(ui.painter(), rect.center(), bitmap, BAR_ICON_DOT_PX, color);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
 }
 
-fn paint_settings_gear(p: &egui::Painter, c: egui::Pos2, color: Color32) {
-    let s = Stroke::new(1.4, color);
-    let pt = |x: f32, y: f32| c + Vec2::new(x, y);
-    for i in 0..8 {
-        let a = i as f32 * std::f32::consts::FRAC_PI_4;
-        let (ca, sa) = (a.cos(), a.sin());
-        p.line_segment([pt(ca * 4.5, sa * 4.5), pt(ca * 7.0, sa * 7.0)], s);
-    }
-    p.circle_stroke(c, 4.5, s);
-    p.circle_stroke(c, 2.0, s);
-}
-
-/// Midterm tab-bar right icons: 18px glyph in a compact hit target.
-fn tab_bar_right_icon(ui: &mut egui::Ui, kind: Icon, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+fn plus_in_track(ui: &mut egui::Ui, track_h: f32, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(26.0, track_h), Sense::click());
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::HOVER);
+            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::HOVER);
     }
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        kind.codepoint().to_string(),
-        egui::FontId::new(18.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
-        ui_theme::TEXT,
+        Icon::Plus.codepoint().to_string(),
+        egui::FontId::new(14.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
+        ui_theme::TEXT_MUTED,
     );
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
+}
+
+fn ellipsize_title(ui: &egui::Ui, title: &str, max_w: f32) -> String {
+    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
+    let fits = |s: &str| {
+        let galley = ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), ui_theme::TEXT));
+        galley.size().x <= max_w
+    };
+    if fits(title) {
+        return title.to_owned();
+    }
+    let mut s = title.to_owned();
+    while s.len() > 1 {
+        s.pop();
+        let candidate = format!("{s}…");
+        if fits(&candidate) {
+            return candidate;
+        }
+    }
+    "…".to_owned()
+}
+
+fn home_pill_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font, ui_theme::TEXT));
+    (12.0 + galley.size().x + 12.0).clamp(52.0, TAB_PILL_MAX)
+}
+
+fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
+    let display = ellipsize_title(ui, title, TAB_TITLE_MAX);
+    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(display, font, ui_theme::TEXT));
+    (8.0 + 16.0 + 4.0 + galley.size().x + 22.0).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
 }

@@ -512,8 +512,8 @@ pub const RADIUS_POPUP: u8 = RADIUS_CARD;
 pub const RADIUS_KBD: u8 = RADIUS_PILL;
 /// Gap between window edge and rounded chrome panels (sidebar, terminal).
 pub const CHROME_INSET: f32 = 8.0;
-/// Active tab pill on the `#111` track.
-pub const TAB_ACTIVE_BG: Color32 = TEXT;
+/// Active tab pill on the `#111` track (light gray fill, dark label).
+pub const TAB_ACTIVE_BG: Color32 = Color32::from_rgb(0xD4, 0xD4, 0xD4);
 pub const TAB_ACTIVE_FG: Color32 = BG;
 
 pub const FONT_MEDIUM: &str = "medium";
