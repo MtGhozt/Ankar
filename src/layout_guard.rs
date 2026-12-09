@@ -1,4 +1,4 @@
-//! Headless paint check for the sidebar and the title bar.
+//! Headless paint check for the sidebar, title bar, and settings header.
 //!
 //! One frame, real `sidebar::draw` and `tab_bar::draw_tab_bar`, fake sessions.
 //! Every shape's visual rect must stay inside the panel clip it was painted with
@@ -10,6 +10,8 @@ mod tests {
     use crate::layout::{LayoutNode, SessionStatus, Tab, Workspace};
     use crate::sidebar::SidebarState;
     use crate::tab_bar::{draw_tab_bar, title_bar_tool_icon_boxes, BarRight, TAB_BAR_H};
+    use crate::settings::draw_settings_header;
+    use crate::settings::SETTINGS_PANE_MIN_W;
     use crate::update::UpdateState;
     use egui::{Pos2, Rect, Vec2};
     use std::collections::HashMap;
@@ -65,8 +67,13 @@ mod tests {
         }
     }
 
-    /// Paint both chrome pieces. Returns clipped shapes plus the two panel rects.
-    fn paint(sidebar_w: f32, window_w: f32) -> (Vec<egui::epaint::ClippedShape>, Rect, Rect) {
+    const SETTINGS_HEADER_H: f32 = 96.0;
+
+    /// Paint chrome and the settings header. Returns clipped shapes plus panel rects.
+    fn paint(
+        sidebar_w: f32,
+        window_w: f32,
+    ) -> (Vec<egui::epaint::ClippedShape>, Rect, Rect, Rect) {
         let ctx = egui::Context::default();
         crate::ui_theme::apply(&ctx);
         let screen = Vec2::new(window_w, WINDOW_H);
@@ -74,6 +81,10 @@ mod tests {
         let side = Rect::from_min_size(
             egui::pos2(0.0, TAB_BAR_H),
             Vec2::new(sidebar_w, WINDOW_H - TAB_BAR_H),
+        );
+        let settings = Rect::from_min_size(
+            egui::pos2((window_w - SETTINGS_PANE_MIN_W).max(0.0), TAB_BAR_H),
+            Vec2::new(SETTINGS_PANE_MIN_W, SETTINGS_HEADER_H),
         );
         let mut ws = workspace();
         let mut config = crate::config::Config {
@@ -130,9 +141,18 @@ mod tests {
                     );
                 },
             );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt("layout_guard_settings")
+                    .max_rect(settings),
+                |ui| {
+                    ui.set_clip_rect(settings);
+                    let _ = draw_settings_header(ui, settings.width(), Language::En);
+                },
+            );
         });
         out.textures_delta.clear();
-        (out.shapes, side, bar)
+        (out.shapes, side, bar, settings)
     }
 
     fn overflow_px(inner: Rect, outer: Rect) -> f32 {
@@ -147,12 +167,14 @@ mod tests {
         rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0
     }
 
-    fn panel_for(clip: Rect, side: Rect, bar: Rect) -> Option<(&'static str, Rect)> {
+    fn panel_for(clip: Rect, side: Rect, bar: Rect, settings: Rect) -> Option<(&'static str, Rect)> {
         let c = clip.center();
         if side.contains(c) {
             Some(("sidebar", side))
         } else if bar.contains(c) {
             Some(("title bar", bar))
+        } else if settings.contains(c) {
+            Some(("settings header", settings))
         } else {
             None
         }
@@ -209,12 +231,12 @@ mod tests {
     }
 
     fn check(sidebar_w: f32, window_w: f32) -> Vec<String> {
-        let (shapes, side, bar) = paint(sidebar_w, window_w);
+        let (shapes, side, bar, settings) = paint(sidebar_w, window_w);
         let mut bad = Vec::new();
         let mut galleys = Vec::new();
         let icon_boxes = title_bar_tool_icon_boxes(bar);
         for clipped in &shapes {
-            if let Some((name, panel)) = panel_for(clipped.clip_rect, side, bar) {
+            if let Some((name, panel)) = panel_for(clipped.clip_rect, side, bar, settings) {
                 let limit = clipped.clip_rect.intersect(panel);
                 walk_shapes(&clipped.shape, &mut |shape, vis| {
                     let over = overflow_px(vis, limit);

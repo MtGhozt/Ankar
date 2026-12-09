@@ -7,8 +7,12 @@ use crate::shell::ShellProfile;
 use crate::shortcuts::reference_shortcuts;
 use crate::ui_theme::{self, Icon, BG, TEXT};
 use egui::{
-    Color32, CornerRadius, CursorIcon, Key as EKey, Modifiers, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+    Color32, CornerRadius, CursorIcon, Key as EKey, Modifiers, Rect, Response, RichText, Sense, Stroke, TextStyle,
+    Ui, Vec2,
 };
+
+const SETTINGS_HEADER_SUBTITLE_GAP: f32 = 4.0;
+const BOOL_BOX: f32 = 14.0;
 
 fn pointing_hand_on_hover(ui: &Ui, resp: &Response) {
     if resp.hovered() {
@@ -35,6 +39,114 @@ pub struct SettingsModal {
 pub enum SettingsAction {
     OpenConfigInExplorer,
     OpenConfigInViewer,
+}
+
+/// Dot-matrix title, subtitle row, and close. Returns true when close was clicked.
+pub(crate) fn draw_settings_header(ui: &mut Ui, width: f32, language: Language) -> bool {
+    let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
+    let subtitle = t(language, Key::SettingsTitle);
+    let sub_h = ui.text_style_height(&TextStyle::Small);
+    let header_h = title_line + SETTINGS_HEADER_SUBTITLE_GAP + sub_h;
+    let header_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(width, header_h));
+    let mut closed = false;
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("settings_header")
+            .max_rect(header_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+        |ui| {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt("settings_title_col")
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_max_width((width - 40.0).max(120.0));
+                    let (title_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), title_line), Sense::hover());
+                    let title = t(language, Key::Settings).to_uppercase();
+                    dotmatrix::paint(
+                        ui.painter(),
+                        title_rect.left_top(),
+                        &title,
+                        TITLE_DOT_PX,
+                        TEXT,
+                    );
+                    ui.add_space(SETTINGS_HEADER_SUBTITLE_GAP);
+                    ui.label(ui_theme::text_sub(subtitle));
+                },
+            );
+            ui.allocate_ui_with_layout(
+                Vec2::new((width * 0.3).max(36.0), title_line),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let close = ui
+                        .small_button(ui_theme::icon(Icon::X, 14.0, ui_theme::TEXT_MUTED))
+                        .on_hover_text(t(language, Key::CloseEsc));
+                    pointing_hand_on_hover(ui, &close);
+                    ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
+                    if close.clicked() {
+                        closed = true;
+                    }
+                },
+            );
+        },
+    );
+    closed
+}
+
+fn bool_setting(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
+    let row_h = BOOL_BOX.max(ui.text_style_height(&TextStyle::Body));
+    let (rect, mut resp) = ui.allocate_at_least(Vec2::new(ui.available_width(), row_h), Sense::click());
+    if resp.clicked() {
+        *value = !*value;
+        resp.mark_changed();
+    }
+    let box_rect =
+        Rect::from_center_size(egui::pos2(rect.left() + BOOL_BOX * 0.5, rect.center().y), Vec2::splat(BOOL_BOX));
+    let painter = ui.painter();
+    let radius = CornerRadius::same(3);
+    if *value {
+        painter.rect_filled(box_rect, radius, ui_theme::SURFACE_2);
+        painter.rect_stroke(
+            box_rect,
+            radius,
+            Stroke::new(ui_theme::STROKE, ui_theme::TEXT),
+            egui::epaint::StrokeKind::Inside,
+        );
+        let c = box_rect.center();
+        painter.line_segment(
+            [
+                egui::pos2(box_rect.left() + 3.0, c.y),
+                egui::pos2(c.x - 1.0, box_rect.bottom() - 3.5),
+            ],
+            Stroke::new(1.5, ui_theme::TEXT),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(c.x - 1.0, box_rect.bottom() - 3.5),
+                egui::pos2(box_rect.right() - 2.5, box_rect.top() + 3.0),
+            ],
+            Stroke::new(1.5, ui_theme::TEXT),
+        );
+    } else {
+        painter.rect_stroke(
+            box_rect,
+            radius,
+            Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+            egui::epaint::StrokeKind::Inside,
+        );
+    }
+    let label_galley = {
+        let font_id = TextStyle::Body.resolve(ui.style());
+        painter.layout_no_wrap(label.to_string(), font_id, ui_theme::TEXT)
+    };
+    let label_pos = egui::pos2(
+        box_rect.right() + 8.0,
+        rect.center().y - label_galley.size().y * 0.5,
+    );
+    painter.galley(label_pos, label_galley, ui_theme::TEXT);
+    pointing_hand_on_hover(ui, &resp);
+    resp
 }
 
 impl SettingsModal {
@@ -90,42 +202,10 @@ impl SettingsModal {
             .id_salt("settings_page")
             .auto_shrink([false, false])
             .show(&mut inner, |ui| {
-                let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
-                let header_h = title_line.max(34.0);
                 let width = ui.available_width();
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .id_salt("settings_header")
-                        .max_rect(Rect::from_min_size(ui.cursor().min, Vec2::new(width, header_h)))
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    |ui| {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(width * 0.7, header_h),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                let title = t(config.language, Key::Settings).to_uppercase();
-                                dotmatrix::paint(
-                                    ui.painter(),
-                                    ui.cursor().min,
-                                    &title,
-                                    TITLE_DOT_PX,
-                                    TEXT,
-                                );
-                                ui.label(ui_theme::text_sub(t(config.language, Key::SettingsTitle)));
-                            },
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close = ui
-                                .small_button(ui_theme::icon(Icon::X, 14.0, ui_theme::TEXT_MUTED))
-                                .on_hover_text(t(config.language, Key::CloseEsc));
-                            pointing_hand_on_hover(ui, &close);
-                            ui_theme::paint_focus_if_keyboard(ui.painter(), &close);
-                            if close.clicked() {
-                                closed = true;
-                            }
-                        });
-                    },
-                );
+                if draw_settings_header(ui, width, config.language) {
+                    closed = true;
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     tab_chip(ui, t(config.language, Key::Shortcuts), self.shortcuts_tab, || {
@@ -320,7 +400,7 @@ fn draw_general(
     });
     ui.add_space(12.0);
     let mut confirm_paste = config.confirm_multiline_paste;
-    let paste_toggle = ui.checkbox(&mut confirm_paste, t(lang, Key::ConfirmMultilinePaste));
+    let paste_toggle = bool_setting(ui, &mut confirm_paste, t(lang, Key::ConfirmMultilinePaste));
     pointing_hand_on_hover(ui, &paste_toggle);
     if paste_toggle.changed() {
         config.confirm_multiline_paste = confirm_paste;
@@ -328,7 +408,7 @@ fn draw_general(
     }
     ui.add_space(6.0);
     let mut check_updates = config.check_updates;
-    let toggle = ui.checkbox(&mut check_updates, t(lang, Key::CheckUpdatesStartup));
+    let toggle = bool_setting(ui, &mut check_updates, t(lang, Key::CheckUpdatesStartup));
     pointing_hand_on_hover(ui, &toggle);
     if toggle.changed() {
         config.check_updates = check_updates;
