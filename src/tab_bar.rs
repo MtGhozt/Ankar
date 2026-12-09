@@ -736,16 +736,22 @@ pub(crate) fn drag_resize_edge(
     let handle = egui::Rect::from_x_y_ranges((edge_x - grab)..=(edge_x + grab), y_range);
     // Allocate on the foreground layer so terminal/content doesn't eat the drag.
     let resp = ui.interact(handle, id, Sense::click_and_drag());
-    let stroke = if resp.dragged() {
+    if resp.dragged() || resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        ui.style().visuals.widgets.active.fg_stroke
-    } else if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        ui.style().visuals.widgets.hovered.fg_stroke
-    } else {
-        Stroke::new(1.0, ui_theme::CHROME_DIVIDER)
-    };
-    ui.painter().vline(edge_x, y_range, stroke);
+        let stroke = if resp.dragged() {
+            ui.style().visuals.widgets.active.fg_stroke
+        } else {
+            ui.style().visuals.widgets.hovered.fg_stroke
+        };
+        // The card is inset; a full-height rule sits in the gutter beside the pane.
+        let inset = ui_theme::CHROME_INSET;
+        let y = if y_range.max - y_range.min > inset * 2.0 + 4.0 {
+            egui::Rangef::new(y_range.min + inset, y_range.max - inset)
+        } else {
+            y_range
+        };
+        ui.painter().vline(edge_x, y, stroke);
+    }
     resp
 }
 

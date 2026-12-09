@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::dir_picker::{DirPicker, DirPickerChoice};
 use crate::dotmatrix;
-use crate::footer::{measure_status_label, paint_status_label, session_status_label};
+use crate::footer::session_status_label;
 use crate::files::{FileTreeSpawn, FileViewer};
 use crate::i18n::{self, t, Key};
 use crate::launchers;
@@ -53,21 +53,31 @@ fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Conf
 /// Sessions | Files icon row at the top of the sidebar.
 const SWITCH_ROW_H: f32 = 34.0;
 const ROW_H: f32 = 40.0;
-/// Session row: status dot centre is this far from the right edge.
-const STATUS_INSET: f32 = 12.0;
-/// Gap between the time label and the status dot.
+/// Half-width of the widest status mark (three working dots).
+const STATUS_HALF: f32 = 6.0;
+/// Half-width of a 14 px row-action glyph.
+const ACTION_HALF: f32 = 7.0;
+/// Status mark stays inside the sidebar card.
+const STATUS_INSET: f32 = ui_theme::CHROME_INSET + STATUS_HALF;
+/// Same gap between pin, archive, and the status mark.
 const STATUS_GAP: f32 = 8.0;
 /// Space under the Sessions/Files switch before the search row.
 const TOP_GAP: f32 = 8.0;
 const SEARCH_H: f32 = 30.0;
 const BLOCK_GAP: f32 = 6.0;
 const FILTER_H: f32 = 26.0;
-const SECTION_H: f32 = 20.0;
+/// Project group row (UI font, not dot-matrix).
+const GROUP_H: f32 = 22.0;
 /// Gap between filter pills. [`fit_pills`] uses the same value.
 const PILL_GAP: f32 = 6.0;
 const PILL_PAD: f32 = 16.0;
-/// Dot pitch for section titles: 7 rows × pitch = 16 px.
+/// Dot pitch for the SESSIONS header: 7 rows × pitch = 16 px.
 const SECTION_DOT: f32 = 16.0 / 7.0;
+const SECTION_PAD_Y: f32 = 4.0;
+
+fn section_row_h() -> f32 {
+    dotmatrix::measure("SESSIONS", SECTION_DOT).y + SECTION_PAD_Y * 2.0
+}
 
 /// One packed row of pill indices. `ellipsis` when that row's only pill is wider than the row.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,7 +132,7 @@ pub fn fit_pills(widths: &[f32], available: f32) -> Vec<Row> {
 fn sessions_list_top(filter_rows: usize) -> f32 {
     let n = filter_rows.max(1) as f32;
     let filters = n * FILTER_H + (n - 1.0) * PILL_GAP;
-    SWITCH_ROW_H + TOP_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP + SECTION_H
+    SWITCH_ROW_H + TOP_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP + section_row_h()
 }
 
 /// Vertical centres and x anchors inside a session row.
@@ -136,20 +146,20 @@ struct RowLayout {
     pin_x: f32,
 }
 
-/// Time sits left of the status dot; on hover archive and pin sit just left of the time.
-fn row_layout(row: Rect, time_w: f32) -> RowLayout {
+/// Pin, archive, and the status mark share one vertical centre and the same gap.
+fn row_layout(row: Rect) -> RowLayout {
     let mid = row.center().y;
     let status_center = egui::pos2(row.right() - STATUS_INSET, mid);
-    let time_right = status_center.x - STATUS_GAP;
-    let archive_x = time_right - time_w - 6.0 - 9.0;
+    let archive_x = status_center.x - STATUS_HALF - STATUS_GAP - ACTION_HALF;
+    let pin_x = archive_x - ACTION_HALF - STATUS_GAP - ACTION_HALF;
     RowLayout {
         icon_y: mid,
         title_y: mid - 8.33,
         sub_y: mid + 8.33,
-        time_right,
+        time_right: status_center.x - STATUS_HALF - STATUS_GAP,
         status_center,
         archive_x,
-        pin_x: archive_x - 20.0,
+        pin_x,
     }
 }
 /// The sidebar toggle: 28 px hit area, white icon, a subtle box while the sidebar is open.
@@ -230,6 +240,8 @@ pub fn draw(
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let painter = ui.painter().clone();
     let panel = sidebar_rect.shrink2(Vec2::splat(ui_theme::CHROME_INSET));
+    // Dividers stay inside the card stroke so they do not run into the gutter.
+    let card_x = (panel.left() + 1.0)..=(panel.right() - 1.0);
     painter.rect(
         panel,
         CornerRadius::same(ui_theme::RADIUS_CARD),
@@ -306,7 +318,11 @@ pub fn draw(
             sidebar.show = false;
         }
     }
-    painter.hline(row.x_range(), row.bottom() - 0.5, Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER));
+    painter.hline(
+        card_x.clone(),
+        row.bottom() - 0.5,
+        Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
+    );
 
     if sidebar.view == SidebarView::Files {
         let area = Rect::from_min_max(
@@ -592,12 +608,12 @@ pub fn draw(
 
     // --- Footer (absolute y from sidebar_rect) ---
     painter.hline(
-        sidebar_rect.x_range(),
+        card_x.clone(),
         divider_launcher_y,
         Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
     );
     painter.hline(
-        sidebar_rect.x_range(),
+        card_x,
         divider_archived_y,
         Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
     );
@@ -607,7 +623,7 @@ pub fn draw(
         egui::pos2(sidebar_rect.right(), divider_archived_y - 1.0),
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(launcher_rect), |ui| {
-        ui.set_clip_rect(launcher_rect);
+        ui.set_clip_rect(launcher_rect.intersect(panel));
         ui.set_width(ui.available_width());
         let launchers = config.launchers.clone();
         let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
@@ -615,17 +631,26 @@ pub fn draw(
         if n == 0 {
             return;
         }
-        let pad = 8.0;
+        let pad = ui_theme::CHROME_INSET;
         let avail = (launcher_rect.width() - pad * 2.0).max(1.0);
         let n_f = n as f32;
-        let gap = 4.0_f32.min(avail / (n_f * 4.0));
-        let slot_w = ((avail - gap * (n_f - 1.0)) / n_f).max(1.0);
-        let side = slot_w.min(launcher_rect.height() - 6.0).clamp(1.0, 28.0);
+        let gaps = (n_f - 1.0).max(0.0);
+        let max_side = 16.0_f32.min((launcher_rect.height() - 8.0).max(1.0));
+        let side = if gaps == 0.0 {
+            max_side.min(avail)
+        } else {
+            ((avail - 4.0 * gaps) / n_f).clamp(1.0, max_side)
+        };
+        let gap = if gaps == 0.0 {
+            0.0
+        } else {
+            ((avail - side * n_f) / gaps).clamp(0.0, 8.0)
+        };
         let y_center = launcher_rect.center().y;
         let mut x = launcher_rect.left() + pad;
         for launcher in &launchers {
-            let btn_rect = Rect::from_center_size(
-                egui::pos2(x + slot_w * 0.5, y_center),
+            let btn_rect = Rect::from_min_size(
+                egui::pos2(x, y_center - side * 0.5),
                 Vec2::splat(side),
             );
             let installed = logos.is_installed(&launcher.command);
@@ -637,7 +662,7 @@ pub fn draw(
                     &launcher.args,
                 ));
             ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-            paint_launcher_button(ui, btn_rect, launcher, installed, resp.hovered());
+            paint_launcher_button(ui, logos, btn_rect, launcher, installed, resp.hovered());
             if resp.clicked() {
                 if installed || logos.recheck(&launcher.command) {
                     let _ = launchers::run_launcher(ui.ctx(), workspace, launcher, cwd.clone());
@@ -663,7 +688,7 @@ pub fn draw(
                     );
                 }
             }
-            x += slot_w + gap;
+            x += side + gap;
         }
     });
 
@@ -679,7 +704,7 @@ pub fn draw(
             ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
         {
             let painter = ui.painter();
-            let l = row_layout(arch_row, 0.0);
+            let l = row_layout(arch_row);
             let text_left = arch_row.left() + 12.0;
             let text_w = (arch_row.right() - 10.0 - text_left).max(0.0);
             let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
@@ -867,49 +892,20 @@ fn draw_filter_bar(
         (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting),
         (SessionFilter::Working, t(lang, Key::Working), n_working),
     ];
-    let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
     let width_of = |label: &str| -> f32 {
         let g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT);
         g.size().x + PILL_PAD
     };
-    let pill_w = |(filter, name, n): &(SessionFilter, &str, usize)| -> f32 {
-        match filter {
-            SessionFilter::All => width_of(&format!("{name} {n}")),
-            SessionFilter::Waiting | SessionFilter::Working => {
-                let upper = match filter {
-                    SessionFilter::Waiting => t(lang, Key::Waiting).to_uppercase(),
-                    SessionFilter::Working => t(lang, Key::Working).to_uppercase(),
-                    SessionFilter::All => unreachable!(),
-                };
-                let count_s = format!(" {n}");
-                measure_status_label(&upper).x
-                    + ui
-                        .painter()
-                        .layout_no_wrap(count_s, font.clone(), ui_theme::TEXT)
-                        .size()
-                        .x
-                    + PILL_PAD
-            }
-        }
-    };
-    let full: Vec<String> = specs.iter().map(|(_, name, n)| format!("{name} {n}")).collect();
-    let counts: Vec<String> = specs.iter().map(|(_, _, n)| n.to_string()).collect();
+    let labels: Vec<String> = specs.iter().map(|(_, name, n)| format!("{name} {n}")).collect();
     let row = ui.available_rect_before_wrap();
-    let available = (row.width() - 12.0).max(0.0);
-    let full_w: Vec<f32> = specs.iter().map(pill_w).collect();
-    let full_rows = fit_pills(&full_w, available);
-    let collapse = full_rows.len() != 1 || full_rows.iter().any(|r| r.ellipsis);
-    let labels = if collapse { &counts } else { &full };
-    let widths: Vec<f32> = if collapse {
-        specs.iter().map(|(_, _, n)| width_of(&n.to_string())).collect()
-    } else {
-        specs.iter().map(pill_w).collect()
-    };
-    let rows = if collapse { fit_pills(&widths, available) } else { full_rows };
+    let available = (row.width() - ui_theme::CHROME_INSET * 2.0).max(0.0);
+    let widths: Vec<f32> = labels.iter().map(|s| width_of(s)).collect();
+    let rows = fit_pills(&widths, available);
     let n_rows = rows.len().max(1);
     let bar_h = n_rows as f32 * FILTER_H + (n_rows - 1) as f32 * PILL_GAP;
     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), bar_h), Sense::hover());
-    let left = row_rect.left() + 6.0;
+    let left = row_rect.left() + ui_theme::CHROME_INSET;
     let painter = ui.painter();
     for (r_i, packed) in rows.iter().enumerate() {
         let mut x = left;
@@ -931,44 +927,12 @@ fn draw_filter_bar(
                 *filter = specs[idx].0;
             }
             let color = if selected { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
-            if !collapse
-                && matches!(specs[idx].0, SessionFilter::Waiting | SessionFilter::Working)
-                && !packed.ellipsis
-            {
-                let upper = match specs[idx].0 {
-                    SessionFilter::Waiting => t(lang, Key::Waiting).to_uppercase(),
-                    SessionFilter::Working => t(lang, Key::Working).to_uppercase(),
-                    SessionFilter::All => unreachable!(),
-                };
-                let count_s = specs[idx].2.to_string();
-                let dm = measure_status_label(&upper);
-                let count_w = painter
-                    .layout_no_wrap(format!(" {count_s}"), font.clone(), color)
-                    .size()
-                    .x;
-                let total = dm.x + count_w;
-                let start = seg.center().x - total / 2.0;
-                paint_status_label(
-                    painter,
-                    egui::pos2(start, seg.center().y - dm.y * 0.5),
-                    &upper,
-                    color,
-                );
-                painter.text(
-                    egui::pos2(start + dm.x, seg.center().y),
-                    Align2::LEFT_CENTER,
-                    count_s,
-                    font.clone(),
-                    color,
-                );
+            let shown = if packed.ellipsis {
+                ellipsize(ui, &labels[idx], font.clone(), (seg.width() - 12.0).max(0.0))
             } else {
-                let shown = if packed.ellipsis {
-                    ellipsize(ui, &labels[idx], font.clone(), (seg.width() - 12.0).max(0.0))
-                } else {
-                    labels[idx].clone()
-                };
-                painter.text(seg.center(), Align2::CENTER_CENTER, shown, font.clone(), color);
-            }
+                labels[idx].clone()
+            };
+            painter.text(seg.center(), Align2::CENTER_CENTER, shown, font.clone(), color);
             x += w + PILL_GAP;
         }
     }
@@ -986,8 +950,9 @@ fn draw_archived_drawer(
 ) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(drawer_rect), |ui| {
         ui.set_clip_rect(clip_rect);
+        let chrome = drawer_rect.shrink2(Vec2::new(ui_theme::CHROME_INSET, 0.0));
         ui.painter().rect(
-            drawer_rect,
+            chrome,
             CornerRadius::same(ui_theme::RADIUS_CARD),
             ui_theme::SIDEBAR_BG,
             Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
@@ -1042,7 +1007,7 @@ fn draw_archived_drawer(
             sidebar.show_archived = false;
         }
         painter.hline(
-            header_rect.x_range(),
+            (chrome.left() + 1.0)..=(chrome.right() - 1.0),
             header_rect.bottom() - 0.5,
             Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
         );
@@ -1087,7 +1052,7 @@ fn draw_archived_row(
     let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::hover());
     let row_hovered = ui.rect_contains_pointer(row_rect);
     let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
-    let l = row_layout(row_rect, 48.0);
+    let l = row_layout(row_rect);
     let title_y = l.title_y;
     let text_left = row_rect.left() + 42.67;
     let title_end = if row_hovered {
@@ -1096,8 +1061,8 @@ fn draw_archived_row(
         row_rect.right() - 14.0
     };
     let text_w = (title_end - text_left).max(40.0);
-    let restore_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
-    let trash_r = Rect::from_center_size(egui::pos2(l.pin_x, title_y), Vec2::splat(18.0));
+    let restore_r = Rect::from_center_size(egui::pos2(l.archive_x, l.icon_y), Vec2::splat(18.0));
+    let trash_r = Rect::from_center_size(egui::pos2(l.pin_x, l.icon_y), Vec2::splat(18.0));
 
     {
         let painter = ui.painter();
@@ -1198,9 +1163,36 @@ fn draw_archived_row(
 
 fn draw_section_title(ui: &mut Ui, name: &str) {
     let row = ui.available_rect_before_wrap();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), SECTION_H), Sense::hover());
-    let x = rect.left() + 13.0;
-    paint_matrix_label(ui, egui::pos2(x, rect.center().y), name, (rect.right() - x - 8.0).max(0.0));
+    let h = section_row_h();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), h), Sense::hover());
+    let x = rect.left() + ui_theme::CHROME_INSET;
+    let max_w = (rect.right() - ui_theme::CHROME_INSET - x).max(0.0);
+    let upper: String = name.chars().map(|c| c.to_ascii_uppercase()).collect();
+    let ascii = upper.chars().all(|c| {
+        matches!(c, 'A'..='Z' | '0'..='9' | ':' | '.' | ',' | '-' | '/' | '%' | '+' | '!' | '?' | ' ')
+    });
+    if ascii {
+        let shown = truncate_matrix(&upper, max_w);
+        let size = dotmatrix::measure(&shown, SECTION_DOT);
+        let y = rect.top() + (rect.height() - size.y) * 0.5;
+        dotmatrix::paint(
+            ui.painter(),
+            egui::pos2(x, y),
+            &shown,
+            SECTION_DOT,
+            ui_theme::TEXT_FAINT,
+        );
+    } else {
+        let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+        let shown = ellipsize(ui, &upper, font.clone(), max_w);
+        ui.painter().text(
+            egui::pos2(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            shown,
+            font,
+            ui_theme::TEXT_FAINT,
+        );
+    }
 }
 
 fn draw_group_header(
@@ -1211,52 +1203,33 @@ fn draw_group_header(
     mut on_toggle: impl FnMut(),
 ) {
     let row = ui.available_rect_before_wrap();
-    let (hdr_rect, resp) = ui.allocate_exact_size(Vec2::new(row.width(), SECTION_H), Sense::click());
+    let (hdr_rect, resp) = ui.allocate_exact_size(Vec2::new(row.width(), GROUP_H), Sense::click());
     let painter = ui.painter();
-    let mut x = hdr_rect.left() + 13.0;
+    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let y = hdr_rect.center().y;
+    let mut x = hdr_rect.left() + ui_theme::CHROME_INSET;
     if interactive {
         let chev = if collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
-        painter.text(
-            egui::pos2(hdr_rect.left() + 4.0, hdr_rect.center().y),
-            Align2::LEFT_CENTER,
-            chev.codepoint().to_string(),
-            FontId::new(12.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-            ui_theme::TEXT_FAINT,
-        );
-        x = hdr_rect.left() + 18.0;
+        let chev_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Name(ui_theme::FONT_ICONS.into()));
+        let mark = chev.codepoint().to_string();
+        let chev_w = painter
+            .layout_no_wrap(mark.clone(), chev_font.clone(), ui_theme::TEXT_MUTED)
+            .size()
+            .x;
+        painter.text(egui::pos2(x, y), Align2::LEFT_CENTER, mark, chev_font, ui_theme::TEXT_MUTED);
+        x += chev_w + 6.0;
     }
-    paint_matrix_label(ui, egui::pos2(x, hdr_rect.center().y), name, (hdr_rect.right() - x - 8.0).max(0.0));
+    let max_w = (hdr_rect.right() - ui_theme::CHROME_INSET - x).max(0.0);
+    let shown = ellipsize(ui, &name.to_uppercase(), font.clone(), max_w);
+    painter.text(
+        egui::pos2(x, y),
+        Align2::LEFT_CENTER,
+        shown,
+        font,
+        ui_theme::TEXT_MUTED,
+    );
     if interactive && resp.clicked() {
         on_toggle();
-    }
-}
-
-/// ASCII (after uppercasing) is dot-matrix. Anything else, including accents, stays in the UI font.
-fn paint_matrix_label(ui: &Ui, center_left: egui::Pos2, text: &str, max_w: f32) {
-    let upper: String = text.chars().map(|c| c.to_ascii_uppercase()).collect();
-    let ascii = upper.chars().all(|c| {
-        matches!(c, 'A'..='Z' | '0'..='9' | ':' | '.' | ',' | '-' | '/' | '%' | '+' | '!' | '?' | ' ')
-    });
-    if ascii {
-        let shown = truncate_matrix(&upper, max_w);
-        let h = dotmatrix::measure(&shown, SECTION_DOT).y;
-        dotmatrix::paint(
-            ui.painter(),
-            egui::pos2(center_left.x, center_left.y - h * 0.5),
-            &shown,
-            SECTION_DOT,
-            ui_theme::TEXT_FAINT,
-        );
-    } else {
-        let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-        let shown = ellipsize(ui, &upper, font.clone(), max_w);
-        ui.painter().text(
-            center_left,
-            Align2::LEFT_CENTER,
-            shown,
-            font,
-            ui_theme::TEXT_FAINT,
-        );
     }
 }
 
@@ -1307,7 +1280,7 @@ fn draw_session_row(
 
     let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-    let l = row_layout(row_rect, 0.0);
+    let l = row_layout(row_rect);
     // Icon 26.7 box at x 10.67; glyph ≈18 centered.
     let icon_rect = Rect::from_center_size(
         egui::pos2(row_rect.left() + 10.67 + 13.35, l.icon_y),
@@ -1316,9 +1289,9 @@ fn draw_session_row(
     let (title_y, sub_y) = (l.title_y, l.sub_y);
     let text_left = row_rect.left() + 42.67;
     let title_end = if row_hovered {
-        l.pin_x - 13.0
+        l.pin_x - ACTION_HALF - STATUS_GAP
     } else {
-        l.time_right - 8.0
+        l.time_right
     };
     let text_w = (title_end - text_left).max(0.0);
     let sub_w = (l.time_right - text_left).max(0.0);
@@ -1400,11 +1373,12 @@ fn draw_session_row(
         }
         if let Some(status) = status_sub {
             let label = session_status_label(status, config.language);
-            let dm = measure_status_label(&label);
-            paint_status_label(
-                painter,
-                egui::pos2(text_left, sub_y - dm.y * 0.5),
-                &label,
+            let sub_text = ellipsize(ui, &label, sub_font.clone(), sub_w);
+            painter.text(
+                egui::pos2(text_left, sub_y),
+                Align2::LEFT_CENTER,
+                sub_text,
+                sub_font.clone(),
                 sub_color,
             );
         } else {
@@ -1419,8 +1393,8 @@ fn draw_session_row(
         }
 
         if row_hovered {
-            let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
-            let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, title_y), Vec2::splat(18.0));
+            let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, l.icon_y), Vec2::splat(18.0));
+            let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, l.icon_y), Vec2::splat(18.0));
             let pin_ic = if tab.pinned {
                 Icon::PinOff
             } else {
@@ -1444,8 +1418,8 @@ fn draw_session_row(
     }
 
     if row_hovered {
-        let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, title_y), Vec2::splat(18.0));
-        let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, title_y), Vec2::splat(18.0));
+        let archive_r = Rect::from_center_size(egui::pos2(l.archive_x, l.icon_y), Vec2::splat(18.0));
+        let pin_r = Rect::from_center_size(egui::pos2(l.pin_x, l.icon_y), Vec2::splat(18.0));
         let pin_tip = if tab.pinned {
             t(config.language, Key::Unpin)
         } else {
@@ -1501,85 +1475,42 @@ fn draw_session_row(
 
 fn paint_launcher_button(
     ui: &Ui,
+    logos: &mut LogoAtlas,
     rect: Rect,
     launcher: &crate::config::Launcher,
     installed: bool,
     hovered: bool,
 ) {
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(ui_theme::RADIUS_PILL),
-        if hovered { ui_theme::SURFACE_2 } else { ui_theme::BUTTON_BG },
-        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
-        egui::StrokeKind::Inside,
-    );
-    let color = if installed { ui_theme::TEXT } else { ui_theme::TEXT_FAINT };
-    let dot = ((rect.height() - 8.0) / 7.0).max(0.6);
-    if let Some(rows) = launcher_bitmap(launcher) {
-        dotmatrix::paint_bitmap_cols(painter, rect.center(), &rows, 7, dot, color);
-    } else {
-        let ch = launcher_letter(&launcher.name);
-        dotmatrix::paint_bitmap(painter, rect.center(), dotmatrix::glyph(ch), dot, color);
+    if hovered {
+        painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::SURFACE_2);
     }
-}
-
-/// Original 7×7 marks. Bit 6 is the left column. Not traced from vendor logos.
-fn launcher_bitmap(launcher: &crate::config::Launcher) -> Option<[u8; 7]> {
-    let mut hay = String::new();
-    hay.push_str(&launcher.name.to_lowercase());
-    hay.push(' ');
-    hay.push_str(&launcher.command.to_lowercase());
-    hay.push(' ');
-    for arg in &launcher.args {
-        hay.push_str(&arg.to_lowercase());
-        hay.push(' ');
-    }
-    const OPENCODE: [u8; 7] = [
-        0b1100011, 0b1100011, 0b1100011, 0b1110111, 0b1100011, 0b1100011, 0b1100011,
-    ];
-    const CURSOR: [u8; 7] = [
-        0b1110000, 0b1111000, 0b1111100, 0b1111110, 0b1111100, 0b1101100, 0b1000100,
-    ];
-    const JUNIE: [u8; 7] = [
-        0b0001000, 0b0001000, 0b1011101, 0b0111110, 0b1011101, 0b0001000, 0b0001000,
-    ];
-    const COPILOT: [u8; 7] = [
-        0b0011100, 0b0110110, 0b1100011, 0b0000000, 0b0011100, 0b0110110, 0b1100011,
-    ];
-    const POWERSHELL: [u8; 7] = [
-        0b0000000, 0b0110000, 0b0011000, 0b0001100, 0b0011000, 0b0110000, 0b0000000,
-    ];
-    const WSL: [u8; 7] = [
-        0b1111111, 0b1000001, 0b1011101, 0b1010101, 0b1011101, 0b1000001, 0b1111111,
-    ];
-    if hay.contains("opencode") {
-        Some(OPENCODE)
-    } else if hay.contains("cursor") {
-        Some(CURSOR)
-    } else if hay.contains("junie") {
-        Some(JUNIE)
-    } else if hay.contains("copilot") {
-        Some(COPILOT)
-    } else if hay.contains("powershell") || hay.contains("pwsh") {
-        Some(POWERSHELL)
-    } else if hay.contains("wsl") {
-        Some(WSL)
+    let tex = logos.get(ui.ctx(), launcher.logo_key(), rect.height().min(16.0));
+    if let Some(tex) = tex {
+        let tint = if installed {
+            Color32::WHITE
+        } else {
+            Color32::from_white_alpha(110)
+        };
+        painter.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            tint,
+        );
     } else {
-        None
-    }
-}
-
-fn launcher_letter(name: &str) -> char {
-    let ch = name
-        .chars()
-        .find(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_uppercase())
-        .unwrap_or('?');
-    if dotmatrix::glyph(ch).iter().any(|b| *b != 0) {
-        ch
-    } else {
-        '?'
+        let ic = Icon::from_name(&launcher.icon).unwrap_or(Icon::Bot);
+        let mut color = ui_theme::parse_hex_color(&launcher.color).unwrap_or(ui_theme::TEXT_MUTED);
+        if !installed {
+            color = color.gamma_multiply(0.45);
+        }
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            ic.codepoint().to_string(),
+            FontId::new(rect.height().min(16.0), FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            color,
+        );
     }
 }
 
@@ -1710,16 +1641,20 @@ mod tests {
     }
 
     #[test]
-    fn wide_rows_keep_the_time_at_the_right_edge_and_icons_beside_it() {
+    fn wide_rows_keep_actions_centred_on_the_right() {
         for width in [180.0, 309.33, 420.0] {
             let row = Rect::from_min_size(egui::pos2(0.0, 100.0), Vec2::new(width, ROW_H));
-            let l = row_layout(row, 14.0);
+            let l = row_layout(row);
             assert!(
                 (l.status_center.x - (row.right() - STATUS_INSET)).abs() < 1e-3,
                 "width {width}"
             );
-            assert!(l.archive_x + 9.0 <= l.time_right - 14.0, "archive left of the time");
-            assert!(l.pin_x + 9.0 <= l.archive_x - 9.0, "pin left of archive");
+            assert!((l.status_center.y - row.center().y).abs() < 0.5);
+            let gap_icons = (l.archive_x - ACTION_HALF) - (l.pin_x + ACTION_HALF);
+            let gap_status = (l.status_center.x - STATUS_HALF) - (l.archive_x + ACTION_HALF);
+            assert!((gap_icons - STATUS_GAP).abs() < 0.5, "pin/archive gap {gap_icons}");
+            assert!((gap_status - STATUS_GAP).abs() < 0.5, "archive/status gap {gap_status}");
+            assert!(l.status_center.x + STATUS_HALF <= row.right() - ui_theme::CHROME_INSET + 0.5);
             let (top_pad, bottom_pad) = (l.title_y - row.top(), row.bottom() - l.sub_y);
             assert!((top_pad - bottom_pad).abs() < 0.5, "two lines centred: {top_pad} vs {bottom_pad}");
             assert!((l.icon_y - row.center().y).abs() < 0.5);
@@ -1802,8 +1737,8 @@ mod tests {
         }
         let row_rect =
             Rect::from_min_size(egui::pos2(0.0, list_top + 34.0), Vec2::new(360.0, ROW_H));
-        let l = row_layout(row_rect, 48.0);
-        click(&ctx, &mut sidebar, egui::pos2(l.archive_x, l.title_y));
+        let l = row_layout(row_rect);
+        click(&ctx, &mut sidebar, egui::pos2(l.archive_x, l.icon_y));
         frame(&ctx, &mut sidebar, Vec::new());
         assert!(sidebar.archived.is_empty(), "restore removes the archived row");
     }
