@@ -81,6 +81,29 @@ pub fn map_key(key: Key, modifiers: Modifiers, mode: TermMode, pressed: bool) ->
     }
 }
 
+/// Bytes for a Ctrl+V the program should see. Kitty's disambiguate / report-all flags
+/// replace the raw control character; otherwise it stays 0x16.
+/// shortcut: modifyOtherKeys is not stored (alacritty's Term drops it), track that mode when an app needs it.
+pub(crate) fn ctrl_v_bytes(mode: TermMode) -> Vec<u8> {
+    let kitty = mode.intersects(
+        TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALL_KEYS_AS_ESC,
+    );
+    if !kitty {
+        return vec![0x16];
+    }
+    // 'v' is 118, shifted 'V' is 86, ctrl is modifier 5, press is event type 1.
+    let mut seq = String::from("\u{1b}[118");
+    if mode.contains(TermMode::REPORT_ALTERNATE_KEYS) {
+        seq.push_str(":86");
+    }
+    seq.push_str(";5");
+    if mode.contains(TermMode::REPORT_EVENT_TYPES) {
+        seq.push_str(":1");
+    }
+    seq.push('u');
+    seq.into_bytes()
+}
+
 fn arrow(letter: &str, shift: bool, alt: bool, ctrl: bool) -> KeyAction {
     let mut mod_n = 1;
     if shift {

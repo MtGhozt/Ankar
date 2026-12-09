@@ -25,6 +25,39 @@ pub(crate) fn paste_is_multiline(text: &str) -> bool {
     text.contains('\n') || text.contains('\r')
 }
 
+/// What a paste shortcut should do. Text wins, then Explorer file drops, then the raw key.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PasteAction {
+    Text,
+    Paths(String),
+    PassKey,
+}
+
+/// `has_text` is CF_UNICODETEXT. `files` are CF_HDROP paths. `has_other` is an image or anything else.
+pub(crate) fn paste_action(has_text: bool, files: &[String], has_other: bool) -> PasteAction {
+    let paths = format_dropped_paths(files);
+    match (has_text, paths.is_empty(), has_other) {
+        (true, _, _) => PasteAction::Text,
+        (false, false, _) => PasteAction::Paths(paths),
+        (false, true, _) => PasteAction::PassKey,
+    }
+}
+
+fn format_dropped_paths(files: &[String]) -> String {
+    files
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            if p.contains(' ') {
+                format!("\"{p}\"")
+            } else {
+                p.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Lines a multiline paste would insert. A trailing break does not add an empty line.
 pub(crate) fn paste_line_count(text: &str) -> usize {
     if text.is_empty() {
@@ -154,6 +187,32 @@ mod tests {
         let raw = "a\x1b[201~b\x00c\td\ne\rf\x7fg";
         assert_eq!(sanitize_paste(raw), "a[201~bc\td\ne\rfg");
         assert!(!sanitize_paste("\x1b[201~").contains('\u{1b}'));
+    }
+
+    #[test]
+    fn paste_action_prefers_text_then_paths_then_the_key() {
+        assert_eq!(
+            paste_action(true, &["C:\\a".into()], true),
+            PasteAction::Text
+        );
+        assert_eq!(
+            paste_action(false, &["C:\\a".into(), "D:\\b".into()], false),
+            PasteAction::Paths("C:\\a D:\\b".into())
+        );
+        assert_eq!(paste_action(false, &[], true), PasteAction::PassKey);
+        assert_eq!(paste_action(false, &[], false), PasteAction::PassKey);
+    }
+
+    #[test]
+    fn paste_action_quotes_paths_that_contain_spaces() {
+        assert_eq!(
+            paste_action(
+                false,
+                &["C:\\a".into(), "C:\\My Files\\b".into()],
+                false
+            ),
+            PasteAction::Paths("C:\\a \"C:\\My Files\\b\"".into())
+        );
     }
 
     #[test]

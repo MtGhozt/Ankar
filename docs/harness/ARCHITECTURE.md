@@ -42,7 +42,7 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 - OSC titles (`TITLE_MAX` 256) and notice bodies (`NOTICE_MAX` 512) pass through
   `terminal/safe.rs` control-character stripping before the sidebar or inbox.
-- User paste: optional multiline confirm; `sanitize_paste` drops C0 except tab/newlines before the PTY.
+- User paste: `paste_action` in `safe.rs` picks text, quoted file-drop paths, or a Ctrl+V key. Text and paths use optional multiline confirm; `sanitize_paste` drops C0 except tab/newlines before the PTY. Images and other formats are the key (`ctrl_v_bytes` in `bindings.rs`).
   OSC 52 writes are capped (`OSC52_MAX`); clipboard reads from the program are refused.
 - Ctrl+Click links: `terminal/links.rs` finds targets (quoted paths, bare `:line[:col]`, URL tail
   trim with balanced parens/brackets); `safe.rs` / `browser_url_allowed` allow only `http`/`https`

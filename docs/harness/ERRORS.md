@@ -261,3 +261,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Allow spaces in tokens that look like disk paths (`terminal/safe.rs`). Quoted-path unit test in `terminal/links.rs`.
 
 **If it comes back:** Hover/click dead on quoted spaced paths; `local_file_allowed` vs `parse_file_path_token(..., true)`.
+
+## 2026-12-08 — Image paste did nothing inside the terminal
+
+**Symptom:** Ctrl+V on a copied image (OpenCode in Ankar) did nothing. Windows Terminal passes Ctrl+V through when the clipboard has no text, so the app can read the image itself.
+
+**Cause:** egui treats Ctrl+V as a paste shortcut and, with no text, either emits `PasteImage` (ignored) or emits nothing and drops the key. File drops (`CF_HDROP`) took the same path.
+
+**Fix:** `paste_action` keeps text as today, pastes Explorer paths (quoted when they contain spaces) through the normal paste path, and otherwise writes Ctrl+V (`0x16`, or a kitty sequence when that protocol is reporting). Right-click and Ctrl+Shift+V use the same choice.
+
+**If it comes back:** Image paste still silent, or a copied file lands as nothing. `paste_action` / `forward_plain_ctrl_v` / `PasteImage` in `terminal/view.rs`. Kitty bytes: `ctrl_v_bytes`. modifyOtherKeys is not stored by alacritty's Term.

@@ -1,5 +1,5 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
-use super::bindings::{map_key, KeyAction};
+use super::bindings::{ctrl_v_bytes, map_key, KeyAction};
 use super::links::{self, LinkAt};
 use super::resize::DEBOUNCE;
 use super::safe;
@@ -20,6 +20,7 @@ use egui::{
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const FONT_FAMILY: egui::FontFamily = egui::FontFamily::Monospace;
@@ -516,6 +517,148 @@ fn offer_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, text: &st
     }
 }
 
+fn apply_user_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, confirm: bool) {
+    let clip = clipboard_snapshot();
+    match safe::paste_action(clip.has_text, &clip.files, clip.has_other) {
+        safe::PasteAction::Text => {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        safe::PasteAction::Paths(text) => offer_paste(ui, session, mode, &text, confirm),
+        safe::PasteAction::PassKey => session.write(ctrl_v_bytes(mode)),
+    }
+}
+
+/// Ctrl+V with no egui paste event: files, or a format egui does not turn into text or an image.
+/// shortcut: one delivery per press, not OS key-repeat; upgrade if an app needs repeated Ctrl+V.
+fn forward_plain_ctrl_v(
+    ui: &Ui,
+    session: &mut TerminalSession,
+    mode: TermMode,
+    confirm: bool,
+    events: &[egui::Event],
+) {
+    if !plain_ctrl_v_edge(ui.input(|i| i.modifiers)) {
+        return;
+    }
+    let claimed = events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::Paste(_) | egui::Event::PasteImage(_)
+        )
+    });
+    if claimed {
+        return;
+    }
+    let clip = clipboard_snapshot();
+    match safe::paste_action(clip.has_text, &clip.files, clip.has_other) {
+        safe::PasteAction::Text => {}
+        safe::PasteAction::Paths(text) => offer_paste(ui, session, mode, &text, confirm),
+        safe::PasteAction::PassKey => session.write(ctrl_v_bytes(mode)),
+    }
+}
+
+fn plain_ctrl_v_edge(modifiers: egui::Modifiers) -> bool {
+    let chord = modifiers.command && !modifiers.shift && !modifiers.alt && v_key_down();
+    static WAS: AtomicBool = AtomicBool::new(false);
+    let prev = WAS.swap(chord, Ordering::Relaxed);
+    chord && !prev
+}
+
+fn v_key_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+        const VK_V: i32 = 0x56;
+        // SAFETY: GetKeyState only reads this thread's key state.
+        unsafe { GetKeyState(VK_V) < 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+struct ClipboardSnap {
+    has_text: bool,
+    files: Vec<String>,
+    has_other: bool,
+}
+
+fn clipboard_snapshot() -> ClipboardSnap {
+    #[cfg(windows)]
+    {
+        windows_clipboard_snapshot()
+    }
+    #[cfg(not(windows))]
+    {
+        ClipboardSnap {
+            has_text: false,
+            files: Vec::new(),
+            has_other: false,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_clipboard_snapshot() -> ClipboardSnap {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, CountClipboardFormats, GetClipboardData, IsClipboardFormatAvailable,
+        OpenClipboard,
+    };
+    use windows_sys::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
+    use windows_sys::Win32::UI::Shell::DragQueryFileW;
+
+    // SAFETY: clipboard calls are paired; HDROP is owned by the clipboard and not freed here.
+    unsafe {
+        let has_text = IsClipboardFormatAvailable(CF_UNICODETEXT as u32) != 0;
+        if has_text {
+            return ClipboardSnap {
+                has_text: true,
+                files: Vec::new(),
+                has_other: false,
+            };
+        }
+        let has_drop = IsClipboardFormatAvailable(CF_HDROP as u32) != 0;
+        let files = if has_drop && OpenClipboard(std::ptr::null_mut()) != 0 {
+            let handle = GetClipboardData(CF_HDROP as u32);
+            let files = if handle.is_null() {
+                Vec::new()
+            } else {
+                let n = DragQueryFileW(handle, 0xFFFF_FFFF, std::ptr::null_mut(), 0).min(1024);
+                let mut out = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let len = DragQueryFileW(handle, i, std::ptr::null_mut(), 0);
+                    if len == 0 {
+                        continue;
+                    }
+                    let mut buf = vec![0u16; len as usize + 1];
+                    let got = DragQueryFileW(handle, i, buf.as_mut_ptr(), buf.len() as u32);
+                    if got == 0 {
+                        continue;
+                    }
+                    buf.truncate(got as usize);
+                    let path = String::from_utf16_lossy(&buf);
+                    if !path.is_empty() {
+                        out.push(path);
+                    }
+                }
+                out
+            };
+            CloseClipboard();
+            files
+        } else {
+            Vec::new()
+        };
+        let has_other = files.is_empty() && CountClipboardFormats() > 0;
+        ClipboardSnap {
+            has_text: false,
+            files,
+            has_other,
+        }
+    }
+}
+
 fn commit_paste(session: &mut TerminalSession, mode: TermMode, text: &str) {
     if mode.contains(TermMode::BRACKETED_PASTE) {
         let mut buf = b"\x1b[200~".to_vec();
@@ -680,7 +823,14 @@ fn handle_input(
         if mouse_reporting {
             handle_mouse_report(ui, response, session, content, link);
         } else if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
-            handle_selection_pointer(ui, response, session, font_size, content);
+            handle_selection_pointer(
+                ui,
+                response,
+                session,
+                font_size,
+                content,
+                confirm_multiline,
+            );
         }
     }
 
@@ -689,11 +839,24 @@ fn handle_input(
     }
 
     let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
+    if !paste_open {
+        forward_plain_ctrl_v(ui, session, mode, confirm_multiline, &events);
+    }
 
     for event in events {
         match event {
             egui::Event::Paste(text) => offer_paste(ui, session, mode, &text, confirm_multiline),
             _ if paste_open => {}
+            egui::Event::PasteImage(_) => {
+                let clip = clipboard_snapshot();
+                match safe::paste_action(false, &clip.files, true) {
+                    safe::PasteAction::Paths(text) => {
+                        offer_paste(ui, session, mode, &text, confirm_multiline);
+                    }
+                    safe::PasteAction::PassKey => session.write(ctrl_v_bytes(mode)),
+                    safe::PasteAction::Text => {}
+                }
+            }
             egui::Event::Text(text) => {
                 if modifiers.ctrl || modifiers.command {
                     continue;
@@ -751,8 +914,7 @@ fn handle_input(
                         }
                     }
                     KeyAction::Paste => {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        apply_user_paste(ui, session, mode, confirm_multiline);
                     }
                     KeyAction::None => {}
                 }
@@ -910,6 +1072,7 @@ fn handle_selection_pointer(
     session: &mut TerminalSession,
     font_size: f32,
     content: Rect,
+    confirm_multiline: bool,
 ) {
     let modifiers = ui.input(|i| i.modifiers);
 
@@ -919,8 +1082,8 @@ fn handle_selection_pointer(
             ui.ctx().copy_text(text);
             session.clear_selection();
         } else {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            let mode = session.snapshot().mode;
+            apply_user_paste(ui, session, mode, confirm_multiline);
         }
         return;
     }
