@@ -129,11 +129,13 @@ pub fn paint(painter: &Painter, pos: Pos2, text: &str, dot_px: f32, color: Color
 }
 
 /// Draws a single 5×7 bitmap centered on `center` (same row bit order as [`glyph`]).
+#[allow(dead_code)]
 pub fn paint_bitmap(painter: &Painter, center: Pos2, rows: [u8; ROWS], dot_px: f32, color: Color32) -> Rect {
     paint_bitmap_cols(painter, center, &rows, COLS, dot_px, color)
 }
 
 /// Centered bitmap. `cols` is 1..=8; bit `cols - 1` is the left column.
+#[allow(dead_code)]
 pub fn paint_bitmap_cols(
     painter: &Painter,
     center: Pos2,

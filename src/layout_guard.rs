@@ -9,7 +9,7 @@ mod tests {
     use crate::i18n::Language;
     use crate::layout::{LayoutNode, SessionStatus, Tab, Workspace};
     use crate::sidebar::SidebarState;
-    use crate::tab_bar::{draw_tab_bar, BarRight, TAB_BAR_H};
+    use crate::tab_bar::{draw_tab_bar, title_bar_tool_icon_boxes, BarRight, TAB_BAR_H};
     use crate::update::UpdateState;
     use egui::{Pos2, Rect, Vec2};
     use std::collections::HashMap;
@@ -212,6 +212,7 @@ mod tests {
         let (shapes, side, bar) = paint(sidebar_w, window_w);
         let mut bad = Vec::new();
         let mut galleys = Vec::new();
+        let icon_boxes = title_bar_tool_icon_boxes(bar);
         for clipped in &shapes {
             if let Some((name, panel)) = panel_for(clipped.clip_rect, side, bar) {
                 let limit = clipped.clip_rect.intersect(panel);
@@ -222,6 +223,19 @@ mod tests {
                             "{window_w:.0}x{WINDOW_H:.0} sidebar {sidebar_w:.0}: {name} {} sticks out {over:.1}px (shape {vis:?} limit {limit:?})",
                             shape_label(shape)
                         ));
+                    }
+                    if name == "title bar" {
+                        let c = vis.center();
+                        for (i, box_rect) in icon_boxes.iter().enumerate() {
+                            if box_rect.contains(c) {
+                                let icon_over = overflow_px(vis, *box_rect);
+                                if icon_over > TOL {
+                                    bad.push(format!(
+                                        "{window_w:.0}x{WINDOW_H:.0} sidebar {sidebar_w:.0}: title bar icon {i} sticks out {icon_over:.1}px (shape {vis:?} box {box_rect:?})"
+                                    ));
+                                }
+                            }
+                        }
                     }
                 });
             }

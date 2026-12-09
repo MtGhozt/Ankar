@@ -15,20 +15,22 @@ use egui::{Color32, Context, CornerRadius, Key, Modifiers, Sense, Stroke, Vec2};
 const LOGO_DOT_PX: f32 = 16.0 / 7.0;
 
 /// Tab pill width clamps (title-sized pills inside the track).
-const TAB_PILL_MIN: f32 = 72.0;
-const TAB_PILL_MAX: f32 = 220.0;
-const TAB_TITLE_MAX: f32 = 140.0;
-/// Title-bar icon glyphs (~7 px tall) in the 22 px hit target.
-const BAR_ICON_DOT_PX: f32 = 22.0 / 7.0;
+const TAB_FONT: f32 = ui_theme::SIZE_UI + 1.0;
+const TAB_PILL_H: f32 = 28.0;
+const TAB_PAD_X: f32 = 14.0;
+const TAB_PILL_MIN: f32 = 96.0;
+const TAB_PILL_MAX: f32 = 180.0;
+const TAB_TITLE_MAX: f32 = TAB_PILL_MAX - TAB_PAD_X * 2.0 - 16.0 - 4.0 - 18.0;
+const BAR_ICON_STROKE: f32 = 1.5;
+const BAR_ICON_HIT: f32 = 22.0;
 /// Right-hand pane slot id while Agent usage is open on Home (not a tab id).
 pub(crate) const HOME_PANE_TAB: u64 = u64::MAX;
 const TRACK_PAD: f32 = 3.0;
 /// Windows-style caption buttons.
 const WIN_BTN_W: f32 = 46.0;
 /// Fixed slot at the right edge: stats icon (22 px), gap, 3 caption buttons.
-const RIGHT_ICONS_W: f32 = 22.0 + 6.0 + 3.0 * WIN_BTN_W;
-/// Notifications icon and its gap, left of the stats icon.
-const INBOX_W: f32 = 22.0 + 6.0;
+/// Settings, stats, inbox, gaps, then the three caption buttons.
+const CAPTION_AND_TOOLS_W: f32 = 3.0 * WIN_BTN_W + 3.0 * (BAR_ICON_HIT + 6.0);
 pub(crate) const TAB_BAR_H: f32 = ui_theme::BAR_H;
 /// Caption close: always red glyph; hover red fill + `TEXT` X (see DESIGN.md).
 /// Invisible grab zones on the window edges (the OS frame is gone).
@@ -137,7 +139,7 @@ pub(crate) fn draw_tab_bar(
     // The right icons get their own slot; tabs shrink and are clipped to what is left, so
     // they can never slide under the icons and steal their hover.
     let right_rect = egui::Rect::from_min_max(
-        egui::pos2(content.right() - RIGHT_ICONS_W - INBOX_W - changes_w - pill_w, content.top()),
+        egui::pos2(content.right() - CAPTION_AND_TOOLS_W - changes_w - pill_w, content.top()),
         content.max,
     );
     let chrome_rect = egui::Rect::from_min_max(content.min, egui::pos2(slots.tabs_left, content.bottom()));
@@ -182,7 +184,7 @@ pub(crate) fn draw_tab_bar(
         ui.set_min_height(content.height());
         ui.spacing_mut().item_spacing.x = 0.0;
 
-        let track_h = (content.height() - 8.0).max(24.0);
+        let track_h = TAB_PILL_H.min(content.height() - 4.0);
         let home_label = t(config.language, Msg::Home);
         let home_w = home_pill_width(ui, home_label);
         let pill_ws: Vec<f32> = workspace
@@ -195,11 +197,19 @@ pub(crate) fn draw_tab_bar(
         let cluster_w = inner_w + TRACK_PAD * 2.0;
         let lead = (ui.available_width() - cluster_w).max(0.0) * 0.5;
         ui.add_space(lead);
-        let track = egui::Rect::from_center_size(
-            egui::pos2(ui.min_rect().left() + cluster_w * 0.5, content.center().y),
-            egui::vec2(cluster_w, track_h),
+        let track_left = ui.cursor().left();
+        let track = egui::Rect::from_min_max(
+            egui::pos2(track_left, content.center().y - track_h * 0.5),
+            egui::pos2(track_left + cluster_w, content.center().y + track_h * 0.5),
         );
         ui.painter().rect_filled(track, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::SURFACE_1);
+        let drag_lead = egui::Rect::from_min_max(
+            egui::pos2(slots.toggle.right(), content.top()),
+            egui::pos2(track.left(), content.bottom()),
+        );
+        if drag_lead.width() > 0.5 {
+            window_drag_handle(ui, drag_lead, ui.scope_id().with("bar_drag_lead"));
+        }
 
         let mut rects: Vec<egui::Rect> = Vec::new();
         let mut drag_from = None;
@@ -220,7 +230,7 @@ pub(crate) fn draw_tab_bar(
             home_rect.center(),
             egui::Align2::CENTER_CENTER,
             t(config.language, Msg::Home),
-            egui::FontId::proportional(ui_theme::SIZE_UI),
+            egui::FontId::proportional(TAB_FONT),
             if home_active {
                 ui_theme::TAB_ACTIVE_FG
             } else {
@@ -278,29 +288,27 @@ pub(crate) fn draw_tab_bar(
             // titles stop before `close_rect`, so the X never lands on top of text.
             let show_close = tab_hovered && !tab.pinned;
             let close_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.right() - 14.0, rect.center().y),
+                egui::pos2(rect.right() - TAB_PAD_X, rect.center().y),
                 Vec2::splat(18.0),
             );
             let title_right = close_rect.left() - 4.0;
-
-            let title = ellipsize_title(ui, tab.bar_title(), TAB_TITLE_MAX);
+            let full_title = tab.bar_title();
 
             if editing {
-                let icon_x = rect.left() + 5.3;
-                let icon_y = rect.center().y - 8.0;
+                let icon_cx = rect.left() + TAB_PAD_X + 8.0;
                 paint_tab_icon(
                     ui,
                     logo_tex.as_ref(),
                     icon,
                     color,
-                    egui::pos2(icon_x + 8.0, icon_y + 8.0),
+                    egui::pos2(icon_cx, rect.center().y),
                     16.0,
                     tab.status,
                 );
-                let title_x = rect.left() + 26.7;
+                let title_x = rect.left() + TAB_PAD_X + 16.0 + 4.0;
                 let edit_rect = egui::Rect::from_min_max(
-                    egui::pos2(title_x, rect.top() + 6.0),
-                    egui::pos2(title_right, rect.bottom() - 6.0),
+                    egui::pos2(title_x, rect.top() + 4.0),
+                    egui::pos2(title_right, rect.bottom() - 4.0),
                 );
                 match tab_rename_field(
                     ui,
@@ -319,71 +327,39 @@ pub(crate) fn draw_tab_bar(
                     }
                     TitleField::Editing => {}
                 }
-            } else if selected {
-                // Left-aligned: icon at x+5.3, title at x+26.7, fade last 20%.
-                let icon_x = rect.left() + 5.3;
-                let icon_y = rect.center().y - 8.0;
-                paint_tab_icon(
-                    ui,
-                    logo_tex.as_ref(),
-                    icon,
-                    color,
-                    egui::pos2(icon_x + 8.0, icon_y + 8.0),
-                    16.0,
-                    tab.status,
-                );
-                let title_x = rect.left() + 26.7;
-                paint_tab_title_fade(
-                    ui,
-                    &title,
-                    egui::pos2(title_x, rect.center().y),
-                    title_right - title_x,
-                    title_color,
-                    ui_theme::TAB_ACTIVE_BG,
-                );
             } else {
-                // Centered: icon + 1px gap + title.
-                let font = egui::FontId::proportional(ui_theme::SIZE_UI);
-                let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.clone(), font.clone(), muted_title));
-                let content_w = 16.0 + 1.0 + galley.size().x;
-                // A title that does not fit between the left edge and the X slot is
-                // left-aligned and faded out instead of centered under the X.
-                let fits = content_w <= title_right - (rect.left() + 8.0);
-                let start_x = if fits {
-                    rect.center().x - content_w * 0.5
+                let font = egui::FontId::proportional(TAB_FONT);
+                let full_galley =
+                    ui.fonts_mut(|f| f.layout_no_wrap(full_title.to_owned(), font.clone(), title_color));
+                let title_only_w = full_galley.size().x;
+                let content_w = 16.0 + 4.0 + title_only_w;
+                let fits_centered = content_w <= title_right - (rect.left() + TAB_PAD_X);
+                let icon_center_x = if fits_centered {
+                    rect.center().x - content_w * 0.5 + 8.0
                 } else {
-                    rect.left() + 8.0
+                    rect.left() + TAB_PAD_X + 8.0
                 };
                 paint_tab_icon(
                     ui,
                     logo_tex.as_ref(),
                     icon,
                     color,
-                    egui::pos2(start_x + 8.0, rect.center().y),
+                    egui::pos2(icon_center_x, rect.center().y),
                     16.0,
                     tab.status,
                 );
-                if fits {
-                    ui.painter().galley(
-                        egui::pos2(start_x + 17.0, title_baseline_center(rect, &galley)),
-                        galley,
-                        muted_title,
-                    );
-                } else {
-                    let fade_to = if tab_hovered {
-                        ui_theme::HOVER
-                    } else {
-                        ui_theme::SURFACE_1
-                    };
-                    paint_tab_title_fade(
-                        ui,
-                        &title,
-                        egui::pos2(start_x + 17.0, rect.center().y),
-                        title_right - (start_x + 17.0),
-                        muted_title,
-                        fade_to,
-                    );
-                }
+                let title_x = icon_center_x + 8.0 + 4.0;
+                let title_color_use = if selected { title_color } else { muted_title };
+                paint_tab_title(
+                    ui,
+                    full_title,
+                    rect,
+                    title_x,
+                    title_right,
+                    title_color_use,
+                    tab_hovered,
+                    tab.id,
+                );
             }
 
             let close_id = ui.scope_id().with("tab_close").with(tab.id);
@@ -507,15 +483,15 @@ pub(crate) fn draw_tab_bar(
                 cmd(egui::ViewportCommand::Minimized(true));
             }
             ui.add_space(6.0);
-            if bar_dot_icon(ui, ICON_GEAR, t(config.language, Msg::SettingsChord)).clicked() {
+            if bar_tool_icon(ui, paint_settings_icon, t(config.language, Msg::SettingsChord)).clicked() {
                 clicks.settings = true;
             }
             ui.add_space(6.0);
-            if bar_dot_icon(ui, ICON_CHART, t(config.language, Msg::AgentUsageChord)).clicked() {
+            if bar_tool_icon(ui, paint_stats_icon, t(config.language, Msg::AgentUsageChord)).clicked() {
                 clicks.stats = true;
             }
             ui.add_space(6.0);
-            let inbox_resp = bar_dot_icon(ui, ICON_INBOX, t(config.language, Msg::Notifications));
+            let inbox_resp = bar_tool_icon(ui, paint_inbox_icon, t(config.language, Msg::Notifications));
             clicks.inbox = inbox_resp.clicked();
             clicks.inbox_rect = inbox_resp.rect;
             if inbox_needs && !inbox_open {
@@ -694,35 +670,109 @@ fn paint_tab_icon(
     }
 }
 
-/// Paint title with a transparent→bg fade over the last 20% (no ellipsis), centred on `left_center.y`.
-fn paint_tab_title_fade(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabTitleLayout {
+    Fit,
+    Truncate,
+}
+
+pub(crate) fn tab_title_layout(text_w: f32, max_w: f32) -> TabTitleLayout {
+    if text_w <= max_w {
+        TabTitleLayout::Fit
+    } else {
+        TabTitleLayout::Truncate
+    }
+}
+
+/// Horizontal scroll offset for a marquee title (`t` in seconds). Zero when the text fits.
+pub(crate) fn marquee_offset(t: f32, text_w: f32, visible_w: f32) -> f32 {
+    let overflow = (text_w - visible_w).max(0.0);
+    if overflow <= f32::EPSILON {
+        return 0.0;
+    }
+    const PAUSE: f32 = 1.0;
+    const SPEED: f32 = 30.0;
+    let scroll = overflow / SPEED;
+    let cycle = (PAUSE + scroll) * 2.0;
+    let m = t % cycle;
+    if m < PAUSE {
+        0.0
+    } else if m < PAUSE + scroll {
+        -((m - PAUSE) * SPEED)
+    } else if m < PAUSE * 2.0 + scroll {
+        -overflow
+    } else {
+        -overflow + (m - PAUSE * 2.0 - scroll) * SPEED
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_tab_title(
     ui: &egui::Ui,
     title: &str,
-    left_center: egui::Pos2,
-    max_w: f32,
+    pill: egui::Rect,
+    title_x: f32,
+    title_right: f32,
     color: Color32,
-    fade_to: Color32,
+    hovered: bool,
+    tab_id: u64,
 ) {
-    if max_w <= 1.0 {
+    let visible_w = (title_right - title_x).max(0.0);
+    if visible_w <= 0.0 {
         return;
     }
-    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font, color));
-    let pos = egui::pos2(left_center.x, left_center.y - galley.size().y * 0.5);
-    let clip = egui::Rect::from_min_size(pos, Vec2::new(max_w, galley.size().y));
+    let font = egui::FontId::proportional(TAB_FONT);
+    let full_galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font.clone(), color));
+    let text_w = full_galley.size().x;
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(title_x, pill.top() + 2.0),
+        egui::pos2(title_right, pill.bottom() - 2.0),
+    );
     let painter = ui.painter().with_clip_rect(clip);
-    painter.galley(pos, galley, color);
-    let fade_w = (max_w * 0.20).max(8.0);
-    let fade_rect = egui::Rect::from_min_max(
-        egui::pos2(clip.right() - fade_w, clip.top()),
-        clip.max,
-    );
-    let [r, g, b, _] = fade_to.to_array();
-    painter.rect_filled(
-        fade_rect,
-        CornerRadius::ZERO,
-        Color32::from_rgba_unmultiplied(r, g, b, 220),
-    );
+    match tab_title_layout(text_w, visible_w) {
+        TabTitleLayout::Fit => {
+            let y = title_baseline_center(pill, &full_galley);
+            painter.galley(egui::pos2(title_x, y), full_galley, color);
+        }
+        TabTitleLayout::Truncate if hovered => {
+            let hover_id = ui.scope_id().with(("tab_marquee", tab_id));
+            let now = ui.input(|i| i.time);
+            let elapsed = ui.data_mut(|d| {
+                let start: &mut Option<f64> = d.get_temp_mut_or_default(hover_id);
+                if start.is_none() {
+                    *start = Some(now);
+                }
+                (now - start.unwrap()) as f32
+            });
+            let offset = marquee_offset(elapsed, text_w, visible_w);
+            let y = title_baseline_center(pill, &full_galley);
+            painter.galley(egui::pos2(title_x + offset, y), full_galley, color);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(32));
+        }
+        TabTitleLayout::Truncate => {
+            ui.data_mut(|d| d.remove::<Option<f64>>(ui.scope_id().with(("tab_marquee", tab_id))));
+            let shown = ellipsize_title(ui, title, visible_w);
+            let galley = ui.fonts_mut(|f| f.layout_no_wrap(shown, font, color));
+            let y = title_baseline_center(pill, &galley);
+            painter.galley(egui::pos2(title_x, y), galley, color);
+        }
+    }
+}
+
+/// 16 px inner boxes for settings, stats, and inbox (left → right).
+#[cfg(test)]
+pub(crate) fn title_bar_tool_icon_boxes(bar: egui::Rect) -> [egui::Rect; 3] {
+    let content = strip_slots(bar).content;
+    let mut right = content.right() - 3.0 * WIN_BTN_W - 6.0;
+    let mut boxes = [egui::Rect::NOTHING; 3];
+    for slot in &mut boxes {
+        right -= BAR_ICON_HIT;
+        let hit = egui::Rect::from_min_size(egui::pos2(right, content.top()), Vec2::new(BAR_ICON_HIT, content.height()));
+        *slot = egui::Rect::from_center_size(hit.center(), Vec2::splat(16.0));
+        right -= 6.0;
+    }
+    boxes
 }
 
 /// Hit-test strip on a panel edge. Returns the interact response (check `dragged`).
@@ -884,27 +934,58 @@ fn window_button(ui: &mut egui::Ui, kind: WinButton, tip: &str) -> egui::Respons
     resp.on_hover_text(tip)
 }
 
-/// 5×7 title-bar icons (gear, chart, inbox).
-const ICON_GEAR: [u8; 7] = [
-    0b00100, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00100,
-];
-const ICON_CHART: [u8; 7] = [
-    0b00100, 0b00100, 0b01110, 0b01110, 0b10101, 0b10101, 0b11111,
-];
-const ICON_INBOX: [u8; 7] = [
-    0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110, 0b00000,
-];
-
-fn bar_dot_icon(ui: &mut egui::Ui, bitmap: [u8; 7], tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+fn bar_tool_icon(
+    ui: &mut egui::Ui,
+    paint: fn(&egui::Painter, egui::Pos2, Color32),
+    tip: &str,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(BAR_ICON_HIT), Sense::click());
     let color = if resp.hovered() {
         ui_theme::TEXT
     } else {
         ui_theme::TEXT_MUTED
     };
-    dotmatrix::paint_bitmap(ui.painter(), rect.center(), bitmap, BAR_ICON_DOT_PX, color);
+    paint(ui.painter(), rect.center(), color);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
+}
+
+fn paint_settings_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let stroke = Stroke::new(BAR_ICON_STROKE, color);
+    painter.circle_stroke(center, 2.5, stroke);
+    let outer = 7.0;
+    let inner = 5.0;
+    for i in 0..12u32 {
+        let a = TAU * i as f32 / 12.0 - FRAC_PI_2;
+        let (s, c) = a.sin_cos();
+        let p0 = center + egui::vec2(c * inner, s * inner);
+        let p1 = center + egui::vec2(c * outer, s * outer);
+        painter.line_segment([p0, p1], stroke);
+    }
+}
+
+fn paint_stats_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let dot = BAR_ICON_STROKE * 0.5;
+    for (dx, count) in [(-4.5_f32, 2_u32), (0.0, 3), (4.5, 1)] {
+        for row in 0..count {
+            let y = center.y + 5.0 - row as f32 * 3.0;
+            painter.circle_filled(egui::pos2(center.x + dx, y), dot, color);
+        }
+    }
+}
+
+fn paint_inbox_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(BAR_ICON_STROKE, color);
+    painter.rect_stroke(
+        egui::Rect::from_center_size(center + egui::vec2(0.0, 1.0), egui::vec2(10.0, 8.0)),
+        CornerRadius::same(2),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    let bell_top = center + egui::vec2(0.0, -5.0);
+    painter.line_segment([egui::pos2(center.x - 5.0, center.y - 3.0), bell_top], stroke);
+    painter.line_segment([bell_top, egui::pos2(center.x + 5.0, center.y - 3.0)], stroke);
 }
 
 fn plus_in_track(ui: &mut egui::Ui, track_h: f32, tip: &str) -> egui::Response {
@@ -925,7 +1006,7 @@ fn plus_in_track(ui: &mut egui::Ui, track_h: f32, tip: &str) -> egui::Response {
 }
 
 fn ellipsize_title(ui: &egui::Ui, title: &str, max_w: f32) -> String {
-    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
+    let font = egui::FontId::proportional(TAB_FONT);
     let fits = |s: &str| {
         let galley = ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), ui_theme::TEXT));
         galley.size().x <= max_w
@@ -945,14 +1026,46 @@ fn ellipsize_title(ui: &egui::Ui, title: &str, max_w: f32) -> String {
 }
 
 fn home_pill_width(ui: &egui::Ui, label: &str) -> f32 {
-    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
+    let font = egui::FontId::proportional(TAB_FONT);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font, ui_theme::TEXT));
-    (12.0 + galley.size().x + 12.0).clamp(52.0, TAB_PILL_MAX)
+    (TAB_PAD_X + galley.size().x + TAB_PAD_X).clamp(52.0, TAB_PILL_MAX)
 }
 
 fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
-    let display = ellipsize_title(ui, title, TAB_TITLE_MAX);
-    let font = egui::FontId::proportional(ui_theme::SIZE_UI);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(display, font, ui_theme::TEXT));
-    (8.0 + 16.0 + 4.0 + galley.size().x + 22.0).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
+    let font = egui::FontId::proportional(TAB_FONT);
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font, ui_theme::TEXT));
+    let title_w = galley.size().x.min(TAB_TITLE_MAX);
+    (TAB_PAD_X + 16.0 + 4.0 + title_w + TAB_PAD_X + 4.0).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_title_layout_fit_and_truncate() {
+        assert_eq!(tab_title_layout(40.0, 40.0), TabTitleLayout::Fit);
+        assert_eq!(tab_title_layout(39.0, 40.0), TabTitleLayout::Fit);
+        assert_eq!(tab_title_layout(41.0, 40.0), TabTitleLayout::Truncate);
+    }
+
+    #[test]
+    fn marquee_pauses_at_ends_and_stays_within_overflow() {
+        let visible = 50.0;
+        let text = 110.0;
+        let overflow = text - visible;
+        assert_eq!(marquee_offset(0.0, text, visible), 0.0);
+        assert_eq!(marquee_offset(0.5, text, visible), 0.0);
+        let mid = 1.0 + overflow / 60.0;
+        let at_mid = marquee_offset(mid, text, visible);
+        assert!(at_mid <= 0.0 && at_mid >= -overflow);
+        let end_pause = 1.0 + overflow / 30.0;
+        assert_eq!(marquee_offset(end_pause, text, visible), -overflow);
+        for step in 0..40 {
+            let t = step as f32 * 0.2;
+            let off = marquee_offset(t, text, visible);
+            assert!(off <= 0.0 && off >= -overflow - 0.01, "t={t} off={off}");
+        }
+        assert_eq!(marquee_offset(100.0, 40.0, 50.0), 0.0);
+    }
 }
