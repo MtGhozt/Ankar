@@ -109,13 +109,13 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Sidebar
 
-- Below the full-width tab bar; the Sessions/Files switch row is its first row.
+- Below the full-width tab bar: a dot-matrix SESSIONS/FILES title (200 ms cross-fade on switch, repaint only while it runs), then the Sessions/Files switch.
 - Width 220..420 px, drag the edge, persisted in config.toml.
 - Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
   recomputed when any tab's cwd changes (OSC 7). Pinned group first.
 - Rows: 20 px logo, title (pin after it when pinned), dim subtitle `2m · working`. Status glyph on the right (three dots / red dot / gray dot); hover replaces it with pin and archive, vertically centred. Selected fill `#181818`.
-- New session button, search (Ctrl+Shift+L), and All/Waiting/Working pills (UI label + count,
-  wrap then count-only) keep their natural width; only the rows grow with the sidebar.
+- New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and All/Waiting/Working/Idle pills (UI label + count;
+  Waiting has a red dot, Working has three dots; wrap then count-only) keep their natural width; only the rows grow with the sidebar.
   Project headers are dim uppercase UI type with a chevron. Launcher pills (logo + name) wrap and match Home.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
   lets you navigate up. Home (`%USERPROFILE%`) and a current-tab-folder button sit together.
@@ -125,7 +125,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Open"; spawn via
   `open_tab` / `run_launcher` (WSL default profiles use `/mnt/<drive>/…`; PowerShell, cmd, and
   launchers keep the Windows path); the top-row hide control hides the whole sidebar.
-- Footer: wrapping launcher pills (20 px logo + name), then Archived with a chevron and the count.
+- Footer: wrapping launcher pills (20 px logo + name), then Archived with an archive-box icon and the count beside the label. No divider lines above the launchers or above Archived.
   The drawer (150 ms ease-out) covers the session list; header **Archived (N)**; chevron or Esc
   closes. Restore reopens the session; delete asks Yes / No. Empty drawer says there are none.
 
@@ -180,9 +180,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is
   red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
 - Sessions sidebar: flush `#000` column (same as the window), 1 px `#262626` against the pane (width 220–420). No full-width rule under the title bar or above the shell footer.
-  Top row is a Sessions/Files pill and the hide toggle. New session is a full-width outline
-  pill (chord hint, folder segment opens the directory picker). Underline search. Filter pills
-  All/Waiting/Working/Idle are UI type (label + count), wrap, then count-only when narrow.
+  Dot-matrix SESSIONS/FILES title, then a Sessions/Files pill (`>_` and file icons) and a round hide toggle. New session is a full-width outline
+  pill (plus, chord hint, folder and chevron open the directory picker). Underline search. Filter pills
+  All/Waiting/Working/Idle are UI type (label + count; Waiting dot, Working dots), wrap, then count-only when narrow.
   Dim uppercase UI project headers; session rows with a 20 px logo and `2m · working`.
   Launcher pills wrap (logo + name), same atlas as Home.
   Working terminal pane sits in a rounded `#000`

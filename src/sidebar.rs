@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::dir_picker::{DirPicker, DirPickerChoice};
+use crate::dotmatrix;
 use crate::files::{FileTreeSpawn, FileViewer};
 use crate::i18n::{self, t, Key};
 use crate::launchers;
@@ -52,11 +53,20 @@ fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Conf
 
 /// Sessions | Files pill and the hide toggle.
 const SWITCH_ROW_H: f32 = 34.0;
+/// Dot pitch for the SESSIONS / FILES title. The row uses [`dotmatrix::measure`], not a guessed box.
+const TITLE_DOT_PX: f32 = 16.0 / 7.0;
+/// Space under the title before the switch.
+const TITLE_GAP: f32 = 8.0;
+/// `>_` / file glyph inside a switch segment.
+const SWITCH_ICON_PX: f32 = 13.0;
+const SWITCH_ICON_GAP: f32 = 5.0;
+/// Cross-fade when the title word changes. Repaint only while this is running.
+const TITLE_FADE: Duration = Duration::from_millis(200);
 /// Inset of the shell controls from the flush column edge.
 const SHELL_PAD: f32 = 10.0;
 const NEW_H: f32 = 30.0;
-/// Folder/chevron end of the New session pill.
-const FOLDER_SEG: f32 = 40.0;
+/// Folder icon and small chevron on the New session pill.
+const FOLDER_SEG: f32 = 56.0;
 const ROW_H: f32 = 40.0;
 /// Session and launcher logos, same size as the Home pills.
 const LOGO_PX: f32 = 20.0;
@@ -160,10 +170,15 @@ fn launcher_block_height(n_rows: usize) -> f32 {
 }
 
 /// Y of the session list when the filter bar occupies `filter_rows` (at least one).
+fn title_row_h() -> f32 {
+    let word_h = dotmatrix::measure("SESSIONS", TITLE_DOT_PX).y;
+    SHELL_PAD + word_h + TITLE_GAP
+}
+
 fn sessions_list_top(filter_rows: usize) -> f32 {
     let n = filter_rows.max(1) as f32;
     let filters = n * FILTER_H + (n - 1.0) * PILL_GAP;
-    SWITCH_ROW_H + TOP_GAP + NEW_H + BLOCK_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP
+    title_row_h() + SWITCH_ROW_H + TOP_GAP + NEW_H + BLOCK_GAP + SEARCH_H + BLOCK_GAP + filters + BLOCK_GAP
 }
 
 /// "Sessions" / "Files" — the chord stays on the tooltip.
@@ -171,6 +186,59 @@ fn view_caption(lang: crate::i18n::Language, files: bool) -> String {
     let key = if files { Key::FilesChord } else { Key::Sessions };
     let full = t(lang, key);
     full.split('(').next().unwrap_or(full).trim().to_string()
+}
+
+fn view_title(lang: crate::i18n::Language, view: SidebarView) -> String {
+    view_caption(lang, view == SidebarView::Files).to_uppercase()
+}
+
+/// Dot-matrix title. Old dots fade out and the new word fades in; idle frames do not repaint for this.
+fn paint_view_title(ui: &Ui, sidebar: &mut SidebarState, lang: crate::i18n::Language, rect: Rect) {
+    let pos = egui::pos2(rect.left() + SHELL_PAD, rect.top() + SHELL_PAD);
+    if sidebar.view == sidebar.title_from {
+        sidebar.title_fade_at = None;
+    } else if sidebar.title_fade_at.is_none() {
+        sidebar.title_fade_at = Some(Instant::now());
+    }
+    let painter = ui.painter();
+    if let Some(started) = sidebar.title_fade_at {
+        let t = (started.elapsed().as_secs_f32() / TITLE_FADE.as_secs_f32()).min(1.0);
+        if t >= 1.0 {
+            sidebar.title_from = sidebar.view;
+            sidebar.title_fade_at = None;
+            dotmatrix::paint(
+                painter,
+                pos,
+                &view_title(lang, sidebar.view),
+                TITLE_DOT_PX,
+                ui_theme::TEXT,
+            );
+        } else {
+            ui.ctx().request_repaint();
+            dotmatrix::paint(
+                painter,
+                pos,
+                &view_title(lang, sidebar.title_from),
+                TITLE_DOT_PX,
+                ui_theme::TEXT.gamma_multiply(1.0 - t),
+            );
+            dotmatrix::paint(
+                painter,
+                pos,
+                &view_title(lang, sidebar.view),
+                TITLE_DOT_PX,
+                ui_theme::TEXT.gamma_multiply(t),
+            );
+        }
+    } else {
+        dotmatrix::paint(
+            painter,
+            pos,
+            &view_title(lang, sidebar.view),
+            TITLE_DOT_PX,
+            ui_theme::TEXT,
+        );
+    }
 }
 
 struct TopSlots {
@@ -186,8 +254,9 @@ fn top_slots(row: Rect, sessions_w: f32, files_w: f32) -> TopSlots {
         Vec2::splat(TOGGLE_SIDE),
     );
     let max_right = (toggle.left() - 8.0).max(row.left() + SHELL_PAD);
-    let natural_s = sessions_w + SEG_PAD_X * 2.0;
-    let natural_f = files_w + SEG_PAD_X * 2.0;
+    let adorn = SWITCH_ICON_PX + SWITCH_ICON_GAP;
+    let natural_s = sessions_w + adorn + SEG_PAD_X * 2.0;
+    let natural_f = files_w + adorn + SEG_PAD_X * 2.0;
     let avail = (max_right - (row.left() + SHELL_PAD)).max(0.0);
     let scale = if natural_s + natural_f > avail && natural_s + natural_f > 0.0 {
         avail / (natural_s + natural_f)
@@ -242,23 +311,24 @@ fn row_layout(row: Rect) -> RowLayout {
         pin_x,
     }
 }
-/// The sidebar toggle: 28 px hit area, white icon, a subtle box while the sidebar is open.
+/// Hide control: black circle, 1 px border, muted panel icon. Same hit size as before.
 pub fn sidebar_toggle(ui: &mut Ui, rect: Rect, open: bool, lang: crate::i18n::Language) -> egui::Response {
     let resp = ui.interact(rect, ui.scope_id().with("sidebar_toggle"), Sense::click());
-    let fill = if open {
-        ui_theme::TOGGLE_OPEN_BG
-    } else if resp.hovered() {
-        ui_theme::HOVER
+    let fill = if resp.hovered() {
+        ui_theme::SURFACE_2
     } else {
-        Color32::TRANSPARENT
+        ui_theme::BG
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), fill);
+    let radius = rect.width().min(rect.height()) * 0.5 - 0.5;
+    ui.painter().circle_filled(rect.center(), radius, fill);
+    ui.painter()
+        .circle_stroke(rect.center(), radius, Stroke::new(1.0, ui_theme::BORDER));
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         Icon::PanelLeft.codepoint().to_string(),
-        FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-        Color32::WHITE,
+        FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+        ui_theme::TEXT_MUTED,
     );
     let tip = if open {
         t(lang, Key::HideSidebarChord)
@@ -288,6 +358,9 @@ pub struct SidebarState {
     last_relative_tick: Instant,
     cached_now: Instant,
     pub new_session_picker: DirPicker,
+    /// Title word currently settled. Differs from [`SidebarView`] only during the fade.
+    title_from: SidebarView,
+    title_fade_at: Option<Instant>,
 }
 
 impl Default for SidebarState {
@@ -308,6 +381,8 @@ impl Default for SidebarState {
             last_relative_tick: Instant::now(),
             cached_now: Instant::now(),
             new_session_picker: DirPicker::default(),
+            title_from: SidebarView::Sessions,
+            title_fade_at: None,
         }
     }
 }
@@ -337,7 +412,6 @@ pub fn draw(
     let painter = ui.painter().clone();
     // Flush column: no card gutter. The 1 px line is the edge against the pane.
     let panel = sidebar_rect;
-    let card_x = panel.left()..=(panel.right() - 1.0);
     painter.rect_filled(panel, CornerRadius::ZERO, ui_theme::SIDEBAR_BG);
     painter.vline(
         panel.right() - 0.5,
@@ -364,6 +438,10 @@ pub fn draw(
     let mut forget = None;
     let mut toggle_group: Option<String> = None;
     let mut start_rename: Option<usize> = None;
+
+    let (title_rect, _) =
+        ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), title_row_h()), Sense::hover());
+    paint_view_title(ui, sidebar, config.language, title_rect);
 
     // Sessions | Files pill on the left, hide toggle on the right (also closes Files).
     let (row, _) = ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), SWITCH_ROW_H), Sense::hover());
@@ -408,14 +486,33 @@ pub fn draw(
             let fill = if on { ui_theme::SEGMENT_ACTIVE } else { ui_theme::ROW_HOVER };
             painter.rect_filled(seg.shrink(1.0), radius, fill);
         }
-        let shown = ellipsize(ui, &name, switch_font.clone(), (seg.width() - 8.0).max(0.0));
-        painter.text(
-            seg.center(),
-            Align2::CENTER_CENTER,
-            shown,
-            switch_font.clone(),
-            if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
-        );
+        let color = if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
+        let icon = match view {
+            SidebarView::Sessions => Icon::Terminal,
+            SidebarView::Files => Icon::File,
+        };
+        let mut text_left = seg.left() + 4.0;
+        if seg.width() >= SWITCH_ICON_PX + 18.0 {
+            painter.text(
+                egui::pos2(seg.left() + SEG_PAD_X + SWITCH_ICON_PX * 0.5, seg.center().y),
+                Align2::CENTER_CENTER,
+                icon.codepoint().to_string(),
+                FontId::new(SWITCH_ICON_PX, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                color,
+            );
+            text_left = seg.left() + SEG_PAD_X + SWITCH_ICON_PX + SWITCH_ICON_GAP;
+        }
+        let text_right = seg.right() - 6.0;
+        let shown = ellipsize(ui, &name, switch_font.clone(), (text_right - text_left).max(0.0));
+        if text_right > text_left {
+            painter.text(
+                egui::pos2(text_left, seg.center().y),
+                Align2::LEFT_CENTER,
+                shown,
+                switch_font.clone(),
+                color,
+            );
+        }
         ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
         if resp.clicked() {
             sidebar.view = view;
@@ -734,18 +831,6 @@ pub fn draw(
         );
     }
 
-    // --- Footer (absolute y from sidebar_rect) ---
-    painter.hline(
-        card_x.clone(),
-        divider_launcher_y,
-        Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
-    );
-    painter.hline(
-        card_x,
-        divider_archived_y,
-        Stroke::new(1.0, ui_theme::SIDEBAR_DIVIDER),
-    );
-
     let launcher_rect = Rect::from_min_max(
         egui::pos2(sidebar_rect.left(), divider_launcher_y + 1.0),
         egui::pos2(sidebar_rect.right(), divider_archived_y - 1.0),
@@ -846,25 +931,16 @@ pub fn draw(
                 );
                 painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_HOVER);
             }
-            let chev = if sidebar.show_archived {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            };
-            let chev_font = FontId::new(
-                ui_theme::SIZE_UI_SMALL,
-                FontFamily::Name(ui_theme::FONT_ICONS.into()),
-            );
-            let mark = chev.codepoint().to_string();
+            let icon_font = FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into()));
             let x0 = arch_row.left() + SHELL_PAD;
             painter.text(
-                egui::pos2(x0, y),
-                Align2::LEFT_CENTER,
-                mark,
-                chev_font,
+                egui::pos2(x0 + 7.0, y),
+                Align2::CENTER_CENTER,
+                Icon::Archive.codepoint().to_string(),
+                icon_font,
                 ui_theme::TEXT_MUTED,
             );
-            let text_left = x0 + 16.0;
+            let text_left = x0 + 20.0;
             let count_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
             let count = if arch_count > 0 {
                 arch_count.to_string()
@@ -879,10 +955,13 @@ pub fn draw(
                     .size()
                     .x
             };
-            let count_x = arch_row.right() - SHELL_PAD;
             let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
-            let title_max = (count_x - count_w - 8.0 - text_left).max(0.0);
+            let title_max = (arch_row.right() - SHELL_PAD - count_w - 8.0 - text_left).max(0.0);
             let title = ellipsize(ui, t(config.language, Key::Archived), title_font.clone(), title_max);
+            let title_w = painter
+                .layout_no_wrap(title.clone(), title_font.clone(), ui_theme::TEXT)
+                .size()
+                .x;
             painter.text(
                 egui::pos2(text_left, y),
                 Align2::LEFT_CENTER,
@@ -892,8 +971,8 @@ pub fn draw(
             );
             if !count.is_empty() {
                 painter.text(
-                    egui::pos2(count_x, y),
-                    Align2::RIGHT_CENTER,
+                    egui::pos2(text_left + title_w + 8.0, y),
+                    Align2::LEFT_CENTER,
                     count,
                     count_font,
                     ui_theme::TEXT_MUTED,
@@ -1070,13 +1149,7 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
     let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let mut label_x = main.left() + 12.0;
     if main.width() >= 36.0 {
-        painter.text(
-            egui::pos2(main.left() + 12.0, y),
-            Align2::LEFT_CENTER,
-            Icon::SquarePen.codepoint().to_string(),
-            FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-            ui_theme::TEXT,
-        );
+        paint_plus(&painter, egui::pos2(main.left() + 16.0, y), ui_theme::TEXT);
         label_x = main.left() + 32.0;
     }
     let label = t(lang, Key::NewSession);
@@ -1120,6 +1193,7 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
         );
     }
     let icon_font = FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into()));
+    let chev_font = FontId::new(11.0, FontFamily::Name(ui_theme::FONT_ICONS.into()));
     let folder_mark = Icon::Folder.codepoint().to_string();
     let chev = Icon::ChevronDown.codepoint().to_string();
     let folder_w = painter
@@ -1127,14 +1201,14 @@ fn draw_new_session(ui: &mut Ui, lang: crate::i18n::Language) -> (Rect, bool, bo
         .size()
         .x;
     let chev_w = painter
-        .layout_no_wrap(chev.clone(), icon_font.clone(), ui_theme::TEXT)
+        .layout_no_wrap(chev.clone(), chev_font.clone(), ui_theme::TEXT_MUTED)
         .size()
         .x;
     let left = seg.left() + 6.0;
     let right = seg.right() - 6.0;
     if left + folder_w + 4.0 + chev_w <= right {
         painter.text(egui::pos2(left, y), Align2::LEFT_CENTER, folder_mark, icon_font.clone(), ui_theme::TEXT);
-        painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, chev, icon_font, ui_theme::TEXT_MUTED);
+        painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, chev, chev_font, ui_theme::TEXT_MUTED);
     } else if seg.width() > 8.0 {
         painter.text(seg.center(), Align2::CENTER_CENTER, chev, icon_font, ui_theme::TEXT_MUTED);
     }
@@ -1191,14 +1265,18 @@ fn draw_filter_bar(
         (SessionFilter::Idle, t(lang, Key::Idle), n_idle),
     ];
     let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-    let width_of = |label: &str| -> f32 {
+    let width_of = |label: &str, kind: SessionFilter| -> f32 {
         let g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT);
-        g.size().x + PILL_PAD
+        g.size().x + PILL_PAD + filter_mark_advance(kind)
     };
     let labels: Vec<String> = specs.iter().map(|(_, name, n)| format!("{name} {n}")).collect();
     let row = ui.available_rect_before_wrap();
     let available = (row.width() - SHELL_PAD * 2.0).max(0.0);
-    let widths: Vec<f32> = labels.iter().map(|s| width_of(s)).collect();
+    let widths: Vec<f32> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, s)| width_of(s, specs[i].0))
+        .collect();
     let rows = fit_pills(&widths, available);
     let n_rows = rows.len().max(1);
     let bar_h = n_rows as f32 * FILTER_H + (n_rows - 1) as f32 * PILL_GAP;
@@ -1225,12 +1303,28 @@ fn draw_filter_bar(
                 *filter = specs[idx].0;
             }
             let color = if selected { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
-            let shown = if packed.ellipsis {
-                ellipsize(ui, &labels[idx], font.clone(), (seg.width() - 12.0).max(0.0))
-            } else {
-                labels[idx].clone()
-            };
-            painter.text(seg.center(), Align2::CENTER_CENTER, shown, font.clone(), color);
+            let kind = specs[idx].0;
+            let mark = filter_mark_advance(kind);
+            let shown = ellipsize(
+                ui,
+                &labels[idx],
+                font.clone(),
+                (seg.width() - 12.0 - mark).max(0.0),
+            );
+            let text_w = painter.layout_no_wrap(shown.clone(), font.clone(), color).size().x;
+            let content = mark + text_w;
+            let content_x = seg.center().x - content * 0.5;
+            if mark > 0.0 {
+                let span = mark - 6.0;
+                paint_filter_mark(ui, egui::pos2(content_x + span * 0.5, seg.center().y), kind);
+            }
+            painter.text(
+                egui::pos2(content_x + mark + text_w * 0.5, seg.center().y),
+                Align2::CENTER_CENTER,
+                shown,
+                font.clone(),
+                color,
+            );
             x += w + PILL_GAP;
         }
     }
@@ -1829,6 +1923,38 @@ fn relative_time(d: Duration) -> String {
     }
 }
 
+/// Width added to a filter pill for its status mark and the gap before the label.
+fn filter_mark_advance(kind: SessionFilter) -> f32 {
+    let span = match kind {
+        SessionFilter::Waiting => 7.0,
+        SessionFilter::Working => STATUS_HALF * 2.0,
+        SessionFilter::All | SessionFilter::Idle => return 0.0,
+    };
+    span + 6.0
+}
+
+fn paint_filter_mark(ui: &Ui, center: egui::Pos2, kind: SessionFilter) {
+    match kind {
+        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting),
+        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active),
+        SessionFilter::All | SessionFilter::Idle => {}
+    }
+}
+
+/// 14 px plus, 1.5 px stroke, for the New session pill.
+fn paint_plus(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let arm = 7.0;
+    let stroke = Stroke::new(1.5, color);
+    painter.line_segment(
+        [center + Vec2::new(-arm, 0.0), center + Vec2::new(arm, 0.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [center + Vec2::new(0.0, -arm), center + Vec2::new(0.0, arm)],
+        stroke,
+    );
+}
+
 fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus) {
     let painter = ui.painter();
     match status {
@@ -1978,7 +2104,7 @@ mod tests {
     }
 
     #[test]
-    fn files_close_hides_the_whole_sidebar_and_the_switch_sits_at_the_top() {
+    fn files_close_hides_the_whole_sidebar() {
         let ctx = egui::Context::default();
         let mut sidebar = SidebarState::default();
         frame(&ctx, &mut sidebar, Vec::new());
@@ -1989,7 +2115,7 @@ mod tests {
             ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), ui_theme::TEXT).size().x)
         };
         let slots = top_slots(
-            Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, SWITCH_ROW_H)),
+            Rect::from_min_size(egui::pos2(0.0, title_row_h()), Vec2::new(360.0, SWITCH_ROW_H)),
             w(&view_caption(lang, false)),
             w(&view_caption(lang, true)),
         );

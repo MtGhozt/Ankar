@@ -32,8 +32,6 @@ pub const PRESSED: Color32 = SURFACE_2;
 pub const BORDER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
 /// Window outline and the sidebar's right edge.
 pub const CHROME_DIVIDER: Color32 = BORDER;
-/// Box behind the sidebar toggle while the sidebar is open.
-pub const TOGGLE_OPEN_BG: Color32 = SURFACE_2;
 /// Height of the full-width caption bar (tabs).
 pub const BAR_H: f32 = 37.0;
 pub const INPUT_BORDER: Color32 = BORDER;

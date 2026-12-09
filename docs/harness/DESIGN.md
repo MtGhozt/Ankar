@@ -53,13 +53,14 @@ Title tabs are width-to-title pills (`TAB_PILL_MIN` 72 … `TAB_PILL_MAX` 220) i
 
 ## Sidebar column anatomy
 
-The column is flush to the window (`SURFACE_1`, **1 px** `BORDER` against the pane), width **220–420** px (persisted). No inset card and no **SESSIONS** section title.
+The column is flush to the window (`SURFACE_1`, **1 px** `BORDER` against the pane), width **220–420** px (persisted). No inset card.
 
-- **Top row:** Sessions / Files pill and the hide control (tooltip closes the whole sidebar).
-- **New session:** full-width outline pill (pen, label, chord hint shrinks then drops when tight); folder segment opens the directory picker; right-click **New session in folder**; profile menu via Ctrl+Shift+N.
-- **Search:** underline field, Ctrl+Shift+L; filter pills All / Waiting / Working (UI label + count), wrap, then count-only when narrow.
+- **Title:** dot-matrix **SESSIONS** or **FILES** (UI language, uppercased), laid out with `dotmatrix::measure`. Switching views cross-fades the dots for 200 ms and repaints only during that fade.
+- **Switch:** under the title. Sessions / Files pill (`>_` and file glyphs) and a black circle hide control (`BG` fill, 1 px `BORDER`, `TEXT_MUTED` icon, hover `SURFACE_2`). Tooltip closes the whole sidebar.
+- **New session:** full-width outline pill (14 px plus, label, chord hint shrinks then drops when tight); folder icon and small chevron open the directory picker; right-click **New session in folder**; profile menu via Ctrl+Shift+N.
+- **Search:** underline field, Ctrl+Shift+L; filter pills All / Waiting / Working / Idle (UI label + count). Waiting has a **NEEDS** dot and Working has three dots, same glyphs as the rows. Pills wrap, then count-only when narrow.
 - **List:** dim uppercase UI **project** headers with a chevron (not dot-matrix). **Pinned** first; rows scroll in the column.
-- **Bottom:** wrapping launcher pills (logo + name, **~20 px** logos, same atlas as Home; faint when not installed). **Archived** footer (chevron, label, count) opens the slide-up drawer.
+- **Bottom:** wrapping launcher pills (logo + name, **~20 px** logos, same atlas as Home; faint when not installed). No rules above the launchers or above **Archived**. Archived is an archive-box icon, the label, then the count; it opens the slide-up drawer.
 
 ## Sidebar row anatomy
 
