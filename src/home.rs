@@ -70,8 +70,8 @@ pub fn draw(
     ui.painter()
         .rect_filled(ui.max_rect(), CornerRadius::ZERO, ui_theme::BG);
 
-    let (hour, minute, second) = local_hms();
-    let delay = Duration::from_secs(u64::from(60_u32.saturating_sub(second).max(1)));
+    let (hour, minute, second, ms) = local_hms();
+    let delay = Duration::from_millis(u64::from(1000_u32.saturating_sub(ms).max(1)));
     ui.ctx().request_repaint_after(delay);
 
     let snap = crate::sysinfo::snapshot();
@@ -97,7 +97,7 @@ pub fn draw(
         .auto_shrink([false, false])
         .show(&mut page, |ui| {
             ui.spacing_mut().item_spacing.y = 20.0;
-            paint_hero(ui, config.language, hour, minute, content.width());
+            paint_hero(ui, config.language, hour, minute, second, content.width());
             prompt_row(ui, workspace, &prompt_host, pause_prompt_focus);
             let (pinned, recent) = home_sections(workspace, config, Instant::now());
             section_header(ui, &t(config.language, Key::Pinned).to_uppercase());
@@ -105,11 +105,11 @@ pub fn draw(
             section_header(ui, &t(config.language, Key::HomeRecent).to_uppercase());
             card_grid(ui, workspace, &recent, false, content.width());
             ui.add_space(8.0);
-            launcher_row(ui, workspace, config, logos);
+            launcher_grid(ui, workspace, config, logos, content.width());
         });
 }
 
-fn local_hms() -> (u32, u32, u32) {
+fn local_hms() -> (u32, u32, u32, u32) {
     #[cfg(windows)]
     {
         use std::mem::MaybeUninit;
@@ -119,12 +119,17 @@ fn local_hms() -> (u32, u32, u32) {
             let mut st = MaybeUninit::<SYSTEMTIME>::uninit();
             GetLocalTime(st.as_mut_ptr());
             let st = st.assume_init();
-            (st.wHour as u32, st.wMinute as u32, st.wSecond as u32)
+            (
+                st.wHour as u32,
+                st.wMinute as u32,
+                st.wSecond as u32,
+                st.wMilliseconds as u32,
+            )
         }
     }
     #[cfg(not(windows))]
     {
-        (0, 0, 0)
+        (0, 0, 0, 0)
     }
 }
 
@@ -151,7 +156,7 @@ fn prompt_label(user_host: &str) -> String {
     format!("{tilde}@{machine} ~")
 }
 
-fn paint_hero(ui: &mut Ui, lang: Language, hour: u32, minute: u32, content_w: f32) {
+fn paint_hero(ui: &mut Ui, lang: Language, hour: u32, minute: u32, second: u32, content_w: f32) {
     let dot_px = (content_w * 0.052).clamp(3.5, 6.5);
     let greet_px = (dot_px * 0.38).clamp(2.0, 3.0);
     let clock = format!("{hour:02}:{minute:02}");
@@ -195,8 +200,18 @@ fn paint_hero(ui: &mut Ui, lang: Language, hour: u32, minute: u32, content_w: f3
         ring_r,
         minute,
         ui_theme::TEXT_FAINT,
-        ui_theme::TEXT,
+        ui_theme::TEXT_FAINT,
     );
+    paint_clock_second_hand(painter, center, ring_r, second);
+}
+
+fn paint_clock_second_hand(painter: &egui::Painter, center: egui::Pos2, radius: f32, second: u32) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let angle = TAU * second as f32 / 60.0 - FRAC_PI_2;
+    let (sin, cos) = angle.sin_cos();
+    let tip = center + egui::vec2(cos * radius, sin * radius);
+    painter.line_segment([center, tip], Stroke::new(1.5, ui_theme::TEXT));
+    painter.circle_filled(center, 2.0, ui_theme::TEXT);
 }
 
 fn section_header(ui: &mut Ui, title: &str) {
@@ -451,9 +466,15 @@ fn project_card(ui: &mut Ui, card: &ProjectCard, pinned: bool, width: f32) -> eg
     let fill = if resp.hovered() {
         ui_theme::SURFACE_2
     } else {
-        ui_theme::SURFACE_1
+        ui_theme::BG
     };
     painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_CARD), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_CARD),
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
     let pad = 14.0;
     let mut name_x = rect.left() + pad;
     if pinned && card.needs {
@@ -572,83 +593,106 @@ fn prompt_host_width(ui: &Ui, prompt_host: &str) -> f32 {
         + 6.0
 }
 
-fn launcher_row(ui: &mut Ui, workspace: &mut Workspace, config: &Config, logos: &mut LogoAtlas) {
+fn launcher_grid(
+    ui: &mut Ui,
+    workspace: &mut Workspace,
+    config: &Config,
+    logos: &mut LogoAtlas,
+    content_w: f32,
+) {
+    let launchers = &config.launchers;
+    if launchers.is_empty() {
+        return;
+    }
     let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        for launcher in &config.launchers {
-            let label = launcher.name.clone();
-            let resp = launcher_pill(ui, logos, launcher);
-            if resp.clicked() {
-                let installed = logos.is_installed(&launcher.command);
-                if installed || logos.recheck(&launcher.command) {
-                    let _ = crate::launchers::run_launcher(ui.ctx(), workspace, launcher, cwd.clone());
-                } else {
-                    let ps = crate::shell::ShellProfile::powershell();
-                    let cmd_line = if launcher.args.is_empty() {
-                        launcher.command.clone()
-                    } else {
-                        format!("{} {}", launcher.command, launcher.args.join(" "))
-                    };
-                    let cmd_quoted = crate::shell::ShellKind::quote_powershell_literal(&cmd_line);
-                    let script = format!(
-                        "Write-Host '{name} is not installed.' -ForegroundColor Yellow; Write-Host ('Command: ' + {cmd_quoted}) -ForegroundColor Cyan",
-                        name = launcher.name.replace('\'', "''"),
-                    );
-                    let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), script];
-                    let _ = workspace.open_command_tab(
-                        ui.ctx(),
-                        &fill(config.language, Key::MissingName, "{name}", &label),
-                        &ps.program,
-                        &args,
-                        cwd.clone(),
-                    );
-                }
-            }
+    let min_w = 140.0;
+    let gap = 8.0;
+    let cols = ((content_w + gap) / (min_w + gap)).floor().max(1.0) as usize;
+    let cell_w = ((content_w - gap * (cols.saturating_sub(1)) as f32) / cols as f32).max(min_w);
+    let row_gap = 8.0;
+
+    let mut i = 0;
+    while i < launchers.len() {
+        if i > 0 {
+            ui.add_space(row_gap);
         }
-    });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for _ in 0..cols {
+                if i >= launchers.len() {
+                    break;
+                }
+                let launcher = &launchers[i];
+                let label = launcher.name.clone();
+                let resp = launcher_cell(ui, logos, launcher, cell_w);
+                if resp.clicked() {
+                    let installed = logos.is_installed(&launcher.command);
+                    if installed || logos.recheck(&launcher.command) {
+                        let _ = crate::launchers::run_launcher(ui.ctx(), workspace, launcher, cwd.clone());
+                    } else {
+                        let ps = crate::shell::ShellProfile::powershell();
+                        let cmd_line = if launcher.args.is_empty() {
+                            launcher.command.clone()
+                        } else {
+                            format!("{} {}", launcher.command, launcher.args.join(" "))
+                        };
+                        let cmd_quoted =
+                            crate::shell::ShellKind::quote_powershell_literal(&cmd_line);
+                        let script = format!(
+                            "Write-Host '{name} is not installed.' -ForegroundColor Yellow; Write-Host ('Command: ' + {cmd_quoted}) -ForegroundColor Cyan",
+                            name = launcher.name.replace('\'', "''"),
+                        );
+                        let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), script];
+                        let _ = workspace.open_command_tab(
+                            ui.ctx(),
+                            &fill(config.language, Key::MissingName, "{name}", &label),
+                            &ps.program,
+                            &args,
+                            cwd.clone(),
+                        );
+                    }
+                }
+                i += 1;
+            }
+        });
+    }
 }
 
-fn launcher_pill(
+fn launcher_cell(
     ui: &mut Ui,
     logos: &mut LogoAtlas,
     launcher: &crate::config::Launcher,
+    width: f32,
 ) -> egui::Response {
-    let tex = logos.get(ui.ctx(), launcher.logo_key(), 16.0);
+    const LOGO_PX: f32 = 22.0;
+    const LABEL_PX: f32 = 14.0;
+    const GAP: f32 = 8.0;
+
+    let tex = logos.get(ui.ctx(), launcher.logo_key(), LOGO_PX);
     let installed = logos.is_installed(&launcher.command);
     let text = launcher.name.as_str();
-    let icon_w = 20.0;
-    let text_w = ui
-        .fonts_mut(|f| {
-            f.layout_no_wrap(
-                text.to_owned(),
-                FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
-                ui_theme::TEXT,
-            )
-            .size()
-            .x
-        })
-        + icon_w
-        + 28.0;
-    let h = 32.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(text_w.max(88.0), h), Sense::click());
+    let h = 40.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
     let fill = if resp.hovered() {
         ui_theme::SURFACE_2
     } else {
-        ui_theme::SURFACE_1
+        ui_theme::BG
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
+    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_CTRL), fill);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(ui_theme::RADIUS_PILL),
+        CornerRadius::same(ui_theme::RADIUS_CTRL),
         Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
         egui::StrokeKind::Inside,
     );
-    let ic_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 18.0, rect.center().y),
-        Vec2::splat(18.0),
-    );
+    let label_font = FontId::new(LABEL_PX, FontFamily::Proportional);
+    let text_w = ui
+        .fonts_mut(|f| f.layout_no_wrap(text.to_owned(), label_font.clone(), ui_theme::TEXT).size().x);
+    let content_w = LOGO_PX + GAP + text_w;
+    let mut x = rect.center().x - content_w * 0.5;
+    let y = rect.center().y;
+    let ic_rect = egui::Rect::from_center_size(egui::pos2(x + LOGO_PX * 0.5, y), Vec2::splat(LOGO_PX));
     if let Some(tex) = tex {
         let tint = if installed {
             Color32::WHITE
@@ -671,15 +715,16 @@ fn launcher_pill(
             ic_rect.center(),
             Align2::CENTER_CENTER,
             ic.codepoint().to_string(),
-            FontId::new(16.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+            FontId::new(LOGO_PX - 4.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
             color,
         );
     }
+    x += LOGO_PX + GAP;
     painter.text(
-        egui::pos2(rect.left() + icon_w + 10.0, rect.center().y),
+        egui::pos2(x, y),
         Align2::LEFT_CENTER,
         text,
-        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        label_font,
         ui_theme::TEXT,
     );
     resp
