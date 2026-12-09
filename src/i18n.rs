@@ -195,6 +195,7 @@ pub enum Key {
     StatsColOutput,
     StatsColTasks,
     StatsColTime,
+    ConfirmMultilinePaste,
 }
 
 #[cfg(test)]
@@ -353,6 +354,7 @@ const ALL: &[Key] = &[
     Key::StatsColOutput,
     Key::StatsColTasks,
     Key::StatsColTime,
+    Key::ConfirmMultilinePaste,
 ];
 
 impl Key {
@@ -603,6 +605,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::StatsColOutput => ("output", "salida"),
         Key::StatsColTasks => ("tasks", "tareas"),
         Key::StatsColTime => ("time", "tiempo"),
+        Key::ConfirmMultilinePaste => (
+            "Confirm multiline paste",
+            "Confirmar al pegar varias líneas",
+        ),
     }
 }
 
@@ -641,7 +647,7 @@ mod tests {
     #[test]
     fn every_key_has_en_and_es() {
         assert_eq!(
-            Key::StatsColTime as usize + 1,
+            Key::ConfirmMultilinePaste as usize + 1,
             Key::all().len(),
             "Key::all must list every variant"
         );

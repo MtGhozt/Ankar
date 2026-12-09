@@ -485,11 +485,15 @@ fn show_external_url_confirm(
 struct PendingPaste {
     text: String,
     dont_ask: bool,
-    focus_pending: bool,
 }
 
 fn paste_store(session_id: u64) -> egui::Id {
     egui::Id::unique(("ankar_multiline_paste", session_id))
+}
+
+/// Whether this paste waits for the dialog. Off by default; the text is already sanitized.
+fn paste_needs_confirm(enabled: bool, text: &str) -> bool {
+    enabled && safe::paste_is_multiline(text)
 }
 
 fn offer_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, text: &str, confirm: bool) {
@@ -497,14 +501,13 @@ fn offer_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, text: &st
     if clean.is_empty() {
         return;
     }
-    if confirm && safe::paste_is_multiline(&clean) {
+    if paste_needs_confirm(confirm, &clean) {
         ui.ctx().data_mut(|d| {
             d.insert_temp(
                 paste_store(session.id()),
                 PendingPaste {
                     text: clean,
                     dont_ask: false,
-                    focus_pending: true,
                 },
             );
         });
@@ -631,21 +634,18 @@ fn show_paste_confirm(
                 let paste_btn = ui.add(
                     egui::Button::new(ui_theme::text_kbd(t(lang, Key::Paste))).frame(false),
                 );
-                if pending.focus_pending {
-                    paste_btn.request_focus();
-                    pending.focus_pending = false;
-                }
                 ui_theme::paint_focus_if_keyboard(ui.painter(), &paste_btn);
                 let cancel_btn = ui.add(
                     egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false),
                 );
                 ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
+                // Enter confirms from anywhere; Tab/arrows move the ring to Cancel first.
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if paste_btn.clicked() || (ui_theme::keyboard_focused(&paste_btn) && enter) {
-                    choice = PasteChoice::Commit;
-                } else if cancel_btn.clicked()
-                    || (ui_theme::keyboard_focused(&cancel_btn) && enter)
+                if paste_btn.clicked()
+                    || (enter && !ui_theme::keyboard_focused(&cancel_btn))
                 {
+                    choice = PasteChoice::Commit;
+                } else if cancel_btn.clicked() || enter {
                     choice = PasteChoice::Drop;
                 }
             });
@@ -2086,6 +2086,16 @@ mod tests {
             bg: TermColor::Named(NamedColor::Background),
             flags: Flags::empty(),
         }
+    }
+
+    #[test]
+    fn multiline_paste_confirm_off_pastes_through_and_still_strips_controls() {
+        let raw = "a\nb\x1b[201~\x07";
+        let clean = safe::sanitize_paste(raw);
+        assert_eq!(clean, "a\nb[201~");
+        assert!(!paste_needs_confirm(false, &clean), "off: no dialog");
+        assert!(paste_needs_confirm(true, &clean), "on: dialog");
+        assert!(!paste_needs_confirm(true, "one line"));
     }
 
     #[test]

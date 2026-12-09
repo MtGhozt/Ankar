@@ -305,6 +305,14 @@ fn draw_general(
         }
     });
     ui.add_space(12.0);
+    let mut confirm_paste = config.confirm_multiline_paste;
+    let paste_toggle = ui.checkbox(&mut confirm_paste, t(lang, Key::ConfirmMultilinePaste));
+    pointing_hand_on_hover(ui, &paste_toggle);
+    if paste_toggle.changed() {
+        config.confirm_multiline_paste = confirm_paste;
+        *dirty = true;
+    }
+    ui.add_space(6.0);
     let mut check_updates = config.check_updates;
     let toggle = ui.checkbox(&mut check_updates, t(lang, Key::CheckUpdatesStartup));
     pointing_hand_on_hover(ui, &toggle);

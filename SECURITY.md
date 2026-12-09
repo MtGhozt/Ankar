@@ -21,7 +21,7 @@ The only network use is an optional check for a newer release on GitHub (`check_
 
 Usage stats read local agent metadata only (OpenCode, Cursor, Junie, and Ankar's own launcher timings). They are read-only. They never open credential files (`auth.json`, `cli-config.json`, Cursor's `store.db`) and never read prompt or message text.
 
-Paste, OSC 52, and Ctrl+Click are filtered. OSC 52 cannot read the clipboard, and writes are capped. Pasted text drops escape and other control characters. Ctrl+Click opens only `http`/`https` links and existing local files.
+Paste, OSC 52, and Ctrl+Click are filtered. OSC 52 cannot read the clipboard, and writes are capped. Pasted text drops escape and other control characters. Ctrl+Click opens only `http`/`https` links and existing local files. The multiline-paste confirmation is opt-in (`confirm_multiline_paste`, off by default); sanitizing and bracketed paste work the same either way.
 
 Paths, folder names, and launcher commands are separate process arguments, or quoted for that shell, so a name containing `&`, `|`, or similar cannot start a second command. The Home prompt types the line you entered into your shell; it is not wrapped in `cmd /c`.
 

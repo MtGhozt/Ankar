@@ -109,8 +109,8 @@ pub struct Config {
     /// Dim unfocused split panes with a translucent overlay.
     #[serde(default = "default_true")]
     pub dim_inactive_panes: bool,
-    /// Ask before a paste that contains a newline. "Don't ask again" sets this false.
-    #[serde(default = "default_true")]
+    /// Ask before a paste that contains a newline (opt-in). "Don't ask again" sets this false.
+    #[serde(default)]
     pub confirm_multiline_paste: bool,
     /// OSC 52 may write the clipboard (capped). Reads from the program are always refused.
     #[serde(default = "default_true")]
@@ -162,7 +162,7 @@ impl Default for Config {
             scrollback_lines: default_scrollback_lines(),
             sidebar_width: default_sidebar_width(),
             dim_inactive_panes: true,
-            confirm_multiline_paste: true,
+            confirm_multiline_paste: false,
             osc52_write: true,
             check_updates: true,
             collapsed_groups: Vec::new(),
@@ -423,7 +423,7 @@ sidebar_width = {sidebar_width}
 # Dim unfocused split panes
 dim_inactive_panes = {dim_inactive_panes}
 
-# Ask before pasting text that contains a newline
+# Ask before pasting text that contains a newline (opt-in, off by default)
 confirm_multiline_paste = {confirm_multiline_paste}
 
 # OSC 52 clipboard write from the program (reads are always refused), capped at 1 MB
@@ -485,6 +485,15 @@ mod tests {
     fn app_data_folder_name_is_ankar_dev_in_debug_release_uses_production_name() {
         assert_eq!(app_data_folder_name_for_cfg(true), "Ankar-dev");
         assert_eq!(app_data_folder_name_for_cfg(false), APP_NAME);
+    }
+
+    #[test]
+    fn multiline_paste_confirm_is_off_by_default_and_an_explicit_true_sticks() {
+        assert!(!Config::default().confirm_multiline_paste);
+        let missing: Config = toml::from_str("font_size = 14.0\n").unwrap();
+        assert!(!missing.confirm_multiline_paste);
+        let kept: Config = toml::from_str("confirm_multiline_paste = true\n").unwrap();
+        assert!(kept.confirm_multiline_paste);
     }
 
     #[test]

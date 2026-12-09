@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Multiline paste no longer asks first: `confirm_multiline_paste` is off by default (Settings → General toggle, EN/ES); the dialog now opens with no focus ring until Tab/arrows.
+
 ## 0.1.3
 
 QoL and accessibility (0.1.3):

@@ -20,7 +20,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   cell's background; a first-row pill stays one cell tall (12 px). PTY row count comes from the
   full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
-- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first (`confirm_multiline_paste`, default on). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it.
+- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first only when `confirm_multiline_paste` is on (default off; Settings → General). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
   Files sidebar moved to Ctrl+Shift+O.
