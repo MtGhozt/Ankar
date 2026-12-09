@@ -14,8 +14,9 @@ use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Modifi
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
-const FOOTER_BOTTOM_MARGIN: f32 = 8.0;
+const FOOTER_BOTTOM_MARGIN: f32 = 16.0;
 const FOOTER_BLOCK_PAD: f32 = 6.0;
+const FOOTER_EDGE_INSET: f32 = 18.0;
 const CHIP_H: f32 = 18.0;
 const FOOTER_BLOCK_H: f32 = 1.0 + FOOTER_BLOCK_PAD + CHIP_H + FOOTER_BLOCK_PAD;
 pub(crate) const STATUS_WORD_DOT_PX: f32 = 16.0 / 7.0;
@@ -149,7 +150,7 @@ impl ShellFooter {
             }
         }
         if let Some(status) = session_status {
-            paint_shell_status(ui, row, status, lang);
+            paint_shell_status(ui, rect, row, status, lang);
         }
         action
     }
@@ -174,10 +175,13 @@ pub(crate) fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label
     dotmatrix::paint(painter, pos, label, STATUS_WORD_DOT_PX, color);
 }
 
-fn paint_shell_status(ui: &Ui, row: Rect, status: SessionStatus, lang: Language) {
+fn paint_shell_status(ui: &Ui, footer_rect: Rect, row: Rect, status: SessionStatus, lang: Language) {
     let word = session_status_label(status, lang);
     let size = dotmatrix::measure(&word, STATUS_DOT_PX);
-    let pos = egui::pos2(row.right() - size.x, row.center().y - size.y * 0.5);
+    let pos = egui::pos2(
+        footer_rect.right() - FOOTER_EDGE_INSET - size.x,
+        row.center().y - size.y * 0.5,
+    );
     let color = if status == SessionStatus::Waiting {
         ui_theme::NEEDS
     } else {

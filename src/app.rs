@@ -2315,7 +2315,10 @@ mod tests {
         let s = strip_slots(bar);
         assert!((36.0..=38.0).contains(&TAB_BAR_H), "Warp-like strip height");
         assert_eq!(s.content.bottom(), TAB_BAR_H - 1.0, "1 px divider below the content");
-        assert!(s.logo.left() >= 8.0 && s.logo.left() <= 12.0, "logo at the window edge");
+        assert!(
+            s.logo.left() >= 16.0 && s.logo.left() <= 20.0,
+            "logo inset from the window edge"
+        );
         assert!(s.tabs_left > s.logo.right() && s.tabs_left - s.logo.right() <= 16.0, "tabs follow the logo");
     }
 

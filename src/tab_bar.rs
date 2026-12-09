@@ -12,6 +12,7 @@ use egui::{Color32, Context, CornerRadius, Key, Modifiers, Sense, Stroke, Vec2};
 
 /// Dot pitch so the title-bar logo is at least 16 px tall.
 const LOGO_DOT_PX: f32 = 16.0 / 7.0;
+const LOGO_EDGE_INSET: f32 = 18.0;
 
 /// Tab pill width clamps (title-sized pills inside the track).
 const TAB_FONT: f32 = ui_theme::SIZE_UI + 1.0;
@@ -574,7 +575,7 @@ pub(crate) fn strip_slots(bar: egui::Rect) -> StripSlots {
     let content = egui::Rect::from_min_max(bar.min, egui::pos2(bar.right(), bar.bottom() - 1.0));
     let logo_size = dotmatrix::measure("ANKAR", LOGO_DOT_PX);
     let logo = egui::Rect::from_min_size(
-        egui::pos2(content.left() + 10.0, content.center().y - logo_size.y * 0.5),
+        egui::pos2(content.left() + LOGO_EDGE_INSET, content.top() + LOGO_EDGE_INSET),
         logo_size,
     );
     StripSlots {
