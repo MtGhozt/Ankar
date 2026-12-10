@@ -550,10 +550,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         ),
         Key::CheckUpdatesNow => ("Check for updates now", "Buscar actualizaciones ahora"),
         Key::UpdateChecking => ("Checking…", "Buscando…"),
-        Key::UpdateUpToDate => ("You're up to date", "Estás al día"),
+        Key::UpdateUpToDate => ("Up to date", "Al día"),
         Key::UpdateAvailable => (
-            "Update available: v{version}",
-            "Actualización disponible: v{version}",
+            "Update {version} available",
+            "Actualización {version} disponible",
         ),
         Key::UpdatePill => ("Update v{version}", "Actualización v{version}"),
         Key::ReleaseNotes => ("Release notes", "Notas de la versión"),

@@ -28,6 +28,13 @@ pub(crate) fn settings_content_panel(pane: Rect) -> Rect {
 }
 const TITLE_DOT_PX: f32 = 16.0 / 7.0;
 
+fn paint_settings_close(p: &egui::Painter, c: egui::Pos2, color: Color32) {
+    let s = Stroke::new(1.4, color);
+    let d = |x: f32, y: f32| c + Vec2::new(x, y);
+    p.line_segment([d(-5.0, -5.0), d(5.0, 5.0)], s);
+    p.line_segment([d(-5.0, 5.0), d(5.0, -5.0)], s);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Section {
     #[default]
@@ -148,6 +155,7 @@ pub enum SettingsAction {
     OpenConfigInViewer,
     OpenLogsFolder,
     ResetAllSettings,
+    Close,
 }
 
 /// Layout guard paints this into a clipped rect.
@@ -230,6 +238,7 @@ impl SettingsModal {
         config_path: &std::path::Path,
         can_save: bool,
         updates: &mut crate::update::UpdateState,
+        esc_ok: bool,
     ) -> (bool, Option<SettingsAction>) {
         if !self.open {
             return (false, None);
@@ -267,7 +276,14 @@ impl SettingsModal {
             can_save,
             updates,
         );
-        let closed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape)) && self.focused;
+        if matches!(action, Some(SettingsAction::Close)) {
+            self.close();
+            return (true, None);
+        }
+        let closed = esc_ok
+            && !self.is_rebinding()
+            && self.focused
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, EKey::Escape));
         if closed {
             self.close();
         }
@@ -312,9 +328,23 @@ impl SettingsModal {
         } else {
             "Reset section"
         };
+        let mut close_page = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).size(22.0).strong().color(TEXT));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (close_rect, close_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                if close_resp.hovered() {
+                    ui.painter().rect_filled(
+                        close_rect,
+                        CornerRadius::same(ui_theme::RADIUS_PILL),
+                        ui_theme::HOVER,
+                    );
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                paint_settings_close(ui.painter(), close_rect.center(), ui_theme::TEXT_MUTED);
+                close_page = close_resp.clicked();
+                close_resp.on_hover_text(t(config.language, Key::CloseEsc));
+                ui.add_space(8.0);
                 if ctl::outline_button(ui, Some(Icon::LoaderCircle), reset_label).clicked() {
                     self.reset_section(config);
                 }
@@ -350,7 +380,11 @@ impl SettingsModal {
                 }
             }
         }
-        action
+        if close_page {
+            Some(SettingsAction::Close)
+        } else {
+            action
+        }
     }
 
     fn reset_section(&mut self, config: &mut Config) {

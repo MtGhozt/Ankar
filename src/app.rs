@@ -439,6 +439,7 @@ impl AnkarApp {
         let config_path = Config::config_path().unwrap_or_default();
         let can_save = !self.config_load_failed;
         let area = ui.available_rect_before_wrap();
+        let esc_ok = !self.popup_blocks_settings_esc();
         let (closed, action) = self.settings.draw_pane(
             ui,
             area,
@@ -447,6 +448,7 @@ impl AnkarApp {
             &config_path,
             can_save,
             &mut self.updates,
+            esc_ok,
         );
         if let Some(action) = action {
             self.apply_settings_action(ui.ctx(), action);
@@ -481,6 +483,7 @@ impl AnkarApp {
                 sync_appearance_runtime(ctx, &self.config);
                 let _ = self.config.save();
             }
+            SettingsAction::Close => {}
         }
     }
 
@@ -929,6 +932,7 @@ impl eframe::App for AnkarApp {
         let changes_shown = self.changes.open && self.pane_tab.is_some() && self.pane_tab == active_id;
 
         // Our own title bar, full width above the sidebar (Warp layout): the OS frame is gone.
+        let profile_menu_was_open = self.show_profile_menu;
         egui::Panel::top("tab_bar")
             .exact_size(TAB_BAR_H)
             .frame(Frame::NONE.fill(ui_theme::BG))
@@ -960,6 +964,10 @@ impl eframe::App for AnkarApp {
                 }
                 if clicks.changes {
                     self.toggle_changes(changes_shown);
+                }
+                if clicks.tab && self.settings.open {
+                    self.settings.close();
+                    self.pane_tab = None;
                 }
                 if clicks.inbox {
                     self.inbox.toggle();
@@ -1026,9 +1034,14 @@ impl eframe::App for AnkarApp {
         };
         if self.show_profile_menu {
             let profile_menu_id = egui::Id::unique("profile_menu");
-            egui::Area::new(profile_menu_id)
+            let plus = ui.ctx().data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("ankar_plus_anchor")));
+            let screen = ui.ctx().content_rect();
+            let (pos, pivot) = profile_menu_anchor(plus, screen);
+            let menu_area = egui::Area::new(profile_menu_id)
                 .order(egui::Order::Foreground)
-                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-8.0, TAB_BAR_H + 2.0))
+                .pivot(pivot)
+                .fixed_pos(pos)
+                .constrain(true)
                 .show(ui.ctx(), |ui| {
                     ui_theme::popup_chrome_frame()
                         .show(ui, |ui| {
@@ -1100,7 +1113,15 @@ impl eframe::App for AnkarApp {
                             }
                         });
                 });
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
+            let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            let away = profile_menu_was_open
+                && ui.input(|i| {
+                    i.pointer.any_click()
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| !menu_area.response.rect.contains(p))
+                });
+            if esc || away {
                 self.show_profile_menu = false;
             }
         }
@@ -1179,7 +1200,8 @@ impl eframe::App for AnkarApp {
                     crate::home::draw(
                         ui,
                         &mut self.workspace,
-                        &self.config,
+                        &mut self.config,
+                        &mut self.sidebar,
                         &mut self.logos,
                         pause_home_prompt,
                     );
@@ -1251,7 +1273,8 @@ impl eframe::App for AnkarApp {
                         crate::home::draw(
                             &mut child,
                             &mut self.workspace,
-                            &self.config,
+                            &mut self.config,
+                            &mut self.sidebar,
                             &mut self.logos,
                             pause_home_prompt,
                         );
@@ -1300,6 +1323,7 @@ impl eframe::App for AnkarApp {
                         }
                     } else if self.settings.open {
                         let can_save = !self.config_load_failed;
+                        let esc_ok = !self.popup_blocks_settings_esc();
                         let (closed, action) = self.settings.draw_pane(
                             ui,
                             viewer,
@@ -1308,6 +1332,7 @@ impl eframe::App for AnkarApp {
                             &config_path,
                             can_save,
                             &mut self.updates,
+                            esc_ok,
                         );
                         if let Some(action) = action {
                             self.apply_settings_action(ui.ctx(), action);
@@ -1480,6 +1505,7 @@ impl eframe::App for AnkarApp {
                     }
                 } else if self.settings.open {
                     let can_save = !self.config_load_failed;
+                    let esc_ok = !self.popup_blocks_settings_esc();
                     let (closed, action) = self.settings.draw_pane(
                         ui,
                         viewer,
@@ -1488,6 +1514,7 @@ impl eframe::App for AnkarApp {
                         &config_path,
                         can_save,
                         &mut self.updates,
+                        esc_ok,
                     );
                     if let Some(action) = action {
                         self.apply_settings_action(ui.ctx(), action);
@@ -1668,6 +1695,25 @@ fn running_terminals(workspace: &Workspace) -> u32 {
 }
 
 /// Directories for the "+" menu: the Files root, open tab cwds, then home.
+/// Hang the profiles menu under the "+" button. Flip above it when the window is short.
+fn profile_menu_anchor(plus: Option<egui::Rect>, screen: egui::Rect) -> (egui::Pos2, egui::Align2) {
+    let Some(plus) = plus else {
+        return (
+            egui::pos2(screen.right() - 8.0, screen.top() + TAB_BAR_H + 2.0),
+            egui::Align2::RIGHT_TOP,
+        );
+    };
+    let menu_w = 200.0;
+    let menu_h = 280.0;
+    let x = plus.left().min(screen.right() - menu_w).max(screen.left());
+    let below = plus.bottom() + 4.0;
+    if below + menu_h > screen.bottom() && plus.top() - menu_h > screen.top() {
+        (egui::pos2(x, plus.top() - 4.0), egui::Align2::LEFT_BOTTOM)
+    } else {
+        (egui::pos2(x, below), egui::Align2::LEFT_TOP)
+    }
+}
+
 fn recent_dirs(workspace: &Workspace, files_root: Option<&PathBuf>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push = |dir: PathBuf| {
@@ -1729,6 +1775,15 @@ fn sidebar_slide_width(
 }
 
 impl AnkarApp {
+    fn popup_blocks_settings_esc(&self) -> bool {
+        self.show_profile_menu
+            || self.palette.open
+            || self.inbox.is_open()
+            || self.sidebar.new_session_picker.is_open()
+            || self.footer.popup_open()
+            || self.updates.popover_open()
+    }
+
     fn sidebar_drawn_width(&mut self, ctx: &egui::Context) -> f32 {
         if self.settings.open {
             return 0.0;

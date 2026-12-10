@@ -4,15 +4,15 @@ Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
 
 | id | item | before shot(s) | after shot | status | note |
 |---|---|---|---|---|---|
-| F1 | Right-click session row → no menu (sidebar + Home) | `before-terminal-sidebar-es.png`; CLI `--open-menu session-context` forced: `before-session-menu-es.png` | | reproduced | Forced shot shows menu chrome; real right-click not verified by eye this step. Home row menu: no CLI hook (blocked shot). |
-| F2 | Settings **Inicio**/Home tab click does not leave Settings | `before-settings-appearance-es.png` | | reproduced | **Inicio** tab visible while Settings fills pane; interaction not automated. |
-| F3 | Settings has no close X / Esc | `before-settings-appearance-es.png` | | reproduced | No title-bar dismiss control in shot; Esc not exercised. |
-| F4 | **+** profiles menu glued to right window edge | `before-new-tab-profiles-es.png` | | reproduced | Menu column flush to window right, not under **+**. |
-| F5 | Profiles menu does not close on outside click or Esc | `before-new-tab-profiles-es.png` | | blocked | Capture freezes menu open; dismiss behaviour not verified. |
-| F6 | Stale agent tab after agent exits | | | blocked | Needs live agent session; not reproducible headless. |
-| F7 | Closing group/tab one frame late | | | blocked | Needs interaction + motion; not captured. |
-| F8 | Updates **Buscar actualizaciones ahora** plain dim text; check-on-start toggle | `before-settings-updates-es.png` | | reproduced | Link looks like body text; startup toggle visible. |
-| F9 | Home RECENT duplicate identical cards | `before-home-es.png` | | reproduced | Two identical **Matias** cards under RECIENTES. |
+| F1 | Right-click session row → no menu (sidebar + Home) | `before-terminal-sidebar-es.png`; CLI `--open-menu session-context` forced: `before-session-menu-es.png` | | fixed in code | Widget test right-clicks the real row and pins. Not verified by eye. |
+| F2 | Settings **Inicio**/Home tab click does not leave Settings | `before-settings-appearance-es.png` | | fixed in code | Tab click closes Settings the same frame. Not verified by eye. |
+| F3 | Settings has no close X / Esc | `before-settings-appearance-es.png` | | fixed in code | Close X matches the Stats X; Esc closes unless a rebind or popup is open. Not verified by eye. |
+| F4 | **+** profiles menu glued to right window edge | `before-new-tab-profiles-es.png` | | fixed in code | Menu anchors under the **+** and clamps inside the window. Not verified by eye. |
+| F5 | Profiles menu does not close on outside click or Esc | `before-new-tab-profiles-es.png` | | fixed in code | Outside click and Esc dismiss the profiles menu and the other chrome popups. Not verified by eye. |
+| F6 | Stale agent tab after agent exits | | | fixed in code | Child exit reverts name, icon and Idle. Pinned tabs still have no close X. Not verified by eye. |
+| F7 | Closing group/tab one frame late | | | fixed in code | Close applies on the press frame and requests a repaint. Not verified by eye. |
+| F8 | Updates **Buscar actualizaciones ahora** plain dim text; check-on-start toggle | `before-settings-updates-es.png` | | fixed in code | Check-now is an outline pill with a spinner and a result line. Startup toggle was already there. Not verified by eye. |
+| F9 | Home RECENT duplicate identical cards | `before-home-es.png` | | fixed in code | One card per project key. Not verified by eye. |
 | L1 | Hard-coded English in Settings nav / chrome with ES UI | `before-settings-appearance-es.png`, `before-settings-updates-es.png` | | reproduced | Nav rows English while tab **Inicio** / section copy mixed ES. |
 | L2 | Language select shows None / wrong label | `before-settings-language-es.png` | | reproduced | Inspect selector label in Appearance row. |
 | L3 | Language select popup width | `before-settings-language-es.png` | | reproduced | Dropdown list width vs control. |

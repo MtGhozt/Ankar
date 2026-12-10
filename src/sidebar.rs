@@ -582,7 +582,6 @@ pub fn draw(
     let mut toggle_session_folder_picker = false;
     let mut restore = None;
     let mut forget = None;
-    let mut toggle_group: Option<String> = None;
     let mut start_rename: Option<usize> = None;
 
     let (title_rect, _) =
@@ -935,13 +934,33 @@ pub fn draw(
                 for key in keys {
                     let indices = groups.get(&key).cloned().unwrap_or_default();
                     let display = key.clone();
-                    let collapsed = config.collapsed_groups.iter().any(|g| g == &key);
-                    let openness = open_amount(ui, ui.scope_id().with(("group_open", &key)), !collapsed);
-                    let key_clone = key.clone();
+                    let mut collapsed = config.collapsed_groups.iter().any(|g| g == &key);
+                    let open_id = ui.scope_id().with(("group_open", &key));
+                    let mut openness = if flat {
+                        1.0
+                    } else {
+                        open_amount(ui, open_id, !collapsed)
+                    };
                     if !flat {
+                        let key_toggle = key.clone();
+                        let mut toggled = false;
                         draw_group_header(ui, &display, openness, true, || {
-                            toggle_group = Some(key_clone.clone());
+                            toggled = true;
+                            if let Some(pos) = config.collapsed_groups.iter().position(|g| g == &key_toggle) {
+                                config.collapsed_groups.remove(pos);
+                                collapsed = false;
+                            } else {
+                                config.collapsed_groups.push(key_toggle.clone());
+                                collapsed = true;
+                            }
+                            if allow_config_save {
+                                let _ = config.save();
+                            }
                         });
+                        if toggled {
+                            ui.ctx().request_repaint();
+                            openness = open_amount(ui, open_id, !collapsed);
+                        }
                     }
                     let mut ordered = indices;
                     ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
@@ -1177,16 +1196,6 @@ pub fn draw(
     });
 
     // --- Apply deferred actions ---
-    if let Some(key) = toggle_group {
-        if let Some(pos) = config.collapsed_groups.iter().position(|g| g == &key) {
-            config.collapsed_groups.remove(pos);
-        } else {
-            config.collapsed_groups.push(key);
-        }
-        if allow_config_save {
-            let _ = config.save();
-        }
-    }
     if new_session {
         let profile = workspace.profile_by_id(&config.default_shell);
         workspace.new_session(ui.ctx(), &profile, config);
@@ -1204,49 +1213,22 @@ pub fn draw(
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
     }
+    let ctx = ui.ctx().clone();
     if let Some(i) = start_rename {
-        if let Some(tab) = workspace.tabs.get(i) {
-            sidebar.rename_idx = Some(i);
-            sidebar.rename_buf = tab.session_name.clone();
-            sidebar.rename_just_started = true;
-            sidebar.rename_finished = None;
-        }
+        run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::Rename, allow_config_save);
     }
     if let Some(i) = activate {
         workspace.active_tab = i;
         workspace.showing_home = false;
     }
     if let Some(i) = close_idx {
-        workspace.close_tab(i);
+        run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::Close, allow_config_save);
     }
     if let Some(i) = toggle_pin_session {
-        workspace.toggle_pin(i, &mut config.pinned_sessions);
-        if allow_config_save {
-            let _ = config.save();
-        }
+        run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::TogglePin, allow_config_save);
     }
     if let Some(i) = archive_idx {
-        if i < workspace.tabs.len() {
-            let tab = workspace.tabs.remove(i);
-            sidebar.archived.push(ArchivedSession {
-                name: tab.session_name,
-                profile_id: tab.profile_id,
-                cwd: tab.cwd,
-                command: tab.command,
-                program: tab.program,
-                args: tab.args,
-            });
-            if workspace.active_tab >= workspace.tabs.len() && !workspace.tabs.is_empty() {
-                workspace.active_tab = workspace.tabs.len() - 1;
-            } else if i < workspace.active_tab {
-                workspace.active_tab = workspace.active_tab.saturating_sub(1);
-            }
-            workspace.focus_home_if_no_tabs();
-            workspace.mark_dirty();
-            let _ = persist::save_workspace(workspace, &sidebar.archived);
-            workspace.dirty = false;
-            workspace.skip_save_until_dirty = false;
-        }
+        run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::Archive, allow_config_save);
     }
     if let Some(i) = restore {
         let arch = sidebar.archived.remove(i);
@@ -1777,13 +1759,20 @@ fn draw_group_header(
         font,
         ui_theme::TEXT_MUTED,
     );
-    if interactive && resp.clicked() {
+    // Press frame, so the section starts closing before the button goes up.
+    let (pressed, released) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.any_released()));
+    let act = if pressed && released {
+        resp.clicked()
+    } else {
+        pressed && resp.is_pointer_button_down_on()
+    };
+    if interactive && act {
         on_toggle();
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SessionMenuItem {
+pub(crate) enum SessionMenuItem {
     Rename,
     Pin,
     Unpin,
@@ -1792,7 +1781,7 @@ enum SessionMenuItem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SessionMenuAction {
+pub(crate) enum SessionMenuAction {
     Rename,
     TogglePin,
     Archive,
@@ -1831,6 +1820,72 @@ fn session_menu_icon(item: SessionMenuItem) -> Icon {
 
 /// Context menu that stays open until the item is chosen.
 /// `Response::context_menu` closes on the parent row's click before the button runs.
+pub(crate) fn open_session_menu(
+    resp: &egui::Response,
+    pinned: bool,
+    lang: crate::i18n::Language,
+) -> Option<SessionMenuAction> {
+    session_context_menu(resp, pinned, lang, false).map(session_menu_action)
+}
+
+pub(crate) fn run_session_menu(
+    ctx: &egui::Context,
+    workspace: &mut Workspace,
+    config: &mut Config,
+    sidebar: &mut SidebarState,
+    index: usize,
+    action: SessionMenuAction,
+    allow_config_save: bool,
+) {
+    match action {
+        SessionMenuAction::Rename => {
+            let Some(tab) = workspace.tabs.get(index) else { return };
+            sidebar.show = true;
+            sidebar.view = SidebarView::Sessions;
+            sidebar.rename_idx = Some(index);
+            sidebar.rename_buf = tab.session_name.clone();
+            sidebar.rename_just_started = true;
+            sidebar.rename_finished = None;
+        }
+        SessionMenuAction::TogglePin => {
+            workspace.toggle_pin(index, &mut config.pinned_sessions);
+            if allow_config_save {
+                let _ = config.save();
+            }
+        }
+        SessionMenuAction::Archive => {
+            if index >= workspace.tabs.len() {
+                return;
+            }
+            let tab = workspace.tabs.remove(index);
+            sidebar.archived.push(ArchivedSession {
+                name: tab.session_name,
+                profile_id: tab.profile_id,
+                cwd: tab.cwd,
+                command: tab.command,
+                program: tab.program,
+                args: tab.args,
+            });
+            if workspace.active_tab >= workspace.tabs.len() && !workspace.tabs.is_empty() {
+                workspace.active_tab = workspace.tabs.len() - 1;
+            } else if index < workspace.active_tab {
+                workspace.active_tab = workspace.active_tab.saturating_sub(1);
+            }
+            workspace.focus_home_if_no_tabs();
+            workspace.mark_dirty();
+            let _ = persist::save_workspace(workspace, &sidebar.archived);
+            workspace.dirty = false;
+            workspace.skip_save_until_dirty = false;
+            ctx.request_repaint();
+        }
+        SessionMenuAction::Close => {
+            if workspace.close_tab(index) {
+                ctx.request_repaint();
+            }
+        }
+    }
+}
+
 fn session_context_menu(
     resp: &egui::Response,
     pinned: bool,
@@ -1845,22 +1900,29 @@ fn session_context_menu(
         SessionMenuItem::Close,
     ];
     let menu_id = resp.id.with("session_menu");
+    let open = force_open
+        || resp.secondary_clicked()
+        || (resp.ctx.input(|i| i.pointer.secondary_clicked())
+            && resp
+                .ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| resp.rect.contains(p)));
+    // Fixed width: a sizing pass otherwise grows the menu to the whole window,
+    // so the first frame is not a menu and the click never hits a row.
     egui::Popup::from_response(resp)
         .kind(egui::PopupKind::Menu)
         .layout(egui::Layout::top_down_justified(egui::Align::Min))
         .style(ui_theme::ankar_menu_style)
         .frame(ui_theme::popup_chrome_frame())
+        .width(180.0)
         .gap(4.0)
-        .align(egui::RectAlign::BOTTOM_END)
-        .open_memory(if force_open {
-            Some(egui::SetOpenCommand::Bool(true))
-        } else {
-            resp.secondary_clicked().then_some(egui::SetOpenCommand::Bool(true))
-        })
+        .align(egui::RectAlign::BOTTOM_START)
+        .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
         .at_pointer_fixed()
         .show(|ui| {
             ui_theme::apply_popup_open_anim(ui, menu_id);
-            ui.set_min_width(168.0);
+            ui.set_width(180.0);
+            ui.set_min_width(180.0);
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             for item in items {
                 let row = ui_theme::menu_row(
@@ -1878,6 +1940,14 @@ fn session_context_menu(
                 }
             }
         });
+    let popup_id = resp.id.with("popup");
+    if egui::Popup::is_id_open(&resp.ctx, popup_id)
+        && resp.ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    {
+        resp.ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+        });
+    }
     picked
 }
 
@@ -2496,6 +2566,147 @@ mod tests {
         assert_eq!(session_menu_action(SessionMenuItem::Unpin), SessionMenuAction::TogglePin);
         assert_eq!(session_menu_action(SessionMenuItem::Archive), SessionMenuAction::Archive);
         assert_eq!(session_menu_action(SessionMenuItem::Close), SessionMenuAction::Close);
+    }
+
+    fn sample_tab(id: u64, name: &str) -> crate::layout::Tab {
+        crate::layout::Tab {
+            id,
+            title: name.into(),
+            custom_title: None,
+            profile_id: "pwsh".into(),
+            cwd: None,
+            layout: crate::layout::LayoutNode::Leaf(id + 100),
+            sessions: std::collections::HashMap::new(),
+            focused_pane: id + 100,
+            command: None,
+            program: None,
+            args: Vec::new(),
+            session_name: name.into(),
+            pinned: false,
+            project_key: name.into(),
+            status: SessionStatus::Idle,
+            activity: None,
+            exit_code: None,
+            status_changed_at: Instant::now(),
+            detected: None,
+            busy_child: false,
+            zoomed_pane: None,
+        }
+    }
+
+    fn sidebar_frame(
+        ctx: &egui::Context,
+        ws: &mut Workspace,
+        config: &mut Config,
+        sidebar: &mut SidebarState,
+        events: Vec<egui::Event>,
+    ) {
+        let mut files = FileViewer::default();
+        let mut logos = LogoAtlas::new(ctx, Vec::new());
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 700.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            draw(ui, ws, config, sidebar, &mut files, &mut logos, false);
+        });
+        out.textures_delta.clear();
+    }
+
+    /// Secondary click goes through the row widget egui already hit-tested, not a direct menu call.
+    #[test]
+    fn right_click_on_the_session_row_opens_the_menu_and_pins() {
+        let ctx = egui::Context::default();
+        let mut sidebar = SidebarState::default();
+        let mut ws = empty_workspace();
+        ws.tabs.push(sample_tab(7, "Alpha"));
+        let mut config = Config::default();
+        sidebar_frame(&ctx, &mut ws, &mut config, &mut sidebar, Vec::new());
+        let row_id = egui::Id::unique(("session_row", 7u64));
+        let rect = ctx
+            .read_response(row_id)
+            .expect("session row widget")
+            .rect;
+        let pos = rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        sidebar_frame(
+            &ctx,
+            &mut ws,
+            &mut config,
+            &mut sidebar,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        sidebar_frame(
+            &ctx,
+            &mut ws,
+            &mut config,
+            &mut sidebar,
+            vec![button(true)],
+        );
+        sidebar_frame(
+            &ctx,
+            &mut ws,
+            &mut config,
+            &mut sidebar,
+            vec![button(false)],
+        );
+        let popup_id = row_id.with("popup");
+        assert!(
+            egui::Popup::is_id_open(&ctx, popup_id),
+            "right-click opens the session menu"
+        );
+        for _ in 0..4 {
+            sidebar_frame(&ctx, &mut ws, &mut config, &mut sidebar, Vec::new());
+        }
+        assert!(
+            egui::Popup::is_id_open(&ctx, popup_id),
+            "menu stays open after the sizing frame"
+        );
+        let menu = ctx.read_response(popup_id).expect("menu area").rect;
+        assert!(
+            menu.width() < 220.0,
+            "menu stays a menu, not the window (got {menu:?})"
+        );
+        // Pad 8 + Rename 28 + half of Pin.
+        let pin_at = egui::pos2(menu.center().x, menu.top() + 50.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: pin_at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        sidebar_frame(
+            &ctx,
+            &mut ws,
+            &mut config,
+            &mut sidebar,
+            vec![egui::Event::PointerMoved(pin_at)],
+        );
+        sidebar_frame(
+            &ctx,
+            &mut ws,
+            &mut config,
+            &mut sidebar,
+            vec![click(true)],
+        );
+        sidebar_frame(
+            &ctx,
+            &mut ws,
+            &mut config,
+            &mut sidebar,
+            vec![click(false)],
+        );
+        assert!(
+            ws.tabs[0].pinned,
+            "Pin from the menu pins the session (rename={:?} menu={menu:?})",
+            sidebar.rename_idx
+        );
     }
 
     #[test]

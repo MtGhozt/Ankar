@@ -50,6 +50,8 @@ fn next_status(prev: SessionStatus, s: Signals) -> SessionStatus {
 pub struct StatusTracker {
     /// When each tab's agent started its current run of work (OSC 7501 `working`).
     working_since: HashMap<u64, Instant>,
+    /// Tabs whose shell has had a foreground child this run. Cleared when that child exits.
+    seen_child: HashMap<u64, bool>,
     /// Ignore toasts while the window is still settling (focus flashes, PATH probes).
     started: Instant,
 }
@@ -58,6 +60,7 @@ impl Default for StatusTracker {
     fn default() -> Self {
         Self {
             working_since: HashMap::new(),
+            seen_child: HashMap::new(),
             started: Instant::now(),
         }
     }
@@ -69,6 +72,15 @@ impl StatusTracker {
         let long_job = Duration::from_secs(clamp_long_job_threshold(config.long_job_threshold_secs).max(1));
         let notify_ok = self.started.elapsed() >= Duration::from_secs(3);
         for tab in &mut workspace.tabs {
+            let shell_alive = tab.sessions.values().any(|s| !s.is_exited());
+            let named = tab.detected.is_some() || tab.command.is_some();
+            let had_child = self.seen_child.contains_key(&tab.id);
+            let agent_left = agent_child_left(had_child, tab.busy_child, shell_alive, named);
+            if tab.busy_child && shell_alive {
+                self.seen_child.insert(tab.id, true);
+            } else if agent_left {
+                self.seen_child.remove(&tab.id);
+            }
             let mut s = Signals { exited: !tab.sessions.is_empty(), ..Signals::default() };
             let mut exit_code = None;
             let mut activity = None;
@@ -143,9 +155,57 @@ impl StatusTracker {
                     inbox.push(Kind::Error, tab.id, &tab.session_name, format!("{} exited with code {code}", tab.session_name));
                 }
             }
-            tab.status = new_status;
+            if agent_left {
+                revert_tab_to_shell(tab);
+            } else {
+                tab.status = new_status;
+            }
         }
     }
+}
+
+/// The agent process left the pane and the shell is still there.
+pub(crate) fn agent_child_left(
+    had_child: bool,
+    child_now: bool,
+    shell_alive: bool,
+    agent_named: bool,
+) -> bool {
+    had_child && !child_now && shell_alive && agent_named
+}
+
+fn shell_label(program: Option<&str>) -> &'static str {
+    let p = program.unwrap_or("").to_ascii_lowercase();
+    if p.contains("cmd.exe") || p.contains("\\cmd") {
+        "Command Prompt"
+    } else if p.contains("wsl") {
+        "WSL"
+    } else {
+        "PowerShell"
+    }
+}
+
+fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
+    let launcher = tab.command.is_some();
+    tab.detected = None;
+    tab.activity = None;
+    if launcher {
+        let label = shell_label(tab.program.as_deref());
+        tab.command = None;
+        tab.session_name = label.to_string();
+        tab.title = label.to_string();
+        tab.profile_id = if label == "Command Prompt" {
+            "cmd".into()
+        } else if tab.profile_id.starts_with("wsl") {
+            tab.profile_id.clone()
+        } else {
+            "powershell".into()
+        };
+        tab.program = None;
+        tab.args.clear();
+    }
+    tab.status = SessionStatus::Idle;
+    tab.status_changed_at = Instant::now();
 }
 
 fn notify_should_fire(config: &Config, window_focused: bool) -> bool {
@@ -188,6 +248,15 @@ mod tests {
             "a redraw without input stays Waiting"
         );
         assert_eq!(next_status(Waiting, submitted_busy), Active, "Waiting -> Working after input");
+    }
+
+    #[test]
+    fn an_agent_child_that_exits_reverts_only_when_the_shell_stays() {
+        assert!(agent_child_left(true, false, true, true));
+        assert!(!agent_child_left(false, false, true, true), "not seen running yet");
+        assert!(!agent_child_left(true, true, true, true), "still running");
+        assert!(!agent_child_left(true, false, false, true), "shell exited too");
+        assert!(!agent_child_left(true, false, true, false), "plain shell command");
     }
 
     #[test]

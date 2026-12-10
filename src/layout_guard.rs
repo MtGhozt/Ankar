@@ -591,6 +591,7 @@ mod tests {
                         &config_path,
                         true,
                         &mut updates,
+                        true,
                     );
                 },
             );

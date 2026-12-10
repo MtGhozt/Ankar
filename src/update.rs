@@ -149,17 +149,30 @@ impl UpdateState {
         quit
     }
 
+    pub(crate) fn popover_open(&self) -> bool {
+        self.popover
+    }
+
     pub fn draw_settings(&mut self, ui: &mut Ui, lang: Language) {
         let busy = self.rx.is_some();
-        let button = ui.add_enabled(
-            !busy,
-            egui::Button::new(t(lang, if busy { Key::UpdateChecking } else { Key::CheckUpdatesNow })),
-        );
-        if button.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        let label = t(lang, if busy { Key::UpdateChecking } else { Key::CheckUpdatesNow });
+        let button = crate::settings_controls::outline_button(ui, None, label);
+        if busy {
+            let t = ui.input(|i| i.time) as f32;
+            let center = button.rect.right_center() + egui::vec2(14.0, 0.0);
+            for i in 0..8 {
+                let a = t * 6.0 + i as f32 * std::f32::consts::TAU / 8.0;
+                let dot = center + egui::vec2(a.cos(), a.sin()) * 5.0;
+                let alpha = 48 + i * 24;
+                ui.painter().circle_filled(
+                    dot,
+                    1.3,
+                    egui::Color32::from_white_alpha(alpha),
+                );
+            }
+            ui.ctx().request_repaint();
         }
-        crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &button);
-        if button.clicked() {
+        if button.clicked() && !busy {
             self.check_now(ui.ctx());
         }
         let line = match &self.phase {

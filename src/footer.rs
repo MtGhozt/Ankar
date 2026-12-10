@@ -31,6 +31,12 @@ pub struct ShellFooter {
     branches: BranchMenu,
 }
 
+impl ShellFooter {
+    pub(crate) fn popup_open(&self) -> bool {
+        self.picker.is_open() || self.branches.open
+    }
+}
+
 pub enum FooterAction {
     Cd(PathBuf),
     OpenChanges,

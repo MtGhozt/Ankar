@@ -60,7 +60,7 @@ impl CommandPalette {
         let top = screen.top() + 64.0;
         let left = screen.center().x - width * 0.5;
 
-        egui::Area::new(egui::Id::unique("command_palette"))
+        let shown = egui::Area::new(egui::Id::unique("command_palette"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(left, top))
             .show(ui.ctx(), |ui| {
@@ -194,6 +194,15 @@ impl CommandPalette {
                         });
                     });
             });
+        if shown.response.clicked_elsewhere() && ui.input(|i| i.pointer.any_click()) {
+            self.open = false;
+            self.query.clear();
+        }
+        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            self.open = false;
+            self.query.clear();
+        }
 
         action
     }

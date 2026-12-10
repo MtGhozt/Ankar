@@ -411,3 +411,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** The pill's contents use an explicit left-to-right layout.
 
 **If it comes back:** Refresh glyph on the right edge of the Reset pill. `outline_button` in `settings_controls.rs`.
+
+## 2026-12-10 — Session context menu covered the window
+
+**Symptom:** Right-click on a sidebar session row looked like no menu. The menu id was open, but Rename, Pin, Archive and Close did nothing. Home cards had no menu.
+
+**Cause:** `session_context_menu` only called `set_min_width`. egui's first popup frame is a sizing pass: the area is not interactable and, without a fixed width, grows to the window. The menu rect was the content area, so clicks missed the rows. Home never opened that popup.
+
+**Fix:** `Popup::width(180)` and `set_width(180)`, anchored at the bottom start of the pointer. The row widget still opens from a real secondary click. Home cards use the same menu. Esc is consumed while it is open.
+
+**If it comes back:** Menu rect nearly as wide as the window, or Pin does nothing after a right-click. `session_context_menu` in `sidebar.rs`. Test: `right_click_on_the_session_row_opens_the_menu_and_pins`.

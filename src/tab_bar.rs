@@ -400,7 +400,13 @@ pub(crate) fn draw_tab_bar(
                 );
             }
             // Pinned tabs ignore the X. Middle-click still goes through close_tab, which refuses.
-            let close_click = resp.middle_clicked() || (!tab.pinned && close_resp.clicked());
+            let (pressed, released) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.any_released()));
+            let close_press = if pressed && released {
+                close_resp.clicked()
+            } else {
+                pressed && close_resp.is_pointer_button_down_on()
+            };
+            let close_click = resp.middle_clicked() || (!tab.pinned && close_press);
             // Second press of a double-click is still inside egui's double-click window.
             let second_press = bar_edit.last_click == Some(tab.id)
                 && ui.input(|i| i.pointer.time_since_last_click()) < double_delay;
@@ -467,6 +473,7 @@ pub(crate) fn draw_tab_bar(
             let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
             let _ = workspace.open_tab(ui.ctx(), &profile, cwd);
         }
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("ankar_plus_anchor"), plus.rect));
         if plus.secondary_clicked() {
             *show_menu = !*show_menu;
         }
@@ -541,12 +548,16 @@ pub(crate) fn draw_tab_bar(
 
     if home_clicked {
         workspace.showing_home = true;
+        clicks.tab = true;
     } else if let Some(i) = switch_to {
         workspace.active_tab = i;
         workspace.showing_home = false;
+        clicks.tab = true;
     }
     if let Some(i) = close_idx {
-        workspace.close_tab(i);
+        if workspace.close_tab(i) {
+            ui.ctx().request_repaint();
+        }
     }
     clicks
 }
@@ -567,6 +578,8 @@ pub(crate) struct BarClicks {
     pub(crate) settings: bool,
     pub(crate) changes: bool,
     pub(crate) inbox: bool,
+    /// Home or a session tab was clicked. Settings must close.
+    pub(crate) tab: bool,
     /// Where the inbox icon sits, to hang its panel under it.
     pub(crate) inbox_rect: egui::Rect,
 }
@@ -579,6 +592,7 @@ impl Default for BarClicks {
             settings: false,
             changes: false,
             inbox: false,
+            tab: false,
             inbox_rect: egui::Rect::NOTHING,
         }
     }

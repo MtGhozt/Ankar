@@ -6,6 +6,7 @@ use crate::dotmatrix;
 use crate::i18n::{fill, t, Key, Language};
 use crate::layout::{SessionStatus, Workspace};
 use crate::logos::LogoAtlas;
+use crate::sidebar::SidebarState;
 use crate::sysinfo::Snapshot;
 use crate::ui_theme::{self, Icon};
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Sense, Stroke, Ui, Vec2};
@@ -63,7 +64,8 @@ struct ProjectCard {
 pub fn draw(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
-    config: &Config,
+    config: &mut Config,
+    sidebar: &mut SidebarState,
     logos: &mut LogoAtlas,
     pause_prompt_focus: bool,
 ) {
@@ -101,9 +103,9 @@ pub fn draw(
             prompt_row(ui, workspace, &prompt_host, pause_prompt_focus);
             let (pinned, recent) = home_sections(workspace, config, Instant::now());
             section_header(ui, &t(config.language, Key::Pinned).to_uppercase());
-            card_grid(ui, workspace, &pinned, true, content.width());
+            card_grid(ui, workspace, config, sidebar, &pinned, true, content.width());
             section_header(ui, &t(config.language, Key::HomeRecent).to_uppercase());
-            card_grid(ui, workspace, &recent, false, content.width());
+            card_grid(ui, workspace, config, sidebar, &recent, false, content.width());
             ui.add_space(8.0);
             launcher_grid(ui, workspace, config, logos, content.width());
         });
@@ -385,8 +387,12 @@ fn home_sections(
     let mut recent_tabs: Vec<_> = workspace.tabs.iter().filter(|t| !t.pinned).collect();
     recent_tabs.sort_by_key(|t| std::cmp::Reverse(t.status_changed_at));
     let mut recent = Vec::new();
+    let mut seen_groups = std::collections::HashSet::new();
     for tab in recent_tabs {
         let group = project_group_key(&tab.project_key);
+        if !seen_groups.insert(group.clone()) {
+            continue;
+        }
         let repo = (tab.project_key != "(no project)").then(|| tab.project_key.clone());
         recent.push(ProjectCard {
             name: tab.shown_name().to_string(),
@@ -407,6 +413,9 @@ fn home_sections(
         .collect();
     projects.sort_by_key(|(_, agg)| std::cmp::Reverse(agg.newest));
     for (name, agg) in projects {
+        if seen_groups.contains(name.as_str()) {
+            continue;
+        }
         recent.push(ProjectCard {
             name: name.clone(),
             subline: card_subtitle(
@@ -426,15 +435,17 @@ fn home_sections(
 fn card_grid(
     ui: &mut Ui,
     workspace: &mut Workspace,
+    config: &mut Config,
+    sidebar: &mut SidebarState,
     cards: &[ProjectCard],
-    pinned: bool,
+    pinned_section: bool,
     content_w: f32,
 ) {
     if cards.is_empty() {
         ui.add_space(4.0);
         return;
     }
-    let min_w = if pinned { 148.0 } else { 200.0 };
+    let min_w = if pinned_section { 148.0 } else { 200.0 };
     let gap = 10.0;
     let cols = ((content_w + gap) / (min_w + gap)).floor().max(1.0) as usize;
     let card_w = ((content_w - gap * (cols.saturating_sub(1)) as f32) / cols as f32).max(min_w);
@@ -449,7 +460,35 @@ fn card_grid(
                 }
                 let tab_id = cards[i].tab_id;
                 let group = cards[i].group.clone();
-                if project_card(ui, &cards[i], pinned, card_w).clicked() {
+                let resp = project_card(ui, &cards[i], pinned_section, card_w);
+                let tab_index = tab_id
+                    .and_then(|id| workspace.tabs.iter().position(|t| t.id == id))
+                    .or_else(|| {
+                        workspace
+                            .tabs
+                            .iter()
+                            .position(|t| project_group_key(&t.project_key) == group)
+                    });
+                let tab_pinned = tab_index
+                    .and_then(|idx| workspace.tabs.get(idx))
+                    .is_some_and(|t| t.pinned);
+                if let Some(idx) = tab_index {
+                    if let Some(action) = crate::sidebar::open_session_menu(&resp, tab_pinned, config.language) {
+                        let ctx = ui.ctx().clone();
+                        crate::sidebar::run_session_menu(
+                            &ctx,
+                            workspace,
+                            config,
+                            sidebar,
+                            idx,
+                            action,
+                            true,
+                        );
+                        i += 1;
+                        continue;
+                    }
+                }
+                if resp.clicked() {
                     focus_home_card(workspace, tab_id, &group);
                 }
                 i += 1;
@@ -461,7 +500,12 @@ fn card_grid(
 
 fn project_card(ui: &mut Ui, card: &ProjectCard, pinned: bool, width: f32) -> egui::Response {
     let h = 68.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    let resp = ui.interact(
+        rect,
+        egui::Id::unique(("home_card", card.tab_id, &card.group)),
+        Sense::click(),
+    );
     let painter = ui.painter();
     let fill = if resp.hovered() {
         ui_theme::SURFACE_2
@@ -832,6 +876,56 @@ mod tests {
             card_subtitle(None, 3, Duration::from_secs(3), Language::Es),
             "3s · 3 sesiones"
         );
+    }
+
+    #[test]
+    fn recent_cards_collapse_one_project_to_one_card() {
+        let now = Instant::now();
+        let mut ws = Workspace {
+            tabs: vec![bare_tab("Matias", r"C:\Users\Matias")],
+            active_tab: 0,
+            showing_home: true,
+            next_id: 3,
+            profiles: Vec::new(),
+            scrollback_lines: 10,
+            term_spawn: crate::config::TermSpawnOpts::from(&Config::default()),
+            dirty: false,
+            skip_save_until_dirty: true,
+            last_autosave: now,
+            new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+        };
+        let (_, recent) = home_sections(&ws, &Config::default(), now);
+        assert_eq!(recent.len(), 1, "session card and project card are the same cwd");
+        assert_eq!(recent[0].name, "Matias");
+        ws.tabs.push(bare_tab("Other", r"C:\code\Other"));
+        let (_, recent) = home_sections(&ws, &Config::default(), now);
+        assert_eq!(recent.len(), 2);
+    }
+
+    fn bare_tab(name: &str, key: &str) -> crate::layout::Tab {
+        crate::layout::Tab {
+            id: 1,
+            title: name.into(),
+            custom_title: None,
+            profile_id: "pwsh".into(),
+            cwd: Some(std::path::PathBuf::from(key)),
+            layout: crate::layout::LayoutNode::Leaf(2),
+            sessions: std::collections::HashMap::new(),
+            focused_pane: 2,
+            command: None,
+            program: None,
+            args: Vec::new(),
+            session_name: name.into(),
+            pinned: false,
+            project_key: key.into(),
+            status: SessionStatus::Idle,
+            activity: None,
+            exit_code: None,
+            status_changed_at: Instant::now(),
+            detected: None,
+            busy_child: false,
+            zoomed_pane: None,
+        }
     }
 
     #[test]

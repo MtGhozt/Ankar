@@ -116,6 +116,9 @@ pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_op
                 }
             });
         });
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            open = false;
+        }
         if picked.is_some() || (ui.input(|i| i.pointer.any_click()) && !resp.clicked()) { open = false; }
     }
     ui.data_mut(|d| d.insert_temp(popup_id, open));

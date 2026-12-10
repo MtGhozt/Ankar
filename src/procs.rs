@@ -511,12 +511,11 @@ fn fingerprint(interest: &Interest, procs: &[ProcEntry]) -> String {
 }
 
 /// One snapshot per probe. Every tab learns whether its shell runs a command (`busy_child`).
-/// Plain-terminal tabs take the identity of the agent running inside them, and drop it again
-/// when it exits; only the active tab is checked for that, launcher-started tabs never change.
+/// A known agent under the shell sets `detected`. Clearing that name when the child exits
+/// happens in `status` (`agent_child_left`), including launcher tabs.
 pub fn probe(workspace: &mut Workspace) {
     let procs = snapshot();
-    let active = workspace.active_tab;
-    for (i, tab) in workspace.tabs.iter_mut().enumerate() {
+    for tab in workspace.tabs.iter_mut() {
         let pids: Vec<u32> = tab
             .sessions
             .values()
@@ -524,12 +523,13 @@ pub fn probe(workspace: &mut Workspace) {
             .filter_map(|s| s.shell_pid())
             .collect();
         tab.busy_child = pids.iter().any(|&pid| has_foreground_child(pid, &procs));
-        if i != active || tab.command.is_some() {
+        if tab.command.is_some() {
             continue;
         }
-        let found = pids.iter().find_map(|&pid| agent_under(pid, &procs));
-        if tab.detected.as_deref() != found {
-            tab.detected = found.map(str::to_owned);
+        if let Some(found) = pids.iter().find_map(|&pid| agent_under(pid, &procs)) {
+            if tab.detected.as_deref() != Some(found) {
+                tab.detected = Some(found.to_owned());
+            }
         }
     }
 }
