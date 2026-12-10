@@ -70,15 +70,15 @@ fn section_from_leaf(leaf: &str) -> Section {
     }
 }
 
-fn section_meta(section: Section) -> (&'static str, &'static str) {
+fn section_meta(section: Section, lang: Language) -> (&'static str, &'static str) {
     match section {
-        Section::Appearance => ("Appearance", "Colors, fonts, cursor and window."),
-        Section::Terminal => ("Terminal", "Shell, scrollback and paste."),
-        Section::Sessions => ("Sessions & Sidebar", "Restore, sidebar and launchers."),
-        Section::Notifications => ("Notifications", "In-app toasts and Windows alerts."),
-        Section::Keyboard => ("Keyboard", "Click a shortcut to rebind it. Esc cancels."),
-        Section::Files => ("Files", "Viewer and links."),
-        Section::Updates => ("Updates & About", "Update check and the config file."),
+        Section::Appearance => (t(lang, Key::SetNavAppearance), t(lang, Key::SetNavAppearanceSub)),
+        Section::Terminal => (t(lang, Key::Terminal), t(lang, Key::SetNavTerminalSub)),
+        Section::Sessions => (t(lang, Key::SetNavSessions), t(lang, Key::SetNavSessionsSub)),
+        Section::Notifications => (t(lang, Key::Notifications), t(lang, Key::SetNavNotificationsSub)),
+        Section::Keyboard => (t(lang, Key::SetNavKeyboard), t(lang, Key::SetNavKeyboardSub)),
+        Section::Files => (t(lang, Key::SetNavFiles), t(lang, Key::SetNavFilesSub)),
+        Section::Updates => (t(lang, Key::SetNavUpdates), t(lang, Key::SetNavUpdatesSub)),
     }
 }
 
@@ -266,7 +266,7 @@ impl SettingsModal {
         let full = inner.available_rect_before_wrap();
         let nav = Rect::from_min_size(full.min, Vec2::new(NAV_W, full.height()));
         let mut nav_ui = inner.new_child(egui::UiBuilder::new().max_rect(nav));
-        self.draw_nav(&mut nav_ui);
+        self.draw_nav(&mut nav_ui, config.language);
         let mut content_ui = inner.new_child(egui::UiBuilder::new().max_rect(content));
         let action = self.draw_content(
             &mut content_ui,
@@ -290,12 +290,12 @@ impl SettingsModal {
         (closed, action)
     }
 
-    fn draw_nav(&mut self, ui: &mut Ui) {
+    fn draw_nav(&mut self, ui: &mut Ui, lang: Language) {
         let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
         let (title_rect, _) = ui.allocate_exact_size(Vec2::new(NAV_W - 8.0, title_line), Sense::hover());
         dotmatrix::paint(ui.painter(), title_rect.left_top(), "SETTINGS", TITLE_DOT_PX, TEXT);
         ui.add_space(14.0);
-        ctl::search_pill(ui, &mut self.query, "Search settings");
+        ctl::search_pill(ui, &mut self.query, t(lang, Key::SetSearchSettings));
         ui.add_space(12.0);
         let n = shortcuts::ROW_COUNT;
         for section in SECTIONS {
@@ -303,7 +303,7 @@ impl SettingsModal {
             if nav_row(
                 ui,
                 section_icon(section),
-                section_meta(section).0,
+                section_meta(section, lang).0,
                 badge,
                 self.section == section,
             ) {
@@ -322,11 +322,12 @@ impl SettingsModal {
         can_save: bool,
         updates: &mut crate::update::UpdateState,
     ) -> Option<SettingsAction> {
-        let (title, subtitle) = section_meta(self.section);
+        let lang = config.language;
+        let (title, subtitle) = section_meta(self.section, lang);
         let reset_label = if self.section == Section::Keyboard {
-            "Reset all"
+            t(lang, Key::SetResetAll)
         } else {
-            "Reset section"
+            t(lang, Key::SetResetSection)
         };
         let mut close_page = false;
         ui.horizontal(|ui| {
@@ -440,16 +441,33 @@ impl SettingsModal {
         config: &mut Config,
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
-        if show("Preview") {
+        let lang = config.language;
+        let preview = t(lang, Key::SetPreview);
+        let accent_color = t(lang, Key::SetAccentColor);
+        let terminal_font = t(lang, Key::TerminalFont);
+        let font_size = t(lang, Key::FontSize);
+        let line_height = t(lang, Key::SetLineHeight);
+        let cursor_shape = t(lang, Key::SetCursorShape);
+        let blink_label = t(lang, Key::BlinkingCursor);
+        let blink_hint = t(lang, Key::BlinkingCursorHint);
+        let language_lbl = t(lang, Key::Language);
+        let opacity_label = t(lang, Key::SetWindowOpacity);
+        let backdrop_label = t(lang, Key::SetWindowBackdrop);
+        let term_pad = t(lang, Key::SetTerminalPadding);
+        let sidebar_w = t(lang, Key::SetDefaultSidebarWidth);
+        let dim_inactive = t(lang, Key::SetDimInactivePanes);
+        let focus_hover = t(lang, Key::SetFocusPaneOnHover);
+        let ui_anim = t(lang, Key::SetUiAnimations);
+        if show(preview) {
             draw_preview(ui, config);
         }
-        if show("Accent color") {
-            ctl::section_label(ui, "Color");
+        if show(accent_color) {
+            ctl::section_label(ui, t(lang, Key::SetSectionColor));
             let accent = config.accent.clone();
             ctl::row(
                 ui,
-                "Accent color",
-                "Focus rings, selection and cursor tint. Red stays reserved for needs you.",
+                accent_color,
+                t(lang, Key::SetAccentColorSub),
                 |ui| {
                     if let Some(id) = ctl::swatches(ui, &accent, &SWATCHES) {
                         config.accent = id.to_string();
@@ -459,17 +477,17 @@ impl SettingsModal {
                 },
             );
         }
-        if show("Terminal font") || show("Font size") || show("Line height") {
-            ctl::section_label(ui, "Text");
+        if show(terminal_font) || show(font_size) || show(line_height) {
+            ctl::section_label(ui, t(lang, Key::SetSectionText));
         }
-        if show("Terminal font") {
+        if show(terminal_font) {
             let fonts: Vec<String> = monospace_font_names().to_vec();
             let current = if fonts.iter().any(|f| f.eq_ignore_ascii_case(&config.terminal_font)) {
                 config.terminal_font.clone()
             } else {
                 fonts.first().cloned().unwrap_or_else(|| "Hack".into())
             };
-            ctl::row(ui, "Terminal font", "Monospace font used in terminal panes.", |ui| {
+            ctl::row(ui, terminal_font, t(lang, Key::SetTerminalFontSub), |ui| {
                 let force = self.shot_force_select == Some("term_font");
                 if let Some(i) = ctl::select(ui, "term_font", &current, &fonts, force) {
                     if let Some(name) = fonts.get(i) {
@@ -479,17 +497,17 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Font size") {
+        if show(font_size) {
             let (min, max) = (ui_theme::MIN_TERM_FONT, ui_theme::MAX_TERM_FONT);
-            ctl::row(ui, "Font size", "Also Ctrl+= / Ctrl+- / Ctrl+0.", |ui| {
+            ctl::row(ui, font_size, t(lang, Key::SetFontSizeSub), |ui| {
                 let text = format!("{:.0} px", config.font_size);
                 if ctl::slider(ui, &mut config.font_size, min..=max, &text) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Line height") {
-            ctl::row(ui, "Line height", "Space between terminal rows.", |ui| {
+        if show(line_height) {
+            ctl::row(ui, line_height, t(lang, Key::SetLineHeightSub), |ui| {
                 let text = format!("{:.2}", config.line_height);
                 if ctl::slider(ui, &mut config.line_height, 1.0..=2.0, &text) {
                     config.line_height = Config::clamp_line_height(config.line_height);
@@ -497,16 +515,17 @@ impl SettingsModal {
                 }
             });
         }
-        let blink_label = t(config.language, Key::BlinkingCursor);
-        let blink_hint = t(config.language, Key::BlinkingCursorHint);
-        let language = t(config.language, Key::Language);
-        if show("Cursor shape") || show(blink_label) {
-            ctl::section_label(ui, "Cursor");
+        if show(cursor_shape) || show(blink_label) {
+            ctl::section_label(ui, t(lang, Key::SetSectionCursor));
         }
-        if show("Cursor shape") {
-            ctl::row(ui, "Cursor shape", "Used unless the program sets its own.", |ui| {
-                if let Some(i) =
-                    ctl::segmented(ui, &["Block", "Bar", "Underline"], config.cursor_shape.segmented_index())
+        if show(cursor_shape) {
+            let cursor_opts = [
+                t(lang, Key::SetCursorBlock),
+                t(lang, Key::SetCursorBar),
+                t(lang, Key::SetCursorUnderline),
+            ];
+            ctl::row(ui, cursor_shape, t(lang, Key::SetCursorShapeSub), |ui| {
+                if let Some(i) = ctl::segmented(ui, &cursor_opts, config.cursor_shape.segmented_index())
                 {
                     config.cursor_shape = CursorShapePref::from_index(i);
                     self.dirty = true;
@@ -520,21 +539,37 @@ impl SettingsModal {
                 }
             });
         }
-        let opacity_label = "Window opacity";
-        let backdrop_label = "Window backdrop";
-        if show("Terminal padding")
-            || show("Default sidebar width")
-            || show("Dim inactive panes")
-            || show("Focus pane on hover")
-            || show("UI animations")
+        if show(term_pad)
+            || show(sidebar_w)
+            || show(dim_inactive)
+            || show(focus_hover)
+            || show(ui_anim)
             || show(opacity_label)
             || show(backdrop_label)
-            || show(language)
+            || show(language_lbl)
         {
-            ctl::section_label(ui, "Window & layout");
+            ctl::section_label(ui, t(lang, Key::SetSectionWindowLayout));
         }
-        if show("Terminal padding") {
-            ctl::row(ui, "Terminal padding", "Inset before the first terminal column.", |ui| {
+        if show(language_lbl) {
+            let current = i18n::endonym(config.language).to_string();
+            let opts = vec![
+                i18n::endonym(Language::En).to_string(),
+                i18n::endonym(Language::Es).to_string(),
+            ];
+            ctl::row(ui, language_lbl, "", |ui| {
+                let force = self.shot_force_select == Some("ui_language");
+                if let Some(i) = ctl::select(ui, "ui_language", &current, &opts, force) {
+                    let next = [Language::En, Language::Es][i];
+                    if config.language != next {
+                        config.language = next;
+                        self.dirty = true;
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        }
+        if show(term_pad) {
+            ctl::row(ui, term_pad, t(lang, Key::SetTerminalPaddingSub), |ui| {
                 let text = format!("{:.0} px", config.terminal_padding);
                 if ctl::slider(ui, &mut config.terminal_padding, 0.0..=24.0, &text) {
                     config.terminal_padding = Config::clamp_terminal_padding(config.terminal_padding);
@@ -542,8 +577,8 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Default sidebar width") {
-            ctl::row(ui, "Default sidebar width", "Width the sidebar opens with.", |ui| {
+        if show(sidebar_w) {
+            ctl::row(ui, sidebar_w, t(lang, Key::SetDefaultSidebarWidthSub), |ui| {
                 let text = format!("{:.0} px", config.default_sidebar_width);
                 if ctl::slider(ui, &mut config.default_sidebar_width, 220.0..=480.0, &text) {
                     config.default_sidebar_width =
@@ -553,18 +588,18 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Dim inactive panes") {
-            ctl::row(ui, "Dim inactive panes", "Unfocused splits draw dimmer.", |ui| {
+        if show(dim_inactive) {
+            ctl::row(ui, dim_inactive, t(lang, Key::SetDimInactivePanesSub), |ui| {
                 if ctl::toggle(ui, &mut config.dim_inactive_panes) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Focus pane on hover") {
+        if show(focus_hover) {
             ctl::row(
                 ui,
-                "Focus pane on hover",
-                "Move keyboard focus when the pointer enters a split.",
+                focus_hover,
+                t(lang, Key::SetFocusPaneOnHoverSub),
                 |ui| {
                     if ctl::toggle(ui, &mut config.focus_pane_on_hover) {
                         self.dirty = true;
@@ -572,13 +607,14 @@ impl SettingsModal {
                 },
             );
         }
-        if show("UI animations") {
+        if show(ui_anim) {
             let idx = match config.ui_animations {
                 UiAnimations::On => 0,
                 UiAnimations::Reduced => 1,
             };
-            ctl::row(ui, "UI animations", "Panel slides, toasts and status dots.", |ui| {
-                if let Some(i) = ctl::segmented(ui, &["On", "Reduced"], idx) {
+            let anim_opts = [t(lang, Key::SetAnimOn), t(lang, Key::SetAnimReduced)];
+            ctl::row(ui, ui_anim, t(lang, Key::SetUiAnimationsSub), |ui| {
+                if let Some(i) = ctl::segmented(ui, &anim_opts, idx) {
                     config.ui_animations = if i == 1 {
                         UiAnimations::Reduced
                     } else {
@@ -592,7 +628,7 @@ impl SettingsModal {
             ctl::row(
                 ui,
                 opacity_label,
-                "Whole-window alpha via a layered window; UI text is drawn opaque in the buffer.",
+                t(lang, Key::SetWindowOpacitySub),
                 |ui| {
                     let text = format!("{:.0} %", config.window_opacity);
                     if ctl::slider(ui, &mut config.window_opacity, 70.0..=100.0, &text) {
@@ -603,16 +639,19 @@ impl SettingsModal {
             );
         }
         if show(backdrop_label) {
+            let none_lbl = t(lang, Key::SetBackdropNone);
+            let mica_lbl = t(lang, Key::SetBackdropMica);
+            let acrylic_lbl = t(lang, Key::SetBackdropAcrylic);
             let current = match config.window_backdrop {
-                WindowBackdrop::None => "None",
-                WindowBackdrop::Mica => "Mica",
-                WindowBackdrop::Acrylic => "Acrylic",
+                WindowBackdrop::None => none_lbl,
+                WindowBackdrop::Mica => mica_lbl,
+                WindowBackdrop::Acrylic => acrylic_lbl,
             };
-            let opts = ["None".into(), "Mica".into(), "Acrylic".into()];
+            let opts = [none_lbl.into(), mica_lbl.into(), acrylic_lbl.into()];
             ctl::row(
                 ui,
                 backdrop_label,
-                "Windows 11 Mica or Acrylic behind the client area (DWM).",
+                t(lang, Key::SetWindowBackdropSub),
                 |ui| {
                     if let Some(i) = ctl::select(ui, "win_backdrop", current, &opts, false) {
                         config.window_backdrop = match i {
@@ -624,20 +663,6 @@ impl SettingsModal {
                     }
                 },
             );
-        }
-        if show(language) {
-            let current = i18n::endonym(config.language).to_string();
-            let opts = vec![
-                i18n::endonym(Language::En).to_string(),
-                i18n::endonym(Language::Es).to_string(),
-            ];
-            ctl::row(ui, language, "", |ui| {
-                let force = self.shot_force_select == Some("ui_language");
-                if let Some(i) = ctl::select(ui, "ui_language", &current, &opts, force) {
-                    config.language = [Language::En, Language::Es][i];
-                    self.dirty = true;
-                }
-            });
         }
         None
     }
@@ -656,8 +681,12 @@ impl SettingsModal {
             label.contains(&q) || group.contains(&q) || chips.contains(&q)
         };
         let n = map.rows().iter().filter(|r| visible(r)).count();
-        let tail = if n == 1 { "1 shortcut".into() } else { format!("{n} shortcuts") };
-        ctl::search_pill_tail(ui, &mut self.query, "Search shortcuts", &tail);
+        let tail = if n == 1 {
+            t(lang, Key::SetShortcutsOne).into()
+        } else {
+            i18n::fill(lang, Key::SetShortcutsMany, "{n}", &n.to_string())
+        };
+        ctl::search_pill_tail(ui, &mut self.query, t(lang, Key::SetSearchShortcuts), &tail);
         ui.add_space(8.0);
         let width = ui.available_width();
         let gap = 28.0;
@@ -673,10 +702,10 @@ impl SettingsModal {
                 self.draw_key_groups(ui, config, &map, &[Group::Nav, Group::Sessions], &visible);
             });
         });
-        if visible_option(&q) {
+        if visible_option(&q, lang) {
             ui.add_space(8.0);
             let (current, opts) = ctrl_tab_options(lang, config.ctrl_tab_behavior);
-            ctl::row(ui, ctrl_tab_title(lang), "", |ui| {
+            ctl::row(ui, t(lang, Key::SetCtrlTabBehavior), "", |ui| {
                 if let Some(i) = ctl::select(ui, "ctrl_tab_behavior", &current, &opts, false) {
                     config.ctrl_tab_behavior = [CtrlTabBehavior::NextPrevious, CtrlTabBehavior::MostRecent][i];
                     self.dirty = true;
@@ -710,10 +739,7 @@ impl SettingsModal {
                 let rebindable = row.rebindable;
                 let action = row.action;
                 let chips = row.chips.clone();
-                let prompt = match lang {
-                    Language::En => "Press new shortcut…",
-                    Language::Es => "Pulsa un atajo nuevo…",
-                };
+                let prompt = t(lang, Key::SetPressNewShortcut);
                 match shortcut_row(ui, action, &label, &subtitle, capturing, rebindable, custom, &chips, prompt) {
                     RowClick::Reset => {
                         config.shortcuts.remove(action.id());
@@ -747,70 +773,62 @@ fn catalog(lang: Language) -> Vec<(Section, String)> {
         t(lang, Key::General),
         t(lang, Key::Shortcuts),
         t(lang, Key::FilterShortcuts),
-        t(lang, Key::TerminalFont),
         t(lang, Key::BundledMono),
-        t(lang, Key::FontSize),
+        t(lang, Key::SetPinsHint),
     );
     let mut rows = vec![
-        (Section::Appearance, "Preview".into()),
-        (Section::Appearance, "Accent color".into()),
-        (Section::Appearance, "Terminal font".into()),
-        (Section::Appearance, "Font size".into()),
-        (Section::Appearance, "Line height".into()),
-        (Section::Appearance, "Cursor shape".into()),
+        (Section::Appearance, t(lang, Key::SetPreview).into()),
+        (Section::Appearance, t(lang, Key::SetAccentColor).into()),
+        (Section::Appearance, t(lang, Key::TerminalFont).into()),
+        (Section::Appearance, t(lang, Key::FontSize).into()),
+        (Section::Appearance, t(lang, Key::SetLineHeight).into()),
+        (Section::Appearance, t(lang, Key::SetCursorShape).into()),
         (Section::Appearance, t(lang, Key::BlinkingCursor).into()),
-        (Section::Appearance, "Window opacity".into()),
-        (Section::Appearance, "Window backdrop".into()),
-        (Section::Appearance, "Terminal padding".into()),
-        (Section::Appearance, "Default sidebar width".into()),
-        (Section::Appearance, "Dim inactive panes".into()),
-        (Section::Appearance, "Focus pane on hover".into()),
-        (Section::Appearance, "UI animations".into()),
+        (Section::Appearance, t(lang, Key::SetWindowOpacity).into()),
+        (Section::Appearance, t(lang, Key::SetWindowBackdrop).into()),
+        (Section::Appearance, t(lang, Key::SetTerminalPadding).into()),
+        (Section::Appearance, t(lang, Key::SetDefaultSidebarWidth).into()),
+        (Section::Appearance, t(lang, Key::SetDimInactivePanes).into()),
+        (Section::Appearance, t(lang, Key::SetFocusPaneOnHover).into()),
+        (Section::Appearance, t(lang, Key::SetUiAnimations).into()),
         (Section::Appearance, t(lang, Key::Language).into()),
         (Section::Terminal, t(lang, Key::DefaultProfile).into()),
         (Section::Terminal, t(lang, Key::ConfirmMultilinePaste).into()),
-        (Section::Sessions, "Pinned sessions".into()),
-        (Section::Notifications, "Desktop notifications".into()),
-        (Section::Files, "Ignore pattern".into()),
-        (Section::Files, "OSC 52 clipboard write".into()),
+        (Section::Sessions, t(lang, Key::SetPinnedSessions).into()),
+        (Section::Sessions, t(lang, Key::SetPinsHint).into()),
+        (Section::Notifications, t(lang, Key::SetDesktopNotifications).into()),
+        (Section::Files, t(lang, Key::SetIgnorePattern).into()),
+        (Section::Files, t(lang, Key::SetOsc52ClipboardWrite).into()),
         (Section::Updates, t(lang, Key::CheckUpdatesStartup).into()),
         (Section::Updates, t(lang, Key::ConfigFile).into()),
     ];
     for section in SECTIONS {
-        rows.push((section, section_meta(section).0.to_string()));
+        rows.push((section, section_meta(section, lang).0.to_string()));
     }
     let map = shortcuts::keymap(&std::collections::BTreeMap::new());
     for row in map.rows() {
         rows.push((Section::Keyboard, shortcuts::label(row.action, lang)));
     }
-    rows.push((Section::Keyboard, ctrl_tab_title(lang).into()));
+    rows.push((Section::Keyboard, t(lang, Key::SetCtrlTabBehavior).into()));
     rows
 }
 
 #[derive(PartialEq, Eq)]
 enum RowClick { None, Rebind, Reset }
 
-fn visible_option(q: &str) -> bool {
-    q.is_empty()
-        || "ctrl+tab behavior".contains(q)
-        || "comportamiento de ctrl+tab".contains(q)
-        || "next/previous".contains(q)
-        || "most recent".contains(q)
-        || "siguiente/anterior".contains(q)
-}
-
-fn ctrl_tab_title(lang: Language) -> &'static str {
-    match lang {
-        Language::En => "Ctrl+Tab behavior",
-        Language::Es => "Comportamiento de Ctrl+Tab",
+fn visible_option(q: &str, lang: Language) -> bool {
+    if q.is_empty() {
+        return true;
     }
+    let title = t(lang, Key::SetCtrlTabBehavior).to_lowercase();
+    let next = t(lang, Key::SetCtrlTabNextPrev).to_lowercase();
+    let recent = t(lang, Key::SetCtrlTabMostRecent).to_lowercase();
+    title.contains(q) || next.contains(q) || recent.contains(q)
 }
 
 fn ctrl_tab_options(lang: Language, current: CtrlTabBehavior) -> (String, Vec<String>) {
-    let (next, recent) = match lang {
-        Language::En => ("Next/previous", "Most recent"),
-        Language::Es => ("Siguiente/anterior", "La más reciente"),
-    };
+    let next = t(lang, Key::SetCtrlTabNextPrev);
+    let recent = t(lang, Key::SetCtrlTabMostRecent);
     let opts = vec![next.to_string(), recent.to_string()];
     let label = match current {
         CtrlTabBehavior::NextPrevious => next,
@@ -821,10 +839,7 @@ fn ctrl_tab_options(lang: Language, current: CtrlTabBehavior) -> (String, Vec<St
 
 fn conflict_line(lang: Language, other: Action) -> String {
     let name = shortcuts::label(other, lang);
-    match lang {
-        Language::En => format!("Used by {name}"),
-        Language::Es => format!("Usado por {name}"),
-    }
+    i18n::fill(lang, Key::SetShortcutUsedBy, "{name}", &name)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1029,5 +1044,50 @@ mod tests {
         assert_eq!(section_from_leaf("keyboard"), Section::Keyboard);
         assert_eq!(section_from_leaf("shortcuts"), Section::Keyboard);
         assert_eq!(section_from_leaf("nope"), Section::Appearance);
+    }
+
+    #[test]
+    fn settings_sources_avoid_raw_ui_labels() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let files = ["src/settings.rs", "src/settings_pages.rs", "src/settings_controls.rs"];
+        const ALLOW: &[&str] = &[
+            "SETTINGS",
+            "PREVIEW",
+            "PS C:",
+            "cargo build",
+            "git diff",
+            "config.toml",
+            "show(\"config\")",
+            "Hack",
+            "settings_rows",
+            "settings_pane",
+            "row_slot_w",
+            "Esc",
+            "block",
+            "bar",
+            "underline",
+        ];
+        for rel in files {
+            let src = std::fs::read_to_string(root.join(rel)).unwrap();
+            for line in src.lines() {
+                let raw = line.contains("ctl::row(ui, \"")
+                    || line.contains("section_label(ui, \"")
+                    || ((line.contains("search_pill(") || line.contains("search_pill_tail("))
+                        && line.contains(", \""))
+                    || line.contains("if show(\"")
+                    || line.contains("danger_text(ui, \"")
+                    || line.contains("RichText::new(\"Reset")
+                    || line.contains("outline_button(ui, None, \"");
+                if !raw || line.contains("(ui, text, hint,") {
+                    continue;
+                }
+                let ok = line.trim_start().starts_with("//")
+                    || ALLOW.iter().any(|a| line.contains(a))
+                    || line.contains("draw_preview")
+                    || line.contains("shortcut_row")
+                    || line.contains("key_cap");
+                assert!(ok, "{rel}: raw UI string line: {line}");
+            }
+        }
     }
 }

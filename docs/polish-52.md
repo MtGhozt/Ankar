@@ -13,9 +13,9 @@ Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
 | F7 | Closing group/tab one frame late | | | fixed in code | Close applies on the press frame and requests a repaint. Not verified by eye. |
 | F8 | Updates **Buscar actualizaciones ahora** plain dim text; check-on-start toggle | `before-settings-updates-es.png` | | fixed in code | Check-now is an outline pill with a spinner and a result line. Startup toggle was already there. Not verified by eye. |
 | F9 | Home RECENT duplicate identical cards | `before-home-es.png` | | fixed in code | One card per project key. Not verified by eye. |
-| L1 | Hard-coded English in Settings nav / chrome with ES UI | `before-settings-appearance-es.png`, `before-settings-updates-es.png` | | reproduced | Nav rows English while tab **Inicio** / section copy mixed ES. |
-| L2 | Language select shows None / wrong label | `before-settings-language-es.png` | | reproduced | Inspect selector label in Appearance row. |
-| L3 | Language select popup width | `before-settings-language-es.png` | | reproduced | Dropdown list width vs control. |
+| L1 | Hard-coded English in Settings nav / chrome with ES UI | `before-settings-appearance-es.png`, `before-settings-updates-es.png` | `after-appearance-es.png`, `after-updates-es.png` | fixed in code | Settings strings route through `i18n::Key`; nav uses `config.language` each frame. Not verified by eye. |
+| L2 | Language select shows None / wrong label | `before-settings-language-es.png` | `after-appearance-es.png` | fixed in code | Language row shows `endonym`; backdrop uses translated Ninguno/Mica/Acrílico. Not verified by eye. |
+| L3 | Language select popup width | `before-settings-language-es.png` | `after-appearance-en.png` | fixed in code | Select popup min-width matches control and option labels. Not verified by eye. |
 | C1 | On/off toggles look the same | `before-settings-terminal-es.png`, `before-settings-updates-es.png` | | reproduced | Compare toggle track/thumb states in shots. |
 | C2 | Segmented control too tall | `before-settings-appearance-es.png` (nav segments) | | reproduced | Left nav segment pills. |
 | C3 | Key caps uneven | `before-settings-keyboard-es.png` | | reproduced | Shortcut key chips column. |

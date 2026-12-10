@@ -34,7 +34,7 @@ pub fn row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut U
     }
     // Right-align on the next frame: this frame's content width is the slot width, left-to-right inside it.
     let max_w = ui.available_width().min(280.0);
-    let id = ui.make_persistent_id(title);
+    let id = ui.auto_id_with("row_slot_w");
     let used = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(max_w).clamp(1.0, max_w);
     let right = Rect::from_min_max(egui::pos2(rect.right() - used, rect.top()), rect.right_bottom());
     let mut slot = ui.new_child(
@@ -90,7 +90,13 @@ pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize>
     picked
 }
 pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_open: bool) -> Option<usize> {
-    let width = 140.0;
+    let style = egui::TextStyle::Body.resolve(ui.style());
+    let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), style.clone(), TEXT).size().x;
+    let content_w = options
+        .iter()
+        .map(|o| measure(o.as_str()))
+        .fold(measure(current), f32::max);
+    let width = 140.0_f32.max(content_w + 28.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, CTRL_H), Sense::click());
     hand(ui, &resp);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
@@ -111,7 +117,9 @@ pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_op
         egui::Area::new(popup_id.with("menu")).order(egui::Order::Foreground).fixed_pos(rect.left_bottom()).show(ui.ctx(), |ui| {
             egui::Frame::NONE.fill(Color32::BLACK).stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(RADIUS)).inner_margin(4).show(ui, |ui| {
                 ui.set_min_width(width);
+                ui.set_width(width);
                 for (i, opt) in options.iter().enumerate() {
+                    ui.set_min_width(width);
                     if ui.selectable_label(opt == current, opt.as_str()).clicked() { picked = Some(i); }
                 }
             });

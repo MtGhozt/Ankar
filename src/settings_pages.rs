@@ -6,7 +6,7 @@ use crate::config::{
     AutoArchiveIdle, BellMode, Config, NewTabDirectory, NewTabPlacement, OpenFilesIn, RightClickMode,
     SidebarDefaultView, StartupDirectory,
 };
-use crate::i18n::{t, Key};
+use crate::i18n::{self, t, Key};
 use crate::settings_logic::{
     auto_archive_after_secs, clamp_long_job_threshold, clamp_scroll_speed, clamp_scrollback,
     clamp_toast_duration, clamp_waiting_timeout, log_level_from_ui_index, log_level_ui_index,
@@ -25,8 +25,9 @@ impl SettingsModal {
         profiles: &[ShellProfile],
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
-        let profile = t(config.language, Key::DefaultProfile);
-        let paste = t(config.language, Key::ConfirmMultilinePaste);
+        let lang = config.language;
+        let profile = t(lang, Key::DefaultProfile);
+        let paste = t(lang, Key::ConfirmMultilinePaste);
         if show(profile) {
             let current = profiles
                 .iter()
@@ -34,7 +35,7 @@ impl SettingsModal {
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| config.default_shell.clone());
             let opts: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
-            ctl::row(ui, profile, "Shell used for a new session.", |ui| {
+            ctl::row(ui, profile, t(lang, Key::SetDefaultProfileSub), |ui| {
                 if let Some(i) = ctl::select(ui, "default_shell", &current, &opts, false) {
                     if let Some(p) = profiles.get(i) {
                         config.default_shell = p.id.clone();
@@ -43,14 +44,14 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Startup directory") {
-            let labels = ["Home", "Last used", "Custom path"];
+        if show(t(lang, Key::SetStartupDirectory)) {
+            let labels = [t(lang, Key::SetOptHome), t(lang, Key::SetOptLastUsed), t(lang, Key::SetOptCustomPath)];
             let idx = match config.startup_directory {
                 StartupDirectory::Home => 0,
                 StartupDirectory::LastUsed => 1,
                 StartupDirectory::Custom => 2,
             };
-            ctl::row(ui, "Startup directory", "First session when nothing is restored.", |ui| {
+            ctl::row(ui, t(lang, Key::SetStartupDirectory), t(lang, Key::SetStartupDirectorySub), |ui| {
                 if let Some(i) = ctl::segmented(ui, &labels, idx) {
                     config.startup_directory = match i {
                         0 => StartupDirectory::Home,
@@ -61,20 +62,20 @@ impl SettingsModal {
                 }
             });
             if config.startup_directory == StartupDirectory::Custom {
-                ctl::row(ui, "Custom startup path", "", |ui| {
-                    let _ = ctl::underline_text(ui, &mut config.startup_custom_path, r"C:\path");
+                ctl::row(ui, t(lang, Key::SetCustomStartupPath), "", |ui| {
+                    let _ = ctl::underline_text(ui, &mut config.startup_custom_path, t(lang, Key::SetHintPath));
                     self.dirty = true;
                 });
             }
         }
-        if show("New tab / split directory") {
-            let labels = ["Same as current", "Home", "Custom path"];
+        if show(t(lang, Key::SetNewTabDirectory)) {
+            let labels = [t(lang, Key::SetOptSameAsCurrent), t(lang, Key::SetOptHome), t(lang, Key::SetOptCustomPath)];
             let idx = match config.new_tab_directory {
                 NewTabDirectory::SameAsCurrent => 0,
                 NewTabDirectory::Home => 1,
                 NewTabDirectory::Custom => 2,
             };
-            ctl::row(ui, "New tab / split directory", "Folder for a new session.", |ui| {
+            ctl::row(ui, t(lang, Key::SetNewTabDirectory), t(lang, Key::SetNewTabDirectorySub), |ui| {
                 if let Some(i) = ctl::segmented(ui, &labels, idx) {
                     config.new_tab_directory = match i {
                         1 => NewTabDirectory::Home,
@@ -85,9 +86,9 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Scrollback lines") {
+        if show(t(lang, Key::SetScrollbackLines)) {
             let mut lines = config.scrollback_lines as f32;
-            ctl::row(ui, "Scrollback lines", "Hard cap 50,000 lines per pane.", |ui| {
+            ctl::row(ui, t(lang, Key::SetScrollbackLines), t(lang, Key::SetScrollbackLinesSub), |ui| {
                 let text = format!("{:.0}", lines);
                 if ctl::slider(ui, &mut lines, 0.0..=50_000.0, &text) {
                     config.scrollback_lines = clamp_scrollback(lines as usize);
@@ -95,9 +96,9 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Scroll speed") {
+        if show(t(lang, Key::SetScrollSpeed)) {
             let mut speed = config.scroll_speed as f32;
-            ctl::row(ui, "Scroll speed", "Lines per wheel notch.", |ui| {
+            ctl::row(ui, t(lang, Key::SetScrollSpeed), t(lang, Key::SetScrollSpeedSub), |ui| {
                 let text = format!("{:.0}", speed);
                 if ctl::slider(ui, &mut speed, 1.0..=10.0, &text) {
                     config.scroll_speed = clamp_scroll_speed(speed as u8);
@@ -105,17 +106,17 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Copy on select") {
-            ctl::row(ui, "Copy on select", "Copy the selection on mouse release.", |ui| {
+        if show(t(lang, Key::SetCopyOnSelect)) {
+            ctl::row(ui, t(lang, Key::SetCopyOnSelect), t(lang, Key::SetCopyOnSelectSub), |ui| {
                 if ctl::toggle(ui, &mut config.copy_on_select) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Right-click") {
+        if show(t(lang, Key::SetRightClick)) {
             let idx = if config.right_click == RightClickMode::Paste { 1 } else { 0 };
-            ctl::row(ui, "Right-click", "Context menu or paste.", |ui| {
-                if let Some(i) = ctl::segmented(ui, &["Context menu", "Paste"], idx) {
+            ctl::row(ui, t(lang, Key::SetRightClick), t(lang, Key::SetRightClickSub), |ui| {
+                if let Some(i) = ctl::segmented(ui, &[t(lang, Key::SetContextMenu), t(lang, Key::Paste)], idx) {
                     config.right_click = if i == 1 {
                         RightClickMode::Paste
                     } else {
@@ -132,48 +133,48 @@ impl SettingsModal {
                 }
             });
         }
-        if show("OSC 52 clipboard writes") {
+        if show(t(lang, Key::SetOsc52Writes)) {
             ctl::row(
                 ui,
-                "OSC 52 clipboard writes",
-                "Programs may write the clipboard. Reads stay refused.",
+                t(lang, Key::SetOsc52Writes),
+                t(lang, Key::SetOsc52WritesSub),
                 |ui| {
                     let idx = usize::from(config.osc52_write);
-                    if let Some(i) = ctl::segmented(ui, &["Deny", "Allow writes"], idx) {
+                    if let Some(i) = ctl::segmented(ui, &[t(lang, Key::SetDeny), t(lang, Key::SetAllowWrites)], idx) {
                         config.osc52_write = i == 1;
                         self.dirty = true;
                     }
                 },
             );
         }
-        if show("Mouse reporting") {
-            ctl::row(ui, "Mouse reporting", "Forward mouse events in mouse mode.", |ui| {
+        if show(t(lang, Key::SetMouseReporting)) {
+            ctl::row(ui, t(lang, Key::SetMouseReporting), t(lang, Key::SetMouseReportingSub), |ui| {
                 if ctl::toggle(ui, &mut config.mouse_reporting) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Alternate scroll") {
-            ctl::row(ui, "Alternate scroll", "Wheel sends arrow keys on the alt screen.", |ui| {
+        if show(t(lang, Key::SetAlternateScroll)) {
+            ctl::row(ui, t(lang, Key::SetAlternateScroll), t(lang, Key::SetAlternateScrollSub), |ui| {
                 if ctl::toggle(ui, &mut config.alternate_scroll) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Word separators") {
-            ctl::row(ui, "Word separators", "Double-click word selection.", |ui| {
-                let _ = ctl::underline_text(ui, &mut config.word_separators, "chars");
+        if show(t(lang, Key::SetWordSeparators)) {
+            ctl::row(ui, t(lang, Key::SetWordSeparators), t(lang, Key::SetWordSeparatorsSub), |ui| {
+                let _ = ctl::underline_text(ui, &mut config.word_separators, t(lang, Key::SetHintChars));
                 self.dirty = true;
             });
         }
-        if show("Bell") {
+        if show(t(lang, Key::SetBell)) {
             let idx = match config.bell {
                 BellMode::Off => 0,
                 BellMode::Visual => 1,
                 BellMode::Sound => 2,
             };
-            ctl::row(ui, "Bell", "Terminal bell behaviour.", |ui| {
-                if let Some(i) = ctl::segmented(ui, &["Off", "Visual flash", "Windows sound"], idx) {
+            ctl::row(ui, t(lang, Key::SetBell), t(lang, Key::SetBellSub), |ui| {
+                if let Some(i) = ctl::segmented(ui, &[t(lang, Key::SetLogOff), t(lang, Key::SetBellVisual), t(lang, Key::SetBellSound)], idx) {
                     config.bell = match i {
                         1 => BellMode::Visual,
                         2 => BellMode::Sound,
@@ -183,15 +184,15 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Confirm before closing a running process") {
-            ctl::row(ui, "Confirm before closing a running process", "", |ui| {
+        if show(t(lang, Key::SetConfirmCloseRunning)) {
+            ctl::row(ui, t(lang, Key::SetConfirmCloseRunning), "", |ui| {
                 if ctl::toggle(ui, &mut config.confirm_close_running) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Warn before quitting with running sessions") {
-            ctl::row(ui, "Warn before quitting with running sessions", "", |ui| {
+        if show(t(lang, Key::SetWarnQuitRunning)) {
+            ctl::row(ui, t(lang, Key::SetWarnQuitRunning), "", |ui| {
                 if ctl::toggle(ui, &mut config.warn_quit_running) {
                     self.dirty = true;
                 }
@@ -206,17 +207,18 @@ impl SettingsModal {
         config: &mut Config,
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
-        if show("Restore sessions on start") {
-            ctl::row(ui, "Restore sessions on start", "Reopen tabs from sessions.json.", |ui| {
+        let lang = config.language;
+        if show(t(lang, Key::SetRestoreSessions)) {
+            ctl::row(ui, t(lang, Key::SetRestoreSessions), t(lang, Key::SetRestoreSessionsSub), |ui| {
                 if ctl::toggle(ui, &mut config.restore_sessions_on_start) {
                     self.dirty = true;
                 }
             });
         }
-        if show("New tab placement") {
+        if show(t(lang, Key::SetNewTabPlacement)) {
             let idx = if config.new_tab_placement == NewTabPlacement::AtEnd { 1 } else { 0 };
-            ctl::row(ui, "New tab placement", "", |ui| {
-                if let Some(i) = ctl::segmented(ui, &["After current tab", "At end"], idx) {
+            ctl::row(ui, t(lang, Key::SetNewTabPlacement), "", |ui| {
+                if let Some(i) = ctl::segmented(ui, &[t(lang, Key::SetAfterCurrentTab), t(lang, Key::SetAtEnd)], idx) {
                     config.new_tab_placement = if i == 1 {
                         NewTabPlacement::AtEnd
                     } else {
@@ -226,10 +228,10 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Sidebar default view") {
+        if show(t(lang, Key::SetSidebarDefaultView)) {
             let idx = if config.sidebar_default_view == SidebarDefaultView::Files { 1 } else { 0 };
-            ctl::row(ui, "Sidebar default view", "Next launch.", |ui| {
-                if let Some(i) = ctl::segmented(ui, &["Sessions", "Files"], idx) {
+            ctl::row(ui, t(lang, Key::SetSidebarDefaultView), t(lang, Key::SetSidebarDefaultViewSub), |ui| {
+                if let Some(i) = ctl::segmented(ui, &[t(lang, Key::Sessions), t(lang, Key::SetNavFiles)], idx) {
                     config.sidebar_default_view = if i == 1 {
                         SidebarDefaultView::Files
                     } else {
@@ -239,29 +241,29 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Group sessions by project") {
-            ctl::row(ui, "Group sessions by project", "Flat list when off.", |ui| {
+        if show(t(lang, Key::SetGroupByProject)) {
+            ctl::row(ui, t(lang, Key::SetGroupByProject), t(lang, Key::SetGroupByProjectSub), |ui| {
                 if ctl::toggle(ui, &mut config.group_sessions_by_project) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Show pinned section") {
-            ctl::row(ui, "Show pinned section", "", |ui| {
+        if show(t(lang, Key::SetShowPinnedSection)) {
+            ctl::row(ui, t(lang, Key::SetShowPinnedSection), "", |ui| {
                 if ctl::toggle(ui, &mut config.show_pinned_section) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Show launchers") {
-            ctl::row(ui, "Show launchers", "Agent launcher row at the bottom.", |ui| {
+        if show(t(lang, Key::SetShowLaunchers)) {
+            ctl::row(ui, t(lang, Key::SetShowLaunchers), t(lang, Key::SetShowLaunchersSub), |ui| {
                 if ctl::toggle(ui, &mut config.show_launchers) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Launchers shown") {
-            ctl::section_label(ui, "Launchers shown");
+        if show(t(lang, Key::SetLaunchersShown)) {
+            ctl::section_label(ui, t(lang, Key::SetLaunchersShown));
             for i in 0..config.launchers.len() {
                 let name = config.launchers[i].name.clone();
                 ctl::row(ui, &name, "", |ui| {
@@ -271,16 +273,16 @@ impl SettingsModal {
                 });
             }
         }
-        if show("Show status glyphs on rows") {
-            ctl::row(ui, "Show status glyphs on rows", "", |ui| {
+        if show(t(lang, Key::SetShowStatusGlyphs)) {
+            ctl::row(ui, t(lang, Key::SetShowStatusGlyphs), "", |ui| {
                 if ctl::toggle(ui, &mut config.show_status_glyphs) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Waiting timeout") {
+        if show(t(lang, Key::SetWaitingTimeout)) {
             let mut secs = config.waiting_timeout_secs as f32;
-            ctl::row(ui, "Waiting timeout", "Seconds without output before Waiting.", |ui| {
+            ctl::row(ui, t(lang, Key::SetWaitingTimeout), t(lang, Key::SetWaitingTimeoutSub), |ui| {
                 let text = format!("{:.0} s", secs);
                 if ctl::slider(ui, &mut secs, 5.0..=300.0, &text) {
                     config.waiting_timeout_secs = clamp_waiting_timeout(secs as u64);
@@ -288,30 +290,30 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Auto-archive idle sessions after") {
-            let opts = ["Never", "1 day", "7 days", "30 days"];
+        if show(t(lang, Key::SetAutoArchiveIdle)) {
+            let opts = [t(lang, Key::SetAutoArchiveNever), t(lang, Key::SetAutoArchive1Day), t(lang, Key::SetAutoArchive7Days), t(lang, Key::SetAutoArchive30Days)];
             let thresh = auto_archive_after_secs(config.auto_archive_idle);
             let hint = thresh
-                .map(|s| format!("Archives after {s} s idle"))
-                .unwrap_or_else(|| "Manual archive only".into());
+                .map(|s| i18n::fill(lang, Key::SetAutoArchiveHint, "{s}", &s.to_string()))
+                .unwrap_or_else(|| t(lang, Key::SetAutoArchiveManual).into());
             let _ = thresh.is_some_and(|t| crate::settings_logic::should_auto_archive(t, Some(t)));
-            ctl::row(ui, "Auto-archive idle sessions after", &hint, |ui| {
+            ctl::row(ui, t(lang, Key::SetAutoArchiveIdle), &hint, |ui| {
                 if let Some(i) = ctl::select(ui, "auto_arch", opts[config.auto_archive_idle.select_index()], &opts.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false) {
                     config.auto_archive_idle = AutoArchiveIdle::from_index(i);
                     self.dirty = true;
                 }
             });
         }
-        if show("Show Home tab") {
-            ctl::row(ui, "Show Home tab", "", |ui| {
+        if show(t(lang, Key::SetShowHomeTab)) {
+            ctl::row(ui, t(lang, Key::SetShowHomeTab), "", |ui| {
                 if ctl::toggle(ui, &mut config.show_home_tab) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Start Ankar with Windows") {
+        if show(t(lang, Key::SetStartWithWindows)) {
             let mut enabled = win_startup::read_run_enabled();
-            ctl::row(ui, "Start Ankar with Windows", "HKCU Run key named Ankar.", |ui| {
+            ctl::row(ui, t(lang, Key::SetStartWithWindows), t(lang, Key::SetStartWithWindowsSub), |ui| {
                 if ctl::toggle(ui, &mut enabled) {
                     let exe = std::env::current_exe().unwrap_or_default();
                     match win_startup::set_run_enabled(enabled, &exe) {
@@ -321,16 +323,16 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Pinned sessions") {
-            ctl::row(ui, "Pinned sessions", "Pins stay on the left of the tab strip.", |_| {});
+        if show(t(lang, Key::SetPinnedSessions)) {
+            ctl::row(ui, t(lang, Key::SetPinnedSessions), t(lang, Key::SetPinnedSessionsSub), |_| {});
         }
-        if show("Pinned projects") {
-            let sub = format!("{} pinned folders in config.", config.pinned_projects.len());
-            ctl::row(ui, "Pinned projects", &sub, |_| {});
+        if show(t(lang, Key::SetPinnedProjects)) {
+            let sub = i18n::fill(lang, Key::SetPinnedProjectsSub, "{n}", &config.pinned_projects.len().to_string());
+            ctl::row(ui, t(lang, Key::SetPinnedProjects), &sub, |_| {});
         }
-        if show("Collapsed groups") {
-            let sub = format!("{} collapsed project groups.", config.collapsed_groups.len());
-            ctl::row(ui, "Collapsed groups", &sub, |_| {});
+        if show(t(lang, Key::SetCollapsedGroups)) {
+            let sub = i18n::fill(lang, Key::SetCollapsedGroupsSub, "{n}", &config.collapsed_groups.len().to_string());
+            ctl::row(ui, t(lang, Key::SetCollapsedGroups), &sub, |_| {});
         }
         None
     }
@@ -341,16 +343,17 @@ impl SettingsModal {
         config: &mut Config,
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
-        if show("In-app toasts") {
-            ctl::row(ui, "In-app toasts", "Inbox notifications while Ankar is open.", |ui| {
+        let lang = config.language;
+        if show(t(lang, Key::SetInAppToasts)) {
+            ctl::row(ui, t(lang, Key::SetInAppToasts), t(lang, Key::SetInAppToastsSub), |ui| {
                 if ctl::toggle(ui, &mut config.in_app_toasts) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Toast duration") {
+        if show(t(lang, Key::SetToastDuration)) {
             let mut secs = config.toast_duration_secs as f32;
-            ctl::row(ui, "Toast duration", "", |ui| {
+            ctl::row(ui, t(lang, Key::SetToastDuration), "", |ui| {
                 let text = format!("{:.0} s", secs);
                 if ctl::slider(ui, &mut secs, 2.0..=15.0, &text) {
                     config.toast_duration_secs = clamp_toast_duration(secs as u8);
@@ -358,11 +361,11 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Windows notifications") || show("Desktop notifications") {
+        if show(t(lang, Key::SetWindowsNotifications)) || show(t(lang, Key::SetDesktopNotifications)) {
             ctl::row(
                 ui,
-                "Windows notifications",
-                "Toast when a long job finishes while Ankar is unfocused.",
+                t(lang, Key::SetWindowsNotifications),
+                t(lang, Key::SetWindowsNotificationsSub),
                 |ui| {
                     if ctl::toggle(ui, &mut config.notifications) {
                         self.dirty = true;
@@ -370,30 +373,30 @@ impl SettingsModal {
                 },
             );
         }
-        if show("Only when Ankar is unfocused") {
-            ctl::row(ui, "Only when Ankar is unfocused", "", |ui| {
+        if show(t(lang, Key::SetOnlyWhenUnfocused)) {
+            ctl::row(ui, t(lang, Key::SetOnlyWhenUnfocused), "", |ui| {
                 if ctl::toggle(ui, &mut config.notify_only_unfocused) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Notify when an agent needs you (waiting)") {
-            ctl::row(ui, "Notify when an agent needs you (waiting)", "", |ui| {
+        if show(t(lang, Key::SetNotifyWaiting)) {
+            ctl::row(ui, t(lang, Key::SetNotifyWaiting), "", |ui| {
                 if ctl::toggle(ui, &mut config.notify_agent_waiting) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Notify when a long job finishes") {
-            ctl::row(ui, "Notify when a long job finishes", "", |ui| {
+        if show(t(lang, Key::SetNotifyLongJob)) {
+            ctl::row(ui, t(lang, Key::SetNotifyLongJob), "", |ui| {
                 if ctl::toggle(ui, &mut config.notify_long_job_finished) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Long-running threshold") {
+        if show(t(lang, Key::SetLongJobThreshold)) {
             let mut secs = config.long_job_threshold_secs as f32;
-            ctl::row(ui, "Long-running threshold", "", |ui| {
+            ctl::row(ui, t(lang, Key::SetLongJobThreshold), "", |ui| {
                 let text = format!("{:.0} s", secs);
                 if ctl::slider(ui, &mut secs, 10.0..=600.0, &text) {
                     config.long_job_threshold_secs = clamp_long_job_threshold(secs as u64);
@@ -410,14 +413,15 @@ impl SettingsModal {
         config: &mut Config,
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
-        if show("Open files in") {
-            let labels = ["Ankar", "Windows app", "Custom"];
+        let lang = config.language;
+        if show(t(lang, Key::SetOpenFilesIn)) {
+            let labels = [t(lang, Key::SetOpenInAnkar), t(lang, Key::SetOpenInWindows), t(lang, Key::SetOpenInCustom)];
             let idx = match config.open_files_in {
                 OpenFilesIn::AnkarViewer => 0,
                 OpenFilesIn::DefaultApp => 1,
                 OpenFilesIn::CustomEditor => 2,
             };
-            ctl::row(ui, "Open files in", "", |ui| {
+            ctl::row(ui, t(lang, Key::SetOpenFilesIn), "", |ui| {
                 if let Some(i) = ctl::segmented(ui, &labels, idx) {
                     config.open_files_in = match i {
                         1 => OpenFilesIn::DefaultApp,
@@ -428,46 +432,46 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Syntax theme") {
+        if show(t(lang, Key::SetSyntaxTheme)) {
             let themes: Vec<String> = SYNTAX_THEMES.iter().map(|s| (*s).to_string()).collect();
             let current = SYNTAX_THEMES[syntax_theme_index(&config.syntax_theme)].to_string();
-            ctl::row(ui, "Syntax theme", "", |ui| {
+            ctl::row(ui, t(lang, Key::SetSyntaxTheme), "", |ui| {
                 if let Some(i) = ctl::select(ui, "syntax_theme", &current, &themes, false) {
                     config.syntax_theme.clone_from(&themes[i]);
                     self.dirty = true;
                 }
             });
         }
-        if show("Show hidden files") {
-            ctl::row(ui, "Show hidden files", "Dimmed when visible.", |ui| {
+        if show(t(lang, Key::SetShowHiddenFiles)) {
+            ctl::row(ui, t(lang, Key::SetShowHiddenFiles), t(lang, Key::SetShowHiddenFilesSub), |ui| {
                 if ctl::toggle(ui, &mut config.show_hidden_files) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Show line numbers") {
-            ctl::row(ui, "Show line numbers", "", |ui| {
+        if show(t(lang, Key::SetShowLineNumbers)) {
+            ctl::row(ui, t(lang, Key::SetShowLineNumbers), "", |ui| {
                 if ctl::toggle(ui, &mut config.show_line_numbers) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Word wrap") {
-            ctl::row(ui, "Word wrap", "", |ui| {
+        if show(t(lang, Key::SetWordWrap)) {
+            ctl::row(ui, t(lang, Key::SetWordWrap), "", |ui| {
                 if ctl::toggle(ui, &mut config.word_wrap) {
                     self.dirty = true;
                 }
             });
         }
-        if show("Viewer font size") {
+        if show(t(lang, Key::SetViewerFontSize)) {
             let mut px = if config.viewer_font_size <= 0.0 {
                 config.font_size
             } else {
                 config.viewer_font_size
             };
-            ctl::row(ui, "Viewer font size", "Match terminal when at the default.", |ui| {
+            ctl::row(ui, t(lang, Key::SetViewerFontSize), t(lang, Key::SetViewerFontSizeSub), |ui| {
                 let text = if (px - config.font_size).abs() < f32::EPSILON && config.viewer_font_size <= 0.0 {
-                    "Same as terminal".to_string()
+                    t(lang, Key::SetSameAsTerminal).to_string()
                 } else {
                     format!("{:.0} px", px)
                 };
@@ -477,9 +481,9 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Ignore pattern") {
-            ctl::row(ui, "Ignore pattern", "Not saved yet.", |ui| {
-                ctl::underline_text(ui, &mut self.files_ignore, "glob");
+        if show(t(lang, Key::SetIgnorePattern)) {
+            ctl::row(ui, t(lang, Key::SetIgnorePattern), t(lang, Key::SetIgnorePatternSub), |ui| {
+                ctl::underline_text(ui, &mut self.files_ignore, t(lang, Key::SetHintGlob));
             });
         }
         None
@@ -493,8 +497,9 @@ impl SettingsModal {
         updates: &mut crate::update::UpdateState,
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
+        let lang = config.language;
         let mut action = None;
-        let check = t(config.language, Key::CheckUpdatesStartup);
+        let check = t(lang, Key::CheckUpdatesStartup);
         if show(check) {
             ctl::row(ui, check, "", |ui| {
                 if ctl::toggle(ui, &mut config.check_updates) {
@@ -504,15 +509,15 @@ impl SettingsModal {
             updates.draw_settings(ui, config.language);
             ui.add_space(8.0);
         }
-        if show("Version") {
+        if show(t(lang, Key::SetVersion)) {
             ctl::row(
                 ui,
-                "Version",
+                t(lang, Key::SetVersion),
                 env!("CARGO_PKG_VERSION"),
                 |_| {},
             );
         }
-        let file = t(config.language, Key::ConfigFile);
+        let file = t(lang, Key::ConfigFile);
         if show(file) || show("config") {
             ctl::section_label(ui, file);
             ui.label(ui_theme::text_sub(config_path.display().to_string()));
@@ -530,45 +535,45 @@ impl SettingsModal {
                 {
                     action = Some(SettingsAction::OpenConfigInExplorer);
                 }
-                if ctl::outline_button(ui, None, t(config.language, Key::ViewInAnkar)).clicked() {
+                if ctl::outline_button(ui, None, t(lang, Key::ViewInAnkar)).clicked() {
                     action = Some(SettingsAction::OpenConfigInViewer);
                 }
             });
         }
-        if show("Log level") {
-            let labels = ["Off", "Error", "Warn", "Info", "Debug"];
+        if show(t(lang, Key::SetLogLevel)) {
+            let labels = [t(lang, Key::SetLogOff), t(lang, Key::SetLogError), t(lang, Key::SetLogWarn), t(lang, Key::SetLogInfo), t(lang, Key::SetLogDebug)];
             let idx = log_level_ui_index(&config.log_level);
-            ctl::row(ui, "Log level", "RUST_LOG overrides config.", |ui| {
+            ctl::row(ui, t(lang, Key::SetLogLevel), t(lang, Key::SetLogLevelSub), |ui| {
                 if let Some(i) = ctl::select(ui, "log_level", labels[idx], &labels.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false) {
                     config.log_level = log_level_from_ui_index(i).into();
                     self.dirty = true;
                 }
             });
         }
-        if show("Open logs folder")
-            && ctl::outline_button(ui, None, "Open logs folder").clicked()
+        if show(t(lang, Key::OpenLogFolder))
+            && ctl::outline_button(ui, None, t(lang, Key::OpenLogFolder)).clicked()
         {
             action = Some(SettingsAction::OpenLogsFolder);
         }
-        if show("Reset all settings") {
+        if show(t(lang, Key::SetResetAllSettings)) {
             ui.add_space(8.0);
-            if ctl::danger_text(ui, "Reset all settings").clicked() {
+            if ctl::danger_text(ui, t(lang, Key::SetResetAllSettings)).clicked() {
                 self.reset_confirm = true;
             }
         }
         if self.reset_confirm {
-            let title = RichText::new("Reset all settings?").color(TEXT);
+            let title = RichText::new(t(lang, Key::SetResetAllSettingsAsk)).color(TEXT);
             egui::Window::new(title)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ui.ctx(), |ui| {
-                    ui.label("Restore defaults. Pins, archive state, and launchers are kept.");
+                    ui.label(t(lang, Key::SetResetAllSettingsSub));
                     ui.horizontal(|ui| {
-                        if ctl::outline_button(ui, None, "Cancel").clicked() {
+                        if ctl::outline_button(ui, None, t(lang, Key::Cancel)).clicked() {
                             self.reset_confirm = false;
                         }
-                        if ctl::outline_button(ui, None, "Reset").clicked() {
+                        if ctl::outline_button(ui, None, t(lang, Key::SetReset)).clicked() {
                             self.reset_confirm = false;
                             action = Some(SettingsAction::ResetAllSettings);
                         }
