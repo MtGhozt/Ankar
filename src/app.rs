@@ -104,6 +104,29 @@ pub struct ScreenshotJob {
     pub path: PathBuf,
     pub page: String,
     pub sidebar: bool,
+    pub lang: Option<crate::i18n::Language>,
+    pub open_menu: Option<ShotOpenMenu>,
+    pub demo_tabs: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShotOpenMenu {
+    SessionContext,
+    NewTabProfiles,
+    FontPicker,
+    Language,
+}
+
+impl ShotOpenMenu {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "session-context" => Some(Self::SessionContext),
+            "new-tab-profiles" => Some(Self::NewTabProfiles),
+            "font-picker" => Some(Self::FontPicker),
+            "language" => Some(Self::Language),
+            _ => None,
+        }
+    }
 }
 
 struct RestoredPane {
@@ -122,10 +145,13 @@ impl AnkarApp {
         #[cfg(debug_assertions)]
         crate::procs::memlog("gl context");
         ui_theme::apply(&cc.egui_ctx);
-        let (config, config_error) = Config::load_or_create().unwrap_or_else(|e| {
+        let (mut config, config_error) = Config::load_or_create().unwrap_or_else(|e| {
             log::warn!("config load error: {e}");
             (Config::default(), Some(Config::parse_error_line(&e.to_string())))
         });
+        if let Some(lang) = shot.as_ref().and_then(|j| j.lang) {
+            config.language = lang;
+        }
         let config_load_failed = config_error.is_some();
         let config_toast = config_error.map(|line| {
             (
@@ -183,6 +209,8 @@ impl AnkarApp {
         let tab_seen = workspace.active_tab;
         let show_sidebar = shot.as_ref().map(|job| job.sidebar).unwrap_or(true);
         let mut settings = SettingsModal::default();
+        let mut show_profile_menu = false;
+        let mut shot_force_session_menu = false;
         let sidebar_view = match config.sidebar_default_view {
             crate::config::SidebarDefaultView::Files => crate::sidebar::SidebarView::Files,
             crate::config::SidebarDefaultView::Sessions => crate::sidebar::SidebarView::Sessions,
@@ -192,6 +220,32 @@ impl AnkarApp {
             if let Some(section) = job.page.strip_prefix("settings/") {
                 let leaf = section.rsplit('/').next().unwrap_or(section);
                 settings.open_section(leaf);
+            }
+            match job.open_menu {
+                Some(ShotOpenMenu::NewTabProfiles) => show_profile_menu = true,
+                Some(ShotOpenMenu::FontPicker) => {
+                    settings.open_section("appearance");
+                    settings.shot_force_select = Some("term_font");
+                }
+                Some(ShotOpenMenu::Language) => {
+                    settings.open_section("appearance");
+                    settings.shot_force_select = Some("ui_language");
+                }
+                Some(ShotOpenMenu::SessionContext) => {
+                    workspace.showing_home = false;
+                    shot_force_session_menu = true;
+                }
+                None => {}
+            }
+            if job.demo_tabs > workspace.tabs.len() as u8 {
+                let want = job.demo_tabs as usize;
+                let profile = workspace.profile_by_id(&config.default_shell);
+                while workspace.tabs.len() < want {
+                    if let Err(e) = workspace.open_tab(&cc.egui_ctx, &profile, None) {
+                        log::warn!("screenshot demo tab failed: {e}");
+                        break;
+                    }
+                }
             }
         }
         #[cfg(debug_assertions)]
@@ -207,9 +261,10 @@ impl AnkarApp {
                 s.archived = archived;
                 s.show = show_sidebar;
                 s.view = sidebar_view;
+                s.shot_force_session_menu = shot_force_session_menu;
                 s
             },
-            show_profile_menu: false,
+            show_profile_menu,
             last_sidebar_show: show_sidebar,
             sidebar_px: None,
             sidebar_slide: None,

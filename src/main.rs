@@ -66,6 +66,9 @@ enum Cli {
         page: String,
         size: [f32; 2],
         sidebar: bool,
+        lang: Option<i18n::Language>,
+        open_menu: Option<app::ShotOpenMenu>,
+        demo_tabs: u8,
     },
     /// Hidden installer helpers. Not listed in `--help`.
     PathAdd(String),
@@ -85,6 +88,9 @@ where
     let mut shot_page: Option<String> = None;
     let mut shot_size: Option<[f32; 2]> = None;
     let mut shot_sidebar: Option<bool> = None;
+    let mut shot_lang: Option<i18n::Language> = None;
+    let mut shot_open_menu: Option<app::ShotOpenMenu> = None;
+    let mut shot_demo_tabs: Option<u8> = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let arg = arg.as_ref();
@@ -135,6 +141,39 @@ where
                 "off" => Some(false),
                 _ => return Cli::Fail("--sidebar is on or off"),
             };
+            continue;
+        }
+        if arg == "--lang" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--lang is es or en");
+            };
+            shot_lang = match val.as_ref().to_string_lossy().as_ref() {
+                "es" => Some(i18n::Language::Es),
+                "en" => Some(i18n::Language::En),
+                _ => return Cli::Fail("--lang is es or en"),
+            };
+            continue;
+        }
+        if arg == "--open-menu" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language");
+            };
+            let name = val.as_ref().to_string_lossy();
+            let Some(menu) = app::ShotOpenMenu::parse(&name) else {
+                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language");
+            };
+            shot_open_menu = Some(menu);
+            continue;
+        }
+        if arg == "--demo-tabs" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--demo-tabs needs a count");
+            };
+            let n: u8 = match val.as_ref().to_string_lossy().parse() {
+                Ok(n) if n > 0 => n,
+                _ => return Cli::Fail("--demo-tabs needs a positive count"),
+            };
+            shot_demo_tabs = Some(n);
             continue;
         }
         if let Some(rest) = text.strip_prefix("--window-size=") {
@@ -208,6 +247,9 @@ where
             page,
             size: shot_size.unwrap_or([1280.0, 720.0]),
             sidebar: shot_sidebar.unwrap_or(true),
+            lang: shot_lang,
+            open_menu: shot_open_menu,
+            demo_tabs: shot_demo_tabs.unwrap_or(1),
         };
     }
     Cli::Run { window_size, dir }
@@ -425,6 +467,9 @@ fn main() -> anyhow::Result<()> {
             page,
             size,
             sidebar,
+            lang,
+            open_menu,
+            demo_tabs,
         } => (
             Some(size),
             None,
@@ -432,6 +477,9 @@ fn main() -> anyhow::Result<()> {
                 path: out,
                 page,
                 sidebar,
+                lang,
+                open_menu,
+                demo_tabs,
             }),
         ),
     };
@@ -550,19 +598,47 @@ mod tests {
                 page,
                 size,
                 sidebar,
+                lang,
+                open_menu,
+                demo_tabs,
             } => {
                 assert_eq!(out, PathBuf::from("docs/harness/shots/home.png"));
                 assert_eq!(page, "settings/keyboard");
                 assert_eq!(size, [1280.0, 720.0]);
                 assert!(!sidebar);
+                assert!(lang.is_none());
+                assert!(open_menu.is_none());
+                assert_eq!(demo_tabs, 1);
             }
             other => panic!("unexpected {other:?}"),
         }
-        match parse_cli(["--page", "home", "--screenshot", "out.png"]) {
-            Cli::Screenshot { page, sidebar, size, .. } => {
+        match parse_cli([
+            "--screenshot",
+            "out.png",
+            "--page",
+            "home",
+            "--lang",
+            "es",
+            "--open-menu",
+            "language",
+            "--demo-tabs",
+            "3",
+        ]) {
+            Cli::Screenshot {
+                page,
+                sidebar,
+                size,
+                lang,
+                open_menu,
+                demo_tabs,
+                ..
+            } => {
                 assert_eq!(page, "home");
                 assert!(sidebar);
                 assert_eq!(size, [1280.0, 720.0]);
+                assert_eq!(lang, Some(i18n::Language::Es));
+                assert_eq!(open_menu, Some(app::ShotOpenMenu::Language));
+                assert_eq!(demo_tabs, 3);
             }
             other => panic!("unexpected {other:?}"),
         }

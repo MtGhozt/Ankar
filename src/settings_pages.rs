@@ -35,7 +35,7 @@ impl SettingsModal {
                 .unwrap_or_else(|| config.default_shell.clone());
             let opts: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
             ctl::row(ui, profile, "Shell used for a new session.", |ui| {
-                if let Some(i) = ctl::select(ui, "default_shell", &current, &opts) {
+                if let Some(i) = ctl::select(ui, "default_shell", &current, &opts, false) {
                     if let Some(p) = profiles.get(i) {
                         config.default_shell = p.id.clone();
                         self.dirty = true;
@@ -296,7 +296,7 @@ impl SettingsModal {
                 .unwrap_or_else(|| "Manual archive only".into());
             let _ = thresh.is_some_and(|t| crate::settings_logic::should_auto_archive(t, Some(t)));
             ctl::row(ui, "Auto-archive idle sessions after", &hint, |ui| {
-                if let Some(i) = ctl::select(ui, "auto_arch", opts[config.auto_archive_idle.select_index()], &opts.iter().map(|s| s.to_string()).collect::<Vec<_>>()) {
+                if let Some(i) = ctl::select(ui, "auto_arch", opts[config.auto_archive_idle.select_index()], &opts.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false) {
                     config.auto_archive_idle = AutoArchiveIdle::from_index(i);
                     self.dirty = true;
                 }
@@ -432,7 +432,7 @@ impl SettingsModal {
             let themes: Vec<String> = SYNTAX_THEMES.iter().map(|s| (*s).to_string()).collect();
             let current = SYNTAX_THEMES[syntax_theme_index(&config.syntax_theme)].to_string();
             ctl::row(ui, "Syntax theme", "", |ui| {
-                if let Some(i) = ctl::select(ui, "syntax_theme", &current, &themes) {
+                if let Some(i) = ctl::select(ui, "syntax_theme", &current, &themes, false) {
                     config.syntax_theme.clone_from(&themes[i]);
                     self.dirty = true;
                 }
@@ -539,7 +539,7 @@ impl SettingsModal {
             let labels = ["Off", "Error", "Warn", "Info", "Debug"];
             let idx = log_level_ui_index(&config.log_level);
             ctl::row(ui, "Log level", "RUST_LOG overrides config.", |ui| {
-                if let Some(i) = ctl::select(ui, "log_level", labels[idx], &labels.iter().map(|s| s.to_string()).collect::<Vec<_>>()) {
+                if let Some(i) = ctl::select(ui, "log_level", labels[idx], &labels.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false) {
                     config.log_level = log_level_from_ui_index(i).into();
                     self.dirty = true;
                 }

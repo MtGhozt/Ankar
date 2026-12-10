@@ -119,6 +119,8 @@ pub struct SettingsModal {
     reset_confirm: bool,
     rebind: Option<Action>,
     rebind_conflict: Option<Action>,
+    /// Dev screenshot: keep this settings select popup open on capture.
+    pub(crate) shot_force_select: Option<&'static str>,
 }
 
 impl Default for SettingsModal {
@@ -136,6 +138,7 @@ impl Default for SettingsModal {
             reset_confirm: false,
             rebind: None,
             rebind_conflict: None,
+            shot_force_select: None,
         }
     }
 }
@@ -433,7 +436,8 @@ impl SettingsModal {
                 fonts.first().cloned().unwrap_or_else(|| "Hack".into())
             };
             ctl::row(ui, "Terminal font", "Monospace font used in terminal panes.", |ui| {
-                if let Some(i) = ctl::select(ui, "term_font", &current, &fonts) {
+                let force = self.shot_force_select == Some("term_font");
+                if let Some(i) = ctl::select(ui, "term_font", &current, &fonts, force) {
                     if let Some(name) = fonts.get(i) {
                         config.terminal_font.clone_from(name);
                         self.dirty = true;
@@ -576,7 +580,7 @@ impl SettingsModal {
                 backdrop_label,
                 "Windows 11 Mica or Acrylic behind the client area (DWM).",
                 |ui| {
-                    if let Some(i) = ctl::select(ui, "win_backdrop", current, &opts) {
+                    if let Some(i) = ctl::select(ui, "win_backdrop", current, &opts, false) {
                         config.window_backdrop = match i {
                             1 => WindowBackdrop::Mica,
                             2 => WindowBackdrop::Acrylic,
@@ -594,7 +598,8 @@ impl SettingsModal {
                 i18n::endonym(Language::Es).to_string(),
             ];
             ctl::row(ui, language, "", |ui| {
-                if let Some(i) = ctl::select(ui, "ui_language", &current, &opts) {
+                let force = self.shot_force_select == Some("ui_language");
+                if let Some(i) = ctl::select(ui, "ui_language", &current, &opts, force) {
                     config.language = [Language::En, Language::Es][i];
                     self.dirty = true;
                 }
@@ -638,7 +643,7 @@ impl SettingsModal {
             ui.add_space(8.0);
             let (current, opts) = ctrl_tab_options(lang, config.ctrl_tab_behavior);
             ctl::row(ui, ctrl_tab_title(lang), "", |ui| {
-                if let Some(i) = ctl::select(ui, "ctrl_tab_behavior", &current, &opts) {
+                if let Some(i) = ctl::select(ui, "ctrl_tab_behavior", &current, &opts, false) {
                     config.ctrl_tab_behavior = [CtrlTabBehavior::NextPrevious, CtrlTabBehavior::MostRecent][i];
                     self.dirty = true;
                 }

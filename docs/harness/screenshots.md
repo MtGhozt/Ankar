@@ -3,12 +3,19 @@
 Dev-only capture so a later step can compare the window to a mockup. Not listed in `--help`. A normal launch never takes this path and does not save config or sessions on the way out.
 
 ```text
-ankar.exe --screenshot <out.png> --page <home|settings/<section>> [--size 1280x720] [--sidebar on|off]
+ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--size 1280x720] [--sidebar on|off] [--lang es|en] [--open-menu <name>] [--demo-tabs N]
 ```
 
 - `--page home` shows Home.
 - `--page terminal` shows a terminal tab (sessions are not restored).
 - `--page settings/<section>` opens that Settings category: appearance, terminal, sessions, notifications, keyboard, files, updates. `shortcuts` opens Keyboard. Any other leaf opens Appearance.
+- `--lang es|en` forces UI language for the capture (does not write config).
+- `--open-menu` opens a menu for capture:
+  - `session-context` — active session row context menu (sidebar, terminal page).
+  - `new-tab-profiles` — tab-bar **+** profiles menu.
+  - `font-picker` — Settings → Appearance terminal font select list.
+  - `language` — Settings → Appearance UI language select list.
+- `--demo-tabs N` opens `N` shell tabs (default 1). Used for tab-strip and RAM baselines.
 - Default size is 1280x720 logical pixels. Default sidebar is on. A settings page hides the sessions sidebar and fills the area under the tab bar.
 - The window paints two frames, then egui `request_screenshot` writes a PNG (the `image` crate already in the build) and the process exits.
 
@@ -16,6 +23,7 @@ Example:
 
 ```text
 target\release\ankar.exe --screenshot docs\harness\shots\home.png --page home --size 1280x720
+target\release\ankar.exe --screenshot docs\harness\shots\52\before-settings-language-es.png --page settings/appearance --lang es --open-menu language --sidebar off
 ```
 
 Pixels are not a mockup match. The file only has to be a real Ankar window.

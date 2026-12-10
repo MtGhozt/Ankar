@@ -1,0 +1,35 @@
+# Polish 52 — baseline (step 0)
+
+Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
+
+| id | item | before shot(s) | after shot | status | note |
+|---|---|---|---|---|---|
+| F1 | Right-click session row → no menu (sidebar + Home) | `before-terminal-sidebar-es.png`; CLI `--open-menu session-context` forced: `before-session-menu-es.png` | | reproduced | Forced shot shows menu chrome; real right-click not verified by eye this step. Home row menu: no CLI hook (blocked shot). |
+| F2 | Settings **Inicio**/Home tab click does not leave Settings | `before-settings-appearance-es.png` | | reproduced | **Inicio** tab visible while Settings fills pane; interaction not automated. |
+| F3 | Settings has no close X / Esc | `before-settings-appearance-es.png` | | reproduced | No title-bar dismiss control in shot; Esc not exercised. |
+| F4 | **+** profiles menu glued to right window edge | `before-new-tab-profiles-es.png` | | reproduced | Menu column flush to window right, not under **+**. |
+| F5 | Profiles menu does not close on outside click or Esc | `before-new-tab-profiles-es.png` | | blocked | Capture freezes menu open; dismiss behaviour not verified. |
+| F6 | Stale agent tab after agent exits | | | blocked | Needs live agent session; not reproducible headless. |
+| F7 | Closing group/tab one frame late | | | blocked | Needs interaction + motion; not captured. |
+| F8 | Updates **Buscar actualizaciones ahora** plain dim text; check-on-start toggle | `before-settings-updates-es.png` | | reproduced | Link looks like body text; startup toggle visible. |
+| F9 | Home RECENT duplicate identical cards | `before-home-es.png` | | reproduced | Two identical **Matias** cards under RECIENTES. |
+| L1 | Hard-coded English in Settings nav / chrome with ES UI | `before-settings-appearance-es.png`, `before-settings-updates-es.png` | | reproduced | Nav rows English while tab **Inicio** / section copy mixed ES. |
+| L2 | Language select shows None / wrong label | `before-settings-language-es.png` | | reproduced | Inspect selector label in Appearance row. |
+| L3 | Language select popup width | `before-settings-language-es.png` | | reproduced | Dropdown list width vs control. |
+| C1 | On/off toggles look the same | `before-settings-terminal-es.png`, `before-settings-updates-es.png` | | reproduced | Compare toggle track/thumb states in shots. |
+| C2 | Segmented control too tall | `before-settings-appearance-es.png` (nav segments) | | reproduced | Left nav segment pills. |
+| C3 | Key caps uneven | `before-settings-keyboard-es.png` | | reproduced | Shortcut key chips column. |
+| C4 | Search placeholders cut off | `before-settings-appearance-es.png` | | reproduced | **Search settings** field in nav. |
+| C5 | Settings header scroll overlap | `before-settings-appearance-es.png` | | blocked | Static frame; scroll overlap needs taller content / scroll. |
+| C6 | Word separators subtitle | `before-settings-appearance-es.png` | | reproduced | Row subtitles in Appearance (e.g. word-separator copy). |
+| FP1 | Font picker huge file-name list | `before-font-picker-es.png` | | reproduced | Terminal font dropdown extent. |
+| S1 | Filter label vertical drop inconsistency | `before-terminal-sidebar-es.png` | | reproduced | Filter chips row vs **Buscar agentes**. |
+| S2 | Sessions / Files morph animation | | | blocked | No `--sidebar-view` capture flag. |
+| S3 | Files icon centering | | | blocked | Files view not opened in screenshot mode. |
+| S4 | Stats +% badge overlaps ring | | | blocked | Stats panel not opened via `--screenshot`. |
+| S5 | Settings icon looks like sun not cog | `before-terminal-sidebar-es.png`, `before-home-es.png` | | reproduced | Title-bar gear reads as sunburst in shots. |
+| T1 | Tab focus ring after mouse click | `before-tabs-demo-3-es.png` | | blocked | Focus ring needs click; static capture only. |
+| T2 | OpenCode logo invisible on selected pill | `before-tabs-demo-3-es.png` | | N/A | No OpenCode tab in demo tabs (PowerShell only). |
+| T3 | Tab min width 140 too wide | `before-tabs-demo-3-es.png` | | reproduced | Short titles leave wide pills. |
+| T4 | Git Bash profile missing | `before-settings-terminal-es.png`, `before-new-tab-profiles-es.png` | | reproduced | Profiles list shows PowerShell, CMD, WSL only. |
+| R1 | RAM baseline 1 vs 3 tabs Private/WS | | | blocked | `--demo-tabs` spawns shells but no automated Private Bytes read in screenshot path; see `docs/ram.md` method for manual follow-up. |

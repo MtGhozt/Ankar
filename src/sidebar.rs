@@ -494,6 +494,8 @@ pub struct SidebarState {
     last_relative_tick: Instant,
     cached_now: Instant,
     pub new_session_picker: DirPicker,
+    /// Dev screenshot: force the active session row context menu open.
+    pub shot_force_session_menu: bool,
     /// Title word currently settled. Differs from [`SidebarView`] only during the fade.
     title_from: SidebarView,
     title_fade_at: Option<Instant>,
@@ -517,6 +519,7 @@ impl Default for SidebarState {
             last_relative_tick: Instant::now(),
             cached_now: Instant::now(),
             new_session_picker: DirPicker::default(),
+            shot_force_session_menu: false,
             title_from: SidebarView::Sessions,
             title_fade_at: None,
         }
@@ -898,6 +901,7 @@ pub fn draw(
                 if config.show_pinned_section && !pinned.is_empty() {
                     draw_group_header(ui, t(config.language, Key::Pinned), 1.0, false, || {});
                     for i in &pinned {
+                        let force_menu = sidebar.shot_force_session_menu && *i == workspace.active_tab;
                         draw_session_row(
                             ui,
                             workspace,
@@ -911,6 +915,7 @@ pub fn draw(
                             &mut close_idx,
                             &mut toggle_pin_session,
                             &mut start_rename,
+                            force_menu,
                         );
                     }
                 }
@@ -942,6 +947,7 @@ pub fn draw(
                     ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
                     let mut paint_rows = |ui: &mut Ui| {
                         for i in &ordered {
+                            let force_menu = sidebar.shot_force_session_menu && *i == workspace.active_tab;
                             draw_session_row(
                                 ui,
                                 workspace,
@@ -955,6 +961,7 @@ pub fn draw(
                                 &mut close_idx,
                                 &mut toggle_pin_session,
                                 &mut start_rename,
+                                force_menu,
                             );
                         }
                     };
@@ -1828,6 +1835,7 @@ fn session_context_menu(
     resp: &egui::Response,
     pinned: bool,
     lang: crate::i18n::Language,
+    force_open: bool,
 ) -> Option<SessionMenuItem> {
     let mut picked = None;
     let items = [
@@ -1844,7 +1852,11 @@ fn session_context_menu(
         .frame(ui_theme::popup_chrome_frame())
         .gap(4.0)
         .align(egui::RectAlign::BOTTOM_END)
-        .open_memory(resp.secondary_clicked().then_some(egui::SetOpenCommand::Bool(true)))
+        .open_memory(if force_open {
+            Some(egui::SetOpenCommand::Bool(true))
+        } else {
+            resp.secondary_clicked().then_some(egui::SetOpenCommand::Bool(true))
+        })
         .at_pointer_fixed()
         .show(|ui| {
             ui_theme::apply_popup_open_anim(ui, menu_id);
@@ -1883,6 +1895,7 @@ fn draw_session_row(
     close_idx: &mut Option<usize>,
     toggle_pin: &mut Option<usize>,
     start_rename: &mut Option<usize>,
+    force_menu: bool,
 ) {
     let Some(tab) = workspace.tabs.get(idx) else {
         return;
@@ -2075,7 +2088,7 @@ fn draw_session_row(
     if resp.double_clicked() {
         *start_rename = Some(idx);
     }
-    let picked = session_context_menu(&resp, tab.pinned, config.language);
+    let picked = session_context_menu(&resp, tab.pinned, config.language, force_menu);
     if let Some(item) = picked {
         match session_menu_action(item) {
             SessionMenuAction::Rename => *start_rename = Some(idx),

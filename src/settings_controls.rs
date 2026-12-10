@@ -89,7 +89,7 @@ pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize>
     });
     picked
 }
-pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String]) -> Option<usize> {
+pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_open: bool) -> Option<usize> {
     let width = 140.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, CTRL_H), Sense::click());
     hand(ui, &resp);
@@ -101,7 +101,11 @@ pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String]) -> Optio
     ui.painter().galley(egui::pos2(rect.right() - 18.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
     let popup_id = ui.make_persistent_id(id);
     let mut open = ui.data(|d| d.get_temp::<bool>(popup_id).unwrap_or(false));
-    if resp.clicked() { open = !open; }
+    if force_open {
+        open = true;
+    } else if resp.clicked() {
+        open = !open;
+    }
     let mut picked = None;
     if open {
         egui::Area::new(popup_id.with("menu")).order(egui::Order::Foreground).fixed_pos(rect.left_bottom()).show(ui.ctx(), |ui| {
