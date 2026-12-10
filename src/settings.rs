@@ -17,7 +17,6 @@ const TITLE_DOT_PX: f32 = 16.0 / 7.0;
 enum Section {
     #[default]
     Appearance,
-    General,
     Terminal,
     Sessions,
     Notifications,
@@ -26,9 +25,8 @@ enum Section {
     Updates,
 }
 
-const SECTIONS: [Section; 8] = [
+const SECTIONS: [Section; 7] = [
     Section::Appearance,
-    Section::General,
     Section::Terminal,
     Section::Sessions,
     Section::Notifications,
@@ -40,7 +38,7 @@ const SECTIONS: [Section; 8] = [
 fn section_from_leaf(leaf: &str) -> Section {
     match leaf {
         "keyboard" | "shortcuts" => Section::Keyboard,
-        "general" => Section::General,
+        "general" => Section::Appearance,
         "terminal" => Section::Terminal,
         "sessions" | "sidebar" => Section::Sessions,
         "notifications" | "notification" => Section::Notifications,
@@ -53,7 +51,6 @@ fn section_from_leaf(leaf: &str) -> Section {
 fn section_meta(section: Section) -> (&'static str, &'static str) {
     match section {
         Section::Appearance => ("Appearance", "Colors, fonts, cursor and window."),
-        Section::General => ("General", "Language, cursor blink and layout defaults."),
         Section::Terminal => ("Terminal", "Shell profile and paste."),
         Section::Sessions => ("Sessions & Sidebar", "Projects, pins and the session list."),
         Section::Notifications => ("Notifications", "Toasts when a long job finishes."),
@@ -66,8 +63,7 @@ fn section_meta(section: Section) -> (&'static str, &'static str) {
 fn section_icon(section: Section) -> Icon {
     match section {
         Section::Appearance => Icon::Circle,
-        Section::General => Icon::LoaderCircle,
-        Section::Terminal => Icon::Terminal,
+        Section::Terminal => Icon::ChevronRight,
         Section::Sessions => Icon::PanelLeft,
         Section::Notifications => Icon::Activity,
         Section::Keyboard => Icon::Square,
@@ -283,7 +279,6 @@ impl SettingsModal {
             .show(ui, |ui| {
                 action = match self.section {
                     Section::Appearance => self.draw_appearance(ui, config, &show),
-                    Section::General => self.draw_general(ui, config, &show),
                     Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
                     Section::Sessions => {
                         if show("Pinned sessions") {
@@ -314,9 +309,6 @@ impl SettingsModal {
                 config.accent = "#0F8CEC".into();
                 self.line_height = 1.2;
                 self.cursor_shape = 0;
-                self.dirty = true;
-            }
-            Section::General => {
                 config.cursor_blink = true;
                 config.dim_inactive_panes = true;
                 config.sidebar_width = Config::clamp_sidebar_width(309.33);
@@ -350,7 +342,6 @@ impl SettingsModal {
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
         if show("Preview") {
-            ctl::section_label(ui, "Preview");
             draw_preview(ui, config.font_size, self.line_height, self.cursor_shape);
         }
         if show("Accent color") {
@@ -391,7 +382,10 @@ impl SettingsModal {
                 let _ = ctl::slider(ui, &mut self.line_height, 1.0..=2.0, &text);
             });
         }
-        if show("Cursor shape") {
+        let blink_label = t(config.language, Key::BlinkingCursor);
+        let blink_hint = t(config.language, Key::BlinkingCursorHint);
+        let language = t(config.language, Key::Language);
+        if show("Cursor shape") || show(blink_label) {
             ctl::section_label(ui, "Cursor");
         }
         if show("Cursor shape") {
@@ -401,17 +395,6 @@ impl SettingsModal {
                 }
             });
         }
-        None
-    }
-
-    fn draw_general(
-        &mut self,
-        ui: &mut Ui,
-        config: &mut Config,
-        show: &dyn Fn(&str) -> bool,
-    ) -> Option<SettingsAction> {
-        let blink_label = t(config.language, Key::BlinkingCursor);
-        let blink_hint = t(config.language, Key::BlinkingCursorHint);
         if show(blink_label) {
             ctl::row(ui, blink_label, blink_hint, |ui| {
                 if ctl::toggle(ui, &mut config.cursor_blink) {
@@ -419,7 +402,6 @@ impl SettingsModal {
                 }
             });
         }
-        let language = t(config.language, Key::Language);
         if show("Default sidebar width") || show("Dim inactive panes") || show(language) {
             ctl::section_label(ui, "Window & layout");
         }
@@ -644,10 +626,10 @@ fn catalog(lang: Language) -> Vec<(Section, String)> {
         (Section::Appearance, "Font size".into()),
         (Section::Appearance, "Line height".into()),
         (Section::Appearance, "Cursor shape".into()),
-        (Section::General, t(lang, Key::BlinkingCursor).into()),
-        (Section::General, "Default sidebar width".into()),
-        (Section::General, "Dim inactive panes".into()),
-        (Section::General, t(lang, Key::Language).into()),
+        (Section::Appearance, t(lang, Key::BlinkingCursor).into()),
+        (Section::Appearance, "Default sidebar width".into()),
+        (Section::Appearance, "Dim inactive panes".into()),
+        (Section::Appearance, t(lang, Key::Language).into()),
         (Section::Terminal, t(lang, Key::DefaultProfile).into()),
         (Section::Terminal, t(lang, Key::ConfirmMultilinePaste).into()),
         (Section::Sessions, "Pinned sessions".into()),
@@ -676,29 +658,46 @@ fn chord_text(lang: Language, chord: &str) -> &str {
 
 fn draw_preview(ui: &mut Ui, font_size: f32, line_height: f32, cursor: usize) {
     let shape = ["block", "bar", "underline"][cursor.min(2)];
-    // horizontal keeps the caption one row; a bare right_to_left layout takes the whole scroll height.
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(ui_theme::text_sub(format!(
-                "Hack · {font_size:.0} px · line height {line_height:.1} · {shape} cursor"
-            )));
-        });
-    });
-    egui::Frame::NONE
-        .stroke(Stroke::new(ui_theme::STROKE, ui_theme::BORDER))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            let font = egui::TextStyle::Monospace.resolve(ui.style());
-            for (text, color) in [
-                ("PS C:\\Programacion\\Terminal> cargo build --release", TEXT),
-                ("PS C:\\Programacion\\Terminal> git diff --stat src/ui/sidebar.rs", TEXT),
-                ("+ 42  - 7   src/ui/sidebar.rs", Color32::from_rgb(0x3D, 0xDC, 0x97)),
-                ("PS C:\\Programacion\\Terminal> ", TEXT),
-            ] {
-                ui.label(RichText::new(text).font(font.clone()).color(color));
-            }
-        });
+    let caption = format!("Hack · {font_size:.0} px · line height {line_height:.1} · {shape} cursor");
+    // Fixed height: a right-to-left layout inside the scroll area takes the remaining height.
+    let w = ui.available_width();
+    let label_h = 16.0;
+    let box_h = 112.0;
+    let gap = 6.0;
+    let (block, _) = ui.allocate_exact_size(Vec2::new(w, label_h + gap + box_h), Sense::hover());
+    let painter = ui.painter();
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let label = painter.layout_no_wrap("PREVIEW".into(), small.clone(), ui_theme::TEXT_MUTED);
+    painter.galley(block.left_top(), label, ui_theme::TEXT_MUTED);
+    let cap = painter.layout_no_wrap(caption, small, ui_theme::TEXT_MUTED);
+    painter.galley(
+        egui::pos2(block.right() - cap.size().x, block.top()),
+        cap,
+        ui_theme::TEXT_MUTED,
+    );
+    let box_rect = Rect::from_min_size(
+        egui::pos2(block.left(), block.top() + label_h + gap),
+        Vec2::new(w, box_h),
+    );
+    painter.rect_stroke(
+        box_rect,
+        CornerRadius::same(8),
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::epaint::StrokeKind::Inside,
+    );
+    let inner = box_rect.shrink(12.0);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    child.set_clip_rect(inner);
+    child.spacing_mut().item_spacing.y = 2.0;
+    let font = egui::TextStyle::Monospace.resolve(child.style());
+    for (text, color) in [
+        ("PS C:\\Programacion\\Terminal> cargo build --release", TEXT),
+        ("PS C:\\Programacion\\Terminal> git diff --stat src/ui/sidebar.rs", TEXT),
+        ("+ 42  - 7   src/ui/sidebar.rs", Color32::from_rgb(0x3D, 0xDC, 0x97)),
+        ("PS C:\\Programacion\\Terminal> ", TEXT),
+    ] {
+        child.label(RichText::new(text).font(font.clone()).color(color));
+    }
 }
 
 fn nav_row(ui: &mut Ui, icon: Icon, label: &str, badge: Option<usize>, selected: bool) -> bool {

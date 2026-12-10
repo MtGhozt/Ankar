@@ -1,0 +1,160 @@
+//! Settings controls: black fill, 1 px #262626, #181818 only for hover or selected.
+
+use crate::ui_theme::{self, Icon, BORDER, TEXT, TEXT_MUTED};
+use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
+
+const CTRL_H: f32 = 28.0;
+const RADIUS: u8 = 8;
+
+fn hand(ui: &Ui, resp: &Response) {
+    if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
+}
+fn outline(ui: &Ui, rect: Rect, radius: u8) {
+    ui.painter().rect_stroke(rect, CornerRadius::same(radius), Stroke::new(ui_theme::STROKE, BORDER), egui::epaint::StrokeKind::Inside);
+}
+fn icon_galley(ui: &Ui, kind: Icon, size: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(kind.codepoint().to_string(), FontId::new(size, FontFamily::Name(ui_theme::FONT_ICONS.into())), color)
+}
+pub fn section_label(ui: &mut Ui, text: &str) {
+    ui.add_space(10.0);
+    ui.label(RichText::new(text.to_uppercase()).size(ui_theme::SIZE_SUB).color(TEXT_MUTED));
+    ui.add_space(2.0);
+}
+pub fn row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut Ui)) {
+    let sub = !subtitle.is_empty();
+    let h = if sub { 52.0 } else { 40.0 };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    let painter = ui.painter();
+    let title_g = painter.layout_no_wrap(title.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
+    let title_y = if sub { rect.top() + 8.0 } else { rect.center().y - title_g.size().y * 0.5 };
+    painter.galley(egui::pos2(rect.left(), title_y), title_g, TEXT);
+    if sub {
+        let sub_g = painter.layout_no_wrap(subtitle.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
+        painter.galley(egui::pos2(rect.left(), rect.top() + 26.0), sub_g, TEXT_MUTED);
+    }
+    // Right-align on the next frame: this frame's content width is the slot width, left-to-right inside it.
+    let max_w = 280.0;
+    let id = ui.make_persistent_id(title);
+    let used = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(max_w).clamp(1.0, max_w);
+    let right = Rect::from_min_max(egui::pos2(rect.right() - used, rect.top()), rect.right_bottom());
+    let mut slot = ui.new_child(
+        egui::UiBuilder::new().max_rect(right).layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    control(&mut slot);
+    let w = slot.min_rect().width().clamp(1.0, max_w);
+    ui.data_mut(|d| d.insert_temp(id, w));
+    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, BORDER));
+}
+pub fn toggle(ui: &mut Ui, on: &mut bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
+    hand(ui, &resp);
+    let changed = resp.clicked();
+    if changed { *on = !*on; }
+    ui.painter().rect_stroke(rect, CornerRadius::same(10), Stroke::new(ui_theme::STROKE, BORDER), egui::epaint::StrokeKind::Inside);
+    let knob_x = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
+    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.0, if *on { TEXT } else { TEXT_MUTED });
+    changed
+}
+pub fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, value_text: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(120.0, 18.0), Sense::click_and_drag());
+    let mut changed = false;
+    if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.dragged()) {
+        let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let next = range.start() + t * (range.end() - range.start());
+        if (next - *value).abs() > f32::EPSILON { *value = next; changed = true; }
+    }
+    let span = range.end() - range.start();
+    let t = if span > 0.0 { ((*value - range.start()) / span).clamp(0.0, 1.0) } else { 0.0 };
+    let y = rect.center().y;
+    ui.painter().hline(rect.x_range(), y, Stroke::new(1.0, BORDER));
+    ui.painter().circle_filled(egui::pos2(rect.left() + t * rect.width(), y), 6.0, TEXT);
+    ui.label(RichText::new(value_text).size(ui_theme::SIZE_UI).color(TEXT));
+    changed
+}
+pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    let mut picked = None;
+    egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(RADIUS)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            for (i, label) in labels.iter().enumerate() {
+                let fill = if i == selected { ui_theme::SURFACE_2 } else { Color32::TRANSPARENT };
+                let resp = egui::Frame::NONE.fill(fill).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(10, 4))
+                    .show(ui, |ui| ui.label(RichText::new(*label).size(ui_theme::SIZE_UI).color(TEXT))).response.interact(Sense::click());
+                hand(ui, &resp);
+                if resp.clicked() { picked = Some(i); }
+            }
+        });
+    });
+    picked
+}
+pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String]) -> Option<usize> {
+    let width = 140.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, CTRL_H), Sense::click());
+    hand(ui, &resp);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    outline(ui, rect, RADIUS);
+    let galley = ui.painter().layout_no_wrap(current.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
+    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5), galley, TEXT);
+    let ig = icon_galley(ui, Icon::ChevronDown, 14.0, TEXT_MUTED);
+    ui.painter().galley(egui::pos2(rect.right() - 18.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
+    let popup_id = ui.make_persistent_id(id);
+    let mut open = ui.data(|d| d.get_temp::<bool>(popup_id).unwrap_or(false));
+    if resp.clicked() { open = !open; }
+    let mut picked = None;
+    if open {
+        egui::Area::new(popup_id.with("menu")).order(egui::Order::Foreground).fixed_pos(rect.left_bottom()).show(ui.ctx(), |ui| {
+            egui::Frame::NONE.fill(Color32::BLACK).stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(RADIUS)).inner_margin(4).show(ui, |ui| {
+                ui.set_min_width(width);
+                for (i, opt) in options.iter().enumerate() {
+                    if ui.selectable_label(opt == current, opt.as_str()).clicked() { picked = Some(i); }
+                }
+            });
+        });
+        if picked.is_some() || (ui.input(|i| i.pointer.any_click()) && !resp.clicked()) { open = false; }
+    }
+    ui.data_mut(|d| d.insert_temp(popup_id, open));
+    picked
+}
+pub fn underline_text(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+    let resp = ui.add(egui::TextEdit::singleline(text).hint_text(hint).frame(egui::Frame::NONE).desired_width(160.0));
+    ui.painter().hline(resp.rect.x_range(), resp.rect.bottom(), Stroke::new(1.0, BORDER));
+    resp
+}
+pub struct Swatch { pub color: Color32, pub id: &'static str }
+pub fn swatches(ui: &mut Ui, selected: &str, items: &[Swatch]) -> Option<&'static str> {
+    let mut picked = None;
+    ui.spacing_mut().item_spacing.x = 8.0;
+    for item in items {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+        hand(ui, &resp);
+        if item.id.eq_ignore_ascii_case(selected) { ui.painter().circle_stroke(rect.center(), 10.0, Stroke::new(1.5, TEXT)); }
+        ui.painter().circle_filled(rect.center(), 7.0, item.color);
+        if resp.clicked() { picked = Some(item.id); }
+    }
+    picked
+}
+pub fn outline_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
+    let resp = egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL)).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(icon) = icon { ui.label(ui_theme::icon(icon, 14.0, TEXT)); }
+            ui.label(RichText::new(label).size(ui_theme::SIZE_UI).color(TEXT));
+        });
+    }).response.interact(Sense::click());
+    hand(ui, &resp);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    resp
+}
+pub fn key_cap(ui: &mut Ui, text: &str) {
+    egui::Frame::NONE.fill(Color32::BLACK).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| ui.label(RichText::new(text).size(ui_theme::SIZE_KBD).color(TEXT)));
+}
+pub fn search_pill(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), CTRL_H), Sense::hover());
+    outline(ui, rect, ui_theme::RADIUS_PILL);
+    let ig = icon_galley(ui, Icon::Search, 14.0, TEXT_MUTED);
+    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
+    let edit = Rect::from_min_max(egui::pos2(rect.left() + 28.0, rect.top()), egui::pos2(rect.right() - 8.0, rect.bottom()));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit));
+    child.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(TEXT_MUTED)).frame(egui::Frame::NONE).desired_width(edit.width()));
+    resp
+}

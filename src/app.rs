@@ -337,6 +337,33 @@ impl AnkarApp {
         self.pane_tab = Some(tab_id);
     }
 
+    fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
+        if std::mem::take(&mut self.settings.just_opened) {
+            self.files.close_pane();
+            self.changes.close();
+            self.stats.close();
+            self.pane_tab = None;
+        }
+        let config_path = Config::config_path().unwrap_or_default();
+        let can_save = !self.config_load_failed;
+        let area = ui.available_rect_before_wrap();
+        let (closed, action) = self.settings.draw_pane(
+            ui,
+            area,
+            &mut self.config,
+            &self.workspace.profiles,
+            &config_path,
+            can_save,
+            &mut self.updates,
+        );
+        if let Some(action) = action {
+            self.apply_settings_action(ui.ctx(), action);
+        }
+        if closed {
+            self.pane_tab = None;
+        }
+    }
+
     fn apply_settings_action(&mut self, ctx: &Context, action: SettingsAction) {
         let config_path = Config::config_path().unwrap_or_default();
         match action {
@@ -1005,6 +1032,16 @@ impl eframe::App for AnkarApp {
                 if self.workspace.showing_home {
                     self.focus_file_viewer_from_home(ui.ctx());
                 }
+                // Settings is the whole area under the tab bar. A pane that just opened
+                // falls through so the existing split path can take the slot.
+                if self.settings.open
+                    && !self.stats.just_opened
+                    && !self.files.just_opened
+                    && !self.changes.just_opened
+                {
+                    self.draw_settings_page(ui);
+                    return;
+                }
                 let on_home = self.workspace.showing_home;
                 let home_side_pane = self.stats.open || self.settings.open;
                 let pause_home_prompt = home_side_pane;
@@ -1557,6 +1594,9 @@ fn sidebar_slide_width(
 
 impl AnkarApp {
     fn sidebar_drawn_width(&mut self, ctx: &egui::Context) -> f32 {
+        if self.settings.open {
+            return 0.0;
+        }
         let open = Config::clamp_sidebar_width(self.config.sidebar_width);
         let (width, sliding, finished) = sidebar_slide_width(
             self.sidebar.show,

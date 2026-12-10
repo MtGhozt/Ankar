@@ -21,6 +21,7 @@ mod logos;
 mod notify;
 mod palette;
 mod settings;
+mod settings_controls;
 mod shortcuts;
 mod persist;
 mod procs;

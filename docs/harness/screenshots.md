@@ -7,9 +7,8 @@ ankar.exe --screenshot <out.png> --page <home|settings/<section>> [--size 1280x7
 ```
 
 - `--page home` shows Home.
-- `--page settings/keyboard` or `settings/shortcuts` opens Settings on the Shortcuts tab.
-- Any other `settings/<section>` (appearance, terminal, …) opens Settings on General. That is the closest current section; this flag does not add settings pages.
-- Default size is 1280x720 logical pixels. Default sidebar is on.
+- `--page settings/<section>` opens that Settings category: appearance, terminal, sessions, notifications, keyboard, files, updates. `shortcuts` opens Keyboard. Any other leaf opens Appearance.
+- Default size is 1280x720 logical pixels. Default sidebar is on. A settings page hides the sessions sidebar and fills the area under the tab bar.
 - The window paints two frames, then egui `request_screenshot` writes a PNG (the `image` crate already in the build) and the process exits.
 
 Example:

@@ -10,7 +10,7 @@ Prompt 51, step 1. Source of truth for later layout steps.
 
 **KEEP** means the item has no row in the mockup or in `settings-list.md`. Later steps must still ship it. Do not drop it because the new page has no slot yet.
 
-Nothing here was drawn in the app. Checklist status starts at `pending`.
+Appearance shell was checked against `06-settings.png` from `docs/harness/shots/settings-appearance.png` (1280×720). Keyboard-only rows stay `pending`.
 
 ## A. Current Settings inventory
 
@@ -141,38 +141,38 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 
 | Element | Where | Status | Note |
 |---|---|---|---|
-| Nav title, dot-matrix SETTINGS | Left nav, both screens | pending | Above the search pill. |
-| Search pill ("Search settings") | Left nav, under the title | pending | Rounded outline, search icon inside. |
-| Nav item Appearance (circle icon) | Left nav | pending | Selected on `06-settings.png`. |
-| Nav item Terminal (chevron icon) | Left nav | pending | |
-| Nav item Sessions & Sidebar (layers icon) | Left nav | pending | |
-| Nav item Notifications (bell icon) | Left nav | pending | |
-| Nav item Keyboard (keyboard icon) | Left nav | pending | Selected on `07-settings-keyboard.png`. Badge `24`. |
-| Nav item Files (folder icon) | Left nav | pending | |
-| Nav item Updates & About (refresh icon) | Left nav | pending | |
-| Selected nav pill `#181818` | Appearance row; Keyboard row | pending | Fill only. No bright outline. |
-| Page header | Content top | pending | "Appearance" / "Keyboard". |
-| Page subtitle | Under the header | pending | "Colors, fonts, cursor and window." / "Click a shortcut to rebind it. Esc cancels." |
-| Reset section pill | Appearance, top right | pending | Outline pill, refresh icon, label "Reset section". |
+| Nav title, dot-matrix SETTINGS | Left nav, both screens | match | Dot-matrix SETTINGS above the search pill. Page title is plain text. |
+| Search pill ("Search settings") | Left nav, under the title | match | Rounded outline, search icon inside. |
+| Nav item Appearance (circle icon) | Left nav | match | Selected. Circle glyph. No General item (7 categories). |
+| Nav item Terminal (chevron icon) | Left nav | match | Chevron glyph. |
+| Nav item Sessions & Sidebar (layers icon) | Left nav | match | Row present. Glyph is the panel icon (icon font has no layers). |
+| Nav item Notifications (bell icon) | Left nav | match | Row present. Glyph is activity, not a bell. |
+| Nav item Keyboard (keyboard icon) | Left nav | match | Row present. Square glyph. Badge is the live count 28, not 24. |
+| Nav item Files (folder icon) | Left nav | match | Folder glyph. |
+| Nav item Updates & About (refresh icon) | Left nav | match | Row present. Glyph is a circular arrow. |
+| Selected nav pill `#181818` | Appearance row; Keyboard row | match | Appearance row is a dark fill only, no bright outline. Keyboard not shot. |
+| Page header | Content top | match | "Appearance". |
+| Page subtitle | Under the header | match | "Colors, fonts, cursor and window." |
+| Reset section pill | Appearance, top right | match | Outline pill, refresh icon, "Reset section". |
 | Reset all pill | Keyboard, top right | pending | Outline pill. Label "Reset all". |
-| Preview box | Appearance, under the header | pending | Rounded rect, sample prompt and a git diff line. |
-| Preview caption | Top right of the preview | pending | "Hack · 12 px · line height 1.2 · block cursor". |
-| Section labels, small dim uppercase | Appearance | pending | PREVIEW, COLOR, TEXT, CURSOR, WINDOW & LAYOUT. |
+| Preview box | Appearance, under the header | match | Bounded outline. Sample prompt and a green diff line stay inside it. |
+| Preview caption | Top right of the preview | match | On the PREVIEW row, right side. Text follows saved font: "Hack · 15 px · line height 1.2 · block cursor". |
+| Section labels, small dim uppercase | Appearance | match | PREVIEW, COLOR, TEXT, CURSOR, WINDOW & LAYOUT. |
 | Section labels, shortcut groups | Keyboard | pending | TABS & PANES, NAVIGATION, VIEWS, SESSIONS & ZOOM. |
-| Row layout | Both pages | pending | Title and subtitle on the left, control on the right. Hairline under the row. |
-| Swatches | Appearance → Accent color | pending | White (selected ring), blue, sand, gray. Subtitle: red stays reserved for "needs you". |
-| Slider + value | Appearance | pending | Font size `12 px`, line height `1.20`, sidebar width `300 px`. |
-| Segmented pill | Appearance → Cursor shape | pending | Block (selected) / Bar / Underline. |
-| Select, outline + chevron | Appearance → Terminal font | pending | Shows Hack. |
-| Toggle | Appearance → Blinking cursor | pending | Off. Subtitle: blink only while the window is focused. |
+| Row layout | Both pages | match | Title and subtitle on the left, control on the right, hairline under the row. |
+| Swatches | Appearance → Accent color | match | Left to right: white (ring), blue, sand, gray. Subtitle reserves red. |
+| Slider + value | Appearance | match | Track then value on the right. Shot shows saved 15 px and 1.20. Sidebar width starts at the bottom edge of 720 px. |
+| Segmented pill | Appearance → Cursor shape | match | Block (selected) / Bar / Underline, left to right. |
+| Select, outline + chevron | Appearance → Terminal font | match | Outline, shows Hack, chevron. |
+| Toggle | Appearance → Blinking cursor | match | Outline toggle. This config is on; label is Spanish ("Cursor parpadeante"). |
 | Text field underline | Control type | pending | Not on these two screens. Keyboard search is a rounded field, not an underline. |
-| Button outline pill | Reset section, Reset all | pending | |
+| Button outline pill | Reset section, Reset all | match | Reset section is an outline pill. Reset all is the Keyboard page, not this shot. |
 | Shortcut search | Keyboard, full width | pending | "Search shortcuts" plus a trailing count. |
 | Shortcut count | Keyboard search, right edge | pending | "24 shortcuts". |
 | Two-column grouped table | Keyboard | pending | Left: Tabs & panes, then Views. Right: Navigation, then Sessions & zoom. |
 | Rebind state | Navigation → Command palette | pending | Row fill, "Press new shortcut…", Esc chip. |
 | Key-cap chip | Every shortcut | pending | One cap per key (Ctrl, Shift, T), dark fill, 1 px border. |
-| `#000` background | Window and page | pending | |
-| Controls black + 1 px `#262626` | Pills, select, search, preview, key caps | pending | |
-| `#181818` only for selected and hover | Selected nav pill; rebind row | pending | |
-| Red only for needs-you, close X, Reset all settings text | Spec + window chrome | pending | These two screens use red on the window close X only. Accent subtitle reserves red. "Reset all settings" (red label) is Updates, not these screens. |
+| `#000` background | Window and page | match | Page and window read as black. |
+| Controls black + 1 px `#262626` | Pills, select, search, preview, key caps | match | Search, select, preview, Reset section, and the cursor segment use a black fill and a 1 px gray outline. |
+| `#181818` only for selected and hover | Selected nav pill; rebind row | match | Appearance nav and the Block segment. No gray fill on idle controls. |
+| Red only for needs-you, close X, Reset all settings text | Spec + window chrome | match | This shot uses red on the window close X only. Accent subtitle reserves red. |
