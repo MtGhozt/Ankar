@@ -142,7 +142,7 @@ pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_op
         .iter()
         .map(|o| measure(o.as_str()))
         .fold(measure(current), f32::max);
-    let width = 140.0_f32.max(content_w + 28.0);
+    let width = 140.0_f32.max(content_w + 28.0).min(ui.available_width().max(140.0));
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, CTRL_H), Sense::click());
     hand(ui, &resp);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
@@ -160,23 +160,97 @@ pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_op
     }
     let mut picked = None;
     if open {
-        egui::Area::new(popup_id.with("menu")).order(egui::Order::Foreground).fixed_pos(rect.left_bottom()).show(ui.ctx(), |ui| {
-            egui::Frame::NONE.fill(Color32::BLACK).stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(RADIUS)).inner_margin(4).show(ui, |ui| {
-                ui.set_min_width(width);
-                ui.set_width(width);
-                for (i, opt) in options.iter().enumerate() {
-                    ui.set_min_width(width);
-                    if ui.selectable_label(opt == current, opt.as_str()).clicked() { picked = Some(i); }
-                }
+        // Popup width matches the control; rows are full-width (hover fill, check on the right).
+        let popup_w = rect.width();
+        egui::Area::new(popup_id.with("menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.left_bottom())
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::BLACK)
+                    .stroke(Stroke::new(ui_theme::STROKE, BORDER))
+                    .corner_radius(CornerRadius::same(RADIUS))
+                    .inner_margin(4)
+                    .show(ui, |ui| {
+                        ui.set_min_width(popup_w);
+                        ui.set_max_width(popup_w);
+                        ui.set_width(popup_w);
+                        for (i, opt) in options.iter().enumerate() {
+                            if select_row(ui, opt, opt == current).clicked() {
+                                picked = Some(i);
+                            }
+                        }
+                    });
             });
-        });
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             open = false;
         }
-        if picked.is_some() || (ui.input(|i| i.pointer.any_click()) && !resp.clicked()) { open = false; }
+        if picked.is_some() || (ui.input(|i| i.pointer.any_click()) && !resp.clicked()) {
+            open = false;
+        }
     }
     ui.data_mut(|d| d.insert_temp(popup_id, open));
     picked
+}
+
+fn select_row(ui: &mut Ui, label: &str, checked: bool) -> Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), SURFACE_2);
+    }
+    let text_right = if checked { rect.right() - 18.0 } else { rect.right() - 6.0 };
+    let clip = rect.with_max_x(text_right);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
+    ui.painter().with_clip_rect(clip).galley(
+        egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    if checked {
+        let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+        let stroke = Stroke::new(1.5, TEXT);
+        ui.painter()
+            .line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x - 1.0, c.y + 3.0)], stroke);
+        ui.painter()
+            .line_segment([egui::pos2(c.x - 1.0, c.y + 3.0), egui::pos2(c.x + 4.0, c.y - 3.0)], stroke);
+    }
+    hand(ui, &resp);
+    resp
+}
+
+/// ~26 px outline pill for dense settings rows.
+pub fn outline_pill(ui: &mut Ui, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        TEXT,
+    );
+    let size = Vec2::new((galley.size().x + 20.0).max(48.0), 26.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    hand(ui, &resp);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    outline(ui, rect, ui_theme::RADIUS_PILL);
+    ui.painter().galley(
+        egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        TEXT,
+    );
+    resp
+}
+
+pub fn mono_value(ui: &mut Ui, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .size(ui_theme::SIZE_UI)
+            .color(TEXT_MUTED)
+            .family(FontFamily::Monospace),
+    );
 }
 
 const FONT_MENU_W: f32 = 220.0;

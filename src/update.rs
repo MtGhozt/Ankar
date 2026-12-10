@@ -153,10 +153,28 @@ impl UpdateState {
         self.popover
     }
 
-    pub fn draw_settings(&mut self, ui: &mut Ui, lang: Language) {
-        let busy = self.rx.is_some();
+    /// Subtitle for the "Check for updates now" settings row.
+    pub fn settings_status_line(&self, lang: Language) -> String {
+        match &self.phase {
+            Phase::Idle => String::new(),
+            Phase::Checking => t(lang, Key::UpdateChecking).to_string(),
+            Phase::UpToDate => t(lang, Key::UpdateUpToDate).to_string(),
+            Phase::Available(offer) => {
+                i18n::fill(lang, Key::UpdateAvailable, "{version}", &offer.version)
+            }
+            Phase::Failed(detail) => i18n::fill(lang, Key::UpdateCheckFailed, "{detail}", detail),
+        }
+    }
+
+    pub fn checking(&self) -> bool {
+        self.rx.is_some()
+    }
+
+    /// Draw the check-now pill (+ spinner while busy). Returns true if clicked.
+    pub fn draw_check_now_pill(&mut self, ui: &mut Ui, lang: Language) -> bool {
+        let busy = self.checking();
         let label = t(lang, if busy { Key::UpdateChecking } else { Key::CheckUpdatesNow });
-        let button = crate::settings_controls::outline_button(ui, None, label);
+        let button = crate::settings_controls::outline_pill(ui, label);
         if busy {
             let t = ui.input(|i| i.time) as f32;
             let center = button.rect.right_center() + egui::vec2(14.0, 0.0);
@@ -172,24 +190,7 @@ impl UpdateState {
             }
             ui.ctx().request_repaint();
         }
-        if button.clicked() && !busy {
-            self.check_now(ui.ctx());
-        }
-        let line = match &self.phase {
-            Phase::Idle => None,
-            Phase::Checking => Some(t(lang, Key::UpdateChecking).to_string()),
-            Phase::UpToDate => Some(t(lang, Key::UpdateUpToDate).to_string()),
-            Phase::Available(offer) => {
-                Some(i18n::fill(lang, Key::UpdateAvailable, "{version}", &offer.version))
-            }
-            Phase::Failed(detail) => {
-                Some(i18n::fill(lang, Key::UpdateCheckFailed, "{detail}", detail))
-            }
-        };
-        if let Some(line) = line {
-            ui.add_space(4.0);
-            ui.label(crate::ui_theme::text_sub(line));
-        }
+        button.clicked() && !busy
     }
 
     /// Width reserved in the tab bar, including the gap before the pill. Zero when hidden.

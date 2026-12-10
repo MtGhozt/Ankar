@@ -121,22 +121,22 @@ pub fn quoted_run_command(exe: &Path) -> String {
 
 pub fn log_level_from_ui_index(i: usize) -> &'static str {
     match i {
-        0 => "off",
-        1 => "error",
-        2 => "warn",
-        3 => "info",
-        4 => "debug",
+        0 => "error",
+        1 => "warn",
+        2 => "info",
+        3 => "debug",
+        4 => "trace",
         _ => "info",
     }
 }
 
 pub fn log_level_ui_index(level: &str) -> usize {
     match level.trim().to_lowercase().as_str() {
-        "off" => 0,
-        "error" => 1,
-        "warn" => 2,
-        "debug" => 4,
-        _ => 3,
+        "error" | "off" => 0,
+        "warn" => 1,
+        "debug" => 3,
+        "trace" => 4,
+        _ => 2,
     }
 }
 

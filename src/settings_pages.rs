@@ -13,7 +13,7 @@ use crate::settings_logic::{
     syntax_theme_index, SYNTAX_THEMES,
 };
 use crate::shell::ShellProfile;
-use crate::ui_theme::{self, TEXT};
+use crate::ui_theme::TEXT;
 use crate::win_startup;
 use egui::{RichText, Ui};
 
@@ -506,60 +506,58 @@ impl SettingsModal {
                     self.dirty = true;
                 }
             });
-            updates.draw_settings(ui, config.language);
-            ui.add_space(8.0);
+        }
+        let now = t(lang, Key::CheckUpdatesNow);
+        if show(now) {
+            let status = updates.settings_status_line(lang);
+            ctl::row(ui, now, &status, |ui| {
+                if updates.draw_check_now_pill(ui, lang) {
+                    updates.check_now(ui.ctx());
+                }
+            });
         }
         if show(t(lang, Key::SetVersion)) {
-            ctl::row(
-                ui,
-                t(lang, Key::SetVersion),
-                env!("CARGO_PKG_VERSION"),
-                |_| {},
-            );
+            ctl::row(ui, t(lang, Key::SetVersion), "", |ui| {
+                ctl::mono_value(ui, env!("CARGO_PKG_VERSION"));
+            });
         }
         let file = t(lang, Key::ConfigFile);
         if show(file) || show("config") {
-            ctl::section_label(ui, file);
-            ui.label(ui_theme::text_sub(config_path.display().to_string()));
-            ui.horizontal(|ui| {
-                let name = config_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "config.toml".into());
-                if ctl::outline_button(
-                    ui,
-                    None,
-                    &crate::i18n::fill(config.language, Key::OpenNamed, "{name}", &name),
-                )
-                .clicked()
-                {
+            ctl::row(ui, file, &config_path.display().to_string(), |ui| {
+                if ctl::outline_pill(ui, t(lang, Key::Open)).clicked() {
                     action = Some(SettingsAction::OpenConfigInExplorer);
                 }
-                if ctl::outline_button(ui, None, t(lang, Key::ViewInAnkar)).clicked() {
+                if ctl::outline_pill(ui, t(lang, Key::ViewInAnkar)).clicked() {
                     action = Some(SettingsAction::OpenConfigInViewer);
                 }
             });
         }
         if show(t(lang, Key::SetLogLevel)) {
-            let labels = [t(lang, Key::SetLogOff), t(lang, Key::SetLogError), t(lang, Key::SetLogWarn), t(lang, Key::SetLogInfo), t(lang, Key::SetLogDebug)];
+            let labels = [
+                t(lang, Key::SetLogError),
+                t(lang, Key::SetLogWarn),
+                t(lang, Key::SetLogInfo),
+                t(lang, Key::SetLogDebug),
+                t(lang, Key::SetLogTrace),
+            ];
             let idx = log_level_ui_index(&config.log_level);
+            let opts: Vec<String> = labels.iter().map(|s| (*s).to_string()).collect();
             ctl::row(ui, t(lang, Key::SetLogLevel), t(lang, Key::SetLogLevelSub), |ui| {
-                if let Some(i) = ctl::select(ui, "log_level", labels[idx], &labels.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false) {
+                if let Some(i) = ctl::select(ui, "log_level", labels[idx], &opts, false) {
                     config.log_level = log_level_from_ui_index(i).into();
                     self.dirty = true;
                 }
+                if ctl::outline_pill(ui, t(lang, Key::OpenLogFolder)).clicked() {
+                    action = Some(SettingsAction::OpenLogsFolder);
+                }
             });
         }
-        if show(t(lang, Key::OpenLogFolder))
-            && ctl::outline_button(ui, None, t(lang, Key::OpenLogFolder)).clicked()
-        {
-            action = Some(SettingsAction::OpenLogsFolder);
-        }
         if show(t(lang, Key::SetResetAllSettings)) {
-            ui.add_space(8.0);
-            if ctl::danger_text(ui, t(lang, Key::SetResetAllSettings)).clicked() {
-                self.reset_confirm = true;
-            }
+            ctl::row(ui, t(lang, Key::SetResetAllSettings), "", |ui| {
+                if ctl::danger_text(ui, t(lang, Key::SetResetAllSettings)).clicked() {
+                    self.reset_confirm = true;
+                }
+            });
         }
         if self.reset_confirm {
             let title = RichText::new(t(lang, Key::SetResetAllSettingsAsk)).color(TEXT);
