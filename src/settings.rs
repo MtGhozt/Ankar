@@ -506,7 +506,7 @@ impl SettingsModal {
             ctl::row(
                 ui,
                 opacity_label,
-                "Saved now. Transparent window applies in the next settings step.",
+                "Whole-window alpha via a layered window; UI text is drawn opaque in the buffer.",
                 |ui| {
                     let text = format!("{:.0} %", config.window_opacity);
                     if ctl::slider(ui, &mut config.window_opacity, 70.0..=100.0, &text) {
@@ -526,7 +526,7 @@ impl SettingsModal {
             ctl::row(
                 ui,
                 backdrop_label,
-                "Saved now. DWM backdrop applies in the next settings step.",
+                "Windows 11 Mica or Acrylic behind the client area (DWM).",
                 |ui| {
                     if let Some(i) = ctl::select(ui, "win_backdrop", current, &opts) {
                         config.window_backdrop = match i {

@@ -38,6 +38,8 @@ mod terminal;
 mod ui_theme;
 mod update;
 mod window_watch;
+#[cfg(windows)]
+mod win_effect;
 mod winpath;
 
 use anyhow::Context;

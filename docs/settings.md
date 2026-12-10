@@ -39,7 +39,7 @@ The pane is one scrolling column (right split), not the mockup's left nav. Two c
 | Default sidebar width | Slider 220–480 px. | `default_sidebar_width` + live `sidebar_width` | Appearance → Default sidebar width | Slider writes both default and current width. |
 | Dim inactive panes / focus on hover | Toggles. | `dim_inactive_panes`, `focus_pane_on_hover` | Appearance | Hover focus in split layout when enabled. |
 | UI animations | On / Reduced. | `ui_animations` | Appearance → UI animations | `motion::reduced_motion` gates slides and fades. |
-| Window opacity / backdrop | Sliders stored; not applied to DWM yet. | `window_opacity`, `window_backdrop` | Appearance | **Step 4** applies layered window + Mica/Acrylic. |
+| Window opacity / backdrop | Live on Windows: layered alpha + DWM backdrop. | `window_opacity`, `window_backdrop` | Appearance | `win_effect.rs`; 100 % opacity clears `WS_EX_LAYERED`. |
 | Language | English / Español. | `language` | Appearance → Language | |
 
 ### Terminal
@@ -163,7 +163,7 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Preview box | Appearance, under the header | match | Bounded outline. Sample prompt and a green diff line stay inside it. |
 | Preview caption | Top right of the preview | match | Live caption from config (font, size, line height, cursor). Shot: 15 px / 1.2 from dev config. |
 | Terminal padding / focus hover / UI animations | Window & layout | match | Rows wired; 720 px crop may need scroll to see all. |
-| Window opacity / backdrop | Window & layout | deferred | Values save to config; DWM apply is step 4. |
+| Window opacity / backdrop | Window & layout | match | Applied on change; glow stays opaque (no viewport transparency). |
 | Section labels, small dim uppercase | Appearance | match | PREVIEW, COLOR, TEXT, CURSOR, WINDOW & LAYOUT. |
 | Section labels, shortcut groups | Keyboard | pending | TABS & PANES, NAVIGATION, VIEWS, SESSIONS & ZOOM. |
 | Row layout | Both pages | match | Title and subtitle on the left, control on the right, hairline under the row. |

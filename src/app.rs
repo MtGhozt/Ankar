@@ -60,6 +60,9 @@ pub struct AnkarApp {
     window: WindowWatch,
     /// Normal (unmaximized) geometry. `maximized` is the live flag; the pixels are the restored size.
     window_geom: Option<persist::SavedWindow>,
+    /// Last `window_opacity` / `window_backdrop` pushed to the HWND.
+    #[cfg(windows)]
+    win_fx_stamp: Option<(f32, crate::config::WindowBackdrop)>,
     /// Font size and when it was set, for the "12 px" toast.
     zoom_toast: Option<(f32, std::time::Instant)>,
     /// Debounced write of `font_size` to config.toml after zoom/wheel.
@@ -130,6 +133,10 @@ impl AnkarApp {
         // Off the UI thread; the Home tab reads the cache later.
         crate::sysinfo::start(config.default_shell.clone());
         sync_appearance_runtime(&cc.egui_ctx, &config);
+        #[cfg(windows)]
+        if let Some(window) = cc.winit_window() {
+            crate::win_effect::apply(window, &config);
+        }
         log::info!(
             "fonts: terminal {} px, UI {}/{} px, pixels_per_point {}",
             config.font_size,
@@ -171,6 +178,8 @@ impl AnkarApp {
         }
         #[cfg(debug_assertions)]
         crate::procs::memlog("app init");
+        #[cfg(windows)]
+        let win_fx_stamp = Some((config.window_opacity, config.window_backdrop));
         Ok(Self {
             workspace,
             config,
@@ -198,6 +207,8 @@ impl AnkarApp {
             inbox: Inbox::default(),
             window: WindowWatch::default(),
             window_geom,
+            #[cfg(windows)]
+            win_fx_stamp,
             zoom_toast: None,
             font_save_due: None,
             config_toast,
@@ -769,6 +780,16 @@ impl eframe::App for AnkarApp {
         }
         self.flush_font_save_if_due(ui.ctx());
         sync_appearance_runtime(ui.ctx(), &self.config);
+        #[cfg(windows)]
+        {
+            let stamp = (self.config.window_opacity, self.config.window_backdrop);
+            if self.win_fx_stamp != Some(stamp) {
+                if let Some(window) = frame.winit_window() {
+                    crate::win_effect::apply(window, &self.config);
+                    self.win_fx_stamp = Some(stamp);
+                }
+            }
+        }
         self.workspace.term_spawn = crate::config::TermSpawnOpts::from(&self.config);
 
         if handle_shortcuts(

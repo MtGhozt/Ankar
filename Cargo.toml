@@ -32,6 +32,8 @@ syntect = { version = "5", default-features = false, features = ["default-fancy"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 jiff = "1"
+# Same version as eframe; HWND + DWM backdrop on the live window.
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 # Already in the tree (alacritty_terminal, eframe): the Toolhelp32 process snapshot.
 [target.'cfg(windows)'.build-dependencies]

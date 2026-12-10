@@ -212,7 +212,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Settings (title-bar gear or Ctrl+,): full-page under the tab bar (sidebar hidden). Left nav
   categories; Appearance wires preview, accent swatches, monospace font picker, font size, line
   height, cursor shape/blink, padding, default sidebar width, dim/focus-on-hover, UI animations
-  (On/Reduced), and language — `window_opacity` / `window_backdrop` save only until step 4.
+  (On/Reduced), language, and window opacity (70–100 % layered alpha) / backdrop (None, Mica,
+  Acrylic via DWM on Windows).
   Keyboard tab lists every app chord (filterable). Other tabs still partial. Language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
