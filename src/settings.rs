@@ -4,7 +4,7 @@
 mod settings_pages;
 
 use crate::config::{Config, CtrlTabBehavior, CursorShapePref, UiAnimations, WindowBackdrop};
-use crate::term_fonts::monospace_font_names;
+use crate::term_fonts::installed_fonts;
 use crate::dotmatrix;
 use crate::i18n::{self, t, Key, Language};
 use crate::settings_controls as ctl;
@@ -491,19 +491,23 @@ impl SettingsModal {
             ctl::section_label(ui, t(lang, Key::SetSectionText));
         }
         if show(terminal_font) {
-            let fonts: Vec<String> = monospace_font_names().to_vec();
-            let current = if fonts.iter().any(|f| f.eq_ignore_ascii_case(&config.terminal_font)) {
-                config.terminal_font.clone()
-            } else {
-                fonts.first().cloned().unwrap_or_else(|| "Hack".into())
-            };
+            let fonts = installed_fonts();
+            let current = config.terminal_font.clone();
             ctl::row(ui, terminal_font, t(lang, Key::SetTerminalFontSub), |ui| {
                 let force = self.shot_force_select == Some("term_font");
-                if let Some(i) = ctl::select(ui, "term_font", &current, &fonts, force) {
-                    if let Some(name) = fonts.get(i) {
-                        config.terminal_font.clone_from(name);
-                        self.dirty = true;
-                    }
+                if let Some(name) = ctl::font_select(
+                    ui,
+                    "term_font",
+                    &current,
+                    &fonts.mono,
+                    &fonts.other,
+                    t(lang, Key::SetFontMono),
+                    t(lang, Key::SetFontOther),
+                    t(lang, Key::SetFontSearch),
+                    force,
+                ) {
+                    config.terminal_font = name;
+                    self.dirty = true;
                 }
             });
         }

@@ -1,6 +1,6 @@
 //! Settings controls: black fill, 1 px #262626, #181818 only for hover or selected.
 
-use crate::ui_theme::{self, Icon, BORDER, NEEDS, TEXT, TEXT_MUTED};
+use crate::ui_theme::{self, Icon, BORDER, NEEDS, SURFACE_2, TEXT, TEXT_MUTED};
 use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 const CTRL_H: f32 = 28.0;
@@ -178,6 +178,230 @@ pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_op
     ui.data_mut(|d| d.insert_temp(popup_id, open));
     picked
 }
+
+const FONT_MENU_W: f32 = 220.0;
+const FONT_POPUP_MAX: f32 = 300.0;
+const FONT_ROW_H: f32 = 24.0;
+
+/// Compact searchable family list. Returns the chosen family name.
+#[allow(clippy::too_many_arguments)]
+pub fn font_select(
+    ui: &mut Ui,
+    id: &str,
+    current: &str,
+    mono: &[String],
+    other: &[String],
+    mono_label: &str,
+    other_label: &str,
+    search_hint: &str,
+    force_open: bool,
+) -> Option<String> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(FONT_MENU_W, CTRL_H), Sense::click());
+    hand(ui, &resp);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    outline(ui, rect, RADIUS);
+    let style = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(current.to_string(), style, TEXT);
+    let text_clip = rect.with_max_x(rect.right() - 22.0);
+    ui.painter().with_clip_rect(text_clip).galley(
+        egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    let ig = icon_galley(ui, Icon::ChevronDown, 14.0, TEXT_MUTED);
+    ui.painter().galley(egui::pos2(rect.right() - 18.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
+
+    let popup_id = ui.make_persistent_id(id);
+    let mut open = ui.data(|d| d.get_temp::<bool>(popup_id).unwrap_or(false));
+    let was_open = open;
+    if force_open {
+        open = true;
+    } else if resp.clicked() {
+        open = !open;
+    }
+    let just_opened = open && !was_open;
+    let mut picked = None;
+    if open {
+        let q_id = popup_id.with("q");
+        let hi_id = popup_id.with("hi");
+        let search_id = popup_id.with("search");
+        let mut query = ui.data(|d| d.get_temp::<String>(q_id).unwrap_or_default());
+        let mut hi = ui.data(|d| d.get_temp::<usize>(hi_id).unwrap_or(0));
+        let prev_query = query.clone();
+        if just_opened {
+            query.clear();
+        }
+        let key_up = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+        let key_down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+        let key_enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let escape = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        ui.memory_mut(|m| m.request_focus(search_id));
+
+        let screen = ui.ctx().viewport_rect();
+        let below = screen.bottom() - rect.bottom() - 4.0;
+        let above = rect.top() - screen.top() - 4.0;
+        let up = below < FONT_POPUP_MAX + 24.0 && above > below;
+        let room = (if up { above } else { below }).clamp(120.0, FONT_POPUP_MAX) - 8.0;
+        let (pos, pivot) = if up {
+            (rect.left_top(), egui::Align2::LEFT_BOTTOM)
+        } else {
+            (rect.left_bottom(), egui::Align2::LEFT_TOP)
+        };
+        let shown = egui::Area::new(popup_id.with("menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::BLACK)
+                    .stroke(Stroke::new(ui_theme::STROKE, BORDER))
+                    .corner_radius(CornerRadius::same(RADIUS))
+                    .inner_margin(4)
+                    .show(ui, |ui| {
+                        ui.set_max_height(room);
+                        ui.set_min_width(FONT_MENU_W - 8.0);
+                        ui.set_width(FONT_MENU_W - 8.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        font_search(ui, &mut query, search_hint, search_id);
+                        ui.add_space(4.0);
+                        let list_max = (ui.available_height() - 4.0).max(48.0);
+                        let q = query.trim().to_lowercase();
+                        let mut faces: Vec<&str> = Vec::new();
+                        let mut rows: Vec<FontRow<'_>> = Vec::new();
+                        push_font_group(&mut rows, &mut faces, mono_label, mono, &q);
+                        push_font_group(&mut rows, &mut faces, other_label, other, &q);
+                        if just_opened {
+                            hi = faces.iter().position(|n| n.eq_ignore_ascii_case(current)).unwrap_or(0);
+                        } else if query != prev_query {
+                            hi = 0;
+                        }
+                        if key_down {
+                            hi = hi.saturating_add(1);
+                        }
+                        if key_up {
+                            hi = hi.saturating_sub(1);
+                        }
+                        if !faces.is_empty() {
+                            hi = hi.min(faces.len() - 1);
+                        }
+                        let pointer = ui.input(|i| i.pointer.delta().length() > 0.0);
+                        let mut clicked = None;
+                        egui::ScrollArea::vertical().max_height(list_max).auto_shrink([false, true]).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let mut face_i = 0usize;
+                            for row in &rows {
+                                match row {
+                                    FontRow::Head(label) => {
+                                        ui.add_space(4.0);
+                                        ui.label(RichText::new(*label).size(ui_theme::SIZE_SUB).color(TEXT_MUTED));
+                                    }
+                                    FontRow::Face(name) => {
+                                        let i = face_i;
+                                        face_i += 1;
+                                        let on = i == hi;
+                                        let hit = font_row(ui, name, on, name.eq_ignore_ascii_case(current));
+                                        if hit.hovered() && pointer && !key_up && !key_down {
+                                            hi = i;
+                                        }
+                                        if hit.clicked() {
+                                            clicked = Some((*name).to_string());
+                                        }
+                                        if on && (key_up || key_down || just_opened) {
+                                            ui.scroll_to_rect(hit.rect, Some(egui::Align::Center));
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                        if clicked.is_none() && key_enter {
+                            clicked = faces.get(hi).map(|n| (*n).to_string());
+                        }
+                        clicked
+                    })
+                    .inner
+            });
+        picked = shown.inner;
+        let outside = ui.input(|i| i.pointer.any_click())
+            && !resp.clicked()
+            && !shown.response.rect.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()));
+        if picked.is_some() || outside || escape {
+            open = false;
+        }
+        if force_open {
+            open = true;
+        }
+        ui.data_mut(|d| {
+            d.insert_temp(q_id, query);
+            d.insert_temp(hi_id, hi);
+        });
+    }
+    ui.data_mut(|d| d.insert_temp(popup_id, open));
+    picked
+}
+
+enum FontRow<'a> {
+    Head(&'a str),
+    Face(&'a str),
+}
+
+fn push_font_group<'a>(rows: &mut Vec<FontRow<'a>>, faces: &mut Vec<&'a str>, label: &'a str, names: &'a [String], q: &str) {
+    let mut added = false;
+    for name in names {
+        if q.is_empty() || name.to_lowercase().contains(q) {
+            if !added {
+                rows.push(FontRow::Head(label));
+                added = true;
+            }
+            rows.push(FontRow::Face(name));
+            faces.push(name);
+        }
+    }
+}
+
+fn font_search(ui: &mut Ui, text: &mut String, hint: &str, id: egui::Id) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), CTRL_H), Sense::hover());
+    outline(ui, rect, ui_theme::RADIUS_PILL);
+    let ig = icon_galley(ui, Icon::Search, 14.0, TEXT_MUTED);
+    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
+    let edit = Rect::from_min_max(
+        egui::pos2(rect.left() + 28.0, rect.center().y - 10.0),
+        egui::pos2(rect.right() - 8.0, rect.center().y + 10.0),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new().max_rect(edit).layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.add(
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .hint_text(RichText::new(hint).color(TEXT_MUTED))
+            .frame(egui::Frame::NONE)
+            .desired_width(edit.width()),
+    );
+}
+
+fn font_row(ui: &mut Ui, name: &str, highlighted: bool, checked: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), FONT_ROW_H), Sense::click());
+    if highlighted || resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), SURFACE_2);
+    }
+    let text_right = if checked { rect.right() - 18.0 } else { rect.right() - 6.0 };
+    let clip = rect.with_max_x(text_right);
+    let galley = ui.painter().layout_no_wrap(name.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
+    ui.painter().with_clip_rect(clip).galley(
+        egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    if checked {
+        let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+        let stroke = Stroke::new(1.5, TEXT);
+        ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y), egui::pos2(c.x - 1.0, c.y + 3.0)], stroke);
+        ui.painter().line_segment([egui::pos2(c.x - 1.0, c.y + 3.0), egui::pos2(c.x + 4.0, c.y - 3.0)], stroke);
+    }
+    hand(ui, &resp);
+    resp
+}
+
 pub fn underline_text(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     let resp = ui.add(egui::TextEdit::singleline(text).hint_text(hint).frame(egui::Frame::NONE).desired_width(160.0));
     ui.painter().hline(resp.rect.x_range(), resp.rect.bottom(), Stroke::new(1.0, BORDER));

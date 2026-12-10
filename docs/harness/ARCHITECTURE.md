@@ -152,3 +152,4 @@ cwd of every tab each frame, and the group follows.
 See `docs/ram.md` (2026-12-06 baseline: Home 80.5, 1 tab 83.6, 3 tabs 96.3 private MB, exe
 12.1 MiB; idle ~0.8% of one core). Main costs: egui/glow base, scrollback grids (default 2000
 lines), syntect per viewer open (syntax set freed after the coloured lines are kept).
+The terminal font list is GDI family names plus registry paths; only the selected face is read into egui.

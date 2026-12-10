@@ -22,7 +22,7 @@ Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
 | C4 | Search placeholders cut off | `before-settings-appearance-es.png` | `after-settings-appearance-en.png` | fixed in code | Search pill hints/icons vertically centered. Not verified by eye. |
 | C5 | Settings header scroll overlap | `before-settings-appearance-es.png` | `after-settings-appearance-en.png` | fixed in code | Scroll clipped below title/subtitle/reset. Not verified by eye. |
 | C6 | Word separators subtitle | `before-settings-terminal-es.png` | `after-settings-terminal-en.png` | fixed in code | Localized example subtitle on Terminal row. Not verified by eye. |
-| FP1 | Font picker huge file-name list | `before-font-picker-es.png` | | reproduced | Terminal font dropdown extent. |
+| FP1 | Font picker huge file-name list | `before-font-picker-es.png` | `after-font-picker.png`, `after-font-picker-es.png` | fixed in code | Family names, search, Monospace/Monoespaciada, Hack checked. Other sits further down the scroll. |
 | S1 | Filter label vertical drop inconsistency | `before-terminal-sidebar-es.png` | | reproduced | Filter chips row vs **Buscar agentes**. |
 | S2 | Sessions / Files morph animation | | | blocked | No `--sidebar-view` capture flag. |
 | S3 | Files icon centering | | | blocked | Files view not opened in screenshot mode. |

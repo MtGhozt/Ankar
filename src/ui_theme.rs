@@ -188,18 +188,16 @@ pub fn ensure_terminal_font(ctx: &Context, family: &str) {
         ctx.set_fonts(fonts);
         return;
     }
-    if let Some(path) = crate::term_fonts::resolve_font_file(family) {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "AnkarTerm".to_owned(),
-                Arc::new(FontData::from_owned(bytes)),
-            );
-            fonts
-                .families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .insert(0, "AnkarTerm".into());
-        }
+    if let Some(bytes) = crate::term_fonts::load_face_bytes(family) {
+        fonts.font_data.insert(
+            "AnkarTerm".to_owned(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
+        fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default()
+            .insert(0, "AnkarTerm".into());
     }
     ctx.set_fonts(fonts);
 }

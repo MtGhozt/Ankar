@@ -30,7 +30,7 @@ The pane is one scrolling column (right split), not the mockup's left nav. Two c
 
 | Item | Today | Config | New home | Note |
 |---|---|---|---|---|
-| Terminal font | Select of installed monospace fonts (`%WINDIR%\\Fonts`, TTF fixed-pitch flag). | `terminal_font` (default Hack) | Appearance → Terminal font | Loads into egui monospace on change. |
+| Terminal font | Searchable family list (GDI names, monospace then other). | `terminal_font` (default Hack) | Appearance → Terminal font | Only the selected face is loaded into egui. |
 | Font size | Slider 8–32 px; Ctrl+= / Ctrl+- / Ctrl+0. | `font_size` (default 12) | Appearance → Font size | Preview and grid use live value. |
 | Accent | Swatches White / Blue / Sand / Gray. | `accent` (default `#EDEDED`) | Appearance → Accent color | Red rejected; cursor tint and focus ring follow accent. |
 | Line height | Slider 1.0–2.0. | `line_height` (default 1.2) | Appearance → Line height | Multiplies terminal row height. |

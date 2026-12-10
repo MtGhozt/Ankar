@@ -213,7 +213,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   **200 px** left nav — dot-matrix **SETTINGS**, **Search settings** (jumps to matching rows),
   seven categories (Appearance, Terminal, Sessions & Sidebar, Notifications, Keyboard, Files,
   Updates & About). ~**84** configurable rows across categories (plus per-launcher enable toggles).
-  Appearance: live terminal **Preview**, accent swatches, monospace font select, font size / line
+  Appearance: live terminal **Preview**, accent swatches, searchable font-family picker (monospace families first, then other; only the selected face is loaded), font size / line
   height sliders, cursor shape + blink, terminal padding, default sidebar width, dim inactive panes,
   focus pane on hover, UI animations (On/Reduced), language, window opacity (**70–100 %** layered
   alpha) and backdrop (None / Mica / Acrylic via DWM). Terminal: default profile, startup and new-tab

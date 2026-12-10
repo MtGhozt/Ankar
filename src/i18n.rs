@@ -364,6 +364,9 @@ pub enum Key {
     SetNavFiles,
     SetPinnedProjectsSub,
     SetCollapsedGroupsSub,
+    SetFontMono,
+    SetFontOther,
+    SetFontSearch,
 }
 
 #[cfg(test)]
@@ -688,6 +691,9 @@ const ALL: &[Key] = &[
     Key::SetNavFiles,
     Key::SetPinnedProjectsSub,
     Key::SetCollapsedGroupsSub,
+    Key::SetFontMono,
+    Key::SetFontOther,
+    Key::SetFontSearch,
 ];
 
 impl Key {
@@ -972,7 +978,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::SetAccentColor => ("Accent color", "Color de acento"),
         Key::SetAccentColorSub => ("Focus rings, selection and cursor tint. Red stays reserved for needs you.", "Anillos de foco, selección y tinte del cursor. El rojo queda reservado para necesita tu atención."),
         Key::SetSectionText => ("Text", "Texto"),
-        Key::SetTerminalFontSub => ("Monospace font used in terminal panes.", "Fuente monoespaciada en paneles del terminal."),
+        Key::SetTerminalFontSub => ("Font used in terminal panes.", "Fuente de los paneles del terminal."),
+        Key::SetFontMono => ("Monospace", "Monoespaciada"),
+        Key::SetFontOther => ("Other", "Otras"),
+        Key::SetFontSearch => ("Search fonts", "Buscar fuentes"),
         Key::SetLineHeight => ("Line height", "Altura de línea"),
         Key::SetLineHeightSub => ("Space between terminal rows.", "Espacio entre filas del terminal."),
         Key::SetFontSizeSub => ("Also Ctrl+= / Ctrl+- / Ctrl+0.", "También Ctrl+= / Ctrl+- / Ctrl+0."),
