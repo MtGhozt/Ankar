@@ -104,7 +104,7 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 
 | File | Writer | Notes |
 |---|---|---|
-| `%APPDATA%\ankar\config.toml` (release) or `%APPDATA%\Ankar-dev\config.toml` (debug) | `Config::save` | temp file then rename; parse error keeps the file. `[shortcuts]` is only overridden chords (`shortcuts.rs` keymap); `ctrl_tab_behavior` is `next_previous` or `most_recent` |
+| `%APPDATA%\ankar\config.toml` (release) or `%APPDATA%\Ankar-dev\config.toml` (debug); override with `ANKAR_CONFIG_DIR` | `Config::save` | temp file then rename; parse error keeps the file. `[shortcuts]` is only overridden chords (`shortcuts.rs` keymap); `ctrl_tab_behavior` is `next_previous` or `most_recent` |
 | same folder `sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit; Home is not stored |
 | same folder `window.json` | `persist::save_window` | outer position and inner size in physical pixels, scale, maximized; written on exit |
 | same folder `ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
@@ -152,4 +152,4 @@ cwd of every tab each frame, and the group follows.
 See `docs/ram.md` (2026-12-06 baseline: Home 80.5, 1 tab 83.6, 3 tabs 96.3 private MB, exe
 12.1 MiB; idle ~0.8% of one core). Main costs: egui/glow base, scrollback grids (default 2000
 lines), syntect per viewer open (syntax set freed after the coloured lines are kept).
-The terminal font list is GDI family names plus registry paths; only the selected face is read into egui.
+`term_fonts.rs` lists GDI family names (monospace first) and reads bytes only for the selected face into egui. Dev `--screenshot` in `main.rs` (`--page`, `--lang`, `--open-menu`, `--sidebar-view`, `--demo-tabs`) exits after two frames without autosave (`docs/harness/screenshots.md`).

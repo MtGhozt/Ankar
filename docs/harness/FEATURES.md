@@ -188,8 +188,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Prompt 50–51 identity: surfaces at rest are `#000` with 1 px `#262626` outlines; `#181818` only while hovered or selected (`settings_controls`, segmented sidebar filters, Home cards/launchers, menu rows, Settings nav/segments). Popups and context menus use black chrome; UI motion is ~120–250 ms ease-out and requests repaints only while running (`docs/harness/DESIGN.md` anatomy + settings kit).
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
   **ANKAR** and a `#111` pill track sized to the tab cluster (active tab
-  `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is
-  red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
+  `#EDEDED` / black text, width **96–220** px by title); truncated titles ellipsis then marquee on
+  hover; tab focus ring on keyboard tab nav only; monochrome tab logos darken on the selected pill;
+  close caption hover is red (`NEEDS`); 1 px `#262626` outline round the window (not when maximized).
 - Sessions sidebar: flush `#000` column (same as the window), 1 px `#262626` against the pane (width 220–420). No full-width rule under the title bar or above the shell footer.
   Dot-matrix SESSIONS/FILES title, then a Sessions/Files pill (`>_` and file icons) and a round hide toggle. New session is a full-width outline
   pill (plus, chord hint, folder and chevron open the directory picker). Underline search. Filter pills
@@ -231,7 +232,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Next/previous vs Most recent. Overrides live in `config.toml` `[shortcuts]`; `Keymap` blocks rebound
   chords from the PTY. Ctrl+Click is listed and not rebindable. Settings chrome follows
   `docs/harness/DESIGN.md`; inventory and mockup checklist in `docs/settings.md`. Screenshots:
-  `ankar.exe --screenshot` (`docs/harness/screenshots.md`). Update pill / **Update & Restart** flow
+  `ankar.exe --screenshot` (`--lang`, `--open-menu`, `--sidebar-view`, `--demo-tabs`; `docs/harness/screenshots.md`).
+  Isolated RAM/screenshot runs: `ANKAR_CONFIG_DIR` (not `APPDATA` alone). Update pill / **Update & Restart** flow
   unchanged (GitHub check, SHA-256 installer, `/S /RELAUNCH`). User-facing settings strings follow
   English / Español (`language` in config); keycap labels stay literal.
 - Command palette (Ctrl+K or Ctrl+Shift+K): black popup chrome (`#000`, 1 px `#262626`, 10 px radius, 28 px

@@ -144,3 +144,9 @@ Every UI step ends with a screenshot compared to the mockup (`docs/harness/scree
 A RAM run set `APPDATA` to a temp folder and still opened the real `sessions.json` (known-folder roaming ignores that variable), then autosave wrote an extra tab into it.
 
 Set `ANKAR_CONFIG_DIR` to a temp `ankar` directory. Do not point a measurement at `%APPDATA%\ankar`.
+
+## 2026-12-10 — A fix is verified in the running app, not in a helper test
+
+Prompt 52 step 1 chased a Prompt 50 helper-test narrative for the missing session menu. In the real window the popup id was open; the bug was egui's sizing pass growing `Popup` to the window width so clicks missed the rows (`Popup::width(180)`).
+
+Ship UI fixes only after `--screenshot` or a manual run shows the reported symptom gone. Headless widget tests guard regressions; they do not replace verifying the running app.

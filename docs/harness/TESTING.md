@@ -87,7 +87,8 @@ Use these, and say in the report what was not verified by eye:
 ## Debug-only helpers
 
 - **App data:** debug builds read and write `%APPDATA%\Ankar-dev` (config, sessions, logs,
-  `update.json`); release uses `%APPDATA%\ankar`. The tab bar shows a **DEV** label in debug.
+  `update.json`); release uses `%APPDATA%\ankar`. Override both with `ANKAR_CONFIG_DIR` for RAM
+  baselines and `--screenshot` (known-folder roaming ignores `APPDATA`). The tab bar shows a **DEV** label in debug.
 - **Fake update version:** debug builds only — `$env:ANKAR_UPDATE_FAKE_VERSION="0.9.9"; cargo run`
   makes the update checker treat that semver as the latest release (UI/check paths without GitHub).
 

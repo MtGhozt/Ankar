@@ -68,6 +68,10 @@ Open work, most important first. Remove items when done (and add them to FEATURE
   bell icon, edge spacing. `docs/sidebar.md` checklist; `docs/ram.md` § prompt 48 idle 3-tab
   reading. Not verified by eye.
 
+## Done (prompt 52 — polish)
+
+Session menu, Settings navigation/close, chrome popups, agent tab revert, i18n settings, toggles/segments/key caps, font picker (`term_fonts`), sidebar filters/morph/stats/cog, tab focus and widths, Git Bash profile, RAM with `ANKAR_CONFIG_DIR`. Checklist and shots: `docs/polish-52.md`, `docs/harness/shots/52/`.
+
 ## Done (prompt 43 — idle CPU / RAM / links)
 
 - Unfocused and minimized idle CPU ~0% (job completion port, no idle repaint timer;

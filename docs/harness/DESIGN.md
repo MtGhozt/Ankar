@@ -32,7 +32,7 @@ Shared pattern: **outline track** (1 px `BORDER`, 8–12 px corner radius), **bl
 
 | Where | Module | Notes |
 |---|---|---|
-| Settings (cursor shape, scroll bar, range pills, …) | `settings_controls::segmented` | 28 px tall, 8 px outer radius, 6 px inner segment radius, 2 px inner margin |
+| Settings (cursor shape, scroll bar, range pills, …) | `settings_controls::segmented` | **~26 px** tall; 8 px outer radius; **~10 px** inner segment pad; `#181818` selected thumb |
 | Sidebar Sessions / Files | `sidebar.rs` | Pill track; icon + label; scales down when narrow |
 | Sidebar session filters (All / Waiting / …) | `sidebar.rs` | Equal-width segments; label + count; status marks in the label row |
 
@@ -57,7 +57,7 @@ Full-page under the tab bar: the sessions sidebar hides while Settings is open (
 | Page column | `settings_content_panel`; min **420 px** wide | Category title, one-line subtitle, **Reset section** outline pill (top right on category pages; **Reset all** on Keyboard) |
 | Scroll body | Thin floating scroll bar | Dim **uppercase** section labels; rows separated by 1 px `BORDER` hairlines |
 
-Selected nav item: `SURFACE_2` pill. Page background stays `BG`. Esc cancels an in-progress shortcut rebind; it does not close Settings (gear / Ctrl+, toggles the page). Global search in the nav jumps to the first matching row label.
+Selected nav item: `SURFACE_2` pill. Page background stays `BG`. **Close X** (same as Stats) and **Esc** close Settings unless a shortcut rebind or select popup is open; **Home** in the tab bar also closes Settings that frame. Esc still cancels an in-progress rebind. Global search in the nav jumps to the first matching row label.
 
 Categories map to `settings/<leaf>` for screenshots (`docs/harness/screenshots.md`): appearance, terminal, sessions, notifications, keyboard (`shortcuts` alias), files, updates.
 
@@ -68,13 +68,13 @@ Shared kit for every settings row: title left, optional muted subtitle, control 
 | Control | Size / radius | Notes |
 |---|---|---|
 | `row` | **40 px** (no subtitle) / **52 px** (with subtitle) | Hairline under each row |
-| `segmented` | **28 px** tall; outer **8 px**, inner segment **6 px**, **2 px** margin | Same thumb pattern as global segmented table |
-| `toggle` | **36×20 px**; knob **7 px** | Outline track; knob `TEXT` when on |
+| `segmented` | **~26 px** tall (`SEG_H`); outer **8 px**; **~10 px** inner segment pad | Same thumb pattern as global segmented table |
+| `toggle` | **36×20 px**; knob **6 px** radius | **ON:** `#EDEDED` track, black knob. **OFF:** black track, 1 px `#262626`, `#4A4A4A` knob. **150 ms** slide |
+| `select` / outline controls | **~28 px** tall | `select` **140×28**; search pill and outline buttons match `CTRL_H` |
 | `slider` | **120×18 px** track; value label right | 1 px track + **6 px** knob |
-| `select` | **140×28 px**; radius **8 px** | Chevron; popup list matches menu chrome |
 | `search_pill` / nav search | **28 px** tall; `RADIUS_PILL` | Search icon inset; optional tail count (e.g. **24 shortcuts**) |
 | `swatches` | **22 px** circles | Selected swatch gets white ring |
-| `key_cap` | radius **4 px** | Keyboard table chips |
+| `key_cap` | **20 px** tall, min **22 px** wide, **4 px** gap, radius **4 px** | Mono keyboard table chips |
 | `outline_button` | `RADIUS_PILL` | Icon left of label (Reset section / Reset all) |
 | `underline_text` | ~**160 px** | Files ignore pattern; 1 px bottom line |
 | `danger_text` | — | **Reset all settings** (red, confirm) on Updates |
@@ -130,7 +130,7 @@ Short controls use `RADIUS_PILL` where they read as capsules.
 
 Filter pills in the sidebar use the segmented pattern above (not separate outline chips).
 
-Title tabs are width-to-title pills (`TAB_PILL_MIN` 140 … `TAB_PILL_MAX` 220) in one centered `#111` track sized to the tab cluster; truncated titles ellipsis, then marquee on hover; **+** inside the track.
+Title tabs are width-to-title pills (`TAB_PILL_MIN` **96** … `TAB_PILL_MAX` 220) in one centered `#111` track sized to the tab cluster; truncated titles ellipsis, then marquee on hover; **+** inside the track. Tab focus ring uses `paint_focus_if_tab_nav` (keyboard Tab only — pointer clicks do not show the ring). Selected pill: black title text; monochrome tab logos tint `#262626` on the light pill.
 
 ## Title-bar anatomy
 
@@ -142,7 +142,7 @@ Centre: cluster-sized `#111` tab track and pills (see **Pills**). Right: changes
 
 The column is flush to the window (`#000` / `SIDEBAR_BG`), width **220–420** px (persisted). **1 px** `BORDER` on the right edge against the pane only.
 
-- **Title:** dot-matrix **SESSIONS** or **FILES** (UI language, uppercased); switching cross-fades **200 ms**, repaints only during the fade.
+- **Title:** dot-matrix **SESSIONS** or **FILES** (UI language, uppercased); switching plays a **250 ms** dot-matrix morph (**Reduced** UI animations keeps a **200 ms** cross-fade); repaints only while animating.
 - **Switch:** segmented Sessions / Files (see above) and a black circle hide control.
 - **New session:** full-width outline pill; folder segment opens the directory picker.
 - **Search:** underline field; filter segmented row (All / Waiting / Working / Idle).
