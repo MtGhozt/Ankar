@@ -174,7 +174,7 @@ fn restore_spawn_plan(active: usize, tab_count: usize) -> (Vec<usize>, Vec<usize
 pub fn load_workspace(
     ctx: &Context,
     profiles: &[ShellProfile],
-    scrollback_lines: usize,
+    term_spawn: &crate::config::TermSpawnOpts,
 ) -> anyhow::Result<LoadedWorkspace> {
     let path = crate::config::Config::sessions_path()?;
     if !path.exists() {
@@ -206,7 +206,7 @@ pub fn load_workspace(
     let mut tabs = Vec::with_capacity(built.len());
     for (i, (st, (mut tab, panes))) in saved.tabs.iter().zip(built).enumerate() {
         if i == active {
-            spawn_panes(ctx, &mut tab.sessions, &panes, scrollback_lines);
+            spawn_panes(ctx, &mut tab.sessions, &panes, term_spawn);
             tab.focused_pane = restored_focus(st.focused_pane, &tab.layout, &tab.sessions);
         } else {
             for pane in panes {
@@ -399,7 +399,7 @@ fn spawn_panes(
     ctx: &Context,
     sessions: &mut HashMap<u64, TerminalSession>,
     panes: &[PaneSpec],
-    scrollback_lines: usize,
+    term_spawn: &crate::config::TermSpawnOpts,
 ) {
     for pane in panes {
         let cwd = shell::spawn_cwd_for_program(&pane.program, pane.cwd.clone());
@@ -409,7 +409,10 @@ fn spawn_panes(
             &pane.program,
             &pane.args,
             cwd,
-            scrollback_lines,
+            term_spawn.scrollback_lines,
+            term_spawn.cursor_shape,
+            term_spawn.cursor_blink,
+            &term_spawn.accent,
         ) {
             Ok(session) => {
                 sessions.insert(pane.pane_id, session);

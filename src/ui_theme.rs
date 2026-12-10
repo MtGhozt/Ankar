@@ -128,6 +128,9 @@ static ADVANCE_BITS: AtomicU32 = AtomicU32::new((HACK_ADVANCE / HACK_UPEM * TERM
 static ASCENT_BITS: AtomicU32 = AtomicU32::new((HACK_ASCENT / HACK_UPEM * TERM_FONT_SIZE).to_bits());
 static DESCENT_BITS: AtomicU32 = AtomicU32::new((HACK_DESCENT / HACK_UPEM * TERM_FONT_SIZE).to_bits());
 static GAP_BITS: AtomicU32 = AtomicU32::new(0.0f32.to_bits());
+static LINE_HEIGHT_BITS: AtomicU32 = AtomicU32::new(1.2f32.to_bits());
+static PANE_PAD_BITS: AtomicU32 = AtomicU32::new(PANE_PAD_X.to_bits());
+static RUNTIME_ACCENT: std::sync::Mutex<Color32> = std::sync::Mutex::new(TEXT);
 static PPP_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static DESIGN: OnceLock<DesignMetrics> = OnceLock::new();
 
@@ -137,6 +140,68 @@ pub fn set_term_font_size(size: f32) {
 
 pub fn term_font_size() -> f32 {
     f32::from_bits(TERM_FONT_BITS.load(Ordering::Relaxed))
+}
+
+pub fn set_line_height(mult: f32) {
+    LINE_HEIGHT_BITS.store(mult.clamp(1.0, 2.0).to_bits(), Ordering::Relaxed);
+}
+
+pub fn line_height() -> f32 {
+    f32::from_bits(LINE_HEIGHT_BITS.load(Ordering::Relaxed)).max(1.0)
+}
+
+pub fn set_pane_pad_x(px: f32) {
+    PANE_PAD_BITS.store(px.clamp(0.0, 24.0).to_bits(), Ordering::Relaxed);
+}
+
+pub fn pane_pad_x() -> f32 {
+    f32::from_bits(PANE_PAD_BITS.load(Ordering::Relaxed))
+}
+
+pub fn set_accent_hex(hex: &str) {
+    let c = parse_hex_color(hex).unwrap_or(TEXT);
+    if let Ok(mut g) = RUNTIME_ACCENT.lock() {
+        *g = c;
+    }
+}
+
+pub fn accent_color() -> Color32 {
+    RUNTIME_ACCENT.lock().map(|g| *g).unwrap_or(TEXT)
+}
+
+pub fn accent_cursor() -> Color32 {
+    accent_color()
+}
+
+/// Load the chosen monospace face into egui when it changes (Hack keeps the bundled default).
+pub fn ensure_terminal_font(ctx: &Context, family: &str) {
+    use std::sync::Mutex;
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let family = family.trim();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == family {
+        return;
+    }
+    *last = family.to_string();
+    let mut fonts = font_definitions();
+    if family.eq_ignore_ascii_case("Hack") {
+        ctx.set_fonts(fonts);
+        return;
+    }
+    if let Some(path) = crate::term_fonts::resolve_font_file(family) {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "AnkarTerm".to_owned(),
+                Arc::new(FontData::from_owned(bytes)),
+            );
+            fonts
+                .families
+                .entry(FontFamily::Monospace)
+                .or_default()
+                .insert(0, "AnkarTerm".into());
+        }
+    }
+    ctx.set_fonts(fonts);
 }
 
 /// Vertical metrics of one face, in font design units. `descent` is positive.
@@ -170,7 +235,7 @@ pub fn cell_size_px(metrics: FontLineMetrics, dpi: f32) -> (f32, f32) {
     let dpi = if dpi.is_finite() && dpi > 0.0 { dpi } else { 1.0 };
     let width = metrics.advance;
     // Line gap is egui/font leading, not part of the cell. Do not invent 1.2 em.
-    let height = ((metrics.ascent + metrics.descent) * dpi).round().max(1.0) / dpi;
+    let height = ((metrics.ascent + metrics.descent) * line_height() * dpi).round().max(1.0) / dpi;
     (width, height)
 }
 
@@ -694,6 +759,9 @@ pub fn ankar_menu_style(style: &mut Style) {
 
 /// Hover fill, 0..1 over 100 ms. Settled values do not request a repaint.
 pub fn hover_fade(ctx: &Context, id: Id, on: bool) -> f32 {
+    if motion::reduced_motion() {
+        return if on { 1.0 } else { 0.0 };
+    }
     ctx.animate_bool_with_time_and_easing(id, on, 0.10, motion::ease_out_cubic)
 }
 
@@ -715,7 +783,11 @@ pub fn apply_popup_open_anim(ui: &mut Ui, anim_id: Id) {
         ui.data_mut(|d| d.insert_temp(key, start));
     }
     let age = (now - start) as f32;
-    let t = (age / POPUP_OPEN_SEC).clamp(0.0, 1.0);
+    let t = if motion::reduced_motion() {
+        1.0
+    } else {
+        (age / POPUP_OPEN_SEC).clamp(0.0, 1.0)
+    };
     let ease = t * (2.0 - t);
     ui.multiply_opacity(ease);
     let slide = (1.0 - ease) * POPUP_SLIDE_PX;
@@ -832,7 +904,7 @@ pub fn paint_focus_ring(painter: &Painter, rect: Rect) {
     painter.rect_stroke(
         rect.expand(2.0),
         CornerRadius::same(RADIUS_INPUT),
-        Stroke::new(FOCUS_STROKE, TEXT),
+        Stroke::new(FOCUS_STROKE, accent_color()),
         egui::StrokeKind::Outside,
     );
 }
@@ -1210,6 +1282,7 @@ mod tests {
 
     #[test]
     fn hack_at_12px_scale_1_uses_the_font_line_not_an_extra_1_2() {
+        set_line_height(1.0);
         // Hack hhea (egui's line metrics): advance 1233, ascent 1901, descent 483, gap 0, upem 2048.
         let m = FontLineMetrics {
             advance: 1233.0 * 12.0 / 2048.0,
@@ -1244,6 +1317,7 @@ mod tests {
 
     #[test]
     fn hack_cell_uses_the_typo_box_and_shifts_the_galley_up_to_it() {
+        set_line_height(1.0);
         // Hack OS/2 typo is the em (1556+492=2048). hhea (1901+483) leaves empty space above caps.
         let (a, d) = pick_line_box(1901.0, 483.0, 1556.0, 492.0).unwrap();
         assert_eq!((a, d), (1556.0, 492.0));

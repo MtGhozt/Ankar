@@ -1,6 +1,7 @@
 //! Settings page. Full central area; the sessions sidebar hides while it is open.
 
-use crate::config::Config;
+use crate::config::{Config, CursorShapePref, UiAnimations, WindowBackdrop};
+use crate::term_fonts::monospace_font_names;
 use crate::dotmatrix;
 use crate::i18n::{self, t, Key, Language};
 use crate::settings_controls as ctl;
@@ -98,10 +99,9 @@ pub struct SettingsModal {
     section: Section,
     query: String,
     query_applied: String,
-    line_height: f32,
-    cursor_shape: usize,
     files_ignore: String,
     dirty: bool,
+    appearance_refresh: bool,
 }
 
 impl Default for SettingsModal {
@@ -113,10 +113,9 @@ impl Default for SettingsModal {
             section: Section::Appearance,
             query: String::new(),
             query_applied: String::new(),
-            line_height: 1.2,
-            cursor_shape: 0,
             files_ignore: String::new(),
             dirty: false,
+            appearance_refresh: false,
         }
     }
 }
@@ -137,6 +136,10 @@ pub(crate) fn draw_settings_header(ui: &mut Ui, width: f32, language: Language) 
 }
 
 impl SettingsModal {
+    pub fn take_appearance_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.appearance_refresh)
+    }
+
     pub fn toggle(&mut self) {
         if self.open {
             self.close();
@@ -293,10 +296,14 @@ impl SettingsModal {
                 };
             });
         if self.dirty && can_save {
+            let appearance = self.section == Section::Appearance;
             if let Err(e) = config.save() {
                 log::warn!("settings save failed: {e}");
             } else {
                 self.dirty = false;
+                if appearance {
+                    self.appearance_refresh = true;
+                }
             }
         }
         action
@@ -306,12 +313,19 @@ impl SettingsModal {
         match self.section {
             Section::Appearance => {
                 config.font_size = ui_theme::DEFAULT_TERM_FONT;
-                config.accent = "#0F8CEC".into();
-                self.line_height = 1.2;
-                self.cursor_shape = 0;
-                config.cursor_blink = true;
+                config.accent = "#EDEDED".into();
+                config.terminal_font = "Hack".into();
+                config.line_height = 1.2;
+                config.cursor_shape = CursorShapePref::Block;
+                config.cursor_blink = false;
+                config.terminal_padding = 12.0;
+                config.default_sidebar_width = 300.0;
+                config.sidebar_width = Config::clamp_sidebar_width(300.0);
                 config.dim_inactive_panes = true;
-                config.sidebar_width = Config::clamp_sidebar_width(309.33);
+                config.focus_pane_on_hover = false;
+                config.ui_animations = UiAnimations::On;
+                config.window_opacity = 100.0;
+                config.window_backdrop = WindowBackdrop::None;
                 self.dirty = true;
             }
             Section::Terminal => {
@@ -342,7 +356,7 @@ impl SettingsModal {
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
         if show("Preview") {
-            draw_preview(ui, config.font_size, self.line_height, self.cursor_shape);
+            draw_preview(ui, config);
         }
         if show("Accent color") {
             ctl::section_label(ui, "Color");
@@ -354,6 +368,7 @@ impl SettingsModal {
                 |ui| {
                     if let Some(id) = ctl::swatches(ui, &accent, &SWATCHES) {
                         config.accent = id.to_string();
+                        config.sanitize_accent();
                         self.dirty = true;
                     }
                 },
@@ -363,8 +378,19 @@ impl SettingsModal {
             ctl::section_label(ui, "Text");
         }
         if show("Terminal font") {
+            let fonts: Vec<String> = monospace_font_names().to_vec();
+            let current = if fonts.iter().any(|f| f.eq_ignore_ascii_case(&config.terminal_font)) {
+                config.terminal_font.clone()
+            } else {
+                fonts.first().cloned().unwrap_or_else(|| "Hack".into())
+            };
             ctl::row(ui, "Terminal font", "Monospace font used in terminal panes.", |ui| {
-                let _ = ctl::select(ui, "term_font", "Hack", &["Hack".to_string()]);
+                if let Some(i) = ctl::select(ui, "term_font", &current, &fonts) {
+                    if let Some(name) = fonts.get(i) {
+                        config.terminal_font.clone_from(name);
+                        self.dirty = true;
+                    }
+                }
             });
         }
         if show("Font size") {
@@ -378,8 +404,11 @@ impl SettingsModal {
         }
         if show("Line height") {
             ctl::row(ui, "Line height", "Space between terminal rows.", |ui| {
-                let text = format!("{:.2}", self.line_height);
-                let _ = ctl::slider(ui, &mut self.line_height, 1.0..=2.0, &text);
+                let text = format!("{:.2}", config.line_height);
+                if ctl::slider(ui, &mut config.line_height, 1.0..=2.0, &text) {
+                    config.line_height = Config::clamp_line_height(config.line_height);
+                    self.dirty = true;
+                }
             });
         }
         let blink_label = t(config.language, Key::BlinkingCursor);
@@ -390,8 +419,11 @@ impl SettingsModal {
         }
         if show("Cursor shape") {
             ctl::row(ui, "Cursor shape", "Used unless the program sets its own.", |ui| {
-                if let Some(i) = ctl::segmented(ui, &["Block", "Bar", "Underline"], self.cursor_shape) {
-                    self.cursor_shape = i;
+                if let Some(i) =
+                    ctl::segmented(ui, &["Block", "Bar", "Underline"], config.cursor_shape.segmented_index())
+                {
+                    config.cursor_shape = CursorShapePref::from_index(i);
+                    self.dirty = true;
                 }
             });
         }
@@ -402,14 +434,35 @@ impl SettingsModal {
                 }
             });
         }
-        if show("Default sidebar width") || show("Dim inactive panes") || show(language) {
+        let opacity_label = "Window opacity";
+        let backdrop_label = "Window backdrop";
+        if show("Terminal padding")
+            || show("Default sidebar width")
+            || show("Dim inactive panes")
+            || show("Focus pane on hover")
+            || show("UI animations")
+            || show(opacity_label)
+            || show(backdrop_label)
+            || show(language)
+        {
             ctl::section_label(ui, "Window & layout");
+        }
+        if show("Terminal padding") {
+            ctl::row(ui, "Terminal padding", "Inset before the first terminal column.", |ui| {
+                let text = format!("{:.0} px", config.terminal_padding);
+                if ctl::slider(ui, &mut config.terminal_padding, 0.0..=24.0, &text) {
+                    config.terminal_padding = Config::clamp_terminal_padding(config.terminal_padding);
+                    self.dirty = true;
+                }
+            });
         }
         if show("Default sidebar width") {
             ctl::row(ui, "Default sidebar width", "Width the sidebar opens with.", |ui| {
-                let text = format!("{:.0} px", config.sidebar_width);
-                if ctl::slider(ui, &mut config.sidebar_width, 180.0..=420.0, &text) {
-                    config.sidebar_width = Config::clamp_sidebar_width(config.sidebar_width);
+                let text = format!("{:.0} px", config.default_sidebar_width);
+                if ctl::slider(ui, &mut config.default_sidebar_width, 220.0..=480.0, &text) {
+                    config.default_sidebar_width =
+                        Config::clamp_sidebar_width(config.default_sidebar_width);
+                    config.sidebar_width = config.default_sidebar_width;
                     self.dirty = true;
                 }
             });
@@ -420,6 +473,71 @@ impl SettingsModal {
                     self.dirty = true;
                 }
             });
+        }
+        if show("Focus pane on hover") {
+            ctl::row(
+                ui,
+                "Focus pane on hover",
+                "Move keyboard focus when the pointer enters a split.",
+                |ui| {
+                    if ctl::toggle(ui, &mut config.focus_pane_on_hover) {
+                        self.dirty = true;
+                    }
+                },
+            );
+        }
+        if show("UI animations") {
+            let idx = match config.ui_animations {
+                UiAnimations::On => 0,
+                UiAnimations::Reduced => 1,
+            };
+            ctl::row(ui, "UI animations", "Panel slides, toasts and status dots.", |ui| {
+                if let Some(i) = ctl::segmented(ui, &["On", "Reduced"], idx) {
+                    config.ui_animations = if i == 1 {
+                        UiAnimations::Reduced
+                    } else {
+                        UiAnimations::On
+                    };
+                    self.dirty = true;
+                }
+            });
+        }
+        if show(opacity_label) {
+            ctl::row(
+                ui,
+                opacity_label,
+                "Saved now. Transparent window applies in the next settings step.",
+                |ui| {
+                    let text = format!("{:.0} %", config.window_opacity);
+                    if ctl::slider(ui, &mut config.window_opacity, 70.0..=100.0, &text) {
+                        config.window_opacity = Config::clamp_window_opacity(config.window_opacity);
+                        self.dirty = true;
+                    }
+                },
+            );
+        }
+        if show(backdrop_label) {
+            let current = match config.window_backdrop {
+                WindowBackdrop::None => "None",
+                WindowBackdrop::Mica => "Mica",
+                WindowBackdrop::Acrylic => "Acrylic",
+            };
+            let opts = ["None".into(), "Mica".into(), "Acrylic".into()];
+            ctl::row(
+                ui,
+                backdrop_label,
+                "Saved now. DWM backdrop applies in the next settings step.",
+                |ui| {
+                    if let Some(i) = ctl::select(ui, "win_backdrop", current, &opts) {
+                        config.window_backdrop = match i {
+                            1 => WindowBackdrop::Mica,
+                            2 => WindowBackdrop::Acrylic,
+                            _ => WindowBackdrop::None,
+                        };
+                        self.dirty = true;
+                    }
+                },
+            );
         }
         if show(language) {
             let current = i18n::endonym(config.language).to_string();
@@ -627,8 +745,13 @@ fn catalog(lang: Language) -> Vec<(Section, String)> {
         (Section::Appearance, "Line height".into()),
         (Section::Appearance, "Cursor shape".into()),
         (Section::Appearance, t(lang, Key::BlinkingCursor).into()),
+        (Section::Appearance, "Window opacity".into()),
+        (Section::Appearance, "Window backdrop".into()),
+        (Section::Appearance, "Terminal padding".into()),
         (Section::Appearance, "Default sidebar width".into()),
         (Section::Appearance, "Dim inactive panes".into()),
+        (Section::Appearance, "Focus pane on hover".into()),
+        (Section::Appearance, "UI animations".into()),
         (Section::Appearance, t(lang, Key::Language).into()),
         (Section::Terminal, t(lang, Key::DefaultProfile).into()),
         (Section::Terminal, t(lang, Key::ConfirmMultilinePaste).into()),
@@ -656,9 +779,18 @@ fn chord_text(lang: Language, chord: &str) -> &str {
     }
 }
 
-fn draw_preview(ui: &mut Ui, font_size: f32, line_height: f32, cursor: usize) {
-    let shape = ["block", "bar", "underline"][cursor.min(2)];
-    let caption = format!("Hack · {font_size:.0} px · line height {line_height:.1} · {shape} cursor");
+fn draw_preview(ui: &mut Ui, config: &Config) {
+    let shape = match config.cursor_shape {
+        CursorShapePref::Block => "block",
+        CursorShapePref::Bar => "bar",
+        CursorShapePref::Underline => "underline",
+    };
+    let accent =
+        ui_theme::parse_hex_color(&config.accent).unwrap_or(ui_theme::accent_color());
+    let caption = format!(
+        "{} · {:.0} px · line height {:.1} · {} cursor",
+        config.terminal_font, config.font_size, config.line_height, shape
+    );
     // Fixed height: a right-to-left layout inside the scroll area takes the remaining height.
     let w = ui.available_width();
     let label_h = 16.0;
@@ -688,15 +820,35 @@ fn draw_preview(ui: &mut Ui, font_size: f32, line_height: f32, cursor: usize) {
     let inner = box_rect.shrink(12.0);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     child.set_clip_rect(inner);
-    child.spacing_mut().item_spacing.y = 2.0;
-    let font = egui::TextStyle::Monospace.resolve(child.style());
-    for (text, color) in [
+    let gap = (config.font_size * (config.line_height - 1.0)).max(2.0);
+    child.spacing_mut().item_spacing.y = gap;
+    let font = egui::FontId::new(config.font_size, egui::FontFamily::Monospace);
+    let lines: [(&str, Color32); 4] = [
         ("PS C:\\Programacion\\Terminal> cargo build --release", TEXT),
         ("PS C:\\Programacion\\Terminal> git diff --stat src/ui/sidebar.rs", TEXT),
         ("+ 42  - 7   src/ui/sidebar.rs", Color32::from_rgb(0x3D, 0xDC, 0x97)),
         ("PS C:\\Programacion\\Terminal> ", TEXT),
-    ] {
-        child.label(RichText::new(text).font(font.clone()).color(color));
+    ];
+    for (i, (text, color)) in lines.iter().enumerate() {
+        let row = child.label(RichText::new(*text).font(font.clone()).color(*color));
+        if i + 1 == lines.len() {
+            let r = row.rect;
+            let cursor_rect = match config.cursor_shape {
+                CursorShapePref::Block => egui::Rect::from_min_size(
+                    egui::pos2(r.right(), r.top()),
+                    egui::vec2(config.font_size * 0.55, r.height()),
+                ),
+                CursorShapePref::Bar => egui::Rect::from_min_size(
+                    egui::pos2(r.right(), r.top() + 2.0),
+                    egui::vec2(2.0, r.height() - 4.0),
+                ),
+                CursorShapePref::Underline => egui::Rect::from_min_max(
+                    egui::pos2(r.right(), r.bottom() - 2.0),
+                    egui::pos2(r.right() + config.font_size * 0.55, r.bottom()),
+                ),
+            };
+            child.painter().rect_filled(cursor_rect, 0.0, accent);
+        }
     }
 }
 

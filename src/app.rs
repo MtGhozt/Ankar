@@ -129,7 +129,7 @@ impl AnkarApp {
         });
         // Off the UI thread; the Home tab reads the cache later.
         crate::sysinfo::start(config.default_shell.clone());
-        ui_theme::set_term_font_size(config.font_size);
+        sync_appearance_runtime(&cc.egui_ctx, &config);
         log::info!(
             "fonts: terminal {} px, UI {}/{} px, pixels_per_point {}",
             config.font_size,
@@ -137,9 +137,11 @@ impl AnkarApp {
             ui_theme::SIZE_UI_SMALL,
             cc.egui_ctx.pixels_per_point()
         );
+        let term_spawn = crate::config::TermSpawnOpts::from(&config);
         let (mut workspace, archived, deferred_spawns, had_saved_tabs) = Workspace::new(
             &cc.egui_ctx,
             config.scrollback_lines,
+            term_spawn,
             &config.default_shell,
             launch_dir.clone(),
         )?;
@@ -228,7 +230,7 @@ impl AnkarApp {
             let jobs = std::mem::take(&mut self.deferred_spawns);
             let (tx, rx) = std::sync::mpsc::channel();
             let ctx = ctx.clone();
-            let scrollback = self.workspace.scrollback_lines;
+            let term_spawn = self.workspace.term_spawn.clone();
             match std::thread::Builder::new().name("ankar-restore".into()).spawn(move || {
                 for job in jobs {
                     let cwd = job
@@ -249,7 +251,10 @@ impl AnkarApp {
                         &job.program,
                         &job.args,
                         spawn_cwd,
-                        scrollback,
+                        term_spawn.scrollback_lines,
+                        term_spawn.cursor_shape,
+                        term_spawn.cursor_blink,
+                        &term_spawn.accent,
                     ) {
                         Ok(session) => {
                             let _ = tx.send(RestoredPane {
@@ -358,6 +363,9 @@ impl AnkarApp {
         );
         if let Some(action) = action {
             self.apply_settings_action(ui.ctx(), action);
+        }
+        if self.settings.take_appearance_refresh() {
+            refresh_terminal_accent(&mut self.workspace, &self.config.accent);
         }
         if closed {
             self.pane_tab = None;
@@ -760,7 +768,8 @@ impl eframe::App for AnkarApp {
             self.schedule_font_save(ui.ctx());
         }
         self.flush_font_save_if_due(ui.ctx());
-        ui_theme::set_term_font_size(self.config.font_size);
+        sync_appearance_runtime(ui.ctx(), &self.config);
+        self.workspace.term_spawn = crate::config::TermSpawnOpts::from(&self.config);
 
         if handle_shortcuts(
             ui,
@@ -1182,6 +1191,9 @@ impl eframe::App for AnkarApp {
                         if let Some(action) = action {
                             self.apply_settings_action(ui.ctx(), action);
                         }
+                        if self.settings.take_appearance_refresh() {
+                            refresh_terminal_accent(&mut self.workspace, &self.config.accent);
+                        }
                         if closed {
                             self.pane_tab = None;
                         }
@@ -1295,17 +1307,17 @@ impl eframe::App for AnkarApp {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                     let mut open_file = None;
                     let ui_lang = self.config.language;
-                    let ratio_changed =
-                        render_layout(
-                            &mut child,
-                            &mut self.workspace.tabs[active],
-                            font_size,
-                            dim,
-                            &mut self.term_search,
-                            &mut open_file,
-                            ui_lang,
-                            &mut self.config,
-                        );
+                    let ratio_changed = render_layout(
+                        &mut child,
+                        &mut self.workspace.tabs[active],
+                        font_size,
+                        dim,
+                        self.config.focus_pane_on_hover,
+                        &mut self.term_search,
+                        &mut open_file,
+                        ui_lang,
+                        &mut self.config,
+                    );
                     if let Some((path, line)) = open_file {
                         self.files.open_in_pane(ui.ctx(), path, line);
                     }
@@ -1358,6 +1370,9 @@ impl eframe::App for AnkarApp {
                     );
                     if let Some(action) = action {
                         self.apply_settings_action(ui.ctx(), action);
+                    }
+                    if self.settings.take_appearance_refresh() {
+                        refresh_terminal_accent(&mut self.workspace, &self.config.accent);
                     }
                     if closed {
                         self.pane_tab = None;
@@ -2081,13 +2096,31 @@ fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect, file_count: us
     );
 }
 
-/// Returns true if a split ratio changed (caller should mark workspace dirty).
+fn sync_appearance_runtime(ctx: &egui::Context, config: &crate::config::Config) {
+    ui_theme::set_term_font_size(config.font_size);
+    ui_theme::set_line_height(config.line_height);
+    ui_theme::set_pane_pad_x(config.terminal_padding);
+    ui_theme::set_accent_hex(&config.accent);
+    ui_theme::ensure_terminal_font(ctx, &config.terminal_font);
+    ui_theme::motion::set_reduced_motion(config.ui_animations == crate::config::UiAnimations::Reduced);
+}
+
+fn refresh_terminal_accent(workspace: &mut Workspace, accent: &str) {
+    use crate::terminal::theme::TermColors;
+    for tab in &mut workspace.tabs {
+        for session in tab.sessions.values_mut() {
+            session.colors = TermColors::with_accent(accent);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_layout(
     ui: &mut egui::Ui,
     tab: &mut crate::layout::Tab,
     font_size: f32,
     dim_inactive: bool,
+    focus_on_hover: bool,
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
@@ -2151,6 +2184,7 @@ fn render_layout(
             rect,
             font_size,
             dim_inactive,
+            focus_on_hover,
             search,
             open_file,
             lang,
@@ -2177,6 +2211,7 @@ fn render_layout(
             &[],
             font_size,
             dim_inactive,
+            focus_on_hover,
             &mut dirty,
             search,
             open_file,
@@ -2202,6 +2237,7 @@ fn render_node_zoomed(
     outer_rect: egui::Rect,
     font_size: f32,
     dim_inactive: bool,
+    focus_on_hover: bool,
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
@@ -2230,7 +2266,7 @@ fn render_node_zoomed(
                         lang,
                         config,
                     );
-                    if response.clicked() {
+                    if response.clicked() || (focus_on_hover && response.hovered()) {
                         *focused_pane = *id;
                     }
                 });
@@ -2250,6 +2286,7 @@ fn render_node_zoomed(
                 outer_rect,
                 font_size,
                 dim_inactive,
+                focus_on_hover,
                 search,
                 open_file,
                 lang,
@@ -2265,6 +2302,7 @@ fn render_node_zoomed(
                 outer_rect,
                 font_size,
                 dim_inactive,
+                focus_on_hover,
                 search,
                 open_file,
                 lang,
@@ -2285,6 +2323,7 @@ fn render_node(
     path: &[u8],
     font_size: f32,
     dim_inactive: bool,
+    focus_on_hover: bool,
     dirty: &mut bool,
     search: &mut TermSearch,
     open_file: &mut Option<(PathBuf, Option<u32>)>,
@@ -2313,7 +2352,7 @@ fn render_node(
                         lang,
                         config,
                     );
-                    if response.clicked() {
+                    if response.clicked() || (focus_on_hover && response.hovered()) {
                         let old = *focused_pane;
                         *focused_pane = *id;
                         if old != *id {
@@ -2421,6 +2460,7 @@ fn render_node(
                 &path_first,
                 font_size,
                 dim_inactive,
+                focus_on_hover,
                 dirty,
                 search,
                 open_file,
@@ -2440,13 +2480,14 @@ fn render_node(
                 &path_second,
                 font_size,
                 dim_inactive,
+                focus_on_hover,
                 dirty,
-            search,
-            open_file,
-            zoomed_pane,
-            lang,
-            config,
-        );
+                search,
+                open_file,
+                zoomed_pane,
+                lang,
+                config,
+            );
     }
 }
 }
@@ -2509,6 +2550,7 @@ mod tests {
                 next_id: 1,
                 profiles: crate::shell::list_profiles(),
                 scrollback_lines: 100,
+                term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
                 dirty: false,
                 skip_save_until_dirty: true,
                 last_autosave: std::time::Instant::now(),

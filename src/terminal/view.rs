@@ -7,7 +7,7 @@ use super::safe;
 use super::search::{GridHit, TermSearch};
 use crate::i18n::{fill, t, Key, Language};
 use crate::shortcuts::is_app_chord;
-use crate::ui_theme::{self, PANE_PAD_X, PANE_PAD_TOP};
+use crate::ui_theme::{self, PANE_PAD_TOP};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::{SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::Flags;
@@ -212,7 +212,7 @@ impl TerminalView {
 fn content_rect(pane: Rect, ppp: f32) -> Rect {
     Rect::from_min_max(
         Pos2::new(
-            ui_theme::snap(pane.min.x + PANE_PAD_X, ppp),
+            ui_theme::snap(pane.min.x + ui_theme::pane_pad_x(), ppp),
             ui_theme::snap(pane.min.y + PANE_PAD_TOP, ppp),
         ),
         pane.max,

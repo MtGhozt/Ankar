@@ -30,12 +30,17 @@ The pane is one scrolling column (right split), not the mockup's left nav. Two c
 
 | Item | Today | Config | New home | Note |
 |---|---|---|---|---|
-| Terminal font | Read-only "Hack" + bundled-mono note. Not a select. | — (Hack is hard-coded) | Appearance → Terminal font | Spec: select of installed monospace fonts. Default stays Hack. |
-| Font size | Drag value, range 8–32 px (`MIN_TERM_FONT`..`MAX_TERM_FONT`). Also Ctrl+= / Ctrl+- / Ctrl+0. | `font_size` (default 12) | Appearance → Font size | Spec slider is 8–28. Code max is 32. **KEEP** the wider range unless a later step changes it on purpose. |
-| Accent | Not on the pane. | `accent` (default `#0F8CEC`) | Appearance → Accent color | Spec swatches: White `#EDEDED` / Blue / Sand / Gray. Red is never an accent. Default in code is blue, spec default is white. |
-| Sidebar width | Not on the pane. Dragging the sidebar edge writes it. | `sidebar_width` (default 309.33; comment 180–420) | Appearance → Default sidebar width | Spec: slider 220–480, default 300, and split "default" vs "last used". **KEEP** the live width until that split exists. |
-| Dim inactive panes | Not on the pane. | `dim_inactive_panes` (default true) | Appearance → Dim inactive panes | In `settings-list.md`. Cropped out of `06-settings.png`. |
-| Language | Combo: English / Español. | `language` (`en` / `es`; missing key = Spanish Windows locale, else English) | Appearance → Language | In `settings-list.md`. Not in the Appearance crop. |
+| Terminal font | Select of installed monospace fonts (`%WINDIR%\\Fonts`, TTF fixed-pitch flag). | `terminal_font` (default Hack) | Appearance → Terminal font | Loads into egui monospace on change. |
+| Font size | Slider 8–32 px; Ctrl+= / Ctrl+- / Ctrl+0. | `font_size` (default 12) | Appearance → Font size | Preview and grid use live value. |
+| Accent | Swatches White / Blue / Sand / Gray. | `accent` (default `#EDEDED`) | Appearance → Accent color | Red rejected; cursor tint and focus ring follow accent. |
+| Line height | Slider 1.0–2.0. | `line_height` (default 1.2) | Appearance → Line height | Multiplies terminal row height. |
+| Cursor shape / blink | Segmented Block/Bar/Underline; toggle. | `cursor_shape`, `cursor_blink` | Appearance → Cursor | New PTYs use shape; blink unchanged behaviour. |
+| Terminal padding | Slider 0–24 px. | `terminal_padding` (default 12) | Appearance → Terminal padding | `pane_pad_x()` in `terminal/view.rs`. |
+| Default sidebar width | Slider 220–480 px. | `default_sidebar_width` + live `sidebar_width` | Appearance → Default sidebar width | Slider writes both default and current width. |
+| Dim inactive panes / focus on hover | Toggles. | `dim_inactive_panes`, `focus_pane_on_hover` | Appearance | Hover focus in split layout when enabled. |
+| UI animations | On / Reduced. | `ui_animations` | Appearance → UI animations | `motion::reduced_motion` gates slides and fades. |
+| Window opacity / backdrop | Sliders stored; not applied to DWM yet. | `window_opacity`, `window_backdrop` | Appearance | **Step 4** applies layered window + Mica/Acrylic. |
+| Language | English / Español. | `language` | Appearance → Language | |
 
 ### Terminal
 
@@ -156,7 +161,9 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Reset section pill | Appearance, top right | match | Outline pill, refresh icon, "Reset section". |
 | Reset all pill | Keyboard, top right | pending | Outline pill. Label "Reset all". |
 | Preview box | Appearance, under the header | match | Bounded outline. Sample prompt and a green diff line stay inside it. |
-| Preview caption | Top right of the preview | match | On the PREVIEW row, right side. Text follows saved font: "Hack · 15 px · line height 1.2 · block cursor". |
+| Preview caption | Top right of the preview | match | Live caption from config (font, size, line height, cursor). Shot: 15 px / 1.2 from dev config. |
+| Terminal padding / focus hover / UI animations | Window & layout | match | Rows wired; 720 px crop may need scroll to see all. |
+| Window opacity / backdrop | Window & layout | deferred | Values save to config; DWM apply is step 4. |
 | Section labels, small dim uppercase | Appearance | match | PREVIEW, COLOR, TEXT, CURSOR, WINDOW & LAYOUT. |
 | Section labels, shortcut groups | Keyboard | pending | TABS & PANES, NAVIGATION, VIEWS, SESSIONS & ZOOM. |
 | Row layout | Both pages | match | Title and subtitle on the left, control on the right, hairline under the row. |

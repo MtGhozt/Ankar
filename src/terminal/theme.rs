@@ -12,12 +12,21 @@ pub struct TermColors {
     pub ansi: [Color32; 16],
 }
 
+impl TermColors {
+    pub fn with_accent(accent_hex: &str) -> Self {
+        Self {
+            cursor: ui_theme::parse_hex_color(accent_hex).unwrap_or(ui_theme::CURSOR),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for TermColors {
     fn default() -> Self {
         Self {
             background: ui_theme::BG,
             foreground: ui_theme::TERM_FG,
-            cursor: ui_theme::CURSOR,
+            cursor: ui_theme::accent_cursor(),
             ansi: [
                 Color32::from_rgb(0x41, 0x41, 0x41), // black
                 Color32::from_rgb(0xF3, 0x65, 0x5F), // red

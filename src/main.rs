@@ -28,6 +28,7 @@ mod procs;
 mod shell;
 mod sidebar;
 mod tab_bar;
+mod term_fonts;
 #[cfg(test)]
 mod layout_guard;
 mod stats;

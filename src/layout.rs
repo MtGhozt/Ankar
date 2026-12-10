@@ -168,8 +168,10 @@ pub struct Workspace {
     pub showing_home: bool,
     pub next_id: u64,
     pub profiles: Vec<ShellProfile>,
-    /// Scrollback lines for new sessions (from config; capped in TerminalSession).
+    /// Mirrors `term_spawn.scrollback_lines` for older call sites.
+    #[allow(dead_code)]
     pub scrollback_lines: usize,
+    pub term_spawn: crate::config::TermSpawnOpts,
     /// Structural changes since last successful persist.
     pub dirty: bool,
     /// Sessions file was corrupt — do not overwrite until the user changes something.
@@ -183,6 +185,7 @@ impl Workspace {
     pub fn new(
         ctx: &Context,
         scrollback_lines: usize,
+        term_spawn: crate::config::TermSpawnOpts,
         default_shell: &str,
         initial_cwd: Option<PathBuf>,
     ) -> anyhow::Result<(
@@ -193,7 +196,7 @@ impl Workspace {
     )> {
         let profiles = crate::shell::list_profiles();
         let (tabs, active_tab, archived, next_id, corrupt, deferred) =
-            crate::persist::load_workspace(ctx, &profiles, scrollback_lines).unwrap_or_else(|e| {
+            crate::persist::load_workspace(ctx, &profiles, &term_spawn).unwrap_or_else(|e| {
                 log::warn!("session restore failed: {e}");
                 (Vec::new(), 0, Vec::new(), 1, false, Vec::new())
             });
@@ -205,6 +208,7 @@ impl Workspace {
             next_id,
             profiles,
             scrollback_lines,
+            term_spawn,
             dirty: false,
             skip_save_until_dirty: corrupt,
             last_autosave: std::time::Instant::now(),
@@ -248,6 +252,28 @@ impl Workspace {
         id
     }
 
+    fn spawn_session(
+        &self,
+        pane_id: u64,
+        ctx: Context,
+        program: &str,
+        args: &[String],
+        cwd: Option<PathBuf>,
+    ) -> anyhow::Result<TerminalSession> {
+        let o = &self.term_spawn;
+        TerminalSession::spawn(
+            pane_id,
+            ctx,
+            program,
+            args,
+            cwd,
+            o.scrollback_lines,
+            o.cursor_shape,
+            o.cursor_blink,
+            &o.accent,
+        )
+    }
+
     pub fn open_tab(
         &mut self,
         ctx: &Context,
@@ -258,13 +284,12 @@ impl Workspace {
         let spawn_cwd = crate::shell::spawn_cwd(profile, cwd.clone());
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
-        let session = TerminalSession::spawn(
+        let session = self.spawn_session(
             pane_id,
             ctx.clone(),
             &profile.program,
             &profile.args,
             spawn_cwd,
-            self.scrollback_lines,
         )?;
         let mut sessions = HashMap::new();
         sessions.insert(pane_id, session);
@@ -322,14 +347,7 @@ impl Workspace {
     ) -> anyhow::Result<u64> {
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
-        let mut session = TerminalSession::spawn(
-            pane_id,
-            ctx.clone(),
-            program,
-            args,
-            cwd.clone(),
-            self.scrollback_lines,
-        )?;
+        let mut session = self.spawn_session(pane_id, ctx.clone(), program, args, cwd.clone())?;
         session.mark_launch(name);
         let mut sessions = HashMap::new();
         sessions.insert(pane_id, session);
@@ -557,13 +575,12 @@ impl Workspace {
         let profile = self.profile_by_id(&profile_id);
         let spawn_cwd = crate::shell::spawn_cwd(&profile, cwd.clone());
         let new_id = self.alloc_id();
-        let session = TerminalSession::spawn(
+        let session = self.spawn_session(
             new_id,
             ctx.clone(),
             &profile.program,
             &profile.args,
             spawn_cwd,
-            self.scrollback_lines,
         )?;
 
         let tab = self
@@ -814,6 +831,7 @@ mod tests {
             next_id: 50,
             profiles: Vec::new(),
             scrollback_lines: 10,
+            term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
             dirty: false,
             skip_save_until_dirty: false,
             last_autosave: Instant::now(),

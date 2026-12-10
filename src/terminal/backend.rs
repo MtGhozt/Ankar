@@ -26,14 +26,23 @@ const MAX_SCROLLBACK: usize = 50_000;
 // shortcut: viewport rows + 200, raise the tail if a hidden tab should keep a longer history
 const HIDDEN_SCROLLBACK_TAIL: usize = 200;
 
-fn term_config(scrollback_lines: usize) -> term::Config {
+fn term_config(
+    scrollback_lines: usize,
+    shape: CursorShape,
+    blinking: bool,
+) -> term::Config {
     term::Config {
         scrolling_history: scrollback_lines,
-        default_cursor_style: CursorStyle {
-            shape: CursorShape::Beam,
-            blinking: true,
-        },
+        default_cursor_style: CursorStyle { shape, blinking },
         ..term::Config::default()
+    }
+}
+
+pub fn cursor_shape_from_config(pref: crate::config::CursorShapePref) -> CursorShape {
+    match pref {
+        crate::config::CursorShapePref::Block => CursorShape::Block,
+        crate::config::CursorShapePref::Bar => CursorShape::Beam,
+        crate::config::CursorShapePref::Underline => CursorShape::Underline,
     }
 }
 
@@ -104,7 +113,11 @@ fn log_session_child_exit(
 fn apply_history_limit<T: EventListener>(term: &mut Term<T>, limit: usize) {
     // Caps primary scrollback (inactive on the alt screen) and the visible grid.
     // Dropped lines stay dropped; a higher limit only admits new output.
-    term.set_options(term_config(limit));
+    term.set_options(term_config(
+        limit,
+        CursorShape::Block,
+        true,
+    ));
     term.grid_mut().update_history(limit);
 }
 
@@ -357,6 +370,9 @@ pub struct TerminalSession {
     last_submit: Option<Instant>,
     last_input: Instant,
     pub colors: TermColors,
+    spawn_cursor_shape: crate::config::CursorShapePref,
+    spawn_cursor_blink: bool,
+    spawn_accent: String,
     scrollback_lines: usize,
     history_capped: bool,
     /// Program and args from `spawn`, so Enter can start the same process again.
@@ -372,6 +388,7 @@ pub struct TerminalSession {
 }
 
 impl TerminalSession {
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         id: u64,
         ctx: Context,
@@ -379,6 +396,9 @@ impl TerminalSession {
         args: &[String],
         cwd: Option<PathBuf>,
         scrollback_lines: usize,
+        cursor_shape: crate::config::CursorShapePref,
+        cursor_blink: bool,
+        accent: &str,
     ) -> anyhow::Result<Self> {
         // Merged into the inherited environment by alacritty_terminal. TUIs (OpenCode) only
         // enable truecolor and OSC color queries when TERM is a real xterm-style value.
@@ -418,8 +438,8 @@ impl TerminalSession {
         };
 
         let history = scrollback_lines.min(MAX_SCROLLBACK);
-        // Midterm bar until an app picks a shape with DECSCUSR (DECSCUSR 0 returns here).
-        let config = term_config(history);
+        let shape = cursor_shape_from_config(cursor_shape);
+        let config = term_config(history, shape, cursor_blink);
         let terminal_size = TerminalSize::default();
         let pty = tty::new(&pty_config, terminal_size.into(), id)
             .map_err(|e| anyhow::anyhow!("failed to open PTY for {program}: {e}"))?;
@@ -480,7 +500,7 @@ impl TerminalSession {
         let window_size_flag = window_size.clone();
         let clipboard = Arc::new(Mutex::new(None::<String>));
         let clipboard_flag = clipboard.clone();
-        let colors = TermColors::default();
+        let colors = TermColors::with_accent(accent);
         let query_colors = colors.clone();
         let reader = std::thread::Builder::new()
             .name(format!("ankar-pty-{id}"))
@@ -645,6 +665,9 @@ impl TerminalSession {
             last_submit: None,
             last_input: Instant::now(),
             colors,
+            spawn_cursor_shape: cursor_shape,
+            spawn_cursor_blink: cursor_blink,
+            spawn_accent: accent.to_string(),
             scrollback_lines: history,
             history_capped: false,
             program: program.to_string(),
@@ -683,7 +706,17 @@ impl TerminalSession {
         let id = self.id;
         let scrollback = self.scrollback_lines;
         let launch_label = self.launch_label.clone();
-        match Self::spawn(id, ctx.clone(), &program, &args, cwd, scrollback) {
+        match Self::spawn(
+            id,
+            ctx.clone(),
+            &program,
+            &args,
+            cwd,
+            scrollback,
+            self.spawn_cursor_shape,
+            self.spawn_cursor_blink,
+            &self.spawn_accent,
+        ) {
             Ok(mut fresh) => {
                 fresh.launch_cwd = launch_cwd;
                 fresh.suppress_enter = true;
@@ -1545,8 +1578,18 @@ mod tests {
         }
         let baseline = hosts();
         let args: &[String] = &[];
-        let session = TerminalSession::spawn(1, Context::default(), "cmd.exe", args, None, 1_000)
-            .expect("spawn cmd");
+        let session = TerminalSession::spawn(
+            1,
+            Context::default(),
+            "cmd.exe",
+            args,
+            None,
+            1_000,
+            crate::config::CursorShapePref::Block,
+            false,
+            "#EDEDED",
+        )
+        .expect("spawn cmd");
         let mut spawned = baseline;
         let saw = Instant::now() + Duration::from_secs(3);
         while Instant::now() < saw {
@@ -1636,7 +1679,7 @@ mod tests {
             [
                 "\x1b]10;rgb:d4d4/d4d4/d4d4\x07",
                 "\x1b]11;rgb:0000/0000/0000\x1b\\",
-                "\x1b]12;rgb:7676/9999/fefe\x07",
+                "\x1b]12;rgb:eded/eded/eded\x07",
                 "\x1b]4;4;rgb:4e4e/9b9b/ffff\x1b\\",
             ],
             "bytes doubled, same terminator as the query"
@@ -1696,8 +1739,8 @@ mod tests {
         assert_eq!(term.colors()[NamedColor::Cursor], None);
         assert_eq!(
             reply(&term).map(|c| (c.r, c.g, c.b)),
-            Some((0x76, 0x99, 0xFE)),
-            "default is the Ankar accent blue"
+            Some((0xED, 0xED, 0xED)),
+            "default cursor follows the configured accent"
         );
     }
 
@@ -1708,7 +1751,11 @@ mod tests {
         const CONFIGURED: usize = 2_000;
         let cap = hidden_history_limit(SCREEN, CONFIGURED);
         let (tx, _rx) = mpsc::channel();
-        let mut term = Term::new(term_config(CONFIGURED), &TermSize::new(20, SCREEN), EventProxy(tx));
+        let mut term = Term::new(
+            term_config(CONFIGURED, CursorShape::Block, true),
+            &TermSize::new(20, SCREEN),
+            EventProxy(tx),
+        );
         let mut parser: Processor = Processor::new();
         for n in 0..400u32 {
             let line = format!("M{n:04}\r\n");
@@ -1752,7 +1799,11 @@ mod tests {
         const COLS: usize = 20;
         let cap = hidden_history_limit(SCREEN, 2_000);
         let (tx, _rx) = mpsc::channel();
-        let mut term = Term::new(term_config(2_000), &TermSize::new(COLS, SCREEN), EventProxy(tx));
+        let mut term = Term::new(
+            term_config(2_000, CursorShape::Block, true),
+            &TermSize::new(COLS, SCREEN),
+            EventProxy(tx),
+        );
         let mut parser: Processor = Processor::new();
         for n in 0..80u32 {
             parser.advance(&mut term, format!("L{n}\r\n").as_bytes());
@@ -1803,7 +1854,11 @@ mod tests {
         assert!(msg.contains(r#""done""#));
 
         let (tx, _rx) = mpsc::channel();
-        let mut term = Term::new(term_config(200), &TermSize::new(10, 3), EventProxy(tx));
+        let mut term = Term::new(
+            term_config(200, CursorShape::Block, true),
+            &TermSize::new(10, 3),
+            EventProxy(tx),
+        );
         let mut parser: Processor = Processor::new();
         for n in 0..25u32 {
             let line = format!("L{n:02}\r\n");

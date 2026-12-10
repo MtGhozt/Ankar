@@ -63,6 +63,7 @@ mod tests {
             next_id: 10,
             profiles: Vec::new(),
             scrollback_lines: 100,
+            term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
             dirty: false,
             skip_save_until_dirty: true,
             last_autosave: Instant::now(),

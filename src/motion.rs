@@ -1,5 +1,17 @@
 //! Easing for short UI motion. Callers request a repaint only while `sample` says it is still running.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
+
+pub fn set_reduced_motion(reduced: bool) {
+    REDUCED_MOTION.store(reduced, Ordering::Relaxed);
+}
+
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(Ordering::Relaxed)
+}
+
 /// Cubic ease-out: fast start, soft landing. `t` is clamped to 0..1.
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -17,6 +29,9 @@ pub fn unit(elapsed: f32, duration: f32) -> (f32, bool) {
 
 /// Eased 0..1. `running` is false once `elapsed` reaches `duration`.
 pub fn sample(elapsed: f32, duration: f32) -> (f32, bool) {
+    if reduced_motion() {
+        return (1.0, false);
+    }
     let (p, running) = unit(elapsed, duration);
     (ease_out_cubic(p), running)
 }
@@ -38,6 +53,9 @@ pub fn loader_visible(saw_output: bool, age_secs: f32) -> bool {
 
 /// Sequential dot brightness, 0.2..1. `index` walks ahead of the others.
 pub fn dot_pulse(time_secs: f32, index: usize, count: usize) -> f32 {
+    if reduced_motion() {
+        return 1.0;
+    }
     let n = count.max(1) as f32;
     let cycle = (time_secs * 1.6 + index as f32 / n).rem_euclid(1.0);
     let tri = 1.0 - (cycle * 2.0 - 1.0).abs();
@@ -55,6 +73,17 @@ pub struct ToastMotion {
 }
 
 pub fn toast_motion(age: f32, total: f32, edge: f32) -> Option<ToastMotion> {
+    if reduced_motion() {
+        if age >= total || total <= f32::EPSILON {
+            return None;
+        }
+        return Some(ToastMotion {
+            slide: 1.0,
+            alpha: 1.0,
+            animating: false,
+            hold_for: (total - age).max(0.0),
+        });
+    }
     if total <= f32::EPSILON || age >= total {
         return None;
     }

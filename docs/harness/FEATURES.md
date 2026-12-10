@@ -209,11 +209,11 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   notifications — then "± +N -N" (in a git repo), caption buttons. Debug builds show a small
   dot-matrix **DEV** badge. Config, sessions, logs, and update state live under
   `%APPDATA%\Ankar-dev` in debug instead of `%APPDATA%\ankar`.
-- Settings & shortcuts (title-bar gear or Ctrl+,): opens in the **right split pane** like agent
-  usage (Home or the active tab). Measured header stack; Shortcuts / General outline pills; off
-  toggles stay visible; Esc or the header **×** closes. Clickable controls use the pointing-hand
-  cursor.
-  Shortcuts tab lists every app chord (filterable). General tab: UI language English / Español (`language = "en"` or `"es"` in
+- Settings (title-bar gear or Ctrl+,): full-page under the tab bar (sidebar hidden). Left nav
+  categories; Appearance wires preview, accent swatches, monospace font picker, font size, line
+  height, cursor shape/blink, padding, default sidebar width, dim/focus-on-hover, UI animations
+  (On/Reduced), and language — `window_opacity` / `window_backdrop` save only until step 4.
+  Keyboard tab lists every app chord (filterable). Other tabs still partial. Language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
   in Explorer or the built-in viewer (config is TOML, not JSON). General: `check_updates` (default

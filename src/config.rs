@@ -60,15 +60,84 @@ fn default_language() -> Language {
 }
 
 fn default_accent() -> String {
-    "#0F8CEC".into()
+    "#EDEDED".into()
 }
 
 fn default_sidebar_width() -> f32 {
-    309.33
+    300.0
+}
+
+fn default_default_sidebar_width() -> f32 {
+    300.0
+}
+
+fn default_line_height() -> f32 {
+    1.2
+}
+
+fn default_terminal_padding() -> f32 {
+    12.0
+}
+
+fn default_window_opacity() -> f32 {
+    100.0
+}
+
+fn default_terminal_font() -> String {
+    "Hack".into()
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_false() -> bool {
+    false
+}
+
+/// Block / bar / underline when the program does not choose a shape (DECSCUSR).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorShapePref {
+    #[default]
+    Block,
+    Bar,
+    Underline,
+}
+
+impl CursorShapePref {
+    pub fn segmented_index(self) -> usize {
+        match self {
+            Self::Block => 0,
+            Self::Bar => 1,
+            Self::Underline => 2,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            1 => Self::Bar,
+            2 => Self::Underline,
+            _ => Self::Block,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiAnimations {
+    #[default]
+    On,
+    Reduced,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowBackdrop {
+    #[default]
+    None,
+    Mica,
+    Acrylic,
 }
 
 fn default_icon_bot() -> String {
@@ -98,6 +167,27 @@ pub struct Config {
     pub language: Language,
     #[serde(default = "default_accent")]
     pub accent: String,
+    #[serde(default = "default_terminal_font")]
+    pub terminal_font: String,
+    /// Row spacing multiplier on the terminal line box (1.0–2.0).
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+    #[serde(default)]
+    pub cursor_shape: CursorShapePref,
+    #[serde(default = "default_terminal_padding")]
+    pub terminal_padding: f32,
+    /// Width the sidebar opens with (220–480 logical px).
+    #[serde(default = "default_default_sidebar_width")]
+    pub default_sidebar_width: f32,
+    #[serde(default = "default_false")]
+    pub focus_pane_on_hover: bool,
+    #[serde(default)]
+    pub ui_animations: UiAnimations,
+    /// Layered-window opacity percent. Applied in a later settings step.
+    #[serde(default = "default_window_opacity")]
+    pub window_opacity: f32,
+    #[serde(default)]
+    pub window_backdrop: WindowBackdrop,
     pub pinned_projects: Vec<String>,
     pub pinned_sessions: Vec<String>,
     pub launchers: Vec<Launcher>,
@@ -132,7 +222,8 @@ pub struct Config {
 }
 
 /// 1: the 13 px font default of earlier builds becomes 12 px.
-const CONFIG_VERSION: u32 = 1;
+/// 2: appearance fields (default sidebar width, accents default white for new installs).
+const CONFIG_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Launcher {
@@ -159,6 +250,15 @@ impl Default for Config {
             font_size: default_font_size(),
             language: default_language(),
             accent: default_accent(),
+            terminal_font: default_terminal_font(),
+            line_height: default_line_height(),
+            cursor_shape: CursorShapePref::default(),
+            terminal_padding: default_terminal_padding(),
+            default_sidebar_width: default_default_sidebar_width(),
+            focus_pane_on_hover: false,
+            ui_animations: UiAnimations::default(),
+            window_opacity: default_window_opacity(),
+            window_backdrop: WindowBackdrop::default(),
             pinned_projects: Vec::new(),
             pinned_sessions: Vec::new(),
             launchers: default_launchers(),
@@ -268,10 +368,45 @@ impl Launcher {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct TermSpawnOpts {
+    pub scrollback_lines: usize,
+    pub cursor_shape: CursorShapePref,
+    pub cursor_blink: bool,
+    pub accent: String,
+}
+
+impl From<&Config> for TermSpawnOpts {
+    fn from(c: &Config) -> Self {
+        Self {
+            scrollback_lines: c.scrollback_lines,
+            cursor_shape: c.cursor_shape,
+            cursor_blink: c.cursor_blink,
+            accent: c.accent.clone(),
+        }
+    }
+}
+
 impl Config {
     /// Sidebar width in logical px.
     pub fn clamp_sidebar_width(width: f32) -> f32 {
-        width.clamp(220.0, 420.0)
+        width.clamp(220.0, 480.0)
+    }
+
+    pub fn clamp_line_height(h: f32) -> f32 {
+        h.clamp(1.0, 2.0)
+    }
+
+    pub fn clamp_terminal_padding(px: f32) -> f32 {
+        px.clamp(0.0, 24.0)
+    }
+
+    pub fn clamp_window_opacity(pct: f32) -> f32 {
+        pct.clamp(70.0, 100.0)
+    }
+
+    pub fn sanitize_accent(&mut self) {
+        self.accent = crate::term_fonts::normalize_accent(&self.accent).to_string();
     }
 
     pub fn config_dir() -> anyhow::Result<PathBuf> {
@@ -322,6 +457,12 @@ impl Config {
             match toml::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
                     cfg.sidebar_width = Self::clamp_sidebar_width(cfg.sidebar_width);
+                    cfg.default_sidebar_width =
+                        Self::clamp_sidebar_width(cfg.default_sidebar_width.max(0.0));
+                    cfg.line_height = Self::clamp_line_height(cfg.line_height);
+                    cfg.terminal_padding = Self::clamp_terminal_padding(cfg.terminal_padding);
+                    cfg.window_opacity = Self::clamp_window_opacity(cfg.window_opacity);
+                    cfg.sanitize_accent();
                     cfg.merge_default_launchers();
                     if cfg.migrate() {
                         log::info!("config migrated to version {CONFIG_VERSION} (font_size {})", cfg.font_size);
@@ -354,8 +495,16 @@ impl Config {
         if self.config_version >= CONFIG_VERSION {
             return false;
         }
-        if self.font_size == 13.0 {
+        let from = self.config_version;
+        if from < 1 && self.font_size == 13.0 {
             self.font_size = default_font_size();
+        }
+        if from < 2 && self.default_sidebar_width <= 0.0 {
+            self.default_sidebar_width = Self::clamp_sidebar_width(if self.sidebar_width > 0.0 {
+                self.sidebar_width
+            } else {
+                default_default_sidebar_width()
+            });
         }
         self.config_version = CONFIG_VERSION;
         true
@@ -529,10 +678,20 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_width_is_clamped_to_220_420() {
+    fn sidebar_width_is_clamped_to_220_480() {
         assert_eq!(Config::clamp_sidebar_width(50.0), 220.0);
         assert_eq!(Config::clamp_sidebar_width(300.0), 300.0);
-        assert_eq!(Config::clamp_sidebar_width(900.0), 420.0);
+        assert_eq!(Config::clamp_sidebar_width(900.0), 480.0);
+    }
+
+    #[test]
+    fn accent_sanitize_maps_red_to_white() {
+        let mut cfg = Config {
+            accent: "#E5312B".into(),
+            ..Config::default()
+        };
+        cfg.sanitize_accent();
+        assert_eq!(cfg.accent, "#EDEDED");
     }
 
     #[test]
