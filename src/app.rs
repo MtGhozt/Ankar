@@ -107,6 +107,7 @@ pub struct ScreenshotJob {
     pub lang: Option<crate::i18n::Language>,
     pub open_menu: Option<ShotOpenMenu>,
     pub demo_tabs: u8,
+    pub sidebar_files: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +116,7 @@ pub enum ShotOpenMenu {
     NewTabProfiles,
     FontPicker,
     Language,
+    Stats,
 }
 
 impl ShotOpenMenu {
@@ -124,6 +126,7 @@ impl ShotOpenMenu {
             "new-tab-profiles" => Some(Self::NewTabProfiles),
             "font-picker" => Some(Self::FontPicker),
             "language" => Some(Self::Language),
+            "stats" => Some(Self::Stats),
             _ => None,
         }
     }
@@ -211,11 +214,15 @@ impl AnkarApp {
         let mut settings = SettingsModal::default();
         let mut show_profile_menu = false;
         let mut shot_force_session_menu = false;
-        let sidebar_view = match config.sidebar_default_view {
+        let mut shot_open_stats = false;
+        let mut sidebar_view = match config.sidebar_default_view {
             crate::config::SidebarDefaultView::Files => crate::sidebar::SidebarView::Files,
             crate::config::SidebarDefaultView::Sessions => crate::sidebar::SidebarView::Sessions,
         };
         if let Some(job) = &shot {
+            if job.sidebar_files {
+                sidebar_view = crate::sidebar::SidebarView::Files;
+            }
             workspace.showing_home = job.page != "terminal";
             if let Some(section) = job.page.strip_prefix("settings/") {
                 let leaf = section.rsplit('/').next().unwrap_or(section);
@@ -235,6 +242,10 @@ impl AnkarApp {
                     workspace.showing_home = false;
                     shot_force_session_menu = true;
                 }
+                Some(ShotOpenMenu::Stats) => {
+                    workspace.showing_home = true;
+                    shot_open_stats = true;
+                }
                 None => {}
             }
             if job.demo_tabs > workspace.tabs.len() as u8 {
@@ -252,6 +263,10 @@ impl AnkarApp {
         crate::procs::memlog("app init");
         #[cfg(windows)]
         let win_fx_stamp = Some((config.window_opacity, config.window_backdrop));
+        let mut stats = StatsPanel::new(ankar_stats.clone());
+        if shot_open_stats {
+            stats.open = true;
+        }
         Ok(Self {
             workspace,
             config,
@@ -260,7 +275,7 @@ impl AnkarApp {
                 let mut s = SidebarState::default();
                 s.archived = archived;
                 s.show = show_sidebar;
-                s.view = sidebar_view;
+                s.set_view_silent(sidebar_view);
                 s.shot_force_session_menu = shot_force_session_menu;
                 s
             },
@@ -273,7 +288,7 @@ impl AnkarApp {
             settings,
             files: FileViewer::default(),
             logos,
-            stats: StatsPanel::new(ankar_stats.clone()),
+            stats,
             ankar_stats,
             footer: ShellFooter::default(),
             git: GitWatch::default(),

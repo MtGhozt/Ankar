@@ -128,6 +128,114 @@ pub fn paint(painter: &Painter, pos: Pos2, text: &str, dot_px: f32, color: Color
     rect
 }
 
+/// Morph `from` into `to`: outgoing dots scatter and fade as a wave moves left → right; incoming
+/// dots follow the same wave. `t` is 0..1 over the animation.
+pub fn paint_morph(
+    painter: &Painter,
+    pos: Pos2,
+    from: &str,
+    to: &str,
+    dot_px: f32,
+    color: Color32,
+    t: f32,
+) -> Rect {
+    let from_c: Vec<char> = from.chars().collect();
+    let to_c: Vec<char> = to.chars().collect();
+    let n = from_c.len().max(to_c.len());
+    let size = measure(
+        if from_c.len() >= to_c.len() { from } else { to },
+        dot_px,
+    );
+    let rect = Rect::from_min_size(pos, size);
+    if n == 0 || dot_px <= 0.0 {
+        return rect;
+    }
+    let extent = (n * ADVANCE - 1).max(1) as f32;
+    let wave = t.clamp(0.0, 1.0);
+    let ppp = painter.pixels_per_point();
+    let radius = snap(dot_px * (DOT_SCALE * 0.5), ppp);
+    const WAVE: f32 = 0.2;
+
+    for (i, ch) in from_c.iter().enumerate() {
+        paint_morph_glyph(
+            painter,
+            pos,
+            i,
+            glyph(*ch),
+            dot_px,
+            radius,
+            ppp,
+            extent,
+            wave,
+            WAVE,
+            false,
+            color,
+        );
+    }
+    for (i, ch) in to_c.iter().enumerate() {
+        paint_morph_glyph(
+            painter,
+            pos,
+            i,
+            glyph(*ch),
+            dot_px,
+            radius,
+            ppp,
+            extent,
+            wave,
+            WAVE,
+            true,
+            color,
+        );
+    }
+    rect
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_morph_glyph(
+    painter: &Painter,
+    pos: Pos2,
+    glyph_i: usize,
+    rows: [u8; ROWS],
+    dot_px: f32,
+    radius: f32,
+    ppp: f32,
+    extent: f32,
+    wave: f32,
+    wave_w: f32,
+    incoming: bool,
+    color: Color32,
+) {
+    let origin_x = pos.x + glyph_i as f32 * ADVANCE as f32 * dot_px;
+    for (row, bits) in rows.into_iter().enumerate() {
+        for col in 0..COLS {
+            if bits & (1 << (COLS - 1 - col)) == 0 {
+                continue;
+            }
+            let norm = (glyph_i as f32 * ADVANCE as f32 + col as f32) / extent;
+            let edge = (wave - norm) / wave_w;
+            let alpha = if incoming {
+                edge.clamp(0.0, 1.0)
+            } else {
+                1.0 - edge.clamp(0.0, 1.0)
+            };
+            if alpha <= 0.001 {
+                continue;
+            }
+            let mut center = Pos2::new(
+                snap(origin_x + (col as f32 + 0.5) * dot_px, ppp),
+                snap(pos.y + (row as f32 + 0.5) * dot_px, ppp),
+            );
+            if !incoming {
+                let scatter = edge.clamp(0.0, 1.0) * dot_px * 0.65;
+                center.x += scatter * 0.35;
+                center.y -= scatter * 0.55;
+            }
+            painter.circle_filled(center, radius, color.gamma_multiply(alpha));
+        }
+    }
+}
+
 /// Draws a single 5×7 bitmap centered on `center` (same row bit order as [`glyph`]).
 #[allow(dead_code)]
 pub fn paint_bitmap(painter: &Painter, center: Pos2, rows: [u8; ROWS], dot_px: f32, color: Color32) -> Rect {

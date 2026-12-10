@@ -23,11 +23,11 @@ Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
 | C5 | Settings header scroll overlap | `before-settings-appearance-es.png` | `after-settings-appearance-en.png` | fixed in code | Scroll clipped below title/subtitle/reset. Not verified by eye. |
 | C6 | Word separators subtitle | `before-settings-terminal-es.png` | `after-settings-terminal-en.png` | fixed in code | Localized example subtitle on Terminal row. Not verified by eye. |
 | FP1 | Font picker huge file-name list | `before-font-picker-es.png` | `after-font-picker.png`, `after-font-picker-es.png` | fixed in code | Family names, search, Monospace/Monoespaciada, Hack checked. Other sits further down the scroll. |
-| S1 | Filter label vertical drop inconsistency | `before-terminal-sidebar-es.png` | | reproduced | Filter chips row vs **Buscar agentes**. |
-| S2 | Sessions / Files morph animation | | | blocked | No `--sidebar-view` capture flag. |
-| S3 | Files icon centering | | | blocked | Files view not opened in screenshot mode. |
-| S4 | Stats +% badge overlaps ring | | | blocked | Stats panel not opened via `--screenshot`. |
-| S5 | Settings icon looks like sun not cog | `before-terminal-sidebar-es.png`, `before-home-es.png` | | reproduced | Title-bar gear reads as sunburst in shots. |
+| S1 | Filter label vertical drop inconsistency | `before-terminal-sidebar-es.png` | `after-filters-en-220.png`, `after-filters-es-220.png`, `after-filters-en-420.png` | fixed in code | One bar-wide labels-on/labels-off; 6 px between label and count. Not verified by eye. |
+| S2 | Sessions / Files morph animation | | | fixed in code | 250 ms dot-matrix morph; Reduced → cross-fade. Morph not captured in a still shot. Not verified by eye. |
+| S3 | Files icon centering | | `after-sidebar-files-en.png` | fixed in code | `--sidebar-view files` capture; small optical nudge on the file glyph. Not verified by eye. |
+| S4 | Stats +% badge overlaps ring | | `after-stats-home.png` | fixed in code | `--open-menu stats`; ring sits below badge (±8 px). Badge may be absent until stats load. Not verified by eye. |
+| S5 | Settings icon looks like sun not cog | `before-terminal-sidebar-es.png`, `before-home-es.png` | `after-cog-terminal.png` | fixed in code | Title-bar cog: ring teeth + center hole. Not verified by eye. |
 | T1 | Tab focus ring after mouse click | `before-tabs-demo-3-es.png` | | blocked | Focus ring needs click; static capture only. |
 | T2 | OpenCode logo invisible on selected pill | `before-tabs-demo-3-es.png` | | N/A | No OpenCode tab in demo tabs (PowerShell only). |
 | T3 | Tab min width 140 too wide | `before-tabs-demo-3-es.png` | | reproduced | Short titles leave wide pills. |

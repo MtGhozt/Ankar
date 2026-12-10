@@ -61,7 +61,8 @@ const TITLE_GAP: f32 = 8.0;
 const SWITCH_ICON_PX: f32 = 13.0;
 const SWITCH_ICON_GAP: f32 = 5.0;
 /// Cross-fade when the title word changes. Repaint only while this is running.
-const TITLE_FADE: Duration = Duration::from_millis(200);
+const TITLE_MORPH: Duration = Duration::from_millis(250);
+const FILTER_TEXT_GAP: f32 = 6.0;
 /// Inset of the shell controls from the flush column edge.
 const SHELL_PAD: f32 = 10.0;
 const NEW_H: f32 = 30.0;
@@ -217,7 +218,7 @@ fn view_title(lang: crate::i18n::Language, view: SidebarView) -> String {
     view_caption(lang, view == SidebarView::Files).to_uppercase()
 }
 
-/// Dot-matrix title. Old dots fade out and the new word fades in; idle frames do not repaint for this.
+/// Dot-matrix title morph. Repaints only while animating.
 fn paint_view_title(ui: &Ui, sidebar: &mut SidebarState, lang: crate::i18n::Language, rect: Rect) {
     let pos = egui::pos2(rect.left() + SHELL_PAD, rect.top() + SHELL_PAD);
     if sidebar.view == sidebar.title_from {
@@ -226,43 +227,37 @@ fn paint_view_title(ui: &Ui, sidebar: &mut SidebarState, lang: crate::i18n::Lang
         sidebar.title_fade_at = Some(Instant::now());
     }
     let painter = ui.painter();
+    let from_word = view_title(lang, sidebar.title_from);
+    let to_word = view_title(lang, sidebar.view);
     if let Some(started) = sidebar.title_fade_at {
-        let t = (started.elapsed().as_secs_f32() / TITLE_FADE.as_secs_f32()).min(1.0);
+        let t = (started.elapsed().as_secs_f32() / TITLE_MORPH.as_secs_f32()).min(1.0);
         if t >= 1.0 {
             sidebar.title_from = sidebar.view;
             sidebar.title_fade_at = None;
-            dotmatrix::paint(
-                painter,
-                pos,
-                &view_title(lang, sidebar.view),
-                TITLE_DOT_PX,
-                ui_theme::TEXT,
-            );
+            dotmatrix::paint(painter, pos, &to_word, TITLE_DOT_PX, ui_theme::TEXT);
         } else {
             ui.ctx().request_repaint();
-            dotmatrix::paint(
-                painter,
-                pos,
-                &view_title(lang, sidebar.title_from),
-                TITLE_DOT_PX,
-                ui_theme::TEXT.gamma_multiply(1.0 - t),
-            );
-            dotmatrix::paint(
-                painter,
-                pos,
-                &view_title(lang, sidebar.view),
-                TITLE_DOT_PX,
-                ui_theme::TEXT.gamma_multiply(t),
-            );
+            if ui_theme::motion::reduced_motion() {
+                dotmatrix::paint(
+                    painter,
+                    pos,
+                    &from_word,
+                    TITLE_DOT_PX,
+                    ui_theme::TEXT.gamma_multiply(1.0 - t),
+                );
+                dotmatrix::paint(
+                    painter,
+                    pos,
+                    &to_word,
+                    TITLE_DOT_PX,
+                    ui_theme::TEXT.gamma_multiply(t),
+                );
+            } else {
+                dotmatrix::paint_morph(painter, pos, &from_word, &to_word, TITLE_DOT_PX, ui_theme::TEXT, t);
+            }
         }
     } else {
-        dotmatrix::paint(
-            painter,
-            pos,
-            &view_title(lang, sidebar.view),
-            TITLE_DOT_PX,
-            ui_theme::TEXT,
-        );
+        dotmatrix::paint(painter, pos, &to_word, TITLE_DOT_PX, ui_theme::TEXT);
     }
 }
 
@@ -527,6 +522,13 @@ impl Default for SidebarState {
 }
 
 impl SidebarState {
+    /// Set the column view without playing the title morph (screenshot bootstrap).
+    pub fn set_view_silent(&mut self, view: SidebarView) {
+        self.view = view;
+        self.title_from = view;
+        self.title_fade_at = None;
+    }
+
     /// Same instant for every row in a frame; advances at most once a second.
     fn now(&mut self) -> Instant {
         if self.last_relative_tick.elapsed() >= Duration::from_secs(1) {
@@ -652,9 +654,10 @@ pub fn draw(
         if seg.width() >= SWITCH_ICON_PX + 18.0 {
             let icon_font = FontId::new(SWITCH_ICON_PX, FontFamily::Name(ui_theme::FONT_ICONS.into()));
             let icon_galley = painter.layout_no_wrap(icon.codepoint().to_string(), icon_font, color);
+            let nudge = switch_icon_nudge(icon);
             paint_ink(
                 &painter,
-                egui::pos2(seg.left() + SEG_PAD_X + SWITCH_ICON_PX * 0.5, y),
+                egui::pos2(seg.left() + SEG_PAD_X + SWITCH_ICON_PX * 0.5 + nudge.x, y + nudge.y),
                 icon_galley,
                 color,
                 true,
@@ -1439,6 +1442,28 @@ fn project_group_key(project_key: &str) -> String {
     }
 }
 
+fn filter_mark_span(kind: SessionFilter) -> f32 {
+    match kind {
+        SessionFilter::Waiting => 7.0,
+        SessionFilter::Working => STATUS_HALF * 2.0,
+        SessionFilter::All | SessionFilter::Idle => 0.0,
+    }
+}
+
+/// One decision for the whole bar: either every segment shows label + count, or none do.
+fn filter_labels_fit(
+    inner: f32,
+    text_w: impl Fn(&str) -> f32,
+    specs: &[(SessionFilter, &str, usize)],
+) -> bool {
+    specs.iter().all(|(kind, name, n)| {
+        let mark = filter_mark_span(*kind);
+        let gap_after_mark = if mark > 0.0 { FILTER_TEXT_GAP } else { 0.0 };
+        let num = n.to_string();
+        mark + gap_after_mark + text_w(name) + FILTER_TEXT_GAP + text_w(&num) <= inner
+    })
+}
+
 fn draw_filter_bar(
     ui: &mut Ui,
     filter: &mut SessionFilter,
@@ -1479,6 +1504,14 @@ fn draw_filter_bar(
             )
         })
         .collect();
+    let inner_seg = (seg_w - 8.0).max(0.0);
+    let text_w = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), ui_theme::TEXT)
+            .size()
+            .x
+    };
+    let show_labels = filter_labels_fit(inner_seg, text_w, &specs);
     let selected = specs.iter().position(|(kind, _, _)| *kind == *filter).unwrap_or(0);
     for (i, seg) in seg_rects.iter().enumerate() {
         let fade = ui_theme::hover_fade(
@@ -1507,31 +1540,74 @@ fn draw_filter_bar(
             *filter = kind;
         }
         let color = if selected { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
-        let mark = filter_mark_advance(kind);
-        let full = format!("{name} {n}");
-        let num = n.to_string();
-        let inner = (seg.width() - 8.0 - mark).max(0.0);
-        let text_w = |s: &str| painter.layout_no_wrap(s.to_owned(), font.clone(), color).size().x;
-        let label = if text_w(&full) <= inner { full } else { num };
-        let shown = ellipsize(ui, &label, font.clone(), inner);
-        let shown_w = text_w(&shown);
-        let content_x = (seg.center().x - (mark + shown_w) * 0.5).max(seg.left() + 2.0);
-        if mark > 0.0 {
-            let span = mark - 6.0;
-            paint_filter_mark(ui, egui::pos2(content_x + span * 0.5, seg.center().y), kind);
-        }
-        if shown_w > 0.0 {
-            painter.text(
-                egui::pos2(content_x + mark + shown_w * 0.5, seg.center().y),
-                Align2::CENTER_CENTER,
-                shown,
-                font.clone(),
-                color,
-            );
-        }
+        paint_filter_segment(
+            ui,
+            painter,
+            seg,
+            kind,
+            name,
+            n,
+            show_labels,
+            &font,
+            color,
+            &text_w,
+        );
         ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     }
     1
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_filter_segment(
+    ui: &Ui,
+    painter: &egui::Painter,
+    seg: Rect,
+    kind: SessionFilter,
+    name: &str,
+    n: usize,
+    show_labels: bool,
+    font: &FontId,
+    color: Color32,
+    text_w: &impl Fn(&str) -> f32,
+) {
+    let mark = filter_mark_span(kind);
+    let gap_after_mark = if mark > 0.0 { FILTER_TEXT_GAP } else { 0.0 };
+    let num = n.to_string();
+    let name_w = if show_labels { text_w(name) } else { 0.0 };
+    let num_w = text_w(&num);
+    let total = mark + gap_after_mark + name_w + if show_labels { FILTER_TEXT_GAP } else { 0.0 } + num_w;
+    let mut x = (seg.center().x - total * 0.5).max(seg.left() + 2.0);
+    if mark > 0.0 {
+        paint_filter_mark(ui, egui::pos2(x + mark * 0.5, seg.center().y), kind);
+        x += mark + gap_after_mark;
+    }
+    if show_labels && name_w > 0.0 {
+        painter.text(
+            egui::pos2(x + name_w * 0.5, seg.center().y),
+            Align2::CENTER_CENTER,
+            name,
+            font.clone(),
+            color,
+        );
+        x += name_w + FILTER_TEXT_GAP;
+    }
+    if num_w > 0.0 {
+        painter.text(
+            egui::pos2(x + num_w * 0.5, seg.center().y),
+            Align2::CENTER_CENTER,
+            num,
+            font.clone(),
+            color,
+        );
+    }
+}
+
+fn switch_icon_nudge(icon: Icon) -> Vec2 {
+    if icon == Icon::File {
+        egui::vec2(0.85, 0.0)
+    } else {
+        Vec2::ZERO
+    }
 }
 
 /// Archived rows on the black column, above the launchers. No card and no header.
@@ -2298,16 +2374,6 @@ fn relative_time(d: Duration) -> String {
     }
 }
 
-/// Width added to a filter pill for its status mark and the gap before the label.
-fn filter_mark_advance(kind: SessionFilter) -> f32 {
-    let span = match kind {
-        SessionFilter::Waiting => 7.0,
-        SessionFilter::Working => STATUS_HALF * 2.0,
-        SessionFilter::All | SessionFilter::Idle => return 0.0,
-    };
-    span + 6.0
-}
-
 fn paint_filter_mark(ui: &Ui, center: egui::Pos2, kind: SessionFilter) {
     match kind {
         SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting),
@@ -2484,6 +2550,57 @@ mod tests {
     fn reopen_sidebar_button_only_when_hidden() {
         assert!(!show_reopen_sidebar_button(true));
         assert!(show_reopen_sidebar_button(false));
+    }
+
+    #[test]
+    fn filter_labels_all_or_none_by_sidebar_width() {
+        use crate::i18n::{Key, Language};
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut warm = ctx.run_ui(egui::RawInput::default(), |_| {});
+        warm.textures_delta.clear();
+        let font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+        let text_w = |s: &str| {
+            ctx.fonts_mut(|f| {
+                f.layout_no_wrap(s.to_owned(), font.clone(), ui_theme::TEXT)
+                    .size()
+                    .x
+            })
+        };
+        for lang in [Language::En, Language::Es] {
+            let specs = [
+                (SessionFilter::All, t(lang, Key::All), 3_usize),
+                (SessionFilter::Waiting, t(lang, Key::Waiting), 0),
+                (SessionFilter::Working, t(lang, Key::Working), 0),
+                (SessionFilter::Idle, t(lang, Key::Idle), 1),
+            ];
+            for sidebar_w in [220.0_f32, 300.0, 420.0] {
+                let available = (sidebar_w - SHELL_PAD * 2.0).max(1.0);
+                let inner = (available / 4.0 - 8.0).max(0.0);
+                let fit = filter_labels_fit(inner, text_w, &specs);
+                if fit {
+                    for (kind, name, n) in &specs {
+                        let mark = filter_mark_span(*kind);
+                        let gap = if mark > 0.0 { FILTER_TEXT_GAP } else { 0.0 };
+                        let num = n.to_string();
+                        let need =
+                            mark + gap + text_w(name) + FILTER_TEXT_GAP + text_w(&num);
+                        assert!(
+                            need <= inner + 0.5,
+                            "lang={lang:?} w={sidebar_w} {name} need {need} > {inner}"
+                        );
+                    }
+                } else {
+                    let any_tight = specs.iter().any(|(kind, name, n)| {
+                        let mark = filter_mark_span(*kind);
+                        let gap = if mark > 0.0 { FILTER_TEXT_GAP } else { 0.0 };
+                        let num = n.to_string();
+                        mark + gap + text_w(name) + FILTER_TEXT_GAP + text_w(&num) > inner + 0.5
+                    });
+                    assert!(any_tight, "lang={lang:?} w={sidebar_w}");
+                }
+            }
+        }
     }
 
     #[test]

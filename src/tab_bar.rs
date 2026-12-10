@@ -1003,16 +1003,26 @@ fn bar_tool_icon(
 fn paint_settings_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let stroke = Stroke::new(BAR_ICON_STROKE, color);
-    painter.circle_stroke(center, 2.5, stroke);
-    let outer = 7.0;
-    let inner = 5.0;
-    for i in 0..12u32 {
-        let a = TAU * i as f32 / 12.0 - FRAC_PI_2;
+    let teeth = 8;
+    let body_r = 4.75;
+    let tooth_half = 1.1;
+    let tooth_depth = 2.0;
+    for i in 0..teeth {
+        let a = TAU * i as f32 / teeth as f32 - FRAC_PI_2;
         let (s, c) = a.sin_cos();
-        let p0 = center + egui::vec2(c * inner, s * inner);
-        let p1 = center + egui::vec2(c * outer, s * outer);
-        painter.line_segment([p0, p1], stroke);
+        let radial = egui::vec2(c, s);
+        let tangent = egui::vec2(-s, c);
+        let mid = center + radial * (body_r + tooth_depth * 0.35);
+        let corners = [
+            mid + tangent * tooth_half - radial * tooth_depth * 0.5,
+            mid + tangent * tooth_half + radial * tooth_depth * 0.5,
+            mid - tangent * tooth_half + radial * tooth_depth * 0.5,
+            mid - tangent * tooth_half - radial * tooth_depth * 0.5,
+        ];
+        painter.add(egui::Shape::convex_polygon(corners.to_vec(), color, Stroke::NONE));
     }
+    painter.circle_stroke(center, body_r, stroke);
+    painter.circle_stroke(center, 2.2, stroke);
 }
 
 fn paint_stats_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {

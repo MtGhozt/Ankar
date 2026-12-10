@@ -117,7 +117,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Sidebar
 
-- Below the full-width tab bar: a dot-matrix SESSIONS/FILES title (200 ms cross-fade on switch, repaint only while it runs), then the Sessions/Files switch. The selected segment background slides (~180 ms). Hide/show slides the column width (~200 ms); the terminal resizes once when the slide ends. Row, pill, and button hover fills fade in over ~100 ms. Opening a launcher shows a centered loader (pulsing dots, logo, dim "starting name…") until the PTY prints or 10 s.
+- Below the full-width tab bar: a dot-matrix SESSIONS/FILES title (250 ms dot morph on switch — scatter/fade plus a left→right wave; **Reduced** UI animations keeps the cross-fade; repaint only while it runs), then the Sessions/Files switch. The selected segment background slides (~180 ms). Hide/show slides the column width (~200 ms); the terminal resizes once when the slide ends. Row, pill, and button hover fills fade in over ~100 ms. Sidebar filter row: if every segment fits `label · count` with 6 px gaps, all four show words; otherwise all four are mark + count only. Opening a launcher shows a centered loader (pulsing dots, logo, dim "starting name…") until the PTY prints or 10 s.
 - Width 220..420 px, drag the edge, persisted in config.toml.
 - Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
   recomputed when any tab's cwd changes (OSC 7). Pinned group first.

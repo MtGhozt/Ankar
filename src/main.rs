@@ -69,6 +69,7 @@ enum Cli {
         lang: Option<i18n::Language>,
         open_menu: Option<app::ShotOpenMenu>,
         demo_tabs: u8,
+        sidebar_files: bool,
     },
     /// Hidden installer helpers. Not listed in `--help`.
     PathAdd(String),
@@ -91,6 +92,7 @@ where
     let mut shot_lang: Option<i18n::Language> = None;
     let mut shot_open_menu: Option<app::ShotOpenMenu> = None;
     let mut shot_demo_tabs: Option<u8> = None;
+    let mut shot_sidebar_files = false;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let arg = arg.as_ref();
@@ -156,13 +158,24 @@ where
         }
         if arg == "--open-menu" {
             let Some(val) = iter.next() else {
-                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language");
+                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language|stats");
             };
             let name = val.as_ref().to_string_lossy();
             let Some(menu) = app::ShotOpenMenu::parse(&name) else {
-                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language");
+                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language|stats");
             };
             shot_open_menu = Some(menu);
+            continue;
+        }
+        if arg == "--sidebar-view" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--sidebar-view is sessions or files");
+            };
+            shot_sidebar_files = match val.as_ref().to_string_lossy().as_ref() {
+                "files" => true,
+                "sessions" => false,
+                _ => return Cli::Fail("--sidebar-view is sessions or files"),
+            };
             continue;
         }
         if arg == "--demo-tabs" {
@@ -250,6 +263,7 @@ where
             lang: shot_lang,
             open_menu: shot_open_menu,
             demo_tabs: shot_demo_tabs.unwrap_or(1),
+            sidebar_files: shot_sidebar_files,
         };
     }
     Cli::Run { window_size, dir }
@@ -470,6 +484,7 @@ fn main() -> anyhow::Result<()> {
             lang,
             open_menu,
             demo_tabs,
+            sidebar_files,
         } => (
             Some(size),
             None,
@@ -480,6 +495,7 @@ fn main() -> anyhow::Result<()> {
                 lang,
                 open_menu,
                 demo_tabs,
+                sidebar_files,
             }),
         ),
     };
@@ -601,6 +617,7 @@ mod tests {
                 lang,
                 open_menu,
                 demo_tabs,
+                sidebar_files,
             } => {
                 assert_eq!(out, PathBuf::from("docs/harness/shots/home.png"));
                 assert_eq!(page, "settings/keyboard");
@@ -609,6 +626,7 @@ mod tests {
                 assert!(lang.is_none());
                 assert!(open_menu.is_none());
                 assert_eq!(demo_tabs, 1);
+                assert!(!sidebar_files);
             }
             other => panic!("unexpected {other:?}"),
         }

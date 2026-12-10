@@ -932,8 +932,14 @@ fn metric_card(
         MUTED,
     );
     if tick_ring {
-        let ring_r = 22.0f32.min((card.height() - 24.0) * 0.5);
-        let center = egui::pos2(card.right() - 12.0 - ring_r, card.center().y + 4.0);
+        let mut ring_r = 22.0f32.min((card.height() - 24.0) * 0.5);
+        if let Some(b) = badge_rect {
+            let max_r = ((card.bottom() - 12.0) - b.bottom() - 8.0) * 0.5;
+            ring_r = ring_r.min(max_r.max(10.0));
+        }
+        let x = card.right() - 12.0 - ring_r;
+        let y = badge_rect.map_or(card.center().y + 4.0, |b| b.bottom() + 8.0 + ring_r);
+        let center = egui::pos2(x, y);
         ui_theme::paint_tick_ring(
             painter,
             center,
@@ -1009,6 +1015,29 @@ pub(super) fn today_str() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_time_badge_sits_above_tick_ring() {
+        let width = 240.0_f32;
+        let pad_x = 6.0;
+        let label = "+27%";
+        let bw = label.chars().count() as f32 * 6.5 + pad_x * 2.0;
+        let bh = 15.0 + 4.0;
+        let card = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, KPI_H));
+        let badge = Rect::from_min_max(
+            egui::pos2(card.right() - 12.0 - bw, card.top() + 12.0),
+            egui::pos2(card.right() - 12.0, card.top() + 12.0 + bh),
+        );
+        let mut ring_r = 22.0_f32.min((KPI_H - 24.0) * 0.5);
+        let max_r = ((card.bottom() - 12.0) - badge.bottom() - 8.0) * 0.5;
+        ring_r = ring_r.min(max_r.max(10.0));
+        let ring_y = badge.bottom() + 8.0 + ring_r;
+        let ring = Rect::from_center_size(
+            egui::pos2(card.right() - 12.0 - ring_r, ring_y),
+            egui::vec2(ring_r * 2.0, ring_r * 2.0),
+        );
+        assert!(badge.bottom() + 8.0 <= ring.top());
+    }
 
     #[test]
     fn delta_badge_colors_signed() {
