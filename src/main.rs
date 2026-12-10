@@ -59,6 +59,8 @@ enum Cli {
     Run {
         window_size: Option<[f32; 2]>,
         dir: Option<PathBuf>,
+        /// `--demo-tabs N` without `--screenshot`: stay open with N shells. 0 keeps normal restore.
+        demo_tabs: u8,
     },
     /// Dev-only. Not listed in `--help`. See `docs/harness/screenshots.md`.
     Screenshot {
@@ -266,7 +268,11 @@ where
             sidebar_files: shot_sidebar_files,
         };
     }
-    Cli::Run { window_size, dir }
+    Cli::Run {
+        window_size,
+        dir,
+        demo_tabs: shot_demo_tabs.unwrap_or(0),
+    }
 }
 
 fn shot_page_ok(page: &str) -> bool {
@@ -466,7 +472,7 @@ fn finish_path(result: Result<(), String>) -> ! {
 
 fn main() -> anyhow::Result<()> {
     let cli = parse_cli(std::env::args_os().skip(1));
-    let (window_override, raw_dir, shot) = match cli {
+    let (window_override, raw_dir, shot, demo_tabs) = match cli {
         Cli::Version => print_and_exit(&version_text()),
         Cli::Help => print_and_exit(&help_text()),
         Cli::PathAdd(dir) => finish_path(winpath::add_user_path(&dir)),
@@ -475,7 +481,11 @@ fn main() -> anyhow::Result<()> {
             eprintln!("ankar: {msg}");
             std::process::exit(1);
         }
-        Cli::Run { window_size, dir } => (window_size, dir, None),
+        Cli::Run {
+            window_size,
+            dir,
+            demo_tabs,
+        } => (window_size, dir, None, demo_tabs),
         Cli::Screenshot {
             out,
             page,
@@ -497,6 +507,7 @@ fn main() -> anyhow::Result<()> {
                 demo_tabs,
                 sidebar_files,
             }),
+            0,
         ),
     };
 
@@ -572,6 +583,7 @@ fn main() -> anyhow::Result<()> {
                 launch_dir,
                 window_override.is_none() && shot.is_none(),
                 shot,
+                demo_tabs,
             )?))
         }),
     );
@@ -673,6 +685,15 @@ mod tests {
             Cli::Run {
                 window_size: None,
                 dir: Some(PathBuf::from(r"C:\work")),
+                demo_tabs: 0,
+            }
+        );
+        assert_eq!(
+            parse_cli(["--demo-tabs", "3", "--window-size", "1280x800"]),
+            Cli::Run {
+                window_size: Some([1280.0, 800.0]),
+                dir: None,
+                demo_tabs: 3,
             }
         );
     }
@@ -683,7 +704,9 @@ mod tests {
             Cli::Run {
                 window_size: Some(size),
                 dir: Some(dir),
+                demo_tabs,
             } => {
+                assert_eq!(demo_tabs, 0);
                 assert_eq!(size, [800.0, 600.0]);
                 assert_eq!(dir, PathBuf::from(r"C:\work"));
             }

@@ -269,18 +269,7 @@ Notes:
 
 ## Prompt 50 (2026-12-09, step 7)
 
-Same counters as § baseline 2026-12-06: `Get-Process ankar` Private / WS; idle CPU is `TotalProcessorTime` over **10 s** (percent of one core). `cargo build --release`, `target\release\ankar.exe` **12,852,224** bytes (sandbox `CARGO_TARGET_DIR` when set). Isolated `%TEMP%\ankar-p50-ram\Roaming\ankar` (`check_updates = false`, no `sessions.json`), `--window-size=1280x800`, **~35 s** idle before the read.
-
-| Scenario | ankar Private | ankar WS | Idle CPU (10 s) |
-|---|---:|---:|---|
-| 1 PowerShell tab (fresh config, default shell) | 113.0 | 93.0 | 0% / 0% |
-| 3 PowerShell tabs idle | not measured | not measured | not measured |
-
-Notes:
-
-- The 3-tab protocol needs **Ctrl+Shift+T** twice with the window foregrounded; `SendKeys` returned **Access is denied** in the agent shell, so three tabs were not opened.
-- The 1-tab reading is above the § baseline **83.6** band (release build r15 vs current tree, possible extra chrome/state); not comparable to prompt 48's **91.1** for three tabs. Matias should re-run the prompt 48 method for a valid 3-tab line.
-- Not verified by eye.
+Reported **113.0** Private / **93.0** WS as "1 tab". That run set `APPDATA` to a temp folder. `dirs::config_dir` uses the roaming known folder and ignores `APPDATA`, so the process loaded the real `sessions.json`. Not a 1-tab figure. See § Prompt 52. Three tabs were not measured (`SendKeys` denied).
 
 ## Idle CPU 2026-12-09 (prompt 44)
 
@@ -294,15 +283,19 @@ After was 15.625 ms in 10 s (0.16% of one core), under the 0.3% target. A focuse
 
 ## Prompt 51 (2026-12-10, step 9)
 
-Same counters as § baseline 2026-12-06: `Get-Process ankar` Private / WS; idle CPU is `TotalProcessorTime` over **10 s** (% of one core). Release `ankar.exe` from `target\release` or `CARGO_TARGET_DIR`. Isolated `%TEMP%\ankar-p51-ram\Roaming\ankar` (`check_updates = false`), `--window-size=1280x800`, **~35 s** idle before read.
+No isolated 3-tab reading (`SendKeys` unverified). The **131.8** Private / **98.5** WS sample was the same known-folder session as § Prompt 50, not a fresh shell. Superseded by § Prompt 52.
 
-| Scenario | ankar Private | ankar WS | Idle CPU (10 s) |
-|---|---:|---:|---|
-| 3 PowerShell tabs idle | not measured | not measured | not measured |
+## Prompt 52 (2026-12-10, step 7)
+
+`Get-Process ankar` Private / WS, `ankar.exe` only. Release binary **13,221,376** bytes under `CARGO_TARGET_DIR`. `ANKAR_CONFIG_DIR` = a temp `ankar` folder (`check_updates = false`, no `sessions.json`; migration set font **12** px, scrollback 2000). `--window-size=1280x800`, `pixels_per_point` 1, non-git cwd. `--demo-tabs N` opens N PowerShell tabs and does not restore or save sessions. ~32 s after launch, one read. Child `powershell.exe` / `OpenConsole.exe` matched N and are not in these numbers. Not verified by eye. Idle CPU not sampled.
+
+| Scenario | ankar Private | ankar WS | shells |
+|---|---:|---:|---:|
+| 1 PowerShell tab | 83.3 | 79.3 | 1 |
+| 3 PowerShell tabs idle | 92.3 | 82.1 | 3 |
 
 Notes:
 
-- **Target unchanged** vs prompt 50 and § prompt 48 (**91.1** MB Private for 3 tabs, &lt; 100 MB goal).
-- Agent sent **Ctrl+Shift+T** twice but could not verify foreground hwnd or a shell count of three; no valid 3-tab reading was recorded.
-- One opportunistic launch with the same isolated config (likely default shell only) read **131.8** Private / **98.5** WS and **31 ms** CPU in 10 s — not comparable to the 3-tab protocol. Not verified by eye.
-- Matias should re-run the § prompt 48 method after prompt 51.
+- Under the **&lt; 100 MB** Private goal (prompt 48 was **91.1** / **79.9** at font 13). 1 tab matches § baseline **83.6**.
+- Idle path does not hold the suspects: font bytes stay names-only unless the face is not Hack; settings preview, keymap, and syntect load when that UI or a file opens; screenshot pixels exist only for `--screenshot`; motion is scalars. No separate disable-build: 1-tab private is within 0.3 MB of the December 6 baseline, so nothing in that list is a resident +20 MB.
+- A same-binary launch without `ANKAR_CONFIG_DIR` restored the real session (many shells) and read about **131** Private. That is the prompt 50/51 band.

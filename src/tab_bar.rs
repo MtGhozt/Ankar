@@ -672,6 +672,7 @@ fn title_baseline_center(rect: egui::Rect, galley: &egui::Galley) -> f32 {
     rect.center().y - galley.size().y * 0.5
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_tab_icon(
     ui: &egui::Ui,
     logo: Option<&egui::TextureHandle>,
@@ -751,6 +752,7 @@ pub(crate) fn tab_title_layout(text_w: f32, max_w: f32) -> TabTitleLayout {
 }
 
 /// Title text width inside a pill of the given outer width (matches `paint_tab_title` clipping).
+#[cfg(test)]
 pub(crate) fn tab_title_visible_width(pill_w: f32) -> f32 {
     (pill_w - TAB_PILL_CHROME).max(0.0)
 }

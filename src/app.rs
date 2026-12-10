@@ -90,6 +90,8 @@ pub struct AnkarApp {
     updates: crate::update::UpdateState,
     /// Dev `--screenshot`: paint the page, grab the framebuffer, exit without saving.
     shot: Option<ScreenshotJob>,
+    /// `--demo-tabs N` without a screenshot: N fresh shells, and do not write sessions.json.
+    demo_hold: bool,
     /// Frames painted before `request_screenshot` (the tool waits two).
     shot_frames: u8,
     /// Set by the screenshot callback once the file is written.
@@ -144,6 +146,7 @@ impl AnkarApp {
         launch_dir: Option<PathBuf>,
         restore_window: bool,
         shot: Option<ScreenshotJob>,
+        demo_tabs: u8,
     ) -> anyhow::Result<Self> {
         #[cfg(debug_assertions)]
         crate::procs::memlog("gl context");
@@ -185,15 +188,27 @@ impl AnkarApp {
                 &config.startup_custom_path,
             )
         });
+        let demo_hold = shot.is_none() && demo_tabs > 0;
         let (mut workspace, archived, deferred_spawns, had_saved_tabs) = Workspace::new(
             &cc.egui_ctx,
             config.scrollback_lines,
             term_spawn,
             &config.default_shell,
             startup_cwd,
-            config.restore_sessions_on_start && shot.is_none(),
+            config.restore_sessions_on_start && shot.is_none() && !demo_hold,
             config.new_tab_placement,
         )?;
+        if demo_hold {
+            let want = demo_tabs as usize;
+            let profile = workspace.profile_by_id(&config.default_shell);
+            while workspace.tabs.len() < want {
+                if let Err(e) = workspace.open_tab(&cc.egui_ctx, &profile, None) {
+                    log::warn!("demo tab failed: {e}");
+                    break;
+                }
+            }
+            workspace.showing_home = false;
+        }
         crate::layout::apply_config_pins(&mut workspace.tabs, &config.pinned_sessions);
         workspace.group_pinned_left();
         // Saved tabs (pinned included) stay. The launch directory is an extra focused tab.
@@ -322,6 +337,7 @@ impl AnkarApp {
             saw_first_frame: false,
             updates: crate::update::UpdateState::load(),
             shot,
+            demo_hold,
             shot_frames: 0,
             shot_done: None,
             tab_prev: None,
@@ -837,6 +853,8 @@ impl eframe::App for AnkarApp {
         }
 
         if self.workspace.dirty
+            && !self.demo_hold
+            && self.shot.is_none()
             && self.workspace.last_autosave.elapsed() >= Duration::from_secs(30)
         {
             if let Err(e) = persist::save_workspace(&self.workspace, &self.sidebar.archived) {
@@ -1589,7 +1607,7 @@ impl eframe::App for AnkarApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.shot.is_some() {
+        if self.shot.is_some() || self.demo_hold {
             return;
         }
         if let Ok(mut store) = self.ankar_stats.lock() {

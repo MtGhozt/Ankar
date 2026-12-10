@@ -138,3 +138,9 @@ At rest: `BG` fill and `BORDER` stroke. Use `SURFACE_2` only while hovered or se
 Prompt 51 settings matched structure in code and tests but missed mockup details until release `--screenshot` PNGs were compared to `docs/harness/shots/06-settings.png` and `07-settings-keyboard.png`.
 
 Every UI step ends with a screenshot compared to the mockup (`docs/harness/screenshots.md`), element by element — not only headless layout guards.
+
+## 2026-12-10 — APPDATA does not isolate Ankar config
+
+A RAM run set `APPDATA` to a temp folder and still opened the real `sessions.json` (known-folder roaming ignores that variable), then autosave wrote an extra tab into it.
+
+Set `ANKAR_CONFIG_DIR` to a temp `ankar` directory. Do not point a measurement at `%APPDATA%\ankar`.

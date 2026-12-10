@@ -658,6 +658,12 @@ impl Config {
     }
 
     pub fn config_dir() -> anyhow::Result<PathBuf> {
+        // Known-folder roaming ignores the APPDATA env var, so a RAM run sets this.
+        if let Some(dir) = std::env::var_os("ANKAR_CONFIG_DIR") {
+            if !dir.is_empty() {
+                return Ok(PathBuf::from(dir));
+            }
+        }
         let base = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("no config dir"))?;
         Ok(base.join(app_data_folder_name()))
     }
