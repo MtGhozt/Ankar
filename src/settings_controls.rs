@@ -155,11 +155,24 @@ pub fn danger_text(ui: &mut Ui, label: &str) -> Response {
 }
 
 pub fn search_pill(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+    search_pill_tail(ui, text, hint, "")
+}
+
+pub fn search_pill_tail(ui: &mut Ui, text: &mut String, hint: &str, tail: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), CTRL_H), Sense::hover());
     outline(ui, rect, ui_theme::RADIUS_PILL);
     let ig = icon_galley(ui, Icon::Search, 14.0, TEXT_MUTED);
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
-    let edit = Rect::from_min_max(egui::pos2(rect.left() + 28.0, rect.top()), egui::pos2(rect.right() - 8.0, rect.bottom()));
+    let tail_w = if tail.is_empty() {
+        0.0
+    } else {
+        ui.painter().layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED).size().x + 14.0
+    };
+    if tail_w > 0.0 {
+        let g = ui.painter().layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
+        ui.painter().galley(egui::pos2(rect.right() - 10.0 - g.size().x, rect.center().y - g.size().y * 0.5), g, TEXT_MUTED);
+    }
+    let edit = Rect::from_min_max(egui::pos2(rect.left() + 28.0, rect.top()), egui::pos2(rect.right() - 8.0 - tail_w, rect.bottom()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit));
     child.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(TEXT_MUTED)).frame(egui::Frame::NONE).desired_width(edit.width()));
     resp

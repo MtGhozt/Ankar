@@ -3,13 +3,13 @@
 #[path = "settings_pages.rs"]
 mod settings_pages;
 
-use crate::config::{Config, CursorShapePref, UiAnimations, WindowBackdrop};
+use crate::config::{Config, CtrlTabBehavior, CursorShapePref, UiAnimations, WindowBackdrop};
 use crate::term_fonts::monospace_font_names;
 use crate::dotmatrix;
 use crate::i18n::{self, t, Key, Language};
 use crate::settings_controls as ctl;
 use crate::shell::ShellProfile;
-use crate::shortcuts::reference_shortcuts;
+use crate::shortcuts::{self, Action, Group, Keymap};
 use crate::ui_theme::{self, Icon, BG, TEXT};
 use egui::{Color32, CornerRadius, Key as EKey, Modifiers, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
@@ -106,6 +106,8 @@ pub struct SettingsModal {
     dirty: bool,
     appearance_refresh: bool,
     reset_confirm: bool,
+    rebind: Option<Action>,
+    rebind_conflict: Option<Action>,
 }
 
 impl Default for SettingsModal {
@@ -121,6 +123,8 @@ impl Default for SettingsModal {
             dirty: false,
             appearance_refresh: false,
             reset_confirm: false,
+            rebind: None,
+            rebind_conflict: None,
         }
     }
 }
@@ -143,6 +147,30 @@ pub(crate) fn draw_settings_header(ui: &mut Ui, width: f32, language: Language) 
 }
 
 impl SettingsModal {
+    pub fn is_rebinding(&self) -> bool {
+        self.rebind.is_some()
+    }
+
+    /// Called before the terminal reads keys, so the new chord never reaches the PTY.
+    pub fn capture_rebind(&mut self, config: &mut Config, i: &mut egui::InputState) {
+        let Some(action) = self.rebind else { return };
+        if i.consume_key(Modifiers::NONE, EKey::Escape) {
+            self.rebind = None;
+            self.rebind_conflict = None;
+            return;
+        }
+        let Some(chord) = shortcuts::take_chord(i) else { return };
+        let map = shortcuts::keymap(&config.shortcuts);
+        if let Some(other) = map.conflict(action, chord) {
+            self.rebind_conflict = Some(other);
+            return;
+        }
+        config.shortcuts.insert(action.id().into(), shortcuts::store_rebind(action, chord));
+        self.rebind = None;
+        self.rebind_conflict = None;
+        self.dirty = true;
+    }
+
     pub fn take_appearance_refresh(&mut self) -> bool {
         std::mem::take(&mut self.appearance_refresh)
     }
@@ -239,7 +267,7 @@ impl SettingsModal {
         ui.add_space(14.0);
         ctl::search_pill(ui, &mut self.query, "Search settings");
         ui.add_space(12.0);
-        let n = reference_shortcuts().len();
+        let n = shortcuts::ROW_COUNT;
         for section in SECTIONS {
             let badge = (section == Section::Keyboard).then_some(n);
             if nav_row(
@@ -292,7 +320,7 @@ impl SettingsModal {
                     Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
                     Section::Sessions => self.draw_sessions(ui, config, &show),
                     Section::Notifications => self.draw_notifications(ui, config, &show),
-                    Section::Keyboard => self.draw_keyboard(ui, config.language, &show),
+                    Section::Keyboard => self.draw_keyboard(ui, config),
                     Section::Files => self.draw_files(ui, config, &show),
                     Section::Updates => self.draw_updates(ui, config, config_path, updates, &show),
                 };
@@ -347,7 +375,14 @@ impl SettingsModal {
                 config.check_updates = true;
                 self.dirty = true;
             }
-            Section::Keyboard | Section::Sessions => {}
+            Section::Keyboard => {
+                config.shortcuts.clear();
+                config.ctrl_tab_behavior = CtrlTabBehavior::NextPrevious;
+                self.rebind = None;
+                self.rebind_conflict = None;
+                self.dirty = true;
+            }
+            Section::Sessions => {}
         }
     }
 
@@ -557,43 +592,96 @@ impl SettingsModal {
         None
     }
 
-    fn draw_keyboard(
-        &mut self,
-        ui: &mut Ui,
-        lang: Language,
-        show: &dyn Fn(&str) -> bool,
-    ) -> Option<SettingsAction> {
-        let n = reference_shortcuts().len();
-        ctl::search_pill(ui, &mut self.query, "Search shortcuts");
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(ui_theme::text_sub(format!("{n} shortcuts")));
+    fn draw_keyboard(&mut self, ui: &mut Ui, config: &mut Config) -> Option<SettingsAction> {
+        let map = shortcuts::keymap(&config.shortcuts);
+        let lang = config.language;
+        let q = self.query.trim().to_lowercase();
+        let visible = |row: &shortcuts::Binding| -> bool {
+            if q.is_empty() {
+                return true;
+            }
+            let label = shortcuts::label(row.action, lang).to_lowercase();
+            let group = row.group.title(lang).to_lowercase();
+            let chips = row.chips.iter().flatten().cloned().collect::<Vec<_>>().join(" ").to_lowercase();
+            label.contains(&q) || group.contains(&q) || chips.contains(&q)
+        };
+        let n = map.rows().iter().filter(|r| visible(r)).count();
+        let tail = if n == 1 { "1 shortcut".into() } else { format!("{n} shortcuts") };
+        ctl::search_pill_tail(ui, &mut self.query, "Search shortcuts", &tail);
+        ui.add_space(8.0);
+        let width = ui.available_width();
+        let gap = 28.0;
+        let col = ((width - gap) * 0.5).max(120.0);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(col);
+                self.draw_key_groups(ui, config, &map, &[Group::Tabs, Group::Views], &visible);
+            });
+            ui.add_space(gap);
+            ui.vertical(|ui| {
+                ui.set_width(col);
+                self.draw_key_groups(ui, config, &map, &[Group::Nav, Group::Sessions], &visible);
             });
         });
-        ui.add_space(8.0);
-        let mut last = None;
-        for row in reference_shortcuts() {
-            let label = t(lang, row.label);
-            if !show(label) {
-                continue;
-            }
-            if last != Some(row.group) {
-                last = Some(row.group);
-                ctl::section_label(ui, t(lang, row.group));
-            }
-            let chord = chord_text(lang, row.chord);
-            ctl::row(ui, label, "", |ui| {
-                for part in chord.split('+') {
-                    let part = part.trim();
-                    if !part.is_empty() {
-                        ctl::key_cap(ui, part);
-                    }
+        if visible_option(&q) {
+            ui.add_space(8.0);
+            let (current, opts) = ctrl_tab_options(lang, config.ctrl_tab_behavior);
+            ctl::row(ui, ctrl_tab_title(lang), "", |ui| {
+                if let Some(i) = ctl::select(ui, "ctrl_tab_behavior", &current, &opts) {
+                    config.ctrl_tab_behavior = [CtrlTabBehavior::NextPrevious, CtrlTabBehavior::MostRecent][i];
+                    self.dirty = true;
                 }
             });
         }
         None
     }
 
+    fn draw_key_groups(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        map: &Keymap,
+        groups: &[Group],
+        visible: &dyn Fn(&shortcuts::Binding) -> bool,
+    ) {
+        let lang = config.language;
+        for group in groups {
+            let rows: Vec<&shortcuts::Binding> = map.rows().iter().filter(|r| r.group == *group && visible(r)).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            ctl::section_label(ui, group.title(lang));
+            for row in rows {
+                let capturing = self.rebind == Some(row.action);
+                let conflict = capturing.then_some(self.rebind_conflict).flatten();
+                let subtitle = conflict.map(|other| conflict_line(lang, other)).unwrap_or_default();
+                let label = shortcuts::label(row.action, lang);
+                let custom = row.custom;
+                let rebindable = row.rebindable;
+                let action = row.action;
+                let chips = row.chips.clone();
+                let prompt = match lang {
+                    Language::En => "Press new shortcut…",
+                    Language::Es => "Pulsa un atajo nuevo…",
+                };
+                match shortcut_row(ui, action, &label, &subtitle, capturing, rebindable, custom, &chips, prompt) {
+                    RowClick::Reset => {
+                        config.shortcuts.remove(action.id());
+                        if self.rebind == Some(action) {
+                            self.rebind = None;
+                            self.rebind_conflict = None;
+                        }
+                        self.dirty = true;
+                    }
+                    RowClick::Rebind if rebindable => {
+                        self.rebind = Some(action);
+                        self.rebind_conflict = None;
+                    }
+                    RowClick::Rebind | RowClick::None => {}
+                }
+            }
+        }
+    }
 }
 
 const SWATCHES: [ctl::Swatch; 4] = [
@@ -641,18 +729,118 @@ fn catalog(lang: Language) -> Vec<(Section, String)> {
     for section in SECTIONS {
         rows.push((section, section_meta(section).0.to_string()));
     }
-    for row in reference_shortcuts() {
-        rows.push((Section::Keyboard, t(lang, row.label).to_string()));
+    let map = shortcuts::keymap(&std::collections::BTreeMap::new());
+    for row in map.rows() {
+        rows.push((Section::Keyboard, shortcuts::label(row.action, lang)));
     }
+    rows.push((Section::Keyboard, ctrl_tab_title(lang).into()));
     rows
 }
 
-fn chord_text(lang: Language, chord: &str) -> &str {
-    match chord {
-        "Double-click tab title" => t(lang, Key::DoubleClickTitle),
-        "Drag tab" => t(lang, Key::DragTab),
-        other => other,
+#[derive(PartialEq, Eq)]
+enum RowClick { None, Rebind, Reset }
+
+fn visible_option(q: &str) -> bool {
+    q.is_empty()
+        || "ctrl+tab behavior".contains(q)
+        || "comportamiento de ctrl+tab".contains(q)
+        || "next/previous".contains(q)
+        || "most recent".contains(q)
+        || "siguiente/anterior".contains(q)
+}
+
+fn ctrl_tab_title(lang: Language) -> &'static str {
+    match lang {
+        Language::En => "Ctrl+Tab behavior",
+        Language::Es => "Comportamiento de Ctrl+Tab",
     }
+}
+
+fn ctrl_tab_options(lang: Language, current: CtrlTabBehavior) -> (String, Vec<String>) {
+    let (next, recent) = match lang {
+        Language::En => ("Next/previous", "Most recent"),
+        Language::Es => ("Siguiente/anterior", "La más reciente"),
+    };
+    let opts = vec![next.to_string(), recent.to_string()];
+    let label = match current {
+        CtrlTabBehavior::NextPrevious => next,
+        CtrlTabBehavior::MostRecent => recent,
+    };
+    (label.to_string(), opts)
+}
+
+fn conflict_line(lang: Language, other: Action) -> String {
+    let name = shortcuts::label(other, lang);
+    match lang {
+        Language::En => format!("Used by {name}"),
+        Language::Es => format!("Usado por {name}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shortcut_row(
+    ui: &mut Ui,
+    action: Action,
+    title: &str,
+    subtitle: &str,
+    capturing: bool,
+    rebindable: bool,
+    custom: bool,
+    chips: &[Vec<String>],
+    prompt: &str,
+) -> RowClick {
+    let sub = !subtitle.is_empty();
+    let h = if sub { 48.0 } else { 34.0 };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+    if capturing {
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, ui_theme::SURFACE_2);
+    }
+    let title_g = ui.painter().layout_no_wrap(title.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
+    let title_y = if sub { rect.top() + 6.0 } else { rect.center().y - title_g.size().y * 0.5 };
+    ui.painter().galley(egui::pos2(rect.left(), title_y), title_g, TEXT);
+    if sub {
+        let sub_g = ui.painter().layout_no_wrap(subtitle.to_string(), egui::TextStyle::Small.resolve(ui.style()), ui_theme::NEEDS);
+        ui.painter().galley(egui::pos2(rect.left(), rect.top() + 26.0), sub_g, ui_theme::NEEDS);
+    }
+    let mut click = RowClick::None;
+    let mut slot = ui.new_child(
+        egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    slot.set_clip_rect(rect);
+    if capturing {
+        ctl::key_cap(&mut slot, "Esc");
+        slot.label(RichText::new(prompt).size(ui_theme::SIZE_UI).color(ui_theme::TEXT_MUTED));
+    } else {
+        let mut first = true;
+        for group in chips.iter().rev() {
+            if !first {
+                slot.add_space(10.0);
+            }
+            first = false;
+            for part in group.iter().rev() {
+                ctl::key_cap(&mut slot, part);
+            }
+        }
+        if custom {
+            let (r, resp) = slot.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+            let g = slot.painter().layout_no_wrap("↺".into(), egui::FontId::proportional(13.0), ui_theme::TEXT_MUTED);
+            slot.painter().galley(r.center() - g.size() * 0.5, g, ui_theme::TEXT_MUTED);
+            if resp.clicked() {
+                click = RowClick::Reset;
+            }
+        }
+    }
+    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, ui_theme::BORDER));
+    if rebindable && click == RowClick::None {
+        let resp = ui.interact(rect, ui.scope_id().with(("rebind", action.id())), Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            click = RowClick::Rebind;
+        }
+    }
+    click
 }
 
 fn draw_preview(ui: &mut Ui, config: &Config) {

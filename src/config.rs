@@ -1,5 +1,6 @@
 use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -400,6 +401,24 @@ pub struct Config {
     pub viewer_font_size: f32,
     #[serde(default)]
     pub files_custom_editor: String,
+    /// Action id → chord strings. Missing id keeps the built-in default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, Vec<String>>,
+    /// Ctrl+Tab / Ctrl+Shift+Tab. Default walks the tab strip.
+    #[serde(default, skip_serializing_if = "ctrl_tab_is_default")]
+    pub ctrl_tab_behavior: CtrlTabBehavior,
+}
+
+fn ctrl_tab_is_default(v: &CtrlTabBehavior) -> bool {
+    *v == CtrlTabBehavior::NextPrevious
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CtrlTabBehavior {
+    #[default]
+    NextPrevious,
+    MostRecent,
 }
 
 /// 1: the 13 px font default of earlier builds becomes 12 px.
@@ -490,6 +509,8 @@ impl Default for Config {
             word_wrap: false,
             viewer_font_size: 0.0,
             files_custom_editor: String::new(),
+            shortcuts: BTreeMap::new(),
+            ctrl_tab_behavior: CtrlTabBehavior::NextPrevious,
         }
     }
 }

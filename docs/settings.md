@@ -157,20 +157,20 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Notifications category rows | settings/notifications | pending | Same. |
 | Files category rows | settings/files | pending | Same. |
 | Updates category rows | settings/updates | pending | Reset all (red + confirm) wired; shot not captured here. |
-| Nav item Keyboard (keyboard icon) | Left nav | match | Row present. Square glyph. Badge is the live count 28, not 24. |
+| Nav item Keyboard (keyboard icon) | Left nav | match | Row present. Square glyph. Badge is the live count 24. |
 | Nav item Files (folder icon) | Left nav | match | Folder glyph. |
 | Nav item Updates & About (refresh icon) | Left nav | match | Row present. Glyph is a circular arrow. |
-| Selected nav pill `#181818` | Appearance row; Keyboard row | match | Appearance row is a dark fill only, no bright outline. Keyboard not shot. |
+| Selected nav pill `#181818` | Appearance row; Keyboard row | match | Keyboard row is a dark fill. Badge 24. |
 | Page header | Content top | match | "Appearance". |
 | Page subtitle | Under the header | match | "Colors, fonts, cursor and window." |
 | Reset section pill | Appearance, top right | match | Outline pill, refresh icon, "Reset section". |
-| Reset all pill | Keyboard, top right | pending | Outline pill. Label "Reset all". |
+| Reset all pill | Keyboard, top right | match | Outline pill, refresh icon, "Reset all". Clears overrides and Ctrl+Tab behavior. |
 | Preview box | Appearance, under the header | match | Bounded outline. Sample prompt and a green diff line stay inside it. |
 | Preview caption | Top right of the preview | match | Live caption from config (font, size, line height, cursor). Shot: 15 px / 1.2 from dev config. |
 | Terminal padding / focus hover / UI animations | Window & layout | match | Rows wired; 720 px crop may need scroll to see all. |
 | Window opacity / backdrop | Window & layout | match | Applied on change; glow stays opaque (no viewport transparency). |
 | Section labels, small dim uppercase | Appearance | match | PREVIEW, COLOR, TEXT, CURSOR, WINDOW & LAYOUT. |
-| Section labels, shortcut groups | Keyboard | pending | TABS & PANES, NAVIGATION, VIEWS, SESSIONS & ZOOM. |
+| Section labels, shortcut groups | Keyboard | match | Two columns. Shot is Spanish (dev config): PESTAÑAS Y PANELES, VISTAS, NAVEGACIÓN, SESIONES Y ZOOM. |
 | Row layout | Both pages | match | Title and subtitle on the left, control on the right, hairline under the row. |
 | Swatches | Appearance → Accent color | match | Left to right: white (ring), blue, sand, gray. Subtitle reserves red. |
 | Slider + value | Appearance | match | Track then value on the right. Shot shows saved 15 px and 1.20. Sidebar width starts at the bottom edge of 720 px. |
@@ -179,11 +179,11 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Toggle | Appearance → Blinking cursor | match | Outline toggle. This config is on; label is Spanish ("Cursor parpadeante"). |
 | Text field underline | Control type | pending | Not on these two screens. Keyboard search is a rounded field, not an underline. |
 | Button outline pill | Reset section, Reset all | match | Reset section is an outline pill. Reset all is the Keyboard page, not this shot. |
-| Shortcut search | Keyboard, full width | pending | "Search shortcuts" plus a trailing count. |
-| Shortcut count | Keyboard search, right edge | pending | "24 shortcuts". |
-| Two-column grouped table | Keyboard | pending | Left: Tabs & panes, then Views. Right: Navigation, then Sessions & zoom. |
-| Rebind state | Navigation → Command palette | pending | Row fill, "Press new shortcut…", Esc chip. |
-| Key-cap chip | Every shortcut | pending | One cap per key (Ctrl, Shift, T), dark fill, 1 px border. |
+| Shortcut search | Keyboard, full width | match | Rounded field, hint "Search shortcuts", count inside the right edge. |
+| Shortcut count | Keyboard search, right edge | match | "24 shortcuts" inside the search field. |
+| Two-column grouped table | Keyboard | match | Left: tabs then views. Right: navigation then sessions. Ctrl+Tab behavior select under the table. |
+| Rebind state | Navigation → Command palette | match | Not in the idle PNG. Click paints `#181818`, "Press new shortcut…", and an Esc chip. |
+| Key-cap chip | Every shortcut | match | One cap per key. Jump is Ctrl + "1 .. 9". Open link is Ctrl + Click and is not clickable. |
 | `#000` background | Window and page | match | Page and window read as black. |
 | Controls black + 1 px `#262626` | Pills, select, search, preview, key caps | match | Search, select, preview, Reset section, and the cursor segment use a black fill and a 1 px gray outline. |
 | `#181818` only for selected and hover | Selected nav pill; rebind row | match | Appearance nav and the Block segment. No gray fill on idle controls. |

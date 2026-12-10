@@ -1,86 +1,436 @@
-//! Ankar-wide keyboard chords: match, consume, and list for the settings UI.
+//! App chords: defaults, config overrides, and the check that keeps them out of the PTY.
 
-use crate::i18n::Key as StrKey;
+use crate::i18n::{t, Key as StrKey, Language};
 use egui::{Key, Modifiers};
+use std::collections::BTreeMap;
 
-/// True when this key event is an app chord that must not reach the PTY.
-pub fn is_app_chord(modifiers: Modifiers, key: Key, pressed: bool, ankar_celldump: bool) -> bool {
-    if !pressed {
-        return false;
-    }
-    let cmd = Modifiers::COMMAND;
-    let cs = Modifiers::COMMAND | Modifiers::SHIFT;
-    let alt = Modifiers::ALT;
-    if modifiers.matches_logically(cmd) {
-        match key {
-            Key::Tab | Key::Num0 | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4
-            | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9 | Key::Comma
-            | Key::K | Key::Equals | Key::Plus | Key::Minus => return true,
-            _ => {}
+/// Rebindable actions. Mouse rows are listed but never stored as keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Action {
+    NewSession,
+    CloseTab,
+    NextTab,
+    PrevTab,
+    JumpTab,
+    SplitRight,
+    SplitDown,
+    NextPane,
+    PrevPane,
+    TogglePaneZoom,
+    CommandPalette,
+    ScrollbackSearch,
+    FilesSidebar,
+    ToggleSidebar,
+    FocusSessionSearch,
+    OpenLink,
+    AgentStats,
+    Settings,
+    PinActive,
+    NewTabMenu,
+    SaveWorkspace,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+}
+
+impl Action {
+    pub fn id(self) -> &'static str {
+        match self {
+            Action::NewSession => "new_session",
+            Action::CloseTab => "close_tab",
+            Action::NextTab => "next_tab",
+            Action::PrevTab => "prev_tab",
+            Action::JumpTab => "jump_tab",
+            Action::SplitRight => "split_right",
+            Action::SplitDown => "split_down",
+            Action::NextPane => "next_pane",
+            Action::PrevPane => "prev_pane",
+            Action::TogglePaneZoom => "toggle_pane_zoom",
+            Action::CommandPalette => "command_palette",
+            Action::ScrollbackSearch => "scrollback_search",
+            Action::FilesSidebar => "files_sidebar",
+            Action::ToggleSidebar => "toggle_sidebar",
+            Action::FocusSessionSearch => "focus_session_search",
+            Action::OpenLink => "open_link",
+            Action::AgentStats => "agent_stats",
+            Action::Settings => "settings",
+            Action::PinActive => "pin_active",
+            Action::NewTabMenu => "new_tab_menu",
+            Action::SaveWorkspace => "save_workspace",
+            Action::ZoomIn => "zoom_in",
+            Action::ZoomOut => "zoom_out",
+            Action::ResetZoom => "reset_zoom",
         }
-    }
-    if modifiers.matches_logically(cs) {
-        match key {
-            Key::I | Key::T | Key::W | Key::K | Key::B | Key::F | Key::O | Key::L | Key::P
-            | Key::N | Key::S | Key::D | Key::E | Key::Z | Key::Tab => return true,
-            Key::G if ankar_celldump => return true,
-            _ => {}
-        }
-    }
-    if modifiers.matches_logically(alt) {
-        matches!(
-            key,
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
-        )
-    } else {
-        false
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShortcutEntry {
-    pub group: StrKey,
-    pub label: StrKey,
-    pub chord: &'static str,
+pub enum Group {
+    Tabs,
+    Nav,
+    Views,
+    Sessions,
 }
 
-/// Rows for the Shortcuts tab (only bindings that exist in `src/app.rs`).
-pub fn reference_shortcuts() -> &'static [ShortcutEntry] {
-    const ROWS: &[ShortcutEntry] = &[
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::NewSession, chord: "Ctrl+Shift+T" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::CloseTab, chord: "Ctrl+Shift+W" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::SplitVertical, chord: "Ctrl+Shift+D" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::SplitHorizontal, chord: "Ctrl+Shift+E" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::TogglePaneZoom, chord: "Ctrl+Shift+Z" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::RenameTab, chord: "Double-click tab title" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::ReorderTabs, chord: "Drag tab" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::NextTab, chord: "Ctrl+Tab" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::PrevTab, chord: "Ctrl+Shift+Tab" },
-        ShortcutEntry { group: StrKey::GroupTabs, label: StrKey::JumpTab, chord: "Ctrl+1 … Ctrl+9" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::CommandPalette, chord: "Ctrl+K" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::CommandPalette, chord: "Ctrl+Shift+K" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::ScrollbackSearch, chord: "Ctrl+Shift+F" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::FilesSidebar, chord: "Ctrl+Shift+O" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::OpenLink, chord: "Ctrl+Click" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::ToggleSidebar, chord: "Ctrl+Shift+B" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::FocusSessionSearch, chord: "Ctrl+Shift+L" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::NextPane, chord: "Alt+→ / Alt+↓" },
-        ShortcutEntry { group: StrKey::GroupNav, label: StrKey::PrevPane, chord: "Alt+← / Alt+↑" },
-        ShortcutEntry { group: StrKey::GroupViews, label: StrKey::AgentUsageStats, chord: "Ctrl+Shift+I" },
-        ShortcutEntry { group: StrKey::GroupViews, label: StrKey::Settings, chord: "Ctrl+," },
-        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::PinActive, chord: "Ctrl+Shift+P" },
-        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::NewTabMenu, chord: "Ctrl+Shift+N" },
-        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::SaveWorkspace, chord: "Ctrl+Shift+S" },
-        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ZoomIn, chord: "Ctrl+=" },
-        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ZoomOut, chord: "Ctrl+-" },
-        ShortcutEntry { group: StrKey::GroupOther, label: StrKey::ResetZoom, chord: "Ctrl+0" },
-        ShortcutEntry {
-            group: StrKey::GroupOther,
-            label: StrKey::ZoomWheel,
-            chord: "Ctrl+wheel",
-        },
-    ];
-    ROWS
+impl Group {
+    pub fn title(self, lang: Language) -> &'static str {
+        match (self, lang) {
+            (Group::Tabs, Language::En) => "Tabs & panes",
+            (Group::Tabs, Language::Es) => "Pestañas y paneles",
+            (Group::Nav, Language::En) => "Navigation",
+            (Group::Nav, Language::Es) => "Navegación",
+            (Group::Views, Language::En) => "Views",
+            (Group::Views, Language::Es) => "Vistas",
+            (Group::Sessions, Language::En) => "Sessions & zoom",
+            (Group::Sessions, Language::Es) => "Sesiones y zoom",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chord {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub key: Key,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Keys,
+    /// Modifiers apply to 1–9. The stored key is ignored.
+    Digits,
+    Mouse,
+}
+
+struct Def {
+    action: Action,
+    group: Group,
+    label: StrKey,
+    kind: Kind,
+    /// Chords that match, including shift-aliases the old hard-coded check accepted.
+    defaults: &'static [&'static str],
+    /// Chips shown while the row is still on the default.
+    shown: &'static [&'static str],
+}
+
+const DEFS: &[Def] = &[
+    Def { action: Action::NewSession, group: Group::Tabs, label: StrKey::NewSession, kind: Kind::Keys, defaults: &["Ctrl+Shift+T"], shown: &["Ctrl+Shift+T"] },
+    Def { action: Action::CloseTab, group: Group::Tabs, label: StrKey::CloseTab, kind: Kind::Keys, defaults: &["Ctrl+Shift+W"], shown: &["Ctrl+Shift+W"] },
+    Def { action: Action::NextTab, group: Group::Tabs, label: StrKey::NextTab, kind: Kind::Keys, defaults: &["Ctrl+Tab"], shown: &["Ctrl+Tab"] },
+    Def { action: Action::PrevTab, group: Group::Tabs, label: StrKey::PrevTab, kind: Kind::Keys, defaults: &["Ctrl+Shift+Tab"], shown: &["Ctrl+Shift+Tab"] },
+    Def { action: Action::JumpTab, group: Group::Tabs, label: StrKey::JumpTab, kind: Kind::Digits, defaults: &["Ctrl+1"], shown: &["Ctrl+1"] },
+    Def { action: Action::SplitRight, group: Group::Tabs, label: StrKey::SplitVertical, kind: Kind::Keys, defaults: &["Ctrl+Shift+D"], shown: &["Ctrl+Shift+D"] },
+    Def { action: Action::SplitDown, group: Group::Tabs, label: StrKey::SplitHorizontal, kind: Kind::Keys, defaults: &["Ctrl+Shift+E"], shown: &["Ctrl+Shift+E"] },
+    Def { action: Action::NextPane, group: Group::Tabs, label: StrKey::NextPane, kind: Kind::Keys, defaults: &["Alt+Right", "Alt+Down"], shown: &["Alt+Right", "Alt+Down"] },
+    Def { action: Action::PrevPane, group: Group::Tabs, label: StrKey::PrevPane, kind: Kind::Keys, defaults: &["Alt+Left", "Alt+Up"], shown: &["Alt+Left", "Alt+Up"] },
+    Def { action: Action::TogglePaneZoom, group: Group::Tabs, label: StrKey::TogglePaneZoom, kind: Kind::Keys, defaults: &["Ctrl+Shift+Z"], shown: &["Ctrl+Shift+Z"] },
+    Def { action: Action::AgentStats, group: Group::Views, label: StrKey::AgentUsageStats, kind: Kind::Keys, defaults: &["Ctrl+Shift+I"], shown: &["Ctrl+Shift+I"] },
+    Def { action: Action::Settings, group: Group::Views, label: StrKey::Settings, kind: Kind::Keys, defaults: &["Ctrl+,"], shown: &["Ctrl+,"] },
+    Def { action: Action::CommandPalette, group: Group::Nav, label: StrKey::CommandPalette, kind: Kind::Keys, defaults: &["Ctrl+K", "Ctrl+Shift+K"], shown: &["Ctrl+K", "Ctrl+Shift+K"] },
+    Def { action: Action::ScrollbackSearch, group: Group::Nav, label: StrKey::ScrollbackSearch, kind: Kind::Keys, defaults: &["Ctrl+Shift+F"], shown: &["Ctrl+Shift+F"] },
+    Def { action: Action::FilesSidebar, group: Group::Nav, label: StrKey::FilesSidebar, kind: Kind::Keys, defaults: &["Ctrl+Shift+O"], shown: &["Ctrl+Shift+O"] },
+    Def { action: Action::ToggleSidebar, group: Group::Nav, label: StrKey::ToggleSidebar, kind: Kind::Keys, defaults: &["Ctrl+Shift+B"], shown: &["Ctrl+Shift+B"] },
+    Def { action: Action::FocusSessionSearch, group: Group::Nav, label: StrKey::FocusSessionSearch, kind: Kind::Keys, defaults: &["Ctrl+Shift+L"], shown: &["Ctrl+Shift+L"] },
+    Def { action: Action::OpenLink, group: Group::Nav, label: StrKey::OpenLink, kind: Kind::Mouse, defaults: &[], shown: &[] },
+    Def { action: Action::PinActive, group: Group::Sessions, label: StrKey::PinActive, kind: Kind::Keys, defaults: &["Ctrl+Shift+P"], shown: &["Ctrl+Shift+P"] },
+    Def { action: Action::NewTabMenu, group: Group::Sessions, label: StrKey::NewTabMenu, kind: Kind::Keys, defaults: &["Ctrl+Shift+N"], shown: &["Ctrl+Shift+N"] },
+    Def { action: Action::SaveWorkspace, group: Group::Sessions, label: StrKey::SaveWorkspace, kind: Kind::Keys, defaults: &["Ctrl+Shift+S"], shown: &["Ctrl+Shift+S"] },
+    Def { action: Action::ZoomIn, group: Group::Sessions, label: StrKey::ZoomIn, kind: Kind::Keys, defaults: &["Ctrl+=", "Ctrl+Plus", "Ctrl+Shift+=", "Ctrl+Shift+Plus"], shown: &["Ctrl+="] },
+    Def { action: Action::ZoomOut, group: Group::Sessions, label: StrKey::ZoomOut, kind: Kind::Keys, defaults: &["Ctrl+-", "Ctrl+Shift+-"], shown: &["Ctrl+-"] },
+    Def { action: Action::ResetZoom, group: Group::Sessions, label: StrKey::ResetZoom, kind: Kind::Keys, defaults: &["Ctrl+0", "Ctrl+Shift+0"], shown: &["Ctrl+0"] },
+];
+
+pub const ROW_COUNT: usize = DEFS.len();
+
+pub struct Binding {
+    pub action: Action,
+    pub group: Group,
+    pub rebindable: bool,
+    pub custom: bool,
+    pub chips: Vec<Vec<String>>,
+    kind: Kind,
+    chords: Vec<Chord>,
+}
+
+pub struct Keymap {
+    rows: Vec<Binding>,
+}
+
+pub fn label(action: Action, lang: Language) -> String {
+    if action == Action::OpenLink {
+        return match lang {
+            Language::En => "Open link".into(),
+            Language::Es => "Abrir enlace".into(),
+        };
+    }
+    let key = DEFS.iter().find(|d| d.action == action).map(|d| d.label).unwrap_or(StrKey::Settings);
+    t(lang, key).into()
+}
+
+/// `overrides` stores only changed rows (`action id` → chord strings). Missing key = default.
+pub fn keymap(overrides: &BTreeMap<String, Vec<String>>) -> Keymap {
+    let rows = DEFS.iter().map(|def| resolve(def, overrides)).collect();
+    Keymap { rows }
+}
+
+fn resolve(def: &Def, overrides: &BTreeMap<String, Vec<String>>) -> Binding {
+    let custom = overrides.contains_key(def.action.id());
+    let chords = if def.kind == Kind::Mouse {
+        Vec::new()
+    } else if let Some(list) = overrides.get(def.action.id()) {
+        list.iter().filter_map(|s| parse_chord(s)).collect()
+    } else {
+        def.defaults.iter().filter_map(|s| parse_chord(s)).collect()
+    };
+    let chips = if def.kind == Kind::Mouse {
+        vec![vec!["Ctrl".into(), "Click".into()]]
+    } else if def.kind == Kind::Digits {
+        let mods = chords.first().copied().unwrap_or(Chord { ctrl: true, shift: false, alt: false, key: Key::Num1 });
+        vec![mod_chips(mods, "1 .. 9")]
+    } else if custom {
+        chords.iter().map(|c| chord_chips(*c)).collect()
+    } else {
+        def.shown.iter().filter_map(|s| parse_chord(s).map(chord_chips)).collect()
+    };
+    Binding {
+        action: def.action,
+        group: def.group,
+        rebindable: def.kind != Kind::Mouse,
+        custom,
+        chips,
+        kind: def.kind,
+        chords,
+    }
+}
+
+impl Keymap {
+    pub fn rows(&self) -> &[Binding] {
+        &self.rows
+    }
+
+    pub fn is_app_chord(&self, modifiers: Modifiers, key: Key, pressed: bool, dump: bool) -> bool {
+        if !pressed {
+            return false;
+        }
+        if dump && key == Key::G && mods_match(&Chord { ctrl: true, shift: true, alt: false, key: Key::G }, &modifiers) {
+            return true;
+        }
+        self.owner(modifiers, key).is_some()
+    }
+
+    /// First chord this frame that belongs to the map. The event is removed.
+    pub fn poll(&self, i: &mut egui::InputState) -> Option<(Action, Key)> {
+        for row in &self.rows {
+            if let Some(key) = self.consume(i, row.action) {
+                return Some((row.action, key));
+            }
+        }
+        None
+    }
+
+    /// Removes one chord for `action` if it is in this frame.
+    pub fn consume(&self, i: &mut egui::InputState, action: Action) -> Option<Key> {
+        let row = self.rows.iter().find(|r| r.action == action)?;
+        match row.kind {
+            Kind::Mouse => None,
+            Kind::Digits => {
+                let template = *row.chords.first()?;
+                (1..=9).find_map(|n| {
+                    let key = digit_key(n);
+                    let chord = Chord { key, ..template };
+                    consume_chord(i, chord.egui(), key).then_some(key)
+                })
+            }
+            Kind::Keys => row.chords.iter().find_map(|chord| {
+                consume_chord(i, chord.egui(), chord.key).then_some(chord.key)
+            }),
+        }
+    }
+
+    /// `None` when `chord` is free or already belongs to `action`.
+    pub fn conflict(&self, action: Action, chord: Chord) -> Option<Action> {
+        for candidate in expand(action, chord) {
+            if let Some(owner) = self.owner_chord(candidate) {
+                if owner != action {
+                    return Some(owner);
+                }
+            }
+        }
+        None
+    }
+
+    fn owner(&self, modifiers: Modifiers, key: Key) -> Option<Action> {
+        self.rows.iter().find_map(|row| row.hit(modifiers, key).then_some(row.action))
+    }
+
+    fn owner_chord(&self, chord: Chord) -> Option<Action> {
+        let mods = chord.egui();
+        self.owner(mods, chord.key)
+    }
+}
+
+impl Binding {
+    fn hit(&self, modifiers: Modifiers, key: Key) -> bool {
+        match self.kind {
+            Kind::Mouse => false,
+            Kind::Digits => {
+                let Some(template) = self.chords.first() else { return false };
+                key_digit(key).is_some() && mods_match(&Chord { key, ..*template }, &modifiers)
+            }
+            Kind::Keys => self.chords.iter().any(|c| c.key == key && mods_match(c, &modifiers)),
+        }
+    }
+}
+
+/// shortcut: jump-to-tab rebind keeps keys 1–9 and takes modifiers from the pressed chord.
+pub fn store_rebind(action: Action, chord: Chord) -> Vec<String> {
+    if action == Action::JumpTab {
+        vec![format_chord(&Chord { key: Key::Num1, ..chord })]
+    } else {
+        vec![format_chord(&chord)]
+    }
+}
+
+fn expand(action: Action, chord: Chord) -> Vec<Chord> {
+    if action == Action::JumpTab {
+        (1..=9).map(|n| Chord { key: digit_key(n), ..chord }).collect()
+    } else {
+        vec![chord]
+    }
+}
+
+pub fn parse_chord(s: &str) -> Option<Chord> {
+    let parts: Vec<&str> = s.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    let mut key = None;
+    for (i, part) in parts.iter().enumerate() {
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" | "cmd" | "command" => ctrl = true,
+            "shift" => shift = true,
+            "alt" => alt = true,
+            _ => {
+                if i + 1 != parts.len() {
+                    return None;
+                }
+                key = Key::from_name(part);
+            }
+        }
+    }
+    Some(Chord { ctrl, shift, alt, key: key? })
+}
+
+pub fn format_chord(c: &Chord) -> String {
+    let mut parts = Vec::new();
+    if c.ctrl {
+        parts.push("Ctrl");
+    }
+    if c.shift {
+        parts.push("Shift");
+    }
+    if c.alt {
+        parts.push("Alt");
+    }
+    parts.push(key_token(c.key));
+    parts.join("+")
+}
+
+fn key_token(key: Key) -> &'static str {
+    match key {
+        Key::Comma => ",",
+        Key::Equals => "=",
+        Key::Plus => "Plus",
+        Key::Minus => "-",
+        Key::ArrowLeft => "Left",
+        Key::ArrowRight => "Right",
+        Key::ArrowUp => "Up",
+        Key::ArrowDown => "Down",
+        other => other.name(),
+    }
+}
+
+fn key_chip(key: Key) -> &'static str {
+    match key {
+        Key::ArrowLeft => "←",
+        Key::ArrowRight => "→",
+        Key::ArrowUp => "↑",
+        Key::ArrowDown => "↓",
+        Key::Plus => "+",
+        other => key_token(other),
+    }
+}
+
+fn chord_chips(c: Chord) -> Vec<String> {
+    mod_chips(c, key_chip(c.key))
+}
+
+fn mod_chips(c: Chord, key: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    if c.ctrl {
+        parts.push("Ctrl".into());
+    }
+    if c.shift {
+        parts.push("Shift".into());
+    }
+    if c.alt {
+        parts.push("Alt".into());
+    }
+    parts.push(key.into());
+    parts
+}
+
+fn mods_match(chord: &Chord, m: &Modifiers) -> bool {
+    let ctrl = m.ctrl || m.command || m.mac_cmd;
+    ctrl == chord.ctrl && m.shift == chord.shift && m.alt == chord.alt
+}
+
+impl Chord {
+    fn egui(self) -> Modifiers {
+        Modifiers {
+            alt: self.alt,
+            shift: self.shift,
+            command: self.ctrl,
+            ..Default::default()
+        }
+    }
+}
+
+pub fn digit(key: Key) -> Option<u8> {
+    key_digit(key)
+}
+
+fn key_digit(key: Key) -> Option<u8> {
+    match key {
+        Key::Num1 => Some(1),
+        Key::Num2 => Some(2),
+        Key::Num3 => Some(3),
+        Key::Num4 => Some(4),
+        Key::Num5 => Some(5),
+        Key::Num6 => Some(6),
+        Key::Num7 => Some(7),
+        Key::Num8 => Some(8),
+        Key::Num9 => Some(9),
+        _ => None,
+    }
+}
+
+fn digit_key(n: u8) -> Key {
+    match n {
+        1 => Key::Num1,
+        2 => Key::Num2,
+        3 => Key::Num3,
+        4 => Key::Num4,
+        5 => Key::Num5,
+        6 => Key::Num6,
+        7 => Key::Num7,
+        8 => Key::Num8,
+        _ => Key::Num9,
+    }
 }
 
 /// Like [`egui::InputState::consume_key`], but also matches by physical key.
@@ -98,12 +448,49 @@ pub fn consume_chord(i: &mut egui::InputState, mods: Modifiers, key: Key) -> boo
     hit
 }
 
+/// The next non-modifier key, consumed. Escape is left for the caller.
+pub fn take_chord(i: &mut egui::InputState) -> Option<Chord> {
+    let found = i.events.iter().find_map(|e| match e {
+        egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+            if *key != Key::Escape && !is_modifier(*key) =>
+        {
+            Some((*key, *modifiers))
+        }
+        _ => None,
+    })?;
+    let chord = Chord {
+        ctrl: found.1.ctrl || found.1.command || found.1.mac_cmd,
+        shift: found.1.shift,
+        alt: found.1.alt,
+        key: found.0,
+    };
+    if consume_chord(i, chord.egui(), chord.key) {
+        Some(chord)
+    } else {
+        None
+    }
+}
+
+fn is_modifier(key: Key) -> bool {
+    matches!(key.name(), "Control" | "Shift" | "Alt" | "Meta" | "Ctrl")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::Context;
 
-    fn chord_hit(modifiers: Modifiers, key: Key) -> bool {
+    fn mods(ctrl: bool, shift: bool, alt: bool) -> Modifiers {
+        Modifiers {
+            ctrl,
+            shift,
+            alt,
+            command: ctrl,
+            ..Default::default()
+        }
+    }
+
+    fn press(map: &Keymap, modifiers: Modifiers, key: Key) -> Option<Action> {
         let ev = egui::Event::Key {
             key,
             physical_key: Some(key),
@@ -111,60 +498,49 @@ mod tests {
             repeat: false,
             modifiers,
         };
-        let dump = std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1");
-        if !is_app_chord(modifiers, key, true, dump) {
-            return false;
-        }
         let ctx = Context::default();
-        let raw = egui::RawInput {
-            events: vec![ev],
-            ..Default::default()
-        };
-        let mut left = 1usize;
-        ctx.begin_pass(raw);
-        ctx.input_mut(|i| {
-            let _ = consume_chord(i, modifiers, key);
-            left = i.events.len();
-        });
+        ctx.begin_pass(egui::RawInput { events: vec![ev], ..Default::default() });
+        let mut got = None;
+        ctx.input_mut(|i| got = map.poll(i).map(|(a, _)| a));
         let mut out = ctx.end_pass();
         out.textures_delta.clear();
-        left == 0
+        got
     }
 
     #[test]
-    fn ctrl_shift_k_is_app_chord_and_consumable() {
-        let cs = Modifiers {
-            ctrl: true,
-            shift: true,
-            command: true,
-            ..Default::default()
-        };
-        assert!(chord_hit(cs, Key::K));
+    fn chord_parse_format_round_trip() {
+        for s in ["Ctrl+Shift+T", "Ctrl+Tab", "Ctrl+Shift+Tab", "Alt+Right", "Alt+Down", "Ctrl+,", "Ctrl+=", "Ctrl+-", "Ctrl+0", "Ctrl+K", "Ctrl+Plus", "Shift+Ctrl+T"] {
+            let c = parse_chord(s).unwrap_or_else(|| panic!("parse {s}"));
+            let back = format_chord(&c);
+            assert_eq!(parse_chord(&back), Some(c), "{s} -> {back}");
+            if !s.starts_with("Shift+") {
+                assert_eq!(back, s);
+            } else {
+                assert_eq!(back, "Ctrl+Shift+T");
+            }
+        }
     }
 
     #[test]
-    fn ctrl_k_is_app_chord_and_consumable() {
-        let cmd = Modifiers {
-            ctrl: true,
-            command: true,
-            ..Default::default()
-        };
-        assert!(!cmd.shift);
-        assert!(chord_hit(cmd, Key::K));
+    fn conflict_names_the_other_action() {
+        let map = keymap(&BTreeMap::new());
+        let chord = parse_chord("Ctrl+Shift+T").unwrap();
+        assert_eq!(map.conflict(Action::CloseTab, chord), Some(Action::NewSession));
+        assert_eq!(map.conflict(Action::NewSession, chord), None);
+        let digit = parse_chord("Ctrl+1").unwrap();
+        assert_eq!(map.conflict(Action::CloseTab, digit), Some(Action::JumpTab));
     }
 
     #[test]
-    fn ctrl_comma_is_app_chord_and_consumable() {
-        let cmd = Modifiers {
-            ctrl: true,
-            command: true,
-            ..Default::default()
-        };
-        assert!(chord_hit(cmd, Key::Comma));
-    }
-
-    #[test]
-    fn plain_k_is_not_app_chord() {
-        assert!(!is_app_chord(Modifiers::NONE, Key::K, true, false));
+    fn rebind_takes_effect_and_the_old_default_is_not_captured() {
+        let mut over = BTreeMap::new();
+        over.insert(Action::NewSession.id().into(), vec!["Ctrl+Shift+Y".into()]);
+        let map = keymap(&over);
+        let cs = mods(true, true, false);
+        assert_eq!(press(&map, cs, Key::Y), Some(Action::NewSession));
+        assert_eq!(press(&map, cs, Key::T), None);
+        assert!(map.is_app_chord(cs, Key::Y, true, false));
+        assert!(!map.is_app_chord(cs, Key::T, true, false), "old default must reach the PTY");
+        assert!(!map.is_app_chord(Modifiers::NONE, Key::K, true, false));
     }
 }

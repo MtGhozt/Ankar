@@ -13,7 +13,7 @@ use crate::layout::{home_file_viewer_tab_index, new_session_cwd, LayoutNode, Spl
 use crate::logos::LogoAtlas;
 use crate::palette::{CommandPalette, PaletteAction};
 use crate::settings::{SettingsAction, SettingsModal};
-use crate::shortcuts::consume_chord;
+use crate::shortcuts::{self, consume_chord, Action};
 use crate::persist;
 use crate::sidebar::{self, SidebarState, SidebarView};
 use crate::stats::{AnkarStatsStore, StatsPanel};
@@ -94,6 +94,9 @@ pub struct AnkarApp {
     shot_frames: u8,
     /// Set by the screenshot callback once the file is written.
     shot_done: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Tab index before the last change. Ctrl+Tab "most recent" swaps with it.
+    tab_prev: Option<usize>,
+    tab_seen: usize,
 }
 
 /// Dev-only capture requested from the CLI. Not used on a normal launch.
@@ -177,6 +180,7 @@ impl AnkarApp {
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
         let window_geom = if restore_window { place_saved_window(cc) } else { None };
+        let tab_seen = workspace.active_tab;
         let show_sidebar = shot.as_ref().map(|job| job.sidebar).unwrap_or(true);
         let mut settings = SettingsModal::default();
         let sidebar_view = match config.sidebar_default_view {
@@ -240,6 +244,8 @@ impl AnkarApp {
             shot,
             shot_frames: 0,
             shot_done: None,
+            tab_prev: None,
+            tab_seen,
         })
     }
 
@@ -798,11 +804,20 @@ impl eframe::App for AnkarApp {
         let cwd = active_tab.and_then(|t| t.cwd.clone());
         self.files.sync_shell_cwd(tab_id, cwd, files_panel);
 
-        if let Some(size) = ui.input_mut(|i| zoom_request(i, self.config.font_size)) {
-            self.config.font_size = size;
-            self.zoom_toast = Some((size, std::time::Instant::now()));
-            resize_now(&mut self.workspace);
-            self.schedule_font_save(ui.ctx());
+        if self.workspace.active_tab != self.tab_seen {
+            self.tab_prev = Some(self.tab_seen);
+            self.tab_seen = self.workspace.active_tab;
+        }
+        if !self.settings.is_rebinding() {
+            if let Some(size) = ui.input_mut(|i| {
+                let map = shortcuts::keymap(&self.config.shortcuts);
+                zoom_request(i, self.config.font_size, &map)
+            }) {
+                self.config.font_size = size;
+                self.zoom_toast = Some((size, std::time::Instant::now()));
+                resize_now(&mut self.workspace);
+                self.schedule_font_save(ui.ctx());
+            }
         }
         self.flush_font_save_if_due(ui.ctx());
         sync_appearance_runtime(ui.ctx(), &self.config);
@@ -821,18 +836,18 @@ impl eframe::App for AnkarApp {
         self.files
             .sync_viewer_font(self.config.viewer_font_size, self.config.font_size);
 
-        let shortcuts_cfg = self.config.clone();
         if handle_shortcuts(
             ui,
             &mut self.workspace,
-            &mut self.config.pinned_sessions,
             &mut self.show_profile_menu,
             &mut self.sidebar,
             &mut self.palette,
             &mut self.settings,
             &mut self.stats,
             &mut self.term_search,
-            &shortcuts_cfg,
+            &mut self.config,
+            &mut self.tab_prev,
+            &mut self.tab_seen,
         ) && !self.config_load_failed
         {
             let _ = self.config.save();
@@ -1692,8 +1707,8 @@ fn resize_now(workspace: &mut Workspace) {
 
 /// Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+wheel: the new terminal font size, or `None` when idle.
 /// "+" is Shift+= on most layouts, so both are accepted.
-fn zoom_request(i: &mut egui::InputState, current: f32) -> Option<f32> {
-    if let Some(size) = zoom_keyboard(i, current) {
+fn zoom_request(i: &mut egui::InputState, current: f32, map: &shortcuts::Keymap) -> Option<f32> {
+    if let Some(size) = zoom_keyboard(i, current, map) {
         return Some(size);
     }
     let steps = zoom_wheel_steps(i);
@@ -1704,18 +1719,12 @@ fn zoom_request(i: &mut egui::InputState, current: f32) -> Option<f32> {
     }
 }
 
-fn zoom_keyboard(i: &mut egui::InputState, current: f32) -> Option<f32> {
-    let cmd = Modifiers::COMMAND;
-    let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-    let mut hit = |keys: &[Key]| {
-        keys.iter()
-            .fold(false, |acc, k| consume_chord(i, cmd, *k) | consume_chord(i, cmd_shift, *k) | acc)
-    };
-    if hit(&[Key::Plus, Key::Equals]) {
+fn zoom_keyboard(i: &mut egui::InputState, current: f32, map: &shortcuts::Keymap) -> Option<f32> {
+    if map.consume(i, Action::ZoomIn).is_some() {
         Some(zoomed_font(current, 1.0))
-    } else if hit(&[Key::Minus]) {
+    } else if map.consume(i, Action::ZoomOut).is_some() {
         Some(zoomed_font(current, -1.0))
-    } else if hit(&[Key::Num0]) {
+    } else if map.consume(i, Action::ResetZoom).is_some() {
         Some(ui_theme::DEFAULT_TERM_FONT)
     } else {
         None
@@ -1870,129 +1879,139 @@ fn write_cell_dump(workspace: &mut Workspace) {
 fn handle_shortcuts(
     ui: &egui::Ui,
     workspace: &mut Workspace,
-    pinned_sessions: &mut Vec<String>,
     show_menu: &mut bool,
     sidebar: &mut SidebarState,
     palette: &mut CommandPalette,
     settings: &mut SettingsModal,
     stats: &mut StatsPanel,
     search: &mut TermSearch,
-    config: &crate::config::Config,
+    config: &mut crate::config::Config,
+    tab_prev: &mut Option<usize>,
+    tab_seen: &mut usize,
 ) -> bool {
-    let default_shell = &config.default_shell;
+    if settings.is_rebinding() {
+        ui.input_mut(|i| settings.capture_rebind(config, i));
+        return false;
+    }
+    let default_shell = config.default_shell.clone();
+    let behavior = config.ctrl_tab_behavior;
+    let map = shortcuts::keymap(&config.shortcuts);
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
-    let cmd = Modifiers::COMMAND;
-    let alt = Modifiers::ALT;
-
     let mut pinned = false;
     ui.input_mut(|i| {
-        if consume_chord(i, cs, Key::I) {
-            stats.toggle();
-        }
-        if consume_chord(i, cs, Key::T) {
-            log::debug!("Ctrl+Shift+T: new session");
-            let profile = workspace.profile_by_id(default_shell);
-            workspace.new_session(&ctx, &profile, config);
-        }
-        if consume_chord(i, cs, Key::W) {
-            workspace.close_shortcut();
-        }
-        if consume_chord(i, cs, Key::K) || consume_chord(i, cmd, Key::K) {
-            palette.open = !palette.open;
-            if palette.open {
-                palette.focus_search = true;
-                palette.selected = 0;
-            } else {
-                palette.query.clear();
-            }
-        }
-        if consume_chord(i, cmd, Key::Comma) {
-            settings.toggle();
-        }
-        if consume_chord(i, cs, Key::B) {
-            sidebar.show = !sidebar.show;
-        }
-        if consume_chord(i, cs, Key::F) {
-            search.toggle();
-        }
-        if consume_chord(i, cs, Key::O) {
-            sidebar.view = SidebarView::Files;
-            sidebar.show = true;
-        }
-        if consume_chord(i, cs, Key::L) {
-            sidebar.show = true;
-            sidebar.view = SidebarView::Sessions;
-            sidebar.search_focus = true;
-        }
-        if consume_chord(i, cs, Key::P) {
-            workspace.toggle_pin_active(pinned_sessions);
-            pinned = true;
-        }
-        if consume_chord(i, cs, Key::N) {
-            *show_menu = !*show_menu;
-        }
-        if consume_chord(i, cs, Key::S) {
-            if let Err(e) = persist::save_workspace(workspace, &sidebar.archived) {
-                log::warn!("manual save failed: {e}");
-            } else {
-                workspace.dirty = false;
-                workspace.skip_save_until_dirty = false;
-                workspace.last_autosave = std::time::Instant::now();
-            }
-        }
-        if consume_chord(i, cs, Key::D) {
-            let _ = workspace.split_focused(&ctx, SplitDir::Vertical);
-        }
-        if consume_chord(i, cs, Key::E) {
-            let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
-        }
-        if consume_chord(i, cs, Key::Z) {
-            workspace.toggle_pane_zoom_active();
-        }
-        // G is free unless ANKAR_CELLDUMP=1 (I T W K B F L P N S D E O Z are taken).
-        // Only when the dump is asked for, so the chord still reaches the program otherwise.
-        if std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1")
-            && consume_chord(i, cs, Key::G)
-        {
+        // G is free unless ANKAR_CELLDUMP=1. Only then, so the chord still reaches the program.
+        if std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1") && consume_chord(i, cs, Key::G) {
             write_cell_dump(workspace);
         }
-        if consume_chord(i, cs, Key::Tab) && !workspace.tabs.is_empty() {
-            let n = workspace.tabs.len();
-            workspace.active_tab = (workspace.active_tab + n - 1) % n;
-            workspace.showing_home = false;
-        }
-        if i.consume_key(cmd, Key::Tab) && !workspace.tabs.is_empty() {
-            workspace.active_tab = (workspace.active_tab + 1) % workspace.tabs.len();
-            workspace.showing_home = false;
-        }
-        if i.consume_key(alt, Key::ArrowRight) || i.consume_key(alt, Key::ArrowDown) {
-            workspace.focus_next_pane();
-        }
-        if i.consume_key(alt, Key::ArrowLeft) || i.consume_key(alt, Key::ArrowUp) {
-            workspace.focus_prev_pane();
-        }
-        for (n, key) in [
-            (1, Key::Num1),
-            (2, Key::Num2),
-            (3, Key::Num3),
-            (4, Key::Num4),
-            (5, Key::Num5),
-            (6, Key::Num6),
-            (7, Key::Num7),
-            (8, Key::Num8),
-            (9, Key::Num9),
-        ] {
-            if i.consume_key(cmd, key) {
-                let idx = (n - 1) as usize;
-                if idx < workspace.tabs.len() {
-                    workspace.active_tab = idx;
-                    workspace.showing_home = false;
+        while let Some((action, key)) = map.poll(i) {
+            match action {
+                Action::NewSession => {
+                    log::debug!("new session");
+                    let profile = workspace.profile_by_id(&default_shell);
+                    workspace.new_session(&ctx, &profile, config);
                 }
+                Action::CloseTab => workspace.close_shortcut(),
+                Action::CommandPalette => {
+                    palette.open = !palette.open;
+                    if palette.open {
+                        palette.focus_search = true;
+                        palette.selected = 0;
+                    } else {
+                        palette.query.clear();
+                    }
+                }
+                Action::Settings => settings.toggle(),
+                Action::ToggleSidebar => sidebar.show = !sidebar.show,
+                Action::ScrollbackSearch => search.toggle(),
+                Action::FilesSidebar => {
+                    sidebar.view = SidebarView::Files;
+                    sidebar.show = true;
+                }
+                Action::FocusSessionSearch => {
+                    sidebar.show = true;
+                    sidebar.view = SidebarView::Sessions;
+                    sidebar.search_focus = true;
+                }
+                Action::PinActive => {
+                    workspace.toggle_pin_active(&mut config.pinned_sessions);
+                    pinned = true;
+                }
+                Action::NewTabMenu => *show_menu = !*show_menu,
+                Action::SaveWorkspace => {
+                    if let Err(e) = persist::save_workspace(workspace, &sidebar.archived) {
+                        log::warn!("manual save failed: {e}");
+                    } else {
+                        workspace.dirty = false;
+                        workspace.skip_save_until_dirty = false;
+                        workspace.last_autosave = std::time::Instant::now();
+                    }
+                }
+                Action::SplitRight => {
+                    let _ = workspace.split_focused(&ctx, SplitDir::Vertical);
+                }
+                Action::SplitDown => {
+                    let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
+                }
+                Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
+                Action::AgentStats => stats.toggle(),
+                Action::NextTab => step_tab(workspace, 1, behavior, tab_prev, tab_seen),
+                Action::PrevTab => step_tab(workspace, -1, behavior, tab_prev, tab_seen),
+                Action::NextPane => workspace.focus_next_pane(),
+                Action::PrevPane => workspace.focus_prev_pane(),
+                Action::JumpTab => {
+                    if let Some(n) = shortcuts::digit(key) {
+                        let idx = (n as usize) - 1;
+                        if idx < workspace.tabs.len() {
+                            focus_tab(workspace, idx, tab_prev, tab_seen);
+                        }
+                    }
+                }
+                Action::ZoomIn | Action::ZoomOut | Action::ResetZoom | Action::OpenLink => {}
             }
         }
     });
     pinned
+}
+
+fn focus_tab(workspace: &mut Workspace, idx: usize, tab_prev: &mut Option<usize>, tab_seen: &mut usize) {
+    if workspace.tabs.is_empty() || idx >= workspace.tabs.len() {
+        return;
+    }
+    if idx != workspace.active_tab {
+        *tab_prev = Some(workspace.active_tab);
+        workspace.active_tab = idx;
+        *tab_seen = idx;
+    }
+    workspace.showing_home = false;
+}
+
+fn step_tab(
+    workspace: &mut Workspace,
+    dir: i32,
+    behavior: crate::config::CtrlTabBehavior,
+    tab_prev: &mut Option<usize>,
+    tab_seen: &mut usize,
+) {
+    let n = workspace.tabs.len();
+    if n == 0 {
+        return;
+    }
+    let next = match behavior {
+        crate::config::CtrlTabBehavior::MostRecent => {
+            // shortcut: swaps with the previous tab; a stack picker needs key-up tracking.
+            tab_prev.filter(|i| *i < n).unwrap_or(workspace.active_tab)
+        }
+        crate::config::CtrlTabBehavior::NextPrevious => {
+            let cur = workspace.active_tab % n;
+            if dir > 0 {
+                (cur + 1) % n
+            } else {
+                (cur + n - 1) % n
+            }
+        }
+    };
+    focus_tab(workspace, next, tab_prev, tab_seen);
 }
 
 fn terminal_chrome_rect(area: egui::Rect) -> (egui::Rect, egui::Rect) {
@@ -2615,19 +2634,23 @@ mod tests {
             let mut stats = StatsPanel::new(Arc::new(Mutex::new(AnkarStatsStore::default())));
             let mut search = TermSearch::default();
             let mut left_over = usize::MAX;
+            let mut cfg = crate::config::Config::default();
+            let mut tab_prev = None;
+            let mut tab_seen = 0usize;
             let raw = egui::RawInput { events: vec![event], ..Default::default() };
             discard(ctx.run_ui(raw, |ui| {
                 let _ = handle_shortcuts(
                     ui,
                     &mut ws,
-                    &mut Vec::new(),
                     &mut menu,
                     &mut sidebar,
                     &mut palette,
                     &mut settings,
                     &mut stats,
                     &mut search,
-                    &crate::config::Config::default(),
+                    &mut cfg,
+                    &mut tab_prev,
+                    &mut tab_seen,
                 );
                 left_over = ui.input(|i| i.events.len());
             }));
@@ -2642,7 +2665,8 @@ mod tests {
             let ev = egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers };
             let ctx = Context::default();
             ctx.begin_pass(egui::RawInput { events: vec![ev], ..Default::default() });
-            let size = ctx.input_mut(|i| zoom_request(i, 12.0));
+            let map = shortcuts::keymap(&std::collections::BTreeMap::new());
+            let size = ctx.input_mut(|i| zoom_request(i, 12.0, &map));
             discard(ctx.end_pass());
             size
         };

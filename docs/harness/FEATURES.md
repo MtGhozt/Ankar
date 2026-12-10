@@ -216,8 +216,11 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Acrylic via DWM on Windows).
   Terminal, Sessions & Sidebar, Notifications, Files, and Updates & About list the mockup rows
   (defaults in `config.toml`; Start with Windows reads/writes HKCU Run `Ankar`). Reset all settings
-  (red text, confirm) keeps pins, archive collapse state, and launchers. Keyboard tab lists every
-  app chord (filterable). Language English / Español (`language = "en"` or `"es"` in
+  (red text, confirm) keeps pins, archive collapse state, and launchers. Keyboard: 24 chords in a
+  two-column table (key-cap chips, search, click to rebind, per-row reset, Reset all). Overrides
+  live in `config.toml` `[shortcuts]`; the app-chord check uses that map, so a rebound key does not
+  reach the PTY and the old default does. Ctrl+Click is shown and not rebindable. Ctrl+Tab behavior
+  is Next/previous (default) or Most recent (swaps with the previous tab). Language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
   in Explorer or the built-in viewer (config is TOML, not JSON). General: `check_updates` (default

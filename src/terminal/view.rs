@@ -6,7 +6,7 @@ use super::resize::{grid_size_for_rect, DEBOUNCE};
 use super::safe;
 use super::search::{GridHit, TermSearch};
 use crate::i18n::{fill, t, Key, Language};
-use crate::shortcuts::is_app_chord;
+use crate::shortcuts::keymap;
 use crate::ui_theme::{self, PANE_PAD_TOP};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::selection::{SelectionRange, SelectionType};
@@ -912,6 +912,7 @@ fn handle_input(
     config: &crate::config::Config,
 ) {
     let confirm_multiline = config.confirm_multiline_paste;
+    let chords = keymap(&config.shortcuts);
     let paste_open = ui
         .ctx()
         .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
@@ -1005,7 +1006,7 @@ fn handle_input(
                     break;
                 }
                 let dump = std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1");
-                if is_app_chord(modifiers, key, pressed, dump) {
+                if chords.is_app_chord(modifiers, key, pressed, dump) {
                     continue;
                 }
                 match map_key(key, modifiers, mode, pressed) {

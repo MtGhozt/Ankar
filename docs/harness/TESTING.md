@@ -60,6 +60,7 @@ out.textures_delta.clear(); // dropping pending deltas panics in debug
   `PointerButton { pressed: false }` (see `sidebar::tests::click`).
 - Keys: `Event::Key { key, physical_key, pressed, repeat, modifiers }`; check the event was
   consumed (`ui.input(|i| i.events.len())`) so the terminal never sees a shortcut.
+  `shortcuts::keymap` tests cover parse/format, conflicts, rebind, and that the old chord is not an app chord.
 
 ## Ignored tests
 
