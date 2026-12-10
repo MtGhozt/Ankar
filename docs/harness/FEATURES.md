@@ -4,7 +4,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Terminal
 
-- ConPTY shells via alacritty_terminal 0.26: PowerShell, cmd, WSL profiles. A current
+- ConPTY shells via alacritty_terminal 0.26: PowerShell, cmd, Git Bash (when Git for Windows is
+  installed), and WSL profiles. A current
   ConPTY ships in `vendor/conpty` (build.rs copies it beside `ankar.exe`) so OSC 4/10/11 work.
 - Font 12 px by default (an old 13 is migrated once, `config_version`); cell height is the
   tighter of hhea and the OS/2 typo box (ascent + descent, no line gap), rounded to a pixel.

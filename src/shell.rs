@@ -11,6 +11,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub enum ShellKind {
     PowerShell,
     Cmd,
+    GitBash,
     Wsl { distro: Option<String> },
 }
 
@@ -173,6 +174,16 @@ impl ShellProfile {
         }
     }
 
+    pub fn git_bash(program: String) -> Self {
+        Self {
+            id: "git-bash".into(),
+            name: "Git Bash".into(),
+            kind: ShellKind::GitBash,
+            program,
+            args: vec!["--login".into(), "-i".into()],
+        }
+    }
+
     pub fn wsl(distro: Option<String>) -> Self {
         let (id, name, args) = match &distro {
             Some(d) => (
@@ -194,6 +205,9 @@ impl ShellProfile {
 
 pub fn list_profiles() -> Vec<ShellProfile> {
     let mut profiles = vec![ShellProfile::powershell(), ShellProfile::cmd()];
+    if let Some(path) = git_bash_exe() {
+        profiles.push(ShellProfile::git_bash(path.to_string_lossy().into_owned()));
+    }
     if which_exists("wsl.exe") {
         let distros = list_wsl_distros();
         if distros.is_empty() {
@@ -245,6 +259,99 @@ pub fn is_cmd_program(program: &str) -> bool {
     program.rsplit(['\\', '/']).next().is_some_and(|name| {
         name.eq_ignore_ascii_case("cmd.exe") || name.eq_ignore_ascii_case("cmd")
     })
+}
+
+pub fn is_git_bash_program(program: &str) -> bool {
+    program.rsplit(['\\', '/']).next().is_some_and(|name| {
+        name.eq_ignore_ascii_case("bash.exe") || name.eq_ignore_ascii_case("bash")
+    })
+}
+
+/// `bash.exe` from Git for Windows when installed.
+pub fn git_bash_exe() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(root) = read_git_for_windows_install_path() {
+            let candidate = root.join("bin").join("bash.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let fallback = PathBuf::from(r"C:\Program Files\Git\bin\bash.exe");
+        if fallback.is_file() {
+            Some(fallback)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn read_git_for_windows_install_path() -> Option<PathBuf> {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY,
+        REG_SZ,
+    };
+
+    struct RegKey(windows_sys::Win32::System::Registry::HKEY);
+    impl Drop for RegKey {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { RegCloseKey(self.0) };
+            }
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let sub = wide(r"SOFTWARE\GitForWindows");
+    let mut handle = ptr::null_mut();
+    let rc = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            sub.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if rc != ERROR_SUCCESS || handle.is_null() {
+        return None;
+    }
+    let key = RegKey(handle);
+    let name = wide("InstallPath");
+    let mut buf = [0u16; 512];
+    let mut len = (buf.len() * 2) as u32;
+    let mut kind = 0u32;
+    let rc = unsafe {
+        RegQueryValueExW(
+            key.0,
+            name.as_ptr(),
+            ptr::null(),
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if rc != ERROR_SUCCESS || kind != REG_SZ {
+        return None;
+    }
+    let chars = (len as usize / 2).min(buf.len());
+    let end = buf[..chars].iter().position(|&c| c == 0).unwrap_or(chars);
+    let text = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(text))
+    }
 }
 
 fn translate_cwd_for_wsl(cwd: Option<PathBuf>) -> Option<PathBuf> {

@@ -100,6 +100,11 @@ impl LogoAtlas {
     }
 }
 
+/// Monochrome logos need a dark tint on the white selected tab pill.
+pub fn logo_needs_dark_on_light_pill(key: &str) -> bool {
+    !matches!(key, "junie" | "claude" | "antigravity" | "openai" | "cursor")
+}
+
 pub(crate) fn embedded_logo(key: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match key.to_ascii_lowercase().as_str() {
         "opencode" => ("opencode", &include_bytes!("../assets/logos/opencode.png")[..]),

@@ -178,6 +178,8 @@ fn shell_label(program: Option<&str>) -> &'static str {
     let p = program.unwrap_or("").to_ascii_lowercase();
     if p.contains("cmd.exe") || p.contains("\\cmd") {
         "Command Prompt"
+    } else if p.contains("bash.exe") || p.contains("\\git\\") {
+        "Git Bash"
     } else if p.contains("wsl") {
         "WSL"
     } else {
@@ -196,6 +198,8 @@ fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
         tab.title = label.to_string();
         tab.profile_id = if label == "Command Prompt" {
             "cmd".into()
+        } else if label == "Git Bash" {
+            "git-bash".into()
         } else if tab.profile_id.starts_with("wsl") {
             tab.profile_id.clone()
         } else {

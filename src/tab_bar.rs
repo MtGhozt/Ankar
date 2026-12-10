@@ -23,7 +23,7 @@ const TAB_PILL_H: f32 = 28.0;
 const TAB_PAD_X: f32 = 14.0;
 /// Logo, gaps, and the reserved close hit (visible even when the X is hidden).
 const TAB_PILL_CHROME: f32 = TAB_PAD_X * 2.0 + 16.0 + 4.0 + 13.0;
-const TAB_PILL_MIN: f32 = 140.0;
+const TAB_PILL_MIN: f32 = 96.0;
 const TAB_PILL_MAX: f32 = 220.0;
 const BAR_ICON_STROKE: f32 = 1.5;
 const BAR_ICON_HIT: f32 = 22.0;
@@ -229,8 +229,12 @@ pub(crate) fn draw_tab_bar(
 
         if config.show_home_tab {
             let (home_rect, _) = ui.allocate_exact_size(Vec2::new(home_w, track_h), Sense::hover());
-            let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
-            ui_theme::paint_focus_if_keyboard(ui.painter(), &home_resp);
+            let home_resp = ui.interact(
+                home_rect,
+                ui.scope_id().with("home_tab"),
+                Sense::click().union(Sense::focusable_noninteractive()),
+            );
+            ui_theme::paint_focus_if_tab_nav(ui.painter(), &home_resp);
             let home_active = workspace.showing_home;
             let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
             if home_active {
@@ -252,7 +256,6 @@ pub(crate) fn draw_tab_bar(
             );
             if home_resp.clicked() {
                 home_clicked = true;
-                home_resp.request_focus();
             }
         }
 
@@ -274,7 +277,11 @@ pub(crate) fn draw_tab_bar(
             let resp = ui.interact(
                 rect,
                 ui.scope_id().with(("tab", tab.id)),
-                if editing { Sense::hover() } else { Sense::click_and_drag() },
+                if editing {
+                    Sense::hover()
+                } else {
+                    Sense::click_and_drag().union(Sense::focusable_noninteractive())
+                },
             );
             rects.push(rect);
             let body = rect;
@@ -313,8 +320,10 @@ pub(crate) fn draw_tab_bar(
                 paint_tab_icon(
                     ui,
                     logo_tex.as_ref(),
+                    logo_key,
                     icon,
                     color,
+                    selected,
                     egui::pos2(icon_cx, rect.center().y),
                     16.0,
                     tab.status,
@@ -356,8 +365,10 @@ pub(crate) fn draw_tab_bar(
                 paint_tab_icon(
                     ui,
                     logo_tex.as_ref(),
+                    logo_key,
                     icon,
                     color,
+                    selected,
                     egui::pos2(icon_center_x, rect.center().y),
                     16.0,
                     tab.status,
@@ -376,10 +387,14 @@ pub(crate) fn draw_tab_bar(
                 );
             }
 
-            ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+            ui_theme::paint_focus_if_tab_nav(ui.painter(), &resp);
             let close_id = ui.scope_id().with("tab_close").with(tab.id);
-            let close_resp = ui.interact(close_rect, close_id, Sense::click());
-            ui_theme::paint_focus_if_keyboard(ui.painter(), &close_resp);
+            let close_resp = ui.interact(
+                close_rect,
+                close_id,
+                Sense::click().union(Sense::focusable_noninteractive()),
+            );
+            ui_theme::paint_focus_if_tab_nav(ui.painter(), &close_resp);
             if show_close {
                 if close_resp.hovered() {
                     ui.painter().rect_filled(
@@ -421,7 +436,6 @@ pub(crate) fn draw_tab_bar(
             } else if resp.clicked() && (tab.pinned || !close_resp.hovered()) {
                 bar_edit.last_click = Some(tab.id);
                 switch_to = Some(i);
-                resp.request_focus();
             }
             if !editing && resp.dragged() && !second_press && !resp.double_clicked() {
                 drag_from = Some(i);
@@ -661,19 +675,26 @@ fn title_baseline_center(rect: egui::Rect, galley: &egui::Galley) -> f32 {
 fn paint_tab_icon(
     ui: &egui::Ui,
     logo: Option<&egui::TextureHandle>,
+    logo_key: Option<&str>,
     icon: Icon,
     color: Color32,
+    selected: bool,
     center: egui::Pos2,
     size: f32,
     status: SessionStatus,
 ) {
     if let Some(tex) = logo {
         let img = egui::Rect::from_center_size(center, Vec2::splat(size));
+        let tint = if selected && logo_key.is_some_and(crate::logos::logo_needs_dark_on_light_pill) {
+            ui_theme::rgb(0x26, 0x26, 0x26)
+        } else {
+            Color32::WHITE
+        };
         ui.painter().image(
             tex.id(),
             img,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            Color32::WHITE,
+            tint,
         );
     } else {
         ui.painter().text(
@@ -1100,8 +1121,7 @@ fn home_pill_width(ui: &egui::Ui, label: &str) -> f32 {
 fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
     let font = egui::FontId::proportional(TAB_FONT);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font, ui_theme::TEXT));
-    let title_w = galley.size().x.min(tab_title_visible_width(TAB_PILL_MAX));
-    (TAB_PILL_CHROME + title_w).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
+    (TAB_PILL_CHROME + galley.size().x).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
 }
 
 #[cfg(test)]
@@ -1119,7 +1139,8 @@ mod tests {
     }
 
     #[test]
-    fn tab_pill_min_fits_ten_character_title() {
+    fn tab_pill_min_hugs_short_title_and_fits_opencode() {
+        assert!((TAB_PILL_MIN - 96.0).abs() < f32::EPSILON);
         let ctx = egui::Context::default();
         ui_theme::apply(&ctx);
         let raw = egui::RawInput {
@@ -1131,24 +1152,30 @@ mod tests {
         };
         ctx.begin_pass(raw);
         let font = egui::FontId::proportional(TAB_FONT);
-        let ten = ctx.fonts_mut(|f| {
-            f.layout_no_wrap("0123456789".to_owned(), font.clone(), Color32::WHITE)
+        let junie = ctx.fonts_mut(|f| {
+            f.layout_no_wrap("junie".to_owned(), font.clone(), Color32::WHITE)
                 .size()
                 .x
         });
-        let visible_min = tab_title_visible_width(TAB_PILL_MIN);
+        let junie_pill = TAB_PILL_CHROME + junie;
         assert!(
-            visible_min + 0.5 >= ten,
-            "min pill visible {visible_min} < ten-char width {ten}"
+            junie_pill < TAB_PILL_MIN + 0.5,
+            "short title junie pill {junie_pill} should hug below min width"
         );
         let opencode = ctx.fonts_mut(|f| {
             f.layout_no_wrap("opencode".to_owned(), font, Color32::WHITE)
                 .size()
                 .x
         });
+        let opencode_pill = (TAB_PILL_CHROME + opencode).clamp(TAB_PILL_MIN, TAB_PILL_MAX);
+        let visible_opencode = tab_title_visible_width(opencode_pill);
         assert!(
-            tab_title_layout(opencode, visible_min) == TabTitleLayout::Fit,
-            "opencode ({opencode}) should fit in min pill ({visible_min})"
+            tab_title_layout(opencode, visible_opencode) == TabTitleLayout::Fit,
+            "opencode ({opencode}) should fit in its pill ({visible_opencode})"
+        );
+        assert!(
+            opencode_pill > TAB_PILL_MIN + 0.5,
+            "opencode pill should grow past the hugged minimum"
         );
         let mut out = ctx.end_pass();
         out.textures_delta.clear();

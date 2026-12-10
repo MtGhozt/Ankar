@@ -977,6 +977,13 @@ pub fn paint_focus_if_keyboard(painter: &Painter, resp: &Response) {
     }
 }
 
+/// Tab-bar chrome: outline only while Tab-navigating, not after a pointer click.
+pub fn paint_focus_if_tab_nav(painter: &Painter, resp: &Response) {
+    if resp.highlighted() {
+        paint_focus_ring(painter, resp.rect);
+    }
+}
+
 /// Force dark theme and register Inter + icon fonts.
 /// Does **not** call `set_pixels_per_point` — eframe keeps the monitor's native DPI.
 pub fn apply(ctx: &Context) {

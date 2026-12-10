@@ -429,6 +429,12 @@ impl TerminalSession {
                 "WSLENV".to_owned(),
                 crate::shell::wslenv_with_prompt(wslenv.as_deref()),
             );
+        } else if crate::shell::is_git_bash_program(program) {
+            let existing = std::env::var("PROMPT_COMMAND").ok();
+            env.insert(
+                "PROMPT_COMMAND".to_owned(),
+                crate::shell::wsl_prompt_command(existing.as_deref()),
+            );
         }
         let pty_config = tty::Options {
             shell: Some(tty::Shell::new(program.to_string(), args.to_vec())),

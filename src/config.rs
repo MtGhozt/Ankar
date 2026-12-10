@@ -796,7 +796,7 @@ impl Config {
             r##"# Ankar configuration
 # Location: %APPDATA%\ankar\config.toml
 
-# Default shell profile id: powershell | cmd | wsl | wsl:<distro>
+# Default shell profile id: powershell | cmd | git-bash | wsl | wsl:<distro>
 default_shell = "{default_shell}"
 
 # Seconds without PTY output before a live session is "waiting"

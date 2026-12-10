@@ -19,7 +19,7 @@ pub fn cd_command(kind: ShellKind, path: &Path) -> String {
     let quoted = match kind {
         ShellKind::PowerShell => ShellKind::quote_powershell_literal(&path_str),
         ShellKind::Cmd => ShellKind::quote_cmd_literal(&path_str),
-        ShellKind::Wsl { .. } => ShellKind::quote_bash_literal(&path_str),
+        ShellKind::GitBash | ShellKind::Wsl { .. } => ShellKind::quote_bash_literal(&path_str),
     };
     format!("cd {quoted}\r")
 }
@@ -66,7 +66,7 @@ mod tests {
             assert!(!body.contains('\r') && !body.contains('\n'), "{kind:?} {line:?}");
             assert!(body.contains("calc"), "{kind:?} {line:?}");
             match kind {
-                ShellKind::PowerShell | ShellKind::Wsl { .. } => {
+                ShellKind::PowerShell | ShellKind::GitBash | ShellKind::Wsl { .. } => {
                     assert!(body.contains("&|;^%"), "{kind:?} {line:?}");
                 }
                 ShellKind::Cmd => assert!(body.contains("^%"), "{kind:?} {line:?}"),

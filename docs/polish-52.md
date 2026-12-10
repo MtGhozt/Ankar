@@ -28,8 +28,8 @@ Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
 | S3 | Files icon centering | | `after-sidebar-files-en.png` | fixed in code | `--sidebar-view files` capture; small optical nudge on the file glyph. Not verified by eye. |
 | S4 | Stats +% badge overlaps ring | | `after-stats-home.png` | fixed in code | `--open-menu stats`; ring sits below badge (±8 px). Badge may be absent until stats load. Not verified by eye. |
 | S5 | Settings icon looks like sun not cog | `before-terminal-sidebar-es.png`, `before-home-es.png` | `after-cog-terminal.png` | fixed in code | Title-bar cog: ring teeth + center hole. Not verified by eye. |
-| T1 | Tab focus ring after mouse click | `before-tabs-demo-3-es.png` | | blocked | Focus ring needs click; static capture only. |
-| T2 | OpenCode logo invisible on selected pill | `before-tabs-demo-3-es.png` | | N/A | No OpenCode tab in demo tabs (PowerShell only). |
-| T3 | Tab min width 140 too wide | `before-tabs-demo-3-es.png` | | reproduced | Short titles leave wide pills. |
-| T4 | Git Bash profile missing | `before-settings-terminal-es.png`, `before-new-tab-profiles-es.png` | | reproduced | Profiles list shows PowerShell, CMD, WSL only. |
+| T1 | Tab focus ring after mouse click | `before-tabs-demo-3-es.png` | `after-tabs-demo-opencode-en.png` | fixed in code | Tab nav uses `paint_focus_if_tab_nav` (highlighted only); pointer clicks do not request focus. Not verified by eye. |
+| T2 | OpenCode logo invisible on selected pill | `before-tabs-demo-3-es.png` | `after-tabs-demo-opencode-en.png` | fixed in code | Demo tabs name junie/opencode; monochrome logos tint `#262626` on selected pill. Not verified by eye. |
+| T3 | Tab min width 140 too wide | `before-tabs-demo-3-es.png` | `after-tabs-demo-opencode-en.png` | fixed in code | Min pill 96 px; content-sized up to 220 px; opencode grows without ellipsis. Not verified by eye. |
+| T4 | Git Bash profile missing | `before-settings-terminal-es.png`, `before-new-tab-profiles-es.png` | `after-new-tab-profiles-en.png` | fixed in code | Git Bash listed when `bash.exe` is found (registry InstallPath or default path). Not verified by eye. |
 | R1 | RAM baseline 1 vs 3 tabs Private/WS | | | blocked | `--demo-tabs` spawns shells but no automated Private Bytes read in screenshot path; see `docs/ram.md` method for manual follow-up. |
