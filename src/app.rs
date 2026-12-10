@@ -188,7 +188,7 @@ impl AnkarApp {
             crate::config::SidebarDefaultView::Sessions => crate::sidebar::SidebarView::Sessions,
         };
         if let Some(job) = &shot {
-            workspace.showing_home = true;
+            workspace.showing_home = job.page != "terminal";
             if let Some(section) = job.page.strip_prefix("settings/") {
                 let leaf = section.rsplit('/').next().unwrap_or(section);
                 settings.open_section(leaf);

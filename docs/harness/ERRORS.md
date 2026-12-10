@@ -401,3 +401,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Resting controls and cards are `#000` with a 1 px `#262626` stroke. The heatmap stays on the `#262626`→`#EDEDED` ramp. Settings was not restyled (prompt 51).
 
 **If it comes back:** A card or chip that is gray before hover. `docs/visual-audit.md`; `heat_color` in `stats/charts.rs`.
+
+## 2026-12-09 — Settings reset pill drew its icon after the label
+
+**Symptom:** "Reset section" and "Reset all" showed the refresh mark on the right of the words. The mockup puts it on the left.
+
+**Cause:** The page header lays out right-to-left so the pill sits on the right. `outline_button` used `Ui::horizontal`, which follows that direction, so the icon was placed first from the right.
+
+**Fix:** The pill's contents use an explicit left-to-right layout.
+
+**If it comes back:** Refresh glyph on the right edge of the Reset pill. `outline_button` in `settings_controls.rs`.

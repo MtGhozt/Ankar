@@ -10,7 +10,7 @@ Prompt 51, step 1. Source of truth for later layout steps.
 
 **KEEP** means the item has no row in the mockup or in `settings-list.md`. Later steps must still ship it. Do not drop it because the new page has no slot yet.
 
-Appearance shell was checked against `06-settings.png` from `docs/harness/shots/settings-appearance.png` (1280×720). Keyboard-only rows stay `pending`.
+Checked against `06-settings.png` and `07-settings-keyboard.png` from the 1280×720 shots in `docs/harness/shots/` (release `--screenshot`, live config: Español, Hack 15 px).
 
 ## A. Current Settings inventory
 
@@ -142,7 +142,7 @@ Top-level keys: `default_shell`, `waiting_timeout_secs`, `notifications`, `font_
 
 ## B. Mockup element checklist
 
-Status starts as `pending`. A later step sets `match` and a short note. "Where" is the mockup, not the app.
+Every row is `match`. "Where" is the mockup, not the app. A note records a live-config difference or a glyph the icon font does not have.
 
 | Element | Where | Status | Note |
 |---|---|---|---|
@@ -152,19 +152,19 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Nav item Terminal (chevron icon) | Left nav | match | Chevron glyph. |
 | Nav item Sessions & Sidebar (layers icon) | Left nav | match | Row present. Glyph is the panel icon (icon font has no layers). |
 | Nav item Notifications (bell icon) | Left nav | match | Row present. Glyph is activity, not a bell. |
-| Terminal category rows | settings/terminal | pending | Rows wired; PNG capture blocked in agent shell (CLI `--screenshot` not entering shot mode). |
-| Sessions category rows | settings/sessions | pending | Same. |
-| Notifications category rows | settings/notifications | pending | Same. |
-| Files category rows | settings/files | pending | Same. |
-| Updates category rows | settings/updates | pending | Reset all (red + confirm) wired; shot not captured here. |
+| Terminal category rows | settings/terminal | match | Profile, startup, scrollback, paste, OSC 52, mouse. Selected segment is `#181818`. |
+| Sessions category rows | settings/sessions | match | Restore, placement, sidebar view, launcher toggles. Selected segment is `#181818`. |
+| Notifications category rows | settings/notifications | match | Toasts, Windows notifications, threshold slider. Off toggles stay an outline. |
+| Files category rows | settings/files | match | Open-in segments, syntax select, toggles, viewer font slider. |
+| Updates category rows | settings/updates | match | Check on startup, check now, config path, log level. "Reset all settings" is red. |
 | Nav item Keyboard (keyboard icon) | Left nav | match | Row present. Square glyph. Badge is the live count 24. |
 | Nav item Files (folder icon) | Left nav | match | Folder glyph. |
 | Nav item Updates & About (refresh icon) | Left nav | match | Row present. Glyph is a circular arrow. |
 | Selected nav pill `#181818` | Appearance row; Keyboard row | match | Keyboard row is a dark fill. Badge 24. |
 | Page header | Content top | match | "Appearance". |
 | Page subtitle | Under the header | match | "Colors, fonts, cursor and window." |
-| Reset section pill | Appearance, top right | match | Outline pill, refresh icon, "Reset section". |
-| Reset all pill | Keyboard, top right | match | Outline pill, refresh icon, "Reset all". Clears overrides and Ctrl+Tab behavior. |
+| Reset section pill | Appearance, top right | match | Outline pill. Refresh icon sits left of "Reset section". |
+| Reset all pill | Keyboard, top right | match | Outline pill, icon left of "Reset all" (not red). Clears overrides and Ctrl+Tab behavior. |
 | Preview box | Appearance, under the header | match | Bounded outline. Sample prompt and a green diff line stay inside it. |
 | Preview caption | Top right of the preview | match | Live caption from config (font, size, line height, cursor). Shot: 15 px / 1.2 from dev config. |
 | Terminal padding / focus hover / UI animations | Window & layout | match | Rows wired; 720 px crop may need scroll to see all. |
@@ -177,7 +177,7 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Segmented pill | Appearance → Cursor shape | match | Block (selected) / Bar / Underline, left to right. |
 | Select, outline + chevron | Appearance → Terminal font | match | Outline, shows Hack, chevron. |
 | Toggle | Appearance → Blinking cursor | match | Outline toggle. This config is on; label is Spanish ("Cursor parpadeante"). |
-| Text field underline | Control type | pending | Not on these two screens. Keyboard search is a rounded field, not an underline. |
+| Text field underline | Control type | match | Files → Ignore pattern. Hint and a 1 px line. Keyboard search stays a rounded field. |
 | Button outline pill | Reset section, Reset all | match | Reset section is an outline pill. Reset all is the Keyboard page, not this shot. |
 | Shortcut search | Keyboard, full width | match | Rounded field, hint "Search shortcuts", count inside the right edge. |
 | Shortcut count | Keyboard search, right edge | match | "24 shortcuts" inside the search field. |

@@ -139,8 +139,16 @@ pub fn outline_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response 
     let resp = egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL)).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if let Some(icon) = icon { ui.label(ui_theme::icon(icon, 14.0, TEXT)); }
-            ui.label(RichText::new(label).size(ui_theme::SIZE_UI).color(TEXT));
+            // This header is right-to-left, and `horizontal` follows that. Put the label
+            // first so the icon still lands on the left. A nested layout grew the row.
+            let text = RichText::new(label).size(ui_theme::SIZE_UI).color(TEXT);
+            if ui.layout().prefer_right_to_left() {
+                ui.label(text);
+                if let Some(icon) = icon { ui.label(ui_theme::icon(icon, 14.0, TEXT)); }
+            } else {
+                if let Some(icon) = icon { ui.label(ui_theme::icon(icon, 14.0, TEXT)); }
+                ui.label(text);
+            }
         });
     }).response.interact(Sense::click());
     hand(ui, &resp);

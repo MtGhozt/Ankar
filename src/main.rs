@@ -214,7 +214,9 @@ where
 }
 
 fn shot_page_ok(page: &str) -> bool {
-    page == "home" || page.strip_prefix("settings/").is_some_and(|rest| !rest.is_empty())
+    page == "home"
+        || page == "terminal"
+        || page.strip_prefix("settings/").is_some_and(|rest| !rest.is_empty())
 }
 
 fn version_text() -> String {
