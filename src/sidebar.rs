@@ -895,7 +895,7 @@ pub fn draw(
             .max_height(list_rect.height())
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if !pinned.is_empty() {
+                if config.show_pinned_section && !pinned.is_empty() {
                     draw_group_header(ui, t(config.language, Key::Pinned), 1.0, false, || {});
                     for i in &pinned {
                         draw_session_row(
@@ -926,15 +926,18 @@ pub fn draw(
                     }
                 });
 
+                let flat = !config.group_sessions_by_project;
                 for key in keys {
                     let indices = groups.get(&key).cloned().unwrap_or_default();
                     let display = key.clone();
                     let collapsed = config.collapsed_groups.iter().any(|g| g == &key);
                     let openness = open_amount(ui, ui.scope_id().with(("group_open", &key)), !collapsed);
                     let key_clone = key.clone();
-                    draw_group_header(ui, &display, openness, true, || {
-                        toggle_group = Some(key_clone.clone());
-                    });
+                    if !flat {
+                        draw_group_header(ui, &display, openness, true, || {
+                            toggle_group = Some(key_clone.clone());
+                        });
+                    }
                     let mut ordered = indices;
                     ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
                     let mut paint_rows = |ui: &mut Ui| {
@@ -955,10 +958,11 @@ pub fn draw(
                             );
                         }
                     };
-                    if openness >= 0.999 {
+                    let show = if flat { 1.0 } else { openness };
+                    if show >= 0.999 {
                         paint_rows(ui);
-                    } else if openness > 0.001 && !ordered.is_empty() {
-                        let h = (ordered.len() as f32 * ROW_H * openness).max(1.0);
+                    } else if show > 0.001 && !ordered.is_empty() {
+                        let h = (ordered.len() as f32 * ROW_H * show).max(1.0);
                         egui::ScrollArea::vertical()
                             .id_salt(("group_body", &key))
                             .max_height(h)
@@ -999,6 +1003,9 @@ pub fn draw(
         ui.set_width(ui.available_width());
         let launchers = config.launchers.clone();
         let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
+        if !config.show_launchers {
+            return;
+        }
         let n = launchers.len();
         if n == 0 {
             return;
@@ -1012,6 +1019,9 @@ pub fn draw(
                 let Some(launcher) = launchers.get(idx) else {
                     continue;
                 };
+                if !crate::settings_logic::launcher_enabled(&launchers, idx) {
+                    continue;
+                }
                 let natural = launcher_widths.get(idx).copied().unwrap_or(0.0);
                 let w = if packed.ellipsis {
                     launcher_avail
@@ -1172,7 +1182,7 @@ pub fn draw(
     }
     if new_session {
         let profile = workspace.profile_by_id(&config.default_shell);
-        workspace.new_session(ui.ctx(), &profile);
+        workspace.new_session(ui.ctx(), &profile, config);
     }
     if toggle_session_folder_picker {
         sidebar.new_session_picker.toggle_new_session();
@@ -1980,7 +1990,7 @@ fn draw_session_row(
                 agent_color,
             );
         }
-        if !row_hovered {
+        if !row_hovered && config.show_status_glyphs {
             paint_session_status(ui, l.status_center, tab.status);
         }
 
@@ -2308,6 +2318,7 @@ mod tests {
             dirty: false,
             skip_save_until_dirty: true,
             last_autosave: Instant::now(),
+            new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
         }
     }
 

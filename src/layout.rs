@@ -177,6 +177,7 @@ pub struct Workspace {
     /// Sessions file was corrupt — do not overwrite until the user changes something.
     pub skip_save_until_dirty: bool,
     pub last_autosave: std::time::Instant,
+    pub new_tab_placement: crate::config::NewTabPlacement,
 }
 
 impl Workspace {
@@ -188,6 +189,8 @@ impl Workspace {
         term_spawn: crate::config::TermSpawnOpts,
         default_shell: &str,
         initial_cwd: Option<PathBuf>,
+        restore_sessions: bool,
+        new_tab_placement: crate::config::NewTabPlacement,
     ) -> anyhow::Result<(
         Self,
         Vec<crate::persist::ArchivedSession>,
@@ -196,7 +199,7 @@ impl Workspace {
     )> {
         let profiles = crate::shell::list_profiles();
         let (tabs, active_tab, archived, next_id, corrupt, deferred) =
-            crate::persist::load_workspace(ctx, &profiles, &term_spawn).unwrap_or_else(|e| {
+            crate::persist::load_workspace(ctx, &profiles, &term_spawn, restore_sessions).unwrap_or_else(|e| {
                 log::warn!("session restore failed: {e}");
                 (Vec::new(), 0, Vec::new(), 1, false, Vec::new())
             });
@@ -212,6 +215,7 @@ impl Workspace {
             dirty: false,
             skip_save_until_dirty: corrupt,
             last_autosave: std::time::Instant::now(),
+            new_tab_placement,
         };
         if ws.tabs.is_empty() {
             let profile = ws.profile_by_id(default_shell);
@@ -295,7 +299,7 @@ impl Workspace {
         sessions.insert(pane_id, session);
         let project_key = crate::persist::project_key_for(cwd.as_ref());
         let session_name = crate::persist::project_name(cwd.as_ref());
-        self.tabs.push(Tab {
+        let tab = Tab {
             id: tab_id,
             title: profile.name.clone(),
             custom_title: None,
@@ -317,8 +321,13 @@ impl Workspace {
             detected: None,
             busy_child: false,
             zoomed_pane: None,
-        });
-        self.active_tab = self.tabs.len() - 1;
+        };
+        let insert_at = match self.new_tab_placement {
+            crate::config::NewTabPlacement::AfterCurrent => (self.active_tab + 1).min(self.tabs.len()),
+            crate::config::NewTabPlacement::AtEnd => self.tabs.len(),
+        };
+        self.tabs.insert(insert_at, tab);
+        self.active_tab = insert_at;
         self.showing_home = false;
         self.mark_dirty();
         Ok(tab_id)
@@ -326,8 +335,15 @@ impl Workspace {
 
     /// The "New session" action (sidebar button and Ctrl+Shift+T): configured shell, in the
     /// active tab's folder.
-    pub fn new_session(&mut self, ctx: &Context, profile: &ShellProfile) {
-        let cwd = new_session_cwd(self.active_tab().and_then(|t| t.cwd.as_deref()));
+    pub fn new_session(&mut self, ctx: &Context, profile: &ShellProfile, config: &crate::config::Config) {
+        let home = dirs::home_dir();
+        let active = self.active_tab().and_then(|t| t.cwd.as_deref());
+        let cwd = crate::settings_logic::resolve_new_tab_cwd(
+            config.new_tab_directory,
+            active,
+            home.as_deref(),
+            &config.new_tab_custom_path,
+        );
         self.new_session_in(ctx, cwd, profile);
     }
 
@@ -835,6 +851,7 @@ mod tests {
             dirty: false,
             skip_save_until_dirty: false,
             last_autosave: Instant::now(),
+            new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
         }
     }
 

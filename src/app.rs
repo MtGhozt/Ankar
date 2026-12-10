@@ -145,12 +145,22 @@ impl AnkarApp {
             cc.egui_ctx.pixels_per_point()
         );
         let term_spawn = crate::config::TermSpawnOpts::from(&config);
+        let startup_cwd = launch_dir.clone().or_else(|| {
+            crate::settings_logic::resolve_startup_cwd(
+                config.startup_directory,
+                dirs::home_dir().as_deref(),
+                None,
+                &config.startup_custom_path,
+            )
+        });
         let (mut workspace, archived, deferred_spawns, had_saved_tabs) = Workspace::new(
             &cc.egui_ctx,
             config.scrollback_lines,
             term_spawn,
             &config.default_shell,
-            launch_dir.clone(),
+            startup_cwd,
+            config.restore_sessions_on_start && shot.is_none(),
+            config.new_tab_placement,
         )?;
         crate::layout::apply_config_pins(&mut workspace.tabs, &config.pinned_sessions);
         workspace.group_pinned_left();
@@ -169,6 +179,10 @@ impl AnkarApp {
         let window_geom = if restore_window { place_saved_window(cc) } else { None };
         let show_sidebar = shot.as_ref().map(|job| job.sidebar).unwrap_or(true);
         let mut settings = SettingsModal::default();
+        let sidebar_view = match config.sidebar_default_view {
+            crate::config::SidebarDefaultView::Files => crate::sidebar::SidebarView::Files,
+            crate::config::SidebarDefaultView::Sessions => crate::sidebar::SidebarView::Sessions,
+        };
         if let Some(job) = &shot {
             workspace.showing_home = true;
             if let Some(section) = job.page.strip_prefix("settings/") {
@@ -188,6 +202,7 @@ impl AnkarApp {
                 let mut s = SidebarState::default();
                 s.archived = archived;
                 s.show = show_sidebar;
+                s.view = sidebar_view;
                 s
             },
             show_profile_menu: false,
@@ -393,6 +408,17 @@ impl AnkarApp {
                 if config_path.is_file() {
                     self.files.open_in_pane(ctx, config_path, None);
                 }
+            }
+            SettingsAction::OpenLogsFolder => {
+                if let Ok(dir) = Config::config_dir() {
+                    let _ = crate::procs::explorer().arg(dir).spawn();
+                }
+            }
+            SettingsAction::ResetAllSettings => {
+                self.config = crate::settings_logic::reset_all_settings(std::mem::take(&mut self.config));
+                self.workspace.new_tab_placement = self.config.new_tab_placement;
+                sync_appearance_runtime(ctx, &self.config);
+                let _ = self.config.save();
             }
         }
     }
@@ -791,7 +817,11 @@ impl eframe::App for AnkarApp {
             }
         }
         self.workspace.term_spawn = crate::config::TermSpawnOpts::from(&self.config);
+        self.workspace.new_tab_placement = self.config.new_tab_placement;
+        self.files
+            .sync_viewer_font(self.config.viewer_font_size, self.config.font_size);
 
+        let shortcuts_cfg = self.config.clone();
         if handle_shortcuts(
             ui,
             &mut self.workspace,
@@ -802,7 +832,7 @@ impl eframe::App for AnkarApp {
             &mut self.settings,
             &mut self.stats,
             &mut self.term_search,
-            &self.config.default_shell,
+            &shortcuts_cfg,
         ) && !self.config_load_failed
         {
             let _ = self.config.save();
@@ -1847,8 +1877,9 @@ fn handle_shortcuts(
     settings: &mut SettingsModal,
     stats: &mut StatsPanel,
     search: &mut TermSearch,
-    default_shell: &str,
+    config: &crate::config::Config,
 ) -> bool {
+    let default_shell = &config.default_shell;
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
     let cmd = Modifiers::COMMAND;
@@ -1862,7 +1893,7 @@ fn handle_shortcuts(
         if consume_chord(i, cs, Key::T) {
             log::debug!("Ctrl+Shift+T: new session");
             let profile = workspace.profile_by_id(default_shell);
-            workspace.new_session(&ctx, &profile);
+            workspace.new_session(&ctx, &profile, config);
         }
         if consume_chord(i, cs, Key::W) {
             workspace.close_shortcut();
@@ -2575,6 +2606,7 @@ mod tests {
                 dirty: false,
                 skip_save_until_dirty: true,
                 last_autosave: std::time::Instant::now(),
+                new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
             };
             let mut menu = false;
             let mut sidebar = SidebarState::default();
@@ -2595,7 +2627,7 @@ mod tests {
                     &mut settings,
                     &mut stats,
                     &mut search,
-                    "powershell",
+                    &crate::config::Config::default(),
                 );
                 left_over = ui.input(|i| i.events.len());
             }));

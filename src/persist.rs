@@ -175,6 +175,7 @@ pub fn load_workspace(
     ctx: &Context,
     profiles: &[ShellProfile],
     term_spawn: &crate::config::TermSpawnOpts,
+    restore_sessions: bool,
 ) -> anyhow::Result<LoadedWorkspace> {
     let path = crate::config::Config::sessions_path()?;
     if !path.exists() {
@@ -194,6 +195,9 @@ pub fn load_workspace(
             return Ok((Vec::new(), 0, Vec::new(), 1, true, Vec::new()));
         }
     };
+    if !restore_sessions {
+        return Ok((Vec::new(), 0, saved.archived, 1, false, Vec::new()));
+    }
     let mut next_id = 1u64;
     let built: Vec<_> = saved
         .tabs
@@ -646,6 +650,18 @@ mod tests {
         assert_eq!(project_key_for(Some(&plain)), plain.display().to_string());
         assert_eq!(project_key_for(None), "(no project)");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn auto_archive_idle_threshold_from_config() {
+        use crate::config::{AutoArchiveIdle, Config};
+        let cfg = Config {
+            auto_archive_idle: AutoArchiveIdle::Day7,
+            ..Config::default()
+        };
+        let threshold = crate::settings_logic::auto_archive_after_secs(cfg.auto_archive_idle);
+        assert!(crate::settings_logic::should_auto_archive(7 * 86_400, threshold));
+        assert!(!crate::settings_logic::should_auto_archive(60, threshold));
     }
 
     #[test]

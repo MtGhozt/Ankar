@@ -1,6 +1,6 @@
 //! Settings controls: black fill, 1 px #262626, #181818 only for hover or selected.
 
-use crate::ui_theme::{self, Icon, BORDER, TEXT, TEXT_MUTED};
+use crate::ui_theme::{self, Icon, BORDER, NEEDS, TEXT, TEXT_MUTED};
 use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 const CTRL_H: f32 = 28.0;
@@ -148,6 +148,12 @@ pub fn outline_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response 
 pub fn key_cap(ui: &mut Ui, text: &str) {
     egui::Frame::NONE.fill(Color32::BLACK).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| ui.label(RichText::new(text).size(ui_theme::SIZE_KBD).color(TEXT)));
 }
+pub fn danger_text(ui: &mut Ui, label: &str) -> Response {
+    let resp = ui.add(egui::Label::new(RichText::new(label).color(NEEDS)).sense(Sense::click()));
+    hand(ui, &resp);
+    resp
+}
+
 pub fn search_pill(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), CTRL_H), Sense::hover());
     outline(ui, rect, ui_theme::RADIUS_PILL);

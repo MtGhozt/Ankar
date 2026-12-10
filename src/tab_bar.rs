@@ -188,7 +188,11 @@ pub(crate) fn draw_tab_bar(
 
         let track_h = TAB_PILL_H.min(content.height() - 4.0);
         let home_label = t(config.language, Msg::Home);
-        let home_w = home_pill_width(ui, home_label);
+        let home_w = if config.show_home_tab {
+            home_pill_width(ui, home_label)
+        } else {
+            0.0
+        };
         let pill_ws: Vec<f32> = workspace
             .tabs
             .iter()
@@ -223,31 +227,33 @@ pub(crate) fn draw_tab_bar(
         let mut commit: Option<(u64, String)> = None;
         let double_delay = ui.ctx().options(|o| o.input_options.max_double_click_delay as f32);
 
-        let (home_rect, _) = ui.allocate_exact_size(Vec2::new(home_w, track_h), Sense::hover());
-        let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
-        ui_theme::paint_focus_if_keyboard(ui.painter(), &home_resp);
-        let home_active = workspace.showing_home;
-        let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
-        if home_active {
-            ui.painter()
-                .rect_filled(home_rect, home_radius, ui_theme::TAB_ACTIVE_BG);
-        } else if home_resp.hovered() {
-            ui.painter().rect_filled(home_rect, home_radius, ui_theme::HOVER);
-        }
-        ui.painter().text(
-            home_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            t(config.language, Msg::Home),
-            egui::FontId::proportional(TAB_FONT),
+        if config.show_home_tab {
+            let (home_rect, _) = ui.allocate_exact_size(Vec2::new(home_w, track_h), Sense::hover());
+            let home_resp = ui.interact(home_rect, ui.scope_id().with("home_tab"), Sense::click());
+            ui_theme::paint_focus_if_keyboard(ui.painter(), &home_resp);
+            let home_active = workspace.showing_home;
+            let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
             if home_active {
-                ui_theme::TAB_ACTIVE_FG
-            } else {
-                ui_theme::TEXT
-            },
-        );
-        if home_resp.clicked() {
-            home_clicked = true;
-            home_resp.request_focus();
+                ui.painter()
+                    .rect_filled(home_rect, home_radius, ui_theme::TAB_ACTIVE_BG);
+            } else if home_resp.hovered() {
+                ui.painter().rect_filled(home_rect, home_radius, ui_theme::HOVER);
+            }
+            ui.painter().text(
+                home_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                t(config.language, Msg::Home),
+                egui::FontId::proportional(TAB_FONT),
+                if home_active {
+                    ui_theme::TAB_ACTIVE_FG
+                } else {
+                    ui_theme::TEXT
+                },
+            );
+            if home_resp.clicked() {
+                home_clicked = true;
+                home_resp.request_focus();
+            }
         }
 
         for (i, tab) in workspace.tabs.iter().enumerate() {

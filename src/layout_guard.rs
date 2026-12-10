@@ -67,6 +67,7 @@ mod tests {
             dirty: false,
             skip_save_until_dirty: true,
             last_autosave: Instant::now(),
+            new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
         }
     }
 

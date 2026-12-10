@@ -1,5 +1,8 @@
 //! Settings page. Full central area; the sessions sidebar hides while it is open.
 
+#[path = "settings_pages.rs"]
+mod settings_pages;
+
 use crate::config::{Config, CursorShapePref, UiAnimations, WindowBackdrop};
 use crate::term_fonts::monospace_font_names;
 use crate::dotmatrix;
@@ -52,9 +55,9 @@ fn section_from_leaf(leaf: &str) -> Section {
 fn section_meta(section: Section) -> (&'static str, &'static str) {
     match section {
         Section::Appearance => ("Appearance", "Colors, fonts, cursor and window."),
-        Section::Terminal => ("Terminal", "Shell profile and paste."),
-        Section::Sessions => ("Sessions & Sidebar", "Projects, pins and the session list."),
-        Section::Notifications => ("Notifications", "Toasts when a long job finishes."),
+        Section::Terminal => ("Terminal", "Shell, scrollback and paste."),
+        Section::Sessions => ("Sessions & Sidebar", "Restore, sidebar and launchers."),
+        Section::Notifications => ("Notifications", "In-app toasts and Windows alerts."),
         Section::Keyboard => ("Keyboard", "Click a shortcut to rebind it. Esc cancels."),
         Section::Files => ("Files", "Viewer and links."),
         Section::Updates => ("Updates & About", "Update check and the config file."),
@@ -102,6 +105,7 @@ pub struct SettingsModal {
     files_ignore: String,
     dirty: bool,
     appearance_refresh: bool,
+    reset_confirm: bool,
 }
 
 impl Default for SettingsModal {
@@ -116,6 +120,7 @@ impl Default for SettingsModal {
             files_ignore: String::new(),
             dirty: false,
             appearance_refresh: false,
+            reset_confirm: false,
         }
     }
 }
@@ -123,6 +128,8 @@ impl Default for SettingsModal {
 pub enum SettingsAction {
     OpenConfigInExplorer,
     OpenConfigInViewer,
+    OpenLogsFolder,
+    ResetAllSettings,
 }
 
 /// Layout guard paints this into a clipped rect.
@@ -283,12 +290,7 @@ impl SettingsModal {
                 action = match self.section {
                     Section::Appearance => self.draw_appearance(ui, config, &show),
                     Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
-                    Section::Sessions => {
-                        if show("Pinned sessions") {
-                            ctl::row(ui, "Pinned sessions", "Pins stay on the left of the tab strip.", |_| {});
-                        }
-                        None
-                    }
+                    Section::Sessions => self.draw_sessions(ui, config, &show),
                     Section::Notifications => self.draw_notifications(ui, config, &show),
                     Section::Keyboard => self.draw_keyboard(ui, config.language, &show),
                     Section::Files => self.draw_files(ui, config, &show),
@@ -555,62 +557,6 @@ impl SettingsModal {
         None
     }
 
-    fn draw_terminal(
-        &mut self,
-        ui: &mut Ui,
-        config: &mut Config,
-        profiles: &[ShellProfile],
-        show: &dyn Fn(&str) -> bool,
-    ) -> Option<SettingsAction> {
-        let profile = t(config.language, Key::DefaultProfile);
-        let paste = t(config.language, Key::ConfirmMultilinePaste);
-        if show(profile) {
-            let current = profiles
-                .iter()
-                .find(|p| p.id == config.default_shell)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| config.default_shell.clone());
-            let opts: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
-            ctl::row(ui, profile, "Shell used for a new session.", |ui| {
-                if let Some(i) = ctl::select(ui, "default_shell", &current, &opts) {
-                    if let Some(p) = profiles.get(i) {
-                        config.default_shell = p.id.clone();
-                        self.dirty = true;
-                    }
-                }
-            });
-        }
-        if show(paste) {
-            ctl::row(ui, paste, "", |ui| {
-                if ctl::toggle(ui, &mut config.confirm_multiline_paste) {
-                    self.dirty = true;
-                }
-            });
-        }
-        None
-    }
-
-    fn draw_notifications(
-        &mut self,
-        ui: &mut Ui,
-        config: &mut Config,
-        show: &dyn Fn(&str) -> bool,
-    ) -> Option<SettingsAction> {
-        if show("Desktop notifications") {
-            ctl::row(
-                ui,
-                "Desktop notifications",
-                "Toast when a long job finishes while Ankar is unfocused.",
-                |ui| {
-                    if ctl::toggle(ui, &mut config.notifications) {
-                        self.dirty = true;
-                    }
-                },
-            );
-        }
-        None
-    }
-
     fn draw_keyboard(
         &mut self,
         ui: &mut Ui,
@@ -648,76 +594,6 @@ impl SettingsModal {
         None
     }
 
-    fn draw_files(
-        &mut self,
-        ui: &mut Ui,
-        config: &mut Config,
-        show: &dyn Fn(&str) -> bool,
-    ) -> Option<SettingsAction> {
-        if show("Ignore pattern") {
-            ctl::row(ui, "Ignore pattern", "Not saved yet.", |ui| {
-                ctl::underline_text(ui, &mut self.files_ignore, "glob");
-            });
-        }
-        if show("OSC 52 clipboard write") {
-            ctl::row(
-                ui,
-                "OSC 52 clipboard write",
-                "Programs may write the clipboard. Reads stay refused.",
-                |ui| {
-                    if ctl::toggle(ui, &mut config.osc52_write) {
-                        self.dirty = true;
-                    }
-                },
-            );
-        }
-        None
-    }
-
-    fn draw_updates(
-        &mut self,
-        ui: &mut Ui,
-        config: &mut Config,
-        config_path: &std::path::Path,
-        updates: &mut crate::update::UpdateState,
-        show: &dyn Fn(&str) -> bool,
-    ) -> Option<SettingsAction> {
-        let mut action = None;
-        let check = t(config.language, Key::CheckUpdatesStartup);
-        if show(check) {
-            ctl::row(ui, check, "", |ui| {
-                if ctl::toggle(ui, &mut config.check_updates) {
-                    self.dirty = true;
-                }
-            });
-            updates.draw_settings(ui, config.language);
-            ui.add_space(8.0);
-        }
-        let file = t(config.language, Key::ConfigFile);
-        if show(file) || show("config") {
-            ctl::section_label(ui, file);
-            ui.label(ui_theme::text_sub(config_path.display().to_string()));
-            ui.horizontal(|ui| {
-                let name = config_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "config.toml".into());
-                if ctl::outline_button(
-                    ui,
-                    None,
-                    &i18n::fill(config.language, Key::OpenNamed, "{name}", &name),
-                )
-                .clicked()
-                {
-                    action = Some(SettingsAction::OpenConfigInExplorer);
-                }
-                if ctl::outline_button(ui, None, t(config.language, Key::ViewInAnkar)).clicked() {
-                    action = Some(SettingsAction::OpenConfigInViewer);
-                }
-            });
-        }
-        action
-    }
 }
 
 const SWATCHES: [ctl::Swatch; 4] = [

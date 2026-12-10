@@ -214,7 +214,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   height, cursor shape/blink, padding, default sidebar width, dim/focus-on-hover, UI animations
   (On/Reduced), language, and window opacity (70–100 % layered alpha) / backdrop (None, Mica,
   Acrylic via DWM on Windows).
-  Keyboard tab lists every app chord (filterable). Other tabs still partial. Language English / Español (`language = "en"` or `"es"` in
+  Terminal, Sessions & Sidebar, Notifications, Files, and Updates & About list the mockup rows
+  (defaults in `config.toml`; Start with Windows reads/writes HKCU Run `Ankar`). Reset all settings
+  (red text, confirm) keeps pins, archive collapse state, and launchers. Keyboard tab lists every
+  app chord (filterable). Language English / Español (`language = "en"` or `"es"` in
   config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
   profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
   in Explorer or the built-in viewer (config is TOML, not JSON). General: `check_updates` (default

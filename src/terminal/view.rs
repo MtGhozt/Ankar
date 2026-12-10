@@ -143,7 +143,7 @@ impl TerminalView {
             focused && response.has_focus() && !block_keys,
             content,
             hover.as_ref(),
-            config.confirm_multiline_paste,
+            config,
         );
         finish_paste_confirm(ui, session, lang, config);
         finish_external_url_confirm(ui, session, lang);
@@ -909,14 +909,16 @@ fn handle_input(
     keyboard_focus: bool,
     content: Rect,
     link: Option<&HoverLink>,
-    confirm_multiline: bool,
+    config: &crate::config::Config,
 ) {
+    let confirm_multiline = config.confirm_multiline_paste;
     let paste_open = ui
         .ctx()
         .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
     let modifiers = ui.input(|i| i.modifiers);
     let mode = session.snapshot().mode;
-    let mouse_reporting = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
+    let mouse_reporting =
+        config.mouse_reporting && mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
     let link_click = link.is_some() && response.clicked();
 
     // Pointer always when this pane is the interaction target, unless paste confirm is up.
@@ -1026,7 +1028,7 @@ fn handle_input(
                 modifiers,
                 ..
             } if !mouse_reporting && !modifiers.command => {
-                handle_wheel(session, mode, unit, delta, font_size);
+                handle_wheel(session, mode, unit, delta, font_size, config.scroll_speed, config.alternate_scroll);
             }
             _ => {}
         }
@@ -1039,8 +1041,10 @@ fn handle_wheel(
     unit: egui::MouseWheelUnit,
     delta: Vec2,
     font_size: f32,
+    scroll_speed: u8,
+    alternate_scroll: bool,
 ) {
-    let lines = match unit {
+    let mut lines = match unit {
         egui::MouseWheelUnit::Line => delta.y.round() as i32,
         egui::MouseWheelUnit::Point => (delta.y / font_size).round() as i32,
         egui::MouseWheelUnit::Page => {
@@ -1053,12 +1057,13 @@ fn handle_wheel(
             }
         }
     };
+    lines = crate::settings_logic::scroll_wheel_lines(lines, scroll_speed);
     if lines == 0 {
         return;
     }
 
     // Alternate screen + alternate scroll → send arrows instead of scrollback.
-    if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
+    if mode.contains(TermMode::ALT_SCREEN) && alternate_scroll && mode.contains(TermMode::ALTERNATE_SCROLL) {
         let arrow = if lines > 0 {
             b"\x1b[A".as_slice()
         } else {

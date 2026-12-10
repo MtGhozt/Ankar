@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::settings_logic::clamp_long_job_threshold;
 use crate::inbox::{Inbox, Kind};
 use crate::layout::{SessionStatus, Workspace};
 use crate::notify;
@@ -6,7 +7,6 @@ use crate::terminal::AgentState;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-const MIN_WORK_FOR_TOAST: Duration = Duration::from_secs(30);
 /// No OSC 7501 for this long while "working" means the agent is gone.
 pub(crate) const AGENT_STALE: Duration = Duration::from_secs(5 * 60);
 
@@ -66,6 +66,7 @@ impl Default for StatusTracker {
 impl StatusTracker {
     pub fn tick(&mut self, workspace: &mut Workspace, config: &Config, window_focused: bool, inbox: &mut Inbox) {
         let timeout = Duration::from_secs(config.waiting_timeout_secs.max(1));
+        let long_job = Duration::from_secs(clamp_long_job_threshold(config.long_job_threshold_secs).max(1));
         let notify_ok = self.started.elapsed() >= Duration::from_secs(3);
         for tab in &mut workspace.tabs {
             let mut s = Signals { exited: !tab.sessions.is_empty(), ..Signals::default() };
@@ -121,9 +122,18 @@ impl StatusTracker {
             if s.reported == Some(true) {
                 self.working_since.entry(tab.id).or_insert_with(Instant::now);
             } else if let Some(since) = self.working_since.remove(&tab.id) {
-                if notify_ok && new_status == SessionStatus::Waiting && since.elapsed() >= MIN_WORK_FOR_TOAST {
-                    inbox.push(Kind::Done, tab.id, &tab.session_name, format!("{} finished working", tab.session_name));
-                    if config.notifications {
+                let waiting = new_status == SessionStatus::Waiting;
+                let long_enough = since.elapsed() >= long_job;
+                if notify_ok
+                    && waiting
+                    && long_enough
+                    && config.notify_agent_waiting
+                    && config.notify_long_job_finished
+                {
+                    if config.in_app_toasts {
+                        inbox.push(Kind::Done, tab.id, &tab.session_name, format!("{} finished working", tab.session_name));
+                    }
+                    if config.notifications && notify_should_fire(config, window_focused) {
                         notify::session_status_changed(&tab.session_name, new_status, window_focused);
                     }
                 }
@@ -136,6 +146,10 @@ impl StatusTracker {
             tab.status = new_status;
         }
     }
+}
+
+fn notify_should_fire(config: &Config, window_focused: bool) -> bool {
+    !(config.notify_only_unfocused && window_focused)
 }
 
 #[cfg(test)]

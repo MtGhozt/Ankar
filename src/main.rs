@@ -22,6 +22,8 @@ mod notify;
 mod palette;
 mod settings;
 mod settings_controls;
+mod settings_logic;
+mod win_startup;
 mod shortcuts;
 mod persist;
 mod procs;
@@ -167,8 +169,25 @@ where
         if text.starts_with('-') {
             continue;
         }
-        if dir.is_none() {
-            dir = Some(PathBuf::from(arg));
+        if dir.is_none() && shot_out.is_none() {
+            let p = PathBuf::from(arg);
+            if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+                shot_out = Some(p);
+            } else {
+                dir = Some(p);
+            }
+        }
+    }
+    if shot_out.is_none() {
+        if let Some(d) = dir.take() {
+            if d.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+            {
+                shot_out = Some(d);
+            } else {
+                dir = Some(d);
+            }
         }
     }
     if shot_out.is_some() || shot_page.is_some() {

@@ -74,6 +74,8 @@ pub struct FileViewer {
     highlight_line: Option<u32>,
     /// `input.time` when the jump highlight should finish fading out.
     highlight_deadline: f64,
+    /// Resolved viewer font size (0 → use terminal size from [`sync_viewer_font`]).
+    viewer_font_px: f32,
 }
 
 #[cfg(debug_assertions)]
@@ -85,6 +87,19 @@ impl FileViewer {
 }
 
 impl FileViewer {
+    pub fn sync_viewer_font(&mut self, viewer_font_size: f32, terminal_font_size: f32) {
+        self.viewer_font_px =
+            crate::settings_logic::viewer_font_size_px(viewer_font_size, terminal_font_size);
+    }
+
+    fn content_font_size(&self) -> f32 {
+        if self.viewer_font_px > 0.0 {
+            self.viewer_font_px
+        } else {
+            CONTENT_FONT_SIZE
+        }
+    }
+
     /// Follow the active tab cwd when the Files panel opens, the tab changes, or cwd changes.
     pub fn sync_shell_cwd(&mut self, tab_id: Option<u64>, cwd: Option<PathBuf>, panel_visible: bool) {
         let opened = panel_visible && !self.files_panel_visible;
@@ -400,7 +415,7 @@ impl FileViewer {
                 child.label(ui_theme::text_sub(msg.clone()));
             }
             FileContent::Ready(text) => {
-                let font = FontId::monospace(CONTENT_FONT_SIZE);
+                let font = FontId::monospace(self.content_font_size());
                 let (row_h, char_w) = child.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
                 let gutter = gutter_digits(text.lines.len()) as f32 * char_w + 14.0;
                 let width = gutter + text.max_cols as f32 * char_w;

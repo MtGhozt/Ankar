@@ -87,14 +87,6 @@ fn default_terminal_font() -> String {
     "Hack".into()
 }
 
-fn default_true() -> bool {
-    true
-}
-
-fn default_false() -> bool {
-    false
-}
-
 /// Block / bar / underline when the program does not choose a shape (DECSCUSR).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -138,6 +130,124 @@ pub enum WindowBackdrop {
     None,
     Mica,
     Acrylic,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupDirectory {
+    #[default]
+    LastUsed,
+    Home,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewTabDirectory {
+    #[default]
+    SameAsCurrent,
+    Home,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewTabPlacement {
+    #[default]
+    AfterCurrent,
+    AtEnd,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarDefaultView {
+    #[default]
+    Sessions,
+    Files,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoArchiveIdle {
+    #[default]
+    Never,
+    Day1,
+    Day7,
+    Day30,
+}
+
+impl AutoArchiveIdle {
+    pub fn select_index(self) -> usize {
+        match self {
+            Self::Never => 0,
+            Self::Day1 => 1,
+            Self::Day7 => 2,
+            Self::Day30 => 3,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            1 => Self::Day1,
+            2 => Self::Day7,
+            3 => Self::Day30,
+            _ => Self::Never,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BellMode {
+    #[default]
+    Off,
+    Visual,
+    Sound,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RightClickMode {
+    #[default]
+    ContextMenu,
+    Paste,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenFilesIn {
+    #[default]
+    AnkarViewer,
+    DefaultApp,
+    CustomEditor,
+}
+
+fn default_word_separators() -> String {
+    ",.│`|:;\"' ()[]{}<>".into()
+}
+
+fn default_syntax_theme() -> String {
+    "base16-ocean.dark".into()
+}
+
+fn default_scroll_speed() -> u8 {
+    3
+}
+
+fn default_toast_duration() -> u8 {
+    5
+}
+
+fn default_long_job_threshold() -> u64 {
+    30
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_false() -> bool {
+    false
 }
 
 fn default_icon_bot() -> String {
@@ -219,6 +329,77 @@ pub struct Config {
     /// One-time migrations already applied. Missing in old files, so it reads as 0.
     #[serde(default)]
     pub config_version: u32,
+    #[serde(default)]
+    pub startup_directory: StartupDirectory,
+    #[serde(default)]
+    pub startup_custom_path: String,
+    #[serde(default)]
+    pub new_tab_directory: NewTabDirectory,
+    #[serde(default)]
+    pub new_tab_custom_path: String,
+    #[serde(default = "default_scroll_speed")]
+    pub scroll_speed: u8,
+    #[serde(default)]
+    pub copy_on_select: bool,
+    #[serde(default)]
+    pub right_click: RightClickMode,
+    #[serde(default = "default_true")]
+    pub mouse_reporting: bool,
+    #[serde(default = "default_true")]
+    pub alternate_scroll: bool,
+    #[serde(default = "default_word_separators")]
+    pub word_separators: String,
+    #[serde(default)]
+    pub bell: BellMode,
+    #[serde(default = "default_true")]
+    pub confirm_close_running: bool,
+    #[serde(default = "default_true")]
+    pub warn_quit_running: bool,
+    #[serde(default = "default_true")]
+    pub restore_sessions_on_start: bool,
+    #[serde(default)]
+    pub new_tab_placement: NewTabPlacement,
+    #[serde(default)]
+    pub sidebar_default_view: SidebarDefaultView,
+    #[serde(default = "default_true")]
+    pub group_sessions_by_project: bool,
+    #[serde(default = "default_true")]
+    pub show_pinned_section: bool,
+    #[serde(default = "default_true")]
+    pub show_launchers: bool,
+    #[serde(default = "default_true")]
+    pub show_status_glyphs: bool,
+    #[serde(default)]
+    pub auto_archive_idle: AutoArchiveIdle,
+    #[serde(default = "default_true")]
+    pub show_home_tab: bool,
+    #[serde(default = "default_true")]
+    pub in_app_toasts: bool,
+    #[serde(default = "default_toast_duration")]
+    pub toast_duration_secs: u8,
+    #[serde(default = "default_true")]
+    pub notify_only_unfocused: bool,
+    #[serde(default = "default_true")]
+    pub notify_agent_waiting: bool,
+    #[serde(default = "default_true")]
+    pub notify_long_job_finished: bool,
+    #[serde(default = "default_long_job_threshold")]
+    pub long_job_threshold_secs: u64,
+    #[serde(default)]
+    pub open_files_in: OpenFilesIn,
+    #[serde(default = "default_syntax_theme")]
+    pub syntax_theme: String,
+    #[serde(default = "default_true")]
+    pub show_hidden_files: bool,
+    #[serde(default = "default_true")]
+    pub show_line_numbers: bool,
+    #[serde(default)]
+    pub word_wrap: bool,
+    /// 0 = same as terminal font size.
+    #[serde(default)]
+    pub viewer_font_size: f32,
+    #[serde(default)]
+    pub files_custom_editor: String,
 }
 
 /// 1: the 13 px font default of earlier builds becomes 12 px.
@@ -239,6 +420,8 @@ pub struct Launcher {
     /// Key under `assets/logos/` (e.g. `opencode`, `openai`). Empty → derive from name.
     #[serde(default = "default_logo_key")]
     pub logo: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 impl Default for Config {
@@ -272,6 +455,41 @@ impl Default for Config {
             collapsed_groups: Vec::new(),
             log_level: "info".into(),
             config_version: CONFIG_VERSION,
+            startup_directory: StartupDirectory::LastUsed,
+            startup_custom_path: String::new(),
+            new_tab_directory: NewTabDirectory::SameAsCurrent,
+            new_tab_custom_path: String::new(),
+            scroll_speed: default_scroll_speed(),
+            copy_on_select: false,
+            right_click: RightClickMode::ContextMenu,
+            mouse_reporting: true,
+            alternate_scroll: true,
+            word_separators: default_word_separators(),
+            bell: BellMode::Off,
+            confirm_close_running: true,
+            warn_quit_running: true,
+            restore_sessions_on_start: true,
+            new_tab_placement: NewTabPlacement::AfterCurrent,
+            sidebar_default_view: SidebarDefaultView::Sessions,
+            group_sessions_by_project: true,
+            show_pinned_section: true,
+            show_launchers: true,
+            show_status_glyphs: true,
+            auto_archive_idle: AutoArchiveIdle::Never,
+            show_home_tab: true,
+            in_app_toasts: true,
+            toast_duration_secs: default_toast_duration(),
+            notify_only_unfocused: true,
+            notify_agent_waiting: true,
+            notify_long_job_finished: true,
+            long_job_threshold_secs: default_long_job_threshold(),
+            open_files_in: OpenFilesIn::AnkarViewer,
+            syntax_theme: default_syntax_theme(),
+            show_hidden_files: true,
+            show_line_numbers: true,
+            word_wrap: false,
+            viewer_font_size: 0.0,
+            files_custom_editor: String::new(),
         }
     }
 }
@@ -285,6 +503,7 @@ impl Default for Launcher {
             icon: default_icon_bot(),
             color: default_icon_color(),
             logo: String::new(),
+            enabled: true,
         }
     }
 }
@@ -298,6 +517,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "sparkles".into(),
             color: "#D97757".into(),
             logo: "opencode".into(),
+            enabled: true,
         },
         Launcher {
             name: "cursor-agent".into(),
@@ -306,6 +526,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "bot".into(),
             color: "#5AA0F2".into(),
             logo: "cursor".into(),
+            enabled: true,
         },
         Launcher {
             name: "claude".into(),
@@ -314,6 +535,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "sparkles".into(),
             color: "#D97757".into(),
             logo: "claude".into(),
+            enabled: true,
         },
         Launcher {
             name: "codex".into(),
@@ -322,6 +544,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "bot".into(),
             color: "#10A37F".into(),
             logo: "openai".into(),
+            enabled: true,
         },
         Launcher {
             name: "grok".into(),
@@ -330,6 +553,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "bot".into(),
             color: "#F0F0F0".into(),
             logo: "grok".into(),
+            enabled: true,
         },
         Launcher {
             name: "antigravity".into(),
@@ -338,6 +562,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "bot".into(),
             color: "#5AA0F2".into(),
             logo: "antigravity".into(),
+            enabled: true,
         },
         Launcher {
             name: "copilot".into(),
@@ -346,6 +571,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "bot".into(),
             color: "#F0F0F0".into(),
             logo: "copilot".into(),
+            enabled: true,
         },
         Launcher {
             name: "junie".into(),
@@ -354,6 +580,7 @@ fn default_launchers() -> Vec<Launcher> {
             icon: "bot".into(),
             color: "#F0F0F0".into(),
             logo: "junie".into(),
+            enabled: true,
         },
     ]
 }

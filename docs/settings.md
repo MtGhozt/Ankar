@@ -152,6 +152,11 @@ Status starts as `pending`. A later step sets `match` and a short note. "Where" 
 | Nav item Terminal (chevron icon) | Left nav | match | Chevron glyph. |
 | Nav item Sessions & Sidebar (layers icon) | Left nav | match | Row present. Glyph is the panel icon (icon font has no layers). |
 | Nav item Notifications (bell icon) | Left nav | match | Row present. Glyph is activity, not a bell. |
+| Terminal category rows | settings/terminal | pending | Rows wired; PNG capture blocked in agent shell (CLI `--screenshot` not entering shot mode). |
+| Sessions category rows | settings/sessions | pending | Same. |
+| Notifications category rows | settings/notifications | pending | Same. |
+| Files category rows | settings/files | pending | Same. |
+| Updates category rows | settings/updates | pending | Reset all (red + confirm) wired; shot not captured here. |
 | Nav item Keyboard (keyboard icon) | Left nav | match | Row present. Square glyph. Badge is the live count 28, not 24. |
 | Nav item Files (folder icon) | Left nav | match | Folder glyph. |
 | Nav item Updates & About (refresh icon) | Left nav | match | Row present. Glyph is a circular arrow. |
