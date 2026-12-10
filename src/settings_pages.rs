@@ -411,7 +411,7 @@ impl SettingsModal {
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
         if show("Open files in") {
-            let labels = ["Ankar viewer", "Default Windows app", "Custom editor"];
+            let labels = ["Ankar", "Windows app", "Custom"];
             let idx = match config.open_files_in {
                 OpenFilesIn::AnkarViewer => 0,
                 OpenFilesIn::DefaultApp => 1,

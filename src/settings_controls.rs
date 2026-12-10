@@ -33,13 +33,14 @@ pub fn row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut U
         painter.galley(egui::pos2(rect.left(), rect.top() + 26.0), sub_g, TEXT_MUTED);
     }
     // Right-align on the next frame: this frame's content width is the slot width, left-to-right inside it.
-    let max_w = 280.0;
+    let max_w = ui.available_width().min(280.0);
     let id = ui.make_persistent_id(title);
     let used = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(max_w).clamp(1.0, max_w);
     let right = Rect::from_min_max(egui::pos2(rect.right() - used, rect.top()), rect.right_bottom());
     let mut slot = ui.new_child(
         egui::UiBuilder::new().max_rect(right).layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    slot.set_clip_rect(right);
     control(&mut slot);
     let w = slot.min_rect().width().clamp(1.0, max_w);
     ui.data_mut(|d| d.insert_temp(id, w));
@@ -72,6 +73,7 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>
     changed
 }
 pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    ui.set_max_width(ui.available_width());
     let mut picked = None;
     egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(RADIUS)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;

@@ -36,6 +36,10 @@ As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
   `settings::draw_settings_header`; assert every shape stays inside its **panel** rect (1 px;
   sidebar pass uses the flush column, not the clip rect alone),
   title-bar tool icons stay inside 16 px boxes, and galleys on the same row do not overlap (1 px).
+- Settings layout (`settings_content_stays_inside_the_panel`): one frame per window width
+  (**900 / 1280 / 1920**) and category (`settings/<section>`) painting real `SettingsModal::draw_pane`;
+  widgets, galleys, and painted shapes stay inside `settings_content_panel` (not the scroll clip alone);
+  row divider lines share one right edge per column (Keyboard: left and right shortcut columns).
 - Terminal behaviour: drive `alacritty_terminal` directly with `ansi::Processor` on a `Term`
   and an mpsc event proxy; assert on the events and replies (see backend.rs tests).
 - Painting: build shapes with the same helpers `paint_grid` uses and assert on rects and

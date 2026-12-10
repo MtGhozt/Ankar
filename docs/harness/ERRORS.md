@@ -312,6 +312,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** A gray card when Archived is open, or the Files glyph off its label. `draw_archived_inline` and the switch paint in `sidebar.rs`.
 
+## 2026-12-10 — Files “Open files in” segmented control past the settings content panel
+
+**Symptom:** Headless settings layout guard reported painted rects ~55 px past the content column on the Files page at 900 / 1280 / 1920.
+
+**Cause:** The three-label segmented control was wider than the row control slot; labels and focus chrome were measured against the content panel rect, not the clip alone.
+
+**Fix:** Clamp row control width to `available_width`, clip the control slot, cap segmented width, and shorten the Files segment labels so the control fits.
+
+**If it comes back:** `settings_content_stays_inside_the_panel` on `files`; `settings_controls::row` and `draw_files` segmented labels.
+
 ## 2026-12-09 — Layout guard used the clip rect as the sidebar
 
 **Symptom:** Chrome crossed the sidebar card while `layout_guard` stayed green. The column clip is larger than the card (`CHROME_INSET`), so a clip check never sees it.

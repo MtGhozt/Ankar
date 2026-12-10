@@ -14,7 +14,18 @@ use crate::ui_theme::{self, Icon, BG, TEXT};
 use egui::{Color32, CornerRadius, Key as EKey, Modifiers, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 const NAV_W: f32 = 200.0;
+pub(crate) const SETTINGS_INNER_PAD: f32 = 16.0;
+pub(crate) const SETTINGS_NAV_GAP: f32 = 28.0;
 pub(crate) const SETTINGS_PANE_MIN_W: f32 = 420.0;
+
+/// Right-hand page column inside `draw_pane` (nav + gap are excluded).
+pub(crate) fn settings_content_panel(pane: Rect) -> Rect {
+    let full = pane.shrink(SETTINGS_INNER_PAD);
+    Rect::from_min_max(
+        egui::pos2(full.min.x + NAV_W + SETTINGS_NAV_GAP, full.top()),
+        full.max,
+    )
+}
 const TITLE_DOT_PX: f32 = 16.0 / 7.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -237,11 +248,11 @@ impl SettingsModal {
             self.section = section_for_query(self.section, &self.query, &refs);
             self.query_applied.clone_from(&self.query);
         }
-        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(16.0)));
+        let content = settings_content_panel(rect);
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(SETTINGS_INNER_PAD)));
         inner.set_clip_rect(rect.intersect(ui.clip_rect()));
         let full = inner.available_rect_before_wrap();
         let nav = Rect::from_min_size(full.min, Vec2::new(NAV_W, full.height()));
-        let content = Rect::from_min_max(egui::pos2(nav.right() + 28.0, full.top()), full.max);
         let mut nav_ui = inner.new_child(egui::UiBuilder::new().max_rect(nav));
         self.draw_nav(&mut nav_ui);
         let mut content_ui = inner.new_child(egui::UiBuilder::new().max_rect(content));

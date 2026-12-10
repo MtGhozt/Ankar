@@ -1,4 +1,4 @@
-//! Headless paint check for the sidebar, title bar, and settings header.
+//! Headless paint check for the sidebar, title bar, settings header, and settings pages.
 //!
 //! One frame, real `sidebar::draw` and `tab_bar::draw_tab_bar`, fake sessions.
 //! Title bar and settings shapes stay inside the clip they were painted with (1 px).
@@ -12,8 +12,8 @@ mod tests {
     use crate::layout::{LayoutNode, SessionStatus, Tab, Workspace};
     use crate::sidebar::SidebarState;
     use crate::tab_bar::{draw_tab_bar, title_bar_tool_icon_boxes, BarRight, TAB_BAR_H};
-    use crate::settings::draw_settings_header;
-    use crate::settings::SETTINGS_PANE_MIN_W;
+    use crate::settings::{draw_settings_header, settings_content_panel, SettingsModal, SETTINGS_PANE_MIN_W};
+    use crate::shell::ShellProfile;
     use crate::update::UpdateState;
     use egui::{Pos2, Rect, Vec2};
     use std::collections::HashMap;
@@ -23,6 +23,16 @@ mod tests {
     const TOL: f32 = 1.0;
     const SIDEBAR_WIDTHS: [f32; 3] = [200.0, 260.0, 320.0];
     const WINDOW_WIDTHS: [f32; 2] = [900.0, 1280.0];
+    const SETTINGS_WINDOW_WIDTHS: [f32; 3] = [900.0, 1280.0, 1920.0];
+    const SETTINGS_SECTIONS: [&str; 7] = [
+        "general",
+        "terminal",
+        "sessions",
+        "notifications",
+        "keyboard",
+        "files",
+        "updates",
+    ];
     const WINDOW_H: f32 = 720.0;
 
     fn tab(id: u64, name: &str, status: SessionStatus) -> Tab {
@@ -535,6 +545,228 @@ mod tests {
         assert!(
             bad.is_empty(),
             "sidebar panel guard ({}):\n{}",
+            bad.len(),
+            bad.into_iter().take(24).collect::<Vec<_>>().join("\n")
+        );
+    }
+
+    fn settings_pane_rect(window_w: f32) -> Rect {
+        Rect::from_min_size(
+            egui::pos2(0.0, TAB_BAR_H),
+            Vec2::new(window_w, WINDOW_H - TAB_BAR_H),
+        )
+    }
+
+    fn paint_settings(window_w: f32, section: &str) -> (Vec<egui::epaint::ClippedShape>, Rect, Option<egui::accesskit::TreeUpdate>) {
+        let ctx = egui::Context::default();
+        crate::ui_theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let pane = settings_pane_rect(window_w);
+        let content = settings_content_panel(pane);
+        let mut settings = SettingsModal::default();
+        settings.open_section(section);
+        let mut config = crate::config::Config {
+            language: Language::En,
+            ..Default::default()
+        };
+        let profiles = vec![ShellProfile::powershell(), ShellProfile::cmd()];
+        let config_path = std::path::PathBuf::from(r"C:\Users\Matias\AppData\Roaming\ankar\config.toml");
+        let mut updates = UpdateState::load();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(window_w, WINDOW_H))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt(("layout_guard_settings", section))
+                    .max_rect(pane),
+                |ui| {
+                    ui.set_clip_rect(pane);
+                    let _ = settings.draw_pane(
+                        ui,
+                        pane,
+                        &mut config,
+                        &profiles,
+                        &config_path,
+                        true,
+                        &mut updates,
+                    );
+                },
+            );
+        });
+        out.textures_delta.clear();
+        (out.shapes, content, out.platform_output.accesskit_update.take())
+    }
+
+    fn in_settings_content(rect: Rect, content: Rect) -> bool {
+        if !finite_box(rect) {
+            return false;
+        }
+        let c = rect.center();
+        c.x >= content.left() - TOL
+            && c.x <= content.right() + TOL
+            && c.y >= content.top() - TOL
+            && c.y <= content.bottom() + TOL
+    }
+
+    fn content_full_bleed(rect: Rect, content: Rect) -> bool {
+        rect.width() >= content.width() - 4.0
+    }
+
+    fn accesskit_rect(node: &egui::accesskit::Node) -> Option<Rect> {
+        let bounds = node.bounds()?;
+        Some(Rect::from_min_max(
+            egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+            egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+        ))
+    }
+
+    fn row_rule_rights(shape: &egui::Shape, content: Rect, section: &str, out: &mut Vec<(f32, f32, f32)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => {
+                for child in shapes {
+                    row_rule_rights(child, content, section, out);
+                }
+            }
+            egui::Shape::LineSegment { points, stroke } if stroke.width >= 0.9 => {
+                let a = points[0];
+                let b = points[1];
+                if (a.y - b.y).abs() > 0.5 {
+                    return;
+                }
+                let left = a.x.min(b.x);
+                let right = a.x.max(b.x);
+                let y = a.y;
+                let w = right - left;
+                let full_row = w > content.width() * 0.55;
+                let col_row =
+                    section == "keyboard" && w > content.width() * 0.18 && w < content.width() * 0.52;
+                if y > content.top() + 96.0
+                    && left >= content.left() - TOL
+                    && right <= content.right() + TOL + 1.0
+                    && (full_row || col_row)
+                {
+                    out.push((right, left + w * 0.5, w));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn cluster_right_edge(tag: &str, cluster: &[(f32, f32)]) -> Vec<String> {
+        if cluster.is_empty() {
+            return Vec::new();
+        }
+        let target = cluster
+            .iter()
+            .map(|(r, _)| *r)
+            .fold(f32::NEG_INFINITY, f32::max);
+        cluster
+            .iter()
+            .filter(|(r, _)| (target - r).abs() > TOL)
+            .map(|(r, x)| {
+                format!("{tag}: right control at x {x:.1} ends at {r:.1} (column edge {target:.1})")
+            })
+            .collect()
+    }
+
+    fn shared_right_edges(section: &str, content: Rect, rows: &[(f32, f32, f32)]) -> Vec<String> {
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        if section == "keyboard" {
+            let mid = content.center().x;
+            let cols: Vec<(f32, f32)> = rows
+                .iter()
+                .filter(|(_, _, w)| *w < content.width() * 0.52)
+                .map(|(r, x, _)| (*r, *x))
+                .collect();
+            let (left, right): (Vec<_>, Vec<_>) = cols.into_iter().partition(|(_, x)| *x < mid);
+            let mut bad = cluster_right_edge("keyboard left", &left);
+            bad.extend(cluster_right_edge("keyboard right", &right));
+            bad
+        } else {
+            let pairs: Vec<(f32, f32)> = rows
+                .iter()
+                .filter(|(_, _, w)| *w > content.width() * 0.55)
+                .map(|(r, x, _)| (*r, *x))
+                .collect();
+            cluster_right_edge(section, &pairs)
+        }
+    }
+
+    fn settings_content_overflow(window_w: f32, section: &str) -> Vec<String> {
+        let (shapes, content, tree) = paint_settings(window_w, section);
+        let panel = content;
+        let mut bad = Vec::new();
+        let mut row_rights: Vec<(f32, f32, f32)> = Vec::new();
+        let tag = format!("{window_w:.0}x{WINDOW_H:.0} settings {section}");
+        if let Some(tree) = tree {
+            for (_id, node) in &tree.nodes {
+                if node.role() == egui::accesskit::Role::Window {
+                    continue;
+                }
+                let Some(rect) = accesskit_rect(node) else {
+                    continue;
+                };
+                if !in_settings_content(rect, content) || content_full_bleed(rect, content) {
+                    continue;
+                }
+                let over = overflow_px(rect, panel);
+                if over > TOL {
+                    let label = node.label().unwrap_or("");
+                    bad.push(format!(
+                        "{tag}: widget {label:?} sticks out {over:.1}px (rect {rect:?} panel {panel:?})"
+                    ));
+                }
+            }
+        }
+        for clipped in &shapes {
+            row_rule_rights(&clipped.shape, content, section, &mut row_rights);
+            walk_shapes(&clipped.shape, &mut |shape, vis| {
+                if !in_settings_content(vis, content) || content_full_bleed(vis, content) {
+                    return;
+                }
+                let over = overflow_px(vis, panel);
+                if over > TOL {
+                    bad.push(format!(
+                        "{tag}: {} sticks out {over:.1}px (shape {vis:?} panel {panel:?})",
+                        shape_label(shape)
+                    ));
+                }
+            });
+            let mut galleys = Vec::new();
+            each_galley(&clipped.shape, &mut galleys);
+            for (rect, text) in galleys {
+                if !in_settings_content(rect, content) || content_full_bleed(rect, content) {
+                    continue;
+                }
+                let over = overflow_px(rect, panel);
+                if over > TOL {
+                    bad.push(format!(
+                        "{tag}: galley {text:?} sticks out {over:.1}px (rect {rect:?} panel {panel:?})"
+                    ));
+                }
+            }
+        }
+        bad.extend(shared_right_edges(section, content, &row_rights).into_iter().map(|line| {
+            format!("{tag}: {line}")
+        }));
+        bad
+    }
+
+    #[test]
+    fn settings_content_stays_inside_the_panel() {
+        let mut bad = Vec::new();
+        for &window_w in &SETTINGS_WINDOW_WIDTHS {
+            for section in SETTINGS_SECTIONS {
+                bad.extend(settings_content_overflow(window_w, section));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "settings panel guard ({}):\n{}",
             bad.len(),
             bad.into_iter().take(24).collect::<Vec<_>>().join("\n")
         );
