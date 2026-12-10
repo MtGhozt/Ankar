@@ -1026,7 +1026,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::SetAlternateScroll => ("Alternate scroll", "Desplazamiento alternativo"),
         Key::SetAlternateScrollSub => ("Wheel sends arrow keys on the alt screen.", "La rueda envía flechas en la pantalla alternativa."),
         Key::SetWordSeparators => ("Word separators", "Separadores de palabras"),
-        Key::SetWordSeparatorsSub => ("Double-click word selection.", "Selección de palabra con doble clic."),
+        Key::SetWordSeparatorsSub => (
+            "Characters that stop a double-click selection. Example: with `/` included, double-clicking in src/ui/sidebar.rs selects only one part.",
+            "Caracteres que cortan la selección con doble clic. Ejemplo: con `/`, al hacer doble clic en src/ui/sidebar.rs solo se selecciona un tramo.",
+        ),
         Key::SetBell => ("Bell", "Campana"),
         Key::SetBellSub => ("Terminal bell behaviour.", "Comportamiento de la campana del terminal."),
         Key::SetBellVisual => ("Visual flash", "Destello visual"),

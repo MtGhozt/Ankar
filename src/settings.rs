@@ -353,23 +353,33 @@ impl SettingsModal {
         });
         ui.label(ui_theme::text_sub(subtitle));
         ui.add_space(8.0);
+        let scroll_top = ui.min_rect().bottom();
+        let scroll_rect = Rect::from_min_max(
+            egui::pos2(ui.max_rect().left(), scroll_top),
+            ui.max_rect().right_bottom(),
+        );
         let q = self.query.trim().to_lowercase();
         let show = |label: &str| q.is_empty() || label.to_lowercase().contains(&q);
         let mut action = None;
-        egui::ScrollArea::vertical()
-            .id_salt("settings_rows")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                action = match self.section {
-                    Section::Appearance => self.draw_appearance(ui, config, &show),
-                    Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
-                    Section::Sessions => self.draw_sessions(ui, config, &show),
-                    Section::Notifications => self.draw_notifications(ui, config, &show),
-                    Section::Keyboard => self.draw_keyboard(ui, config),
-                    Section::Files => self.draw_files(ui, config, &show),
-                    Section::Updates => self.draw_updates(ui, config, config_path, updates, &show),
-                };
-            });
+        let scroll_h = scroll_rect.height();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
+            ui.set_clip_rect(scroll_rect.intersect(ui.clip_rect()));
+            egui::ScrollArea::vertical()
+                .id_salt("settings_rows")
+                .max_height(scroll_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    action = match self.section {
+                        Section::Appearance => self.draw_appearance(ui, config, &show),
+                        Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
+                        Section::Sessions => self.draw_sessions(ui, config, &show),
+                        Section::Notifications => self.draw_notifications(ui, config, &show),
+                        Section::Keyboard => self.draw_keyboard(ui, config),
+                        Section::Files => self.draw_files(ui, config, &show),
+                        Section::Updates => self.draw_updates(ui, config, config_path, updates, &show),
+                    };
+                });
+        });
         if self.dirty && can_save {
             let appearance = self.section == Section::Appearance;
             if let Err(e) = config.save() {
@@ -877,13 +887,14 @@ fn shortcut_row(
         slot.label(RichText::new(prompt).size(ui_theme::SIZE_UI).color(ui_theme::TEXT_MUTED));
     } else {
         let mut first = true;
+        slot.spacing_mut().item_spacing.x = 4.0;
         for group in chips.iter().rev() {
             if !first {
                 slot.add_space(10.0);
             }
             first = false;
             for part in group.iter().rev() {
-                ctl::key_cap(&mut slot, part);
+                let _ = ctl::key_cap(&mut slot, part);
             }
         }
         if custom {

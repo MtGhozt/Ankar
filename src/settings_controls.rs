@@ -4,7 +4,18 @@ use crate::ui_theme::{self, Icon, BORDER, NEEDS, TEXT, TEXT_MUTED};
 use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 const CTRL_H: f32 = 28.0;
+const ROW_PAD_V: f32 = 10.0;
 const RADIUS: u8 = 8;
+const TOGGLE_W: f32 = 36.0;
+const TOGGLE_H: f32 = 20.0;
+const TOGGLE_KNOB_R: f32 = 6.0;
+const TOGGLE_ANIM_SEC: f32 = 0.15;
+const SEG_H: f32 = 26.0;
+const KEY_CAP_H: f32 = 20.0;
+const KEY_CAP_MIN_W: f32 = 22.0;
+const KEY_CAP_GAP: f32 = 4.0;
+const TOGGLE_TRACK_ON: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
+const TOGGLE_KNOB_OFF: Color32 = Color32::from_rgb(0x4A, 0x4A, 0x4A);
 
 fn hand(ui: &Ui, resp: &Response) {
     if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
@@ -26,17 +37,22 @@ pub fn row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut U
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let painter = ui.painter();
     let title_g = painter.layout_no_wrap(title.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
-    let title_y = if sub { rect.top() + 8.0 } else { rect.center().y - title_g.size().y * 0.5 };
+    let title_y = if sub { rect.top() + ROW_PAD_V } else { rect.center().y - title_g.size().y * 0.5 };
+    let title_h = title_g.size().y;
     painter.galley(egui::pos2(rect.left(), title_y), title_g, TEXT);
     if sub {
         let sub_g = painter.layout_no_wrap(subtitle.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
-        painter.galley(egui::pos2(rect.left(), rect.top() + 26.0), sub_g, TEXT_MUTED);
+        painter.galley(egui::pos2(rect.left(), rect.top() + ROW_PAD_V + title_h + 4.0), sub_g, TEXT_MUTED);
     }
     // Right-align on the next frame: this frame's content width is the slot width, left-to-right inside it.
     let max_w = ui.available_width().min(280.0);
     let id = ui.auto_id_with("row_slot_w");
     let used = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(max_w).clamp(1.0, max_w);
-    let right = Rect::from_min_max(egui::pos2(rect.right() - used, rect.top()), rect.right_bottom());
+    let slot_h = (rect.height() - ROW_PAD_V * 2.0).max(CTRL_H).min(rect.height());
+    let right = Rect::from_center_size(
+        egui::pos2(rect.right() - used * 0.5, rect.center().y),
+        Vec2::new(used, slot_h),
+    );
     let mut slot = ui.new_child(
         egui::UiBuilder::new().max_rect(right).layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
@@ -47,13 +63,31 @@ pub fn row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut U
     ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, BORDER));
 }
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
+    let id = ui.auto_id_with("toggle");
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(TOGGLE_W, TOGGLE_H), Sense::click());
     hand(ui, &resp);
     let changed = resp.clicked();
-    if changed { *on = !*on; }
-    ui.painter().rect_stroke(rect, CornerRadius::same(10), Stroke::new(ui_theme::STROKE, BORDER), egui::epaint::StrokeKind::Inside);
-    let knob_x = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
-    ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.0, if *on { TEXT } else { TEXT_MUTED });
+    if changed {
+        *on = !*on;
+    }
+    let t = if ui_theme::motion::reduced_motion() {
+        if *on { 1.0 } else { 0.0 }
+    } else {
+        ui.ctx().animate_bool_with_time_and_easing(id, *on, TOGGLE_ANIM_SEC, ui_theme::motion::ease_out_cubic)
+    };
+    let painter = ui.painter();
+    let track = CornerRadius::same(10);
+    let track_fill = ui_theme::mix_color(Color32::BLACK, TOGGLE_TRACK_ON, t);
+    painter.rect_filled(rect, track, track_fill);
+    if t < 0.999 {
+        painter.rect_stroke(rect, track, Stroke::new(ui_theme::STROKE, BORDER), egui::epaint::StrokeKind::Inside);
+    }
+    let pad = TOGGLE_KNOB_R + 2.0;
+    let knob_left = rect.left() + pad;
+    let knob_right = rect.right() - pad;
+    let knob_x = knob_left + (knob_right - knob_left) * t;
+    let knob_color = ui_theme::mix_color(TOGGLE_KNOB_OFF, Color32::BLACK, t);
+    painter.circle_filled(egui::pos2(knob_x, rect.center().y), TOGGLE_KNOB_R, knob_color);
     changed
 }
 pub fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, value_text: &str) -> bool {
@@ -75,18 +109,30 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>
 pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
     ui.set_max_width(ui.available_width());
     let mut picked = None;
-    egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(RADIUS)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            for (i, label) in labels.iter().enumerate() {
-                let fill = if i == selected { ui_theme::SURFACE_2 } else { Color32::TRANSPARENT };
-                let resp = egui::Frame::NONE.fill(fill).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(10, 4))
-                    .show(ui, |ui| ui.label(RichText::new(*label).size(ui_theme::SIZE_UI).color(TEXT))).response.interact(Sense::click());
-                hand(ui, &resp);
-                if resp.clicked() { picked = Some(i); }
-            }
+    egui::Frame::NONE
+        .stroke(Stroke::new(ui_theme::STROKE, BORDER))
+        .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.set_min_height(SEG_H - 4.0);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                for (i, label) in labels.iter().enumerate() {
+                    let fill = if i == selected { ui_theme::SURFACE_2 } else { Color32::TRANSPARENT };
+                    let resp = egui::Frame::NONE
+                        .fill(fill)
+                        .corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL))
+                        .inner_margin(egui::Margin::symmetric(10, 3))
+                        .show(ui, |ui| ui.label(RichText::new(*label).size(ui_theme::SIZE_UI).color(TEXT)))
+                        .response
+                        .interact(Sense::click());
+                    hand(ui, &resp);
+                    if resp.clicked() {
+                        picked = Some(i);
+                    }
+                }
+            });
         });
-    });
     picked
 }
 pub fn select(ui: &mut Ui, id: &str, current: &str, options: &[String], force_open: bool) -> Option<usize> {
@@ -151,7 +197,7 @@ pub fn swatches(ui: &mut Ui, selected: &str, items: &[Swatch]) -> Option<&'stati
     picked
 }
 pub fn outline_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
-    let resp = egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL)).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+    let resp = egui::Frame::NONE.stroke(Stroke::new(ui_theme::STROKE, BORDER)).corner_radius(CornerRadius::same(ui_theme::RADIUS_PILL)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             // This header is right-to-left, and `horizontal` follows that. Put the label
@@ -170,8 +216,28 @@ pub fn outline_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response 
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp
 }
-pub fn key_cap(ui: &mut Ui, text: &str) {
-    egui::Frame::NONE.fill(Color32::BLACK).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| ui.label(RichText::new(text).size(ui_theme::SIZE_KBD).color(TEXT)));
+pub fn key_cap(ui: &mut Ui, text: &str) -> Response {
+    ui.spacing_mut().item_spacing.x = KEY_CAP_GAP;
+    let font = FontId::new(ui_theme::SIZE_KBD, FontFamily::Monospace);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), TEXT);
+    let inner_w = galley.size().x.max(KEY_CAP_MIN_W - 8.0);
+    let size = Vec2::new(inner_w + 8.0, KEY_CAP_H);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(4),
+        Color32::BLACK,
+        Stroke::new(1.0, BORDER),
+        egui::epaint::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    resp
 }
 pub fn danger_text(ui: &mut Ui, label: &str) -> Response {
     let resp = ui.add(egui::Label::new(RichText::new(label).color(NEEDS)).sense(Sense::click()));
@@ -197,8 +263,20 @@ pub fn search_pill_tail(ui: &mut Ui, text: &mut String, hint: &str, tail: &str) 
         let g = ui.painter().layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
         ui.painter().galley(egui::pos2(rect.right() - 10.0 - g.size().x, rect.center().y - g.size().y * 0.5), g, TEXT_MUTED);
     }
-    let edit = Rect::from_min_max(egui::pos2(rect.left() + 28.0, rect.top()), egui::pos2(rect.right() - 8.0 - tail_w, rect.bottom()));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit));
-    child.add(egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(TEXT_MUTED)).frame(egui::Frame::NONE).desired_width(edit.width()));
+    let edit = Rect::from_min_max(
+        egui::pos2(rect.left() + 28.0, rect.center().y - 10.0),
+        egui::pos2(rect.right() - 8.0 - tail_w, rect.center().y + 10.0),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(edit)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(RichText::new(hint).color(TEXT_MUTED))
+            .frame(egui::Frame::NONE)
+            .desired_width(edit.width()),
+    );
     resp
 }

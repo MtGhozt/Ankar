@@ -16,12 +16,12 @@ Before shots only; fix in later steps. Paths are under `docs/harness/shots/52/`.
 | L1 | Hard-coded English in Settings nav / chrome with ES UI | `before-settings-appearance-es.png`, `before-settings-updates-es.png` | `after-appearance-es.png`, `after-updates-es.png` | fixed in code | Settings strings route through `i18n::Key`; nav uses `config.language` each frame. Not verified by eye. |
 | L2 | Language select shows None / wrong label | `before-settings-language-es.png` | `after-appearance-es.png` | fixed in code | Language row shows `endonym`; backdrop uses translated Ninguno/Mica/Acrílico. Not verified by eye. |
 | L3 | Language select popup width | `before-settings-language-es.png` | `after-appearance-en.png` | fixed in code | Select popup min-width matches control and option labels. Not verified by eye. |
-| C1 | On/off toggles look the same | `before-settings-terminal-es.png`, `before-settings-updates-es.png` | | reproduced | Compare toggle track/thumb states in shots. |
-| C2 | Segmented control too tall | `before-settings-appearance-es.png` (nav segments) | | reproduced | Left nav segment pills. |
-| C3 | Key caps uneven | `before-settings-keyboard-es.png` | | reproduced | Shortcut key chips column. |
-| C4 | Search placeholders cut off | `before-settings-appearance-es.png` | | reproduced | **Search settings** field in nav. |
-| C5 | Settings header scroll overlap | `before-settings-appearance-es.png` | | blocked | Static frame; scroll overlap needs taller content / scroll. |
-| C6 | Word separators subtitle | `before-settings-appearance-es.png` | | reproduced | Row subtitles in Appearance (e.g. word-separator copy). |
+| C1 | On/off toggles look the same | `before-settings-terminal-es.png`, `before-settings-updates-es.png` | `after-settings-terminal-en.png`, `after-settings-updates-en.png` | fixed in code | ON `#EDEDED` track + black knob; OFF black track + `#4A4A4A` knob; 150 ms slide. Not verified by eye. |
+| C2 | Segmented control too tall | `before-settings-appearance-es.png` (nav segments) | `after-settings-appearance-en.png` | fixed in code | ~26 px pill, 10 px segment pad, `#181818` inset selected. Not verified by eye. |
+| C3 | Key caps uneven | `before-settings-keyboard-es.png` | `after-settings-keyboard-en.png` | fixed in code | 20 px mono chips, min 22 px, 4 px gap. Not verified by eye. |
+| C4 | Search placeholders cut off | `before-settings-appearance-es.png` | `after-settings-appearance-en.png` | fixed in code | Search pill hints/icons vertically centered. Not verified by eye. |
+| C5 | Settings header scroll overlap | `before-settings-appearance-es.png` | `after-settings-appearance-en.png` | fixed in code | Scroll clipped below title/subtitle/reset. Not verified by eye. |
+| C6 | Word separators subtitle | `before-settings-terminal-es.png` | `after-settings-terminal-en.png` | fixed in code | Localized example subtitle on Terminal row. Not verified by eye. |
 | FP1 | Font picker huge file-name list | `before-font-picker-es.png` | | reproduced | Terminal font dropdown extent. |
 | S1 | Filter label vertical drop inconsistency | `before-terminal-sidebar-es.png` | | reproduced | Filter chips row vs **Buscar agentes**. |
 | S2 | Sessions / Files morph animation | | | blocked | No `--sidebar-view` capture flag. |
