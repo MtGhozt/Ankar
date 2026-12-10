@@ -20,7 +20,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   cell's background; a first-row pill stays one cell tall (12 px). PTY row count comes from the
   full content height.
 - SGR and X10 mouse reporting: clicks, drag, motion, wheel, modifiers.
-- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first only when `confirm_multiline_paste` is on (default off; Settings → General). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it. With no text, Explorer file paths (clipboard or drag onto a terminal pane) paste as space-separated full paths (quoted when a path contains a space); the pane under the pointer gets the drop, otherwise the focused pane. While dragging files, the pane under the pointer shows a dim `#111` overlay, dotted border, dot-matrix
+- OSC 52 copy is on by default (`osc52_write`, 1 MB cap); clipboard reads from the program are refused. Ctrl+Shift+C/V copy/paste. A paste with a newline asks first only when `confirm_multiline_paste` is on (default off; Settings → Terminal). Pasted text drops ESC and other C0 controls except tab and newlines; bracketed paste still wraps when the program asked for it. With no text, Explorer file paths (clipboard or drag onto a terminal pane) paste as space-separated full paths (quoted when a path contains a space); the pane under the pointer gets the drop, otherwise the focused pane. While dragging files, the pane under the pointer shows a dim `#111` overlay, dotted border, dot-matrix
   `DROP`, and `Paste path` / `Paste N paths` hint text. An image or any other format sends Ctrl+V to the program (kitty CSI `u` when that protocol is on) and does not open a dialog.
 - Scrollback search (Ctrl+Shift+F): a chip-styled bar on the focused pane, case toggle,
   match count, prev/next (Enter / Shift+Enter). Highlights clear when the bar closes.
@@ -184,7 +184,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 ## Chrome
 
-- Prompt 50 identity: surfaces at rest are `#000` with 1 px `#262626` outlines; `#181818` only while hovered or selected (Settings `settings_controls`, segmented sidebar filters, Home cards/launchers, menu rows). Popups and context menus use black chrome; UI motion is ~120–250 ms ease-out and requests repaints only while running (`docs/harness/DESIGN.md`).
+- Prompt 50–51 identity: surfaces at rest are `#000` with 1 px `#262626` outlines; `#181818` only while hovered or selected (`settings_controls`, segmented sidebar filters, Home cards/launchers, menu rows, Settings nav/segments). Popups and context menus use black chrome; UI motion is ~120–250 ms ease-out and requests repaints only while running (`docs/harness/DESIGN.md` anatomy + settings kit).
 - Chromeless window with our own caption buttons; full-width tab bar (37 px) with dot-matrix
   **ANKAR** and a `#111` pill track sized to the tab cluster (active tab
   `#EDEDED` / black text); truncated titles ellipsis then marquee on hover; close caption hover is
@@ -209,29 +209,30 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   notifications — then "± +N -N" (in a git repo), caption buttons. Debug builds show a small
   dot-matrix **DEV** badge. Config, sessions, logs, and update state live under
   `%APPDATA%\Ankar-dev` in debug instead of `%APPDATA%\ankar`.
-- Settings (title-bar gear or Ctrl+,): full-page under the tab bar (sidebar hidden). Left nav
-  categories; Appearance wires preview, accent swatches, monospace font picker, font size, line
-  height, cursor shape/blink, padding, default sidebar width, dim/focus-on-hover, UI animations
-  (On/Reduced), language, and window opacity (70–100 % layered alpha) / backdrop (None, Mica,
-  Acrylic via DWM on Windows).
-  Terminal, Sessions & Sidebar, Notifications, Files, and Updates & About list the mockup rows
-  (defaults in `config.toml`; Start with Windows reads/writes HKCU Run `Ankar`). Reset all settings
-  (red text, confirm) keeps pins, archive collapse state, and launchers. Keyboard: 24 chords in a
-  two-column table (key-cap chips, search, click to rebind, per-row reset, Reset all). Overrides
-  live in `config.toml` `[shortcuts]`; the app-chord check uses that map, so a rebound key does not
-  reach the PTY and the old default does. Ctrl+Click is shown and not rebindable. Ctrl+Tab behavior
-  is Next/previous (default) or Most recent (swaps with the previous tab). Language English / Español (`language = "en"` or `"es"` in
-  config.toml; missing key → Español when Windows UI locale is Spanish, else English), default shell
-  profile for new tabs, Hack terminal font size, and buttons to open `%APPDATA%\ankar\config.toml`
-  in Explorer or the built-in viewer (config is TOML, not JSON). General: `check_updates` (default
-  true) — at most one HTTPS GET per day to GitHub's latest-release API, plus **Check for updates
-  now**. A newer tag shows an **Update vX.Y.Z** pill; **Later** hides that version until the next
-  tag. **Update & Restart** fetches `SHA256SUMS.txt` and `Ankar-Setup-<version>.exe`, verifies
-  SHA-256, shows progress, runs `/S /RELAUNCH`, and quits (open shells confirm first; sessions
-  restore after relaunch). Startup removes stale files under `%TEMP%\ankar-update`. User-facing chrome — sidebar, tabs,
-  settings, palette, search, files, agent-usage headers/range pills/card titles/privacy note —
-  follows the language; proper nouns and keycap labels stay unchanged. Agent usage chart section
-  titles and table column headers follow the UI language too.
+- Settings (title-bar gear or Ctrl+,): full-page under the tab bar (sessions sidebar hidden).
+  **200 px** left nav — dot-matrix **SETTINGS**, **Search settings** (jumps to matching rows),
+  seven categories (Appearance, Terminal, Sessions & Sidebar, Notifications, Keyboard, Files,
+  Updates & About). ~**84** configurable rows across categories (plus per-launcher enable toggles).
+  Appearance: live terminal **Preview**, accent swatches, monospace font select, font size / line
+  height sliders, cursor shape + blink, terminal padding, default sidebar width, dim inactive panes,
+  focus pane on hover, UI animations (On/Reduced), language, window opacity (**70–100 %** layered
+  alpha) and backdrop (None / Mica / Acrylic via DWM). Terminal: default profile, startup and new-tab
+  directory, scrollback, multiline-paste confirm, OSC 52 writes, bell, scroll speed, middle-click,
+  right-click. Sessions & Sidebar: restore tabs, tab placement, waiting timeout, auto-archive,
+  sidebar default view, show launchers + eight launcher toggles, pinned sessions/projects,
+  collapsed groups, **Start with Windows** (HKCU Run `Ankar`). Notifications: in-app toasts and
+  Windows notifications with threshold slider. Files: open-in target, ignore pattern, syntax theme,
+  line numbers, viewer font size. Updates & About: `check_updates`, **Check for updates now**, config
+  path, log level, open `config.toml` in Explorer or the viewer, **Open logs**; **Reset all settings**
+  (red, confirm) resets config but keeps pins, archive collapse, and launchers. Keyboard:
+  `shortcuts::ROW_COUNT` (**24**) rebindable chords in a searchable two-column table (key-cap chips);
+  click a row to rebind (Esc cancels); per-row reset and **Reset all**; **Ctrl+Tab behavior**
+  Next/previous vs Most recent. Overrides live in `config.toml` `[shortcuts]`; `Keymap` blocks rebound
+  chords from the PTY. Ctrl+Click is listed and not rebindable. Settings chrome follows
+  `docs/harness/DESIGN.md`; inventory and mockup checklist in `docs/settings.md`. Screenshots:
+  `ankar.exe --screenshot` (`docs/harness/screenshots.md`). Update pill / **Update & Restart** flow
+  unchanged (GitHub check, SHA-256 installer, `/S /RELAUNCH`). User-facing settings strings follow
+  English / Español (`language` in config); keycap labels stay literal.
 - Command palette (Ctrl+K or Ctrl+Shift+K): black popup chrome (`#000`, 1 px `#262626`, 10 px radius, 28 px
   rows, dim shortcuts on the right); uppercase dim group headings;
   tabs, profiles, launchers, actions, archived sessions,

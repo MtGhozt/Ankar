@@ -4,6 +4,14 @@ Digest for agents. User-facing history: `CHANGELOG.md` at the repo root.
 
 ## [Unreleased]
 
+### Prompt 51
+
+- **Settings:** full-page layout (`settings.rs`, `settings_pages.rs`, `settings_controls.rs`) with left nav (seven categories, search, dot-matrix **SETTINGS**), ~84 config rows across Appearance → Updates & About, live preview, window opacity (70–100 %) and backdrop (None / Mica / Acrylic), **Start with Windows** (HKCU Run), Files viewer rows, per-launcher toggles, and Updates actions (check now, config path, open logs).
+- **Keyboard:** 24 rebindable chords (`shortcuts::ROW_COUNT`), two-column table, click-to-rebind with Esc cancel, per-row and Reset all, **Ctrl+Tab** Next/previous vs Most recent; overrides in `config.toml` `[shortcuts]`; app-chord guard blocks rebound keys from the PTY.
+- **Design** (`docs/harness/DESIGN.md`): settings page anatomy and control kit.
+- **Testing / shots:** `settings_content_stays_inside_the_panel` at 900 / 1280 / 1920; `ankar.exe --screenshot` pages (`docs/harness/screenshots.md`). Mockup checklist in `docs/settings.md`.
+- **RAM** (`docs/ram.md` § prompt 51): 3-tab idle not verified (agent could not confirm three shells); target unchanged vs prompt 50 / § prompt 48 (**91.1** MB private for 3 tabs).
+
 ### Prompt 50
 
 - **Design** (`docs/harness/DESIGN.md`): identity (black + outline; gray only hover/selected), motion rules, segmented controls, menus/popups, Home cards + launcher grid.

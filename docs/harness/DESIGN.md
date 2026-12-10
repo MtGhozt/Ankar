@@ -44,7 +44,42 @@ Context menus, dropdowns, and modal chrome use **`popup_chrome_frame`**: **`BG` 
 
 Menu rows (`menu_row`): fixed height, optional leading icon, label, dim shortcut on the right. Hover uses **`SURFACE_2` via `hover_fade`** (not a permanent gray row). Wired through `show_context_menu` / `show_menu_popup` with `ankar_menu_style` (tight spacing).
 
-Settings dropdowns (`settings_controls::select`) use the same black + outline trigger; the list is black with bordered frame; selection via egui `selectable_label`.
+Settings dropdowns (`settings_controls::select`) use the same black + bordered trigger; the list is black with bordered frame; selection via egui `selectable_label`.
+
+## Settings page anatomy
+
+Full-page under the tab bar: the sessions sidebar hides while Settings is open (`settings.rs`).
+
+| Region | Size / rule | Content |
+|---|---|---|
+| Left nav | **200 px** | Dot-matrix **SETTINGS**, subtitle, **Search settings** pill, seven categories (icon + label; Keyboard shows a **24** badge) |
+| Nav gap | **28 px** | Black gutter between nav and page |
+| Page column | `settings_content_panel`; min **420 px** wide | Category title, one-line subtitle, **Reset section** outline pill (top right on category pages; **Reset all** on Keyboard) |
+| Scroll body | Thin floating scroll bar | Dim **uppercase** section labels; rows separated by 1 px `BORDER` hairlines |
+
+Selected nav item: `SURFACE_2` pill. Page background stays `BG`. Esc cancels an in-progress shortcut rebind; it does not close Settings (gear / Ctrl+, toggles the page). Global search in the nav jumps to the first matching row label.
+
+Categories map to `settings/<leaf>` for screenshots (`docs/harness/screenshots.md`): appearance, terminal, sessions, notifications, keyboard (`shortcuts` alias), files, updates.
+
+## Settings control kit (`settings_controls.rs`)
+
+Shared kit for every settings row: title left, optional muted subtitle, control right (max **280 px** column). Rest state: `BG` + 1 px `BORDER`; `SURFACE_2` only on selected segments, rebind capture, and toggle knob on.
+
+| Control | Size / radius | Notes |
+|---|---|---|
+| `row` | **40 px** (no subtitle) / **52 px** (with subtitle) | Hairline under each row |
+| `segmented` | **28 px** tall; outer **8 px**, inner segment **6 px**, **2 px** margin | Same thumb pattern as global segmented table |
+| `toggle` | **36×20 px**; knob **7 px** | Outline track; knob `TEXT` when on |
+| `slider` | **120×18 px** track; value label right | 1 px track + **6 px** knob |
+| `select` | **140×28 px**; radius **8 px** | Chevron; popup list matches menu chrome |
+| `search_pill` / nav search | **28 px** tall; `RADIUS_PILL` | Search icon inset; optional tail count (e.g. **24 shortcuts**) |
+| `swatches` | **22 px** circles | Selected swatch gets white ring |
+| `key_cap` | radius **4 px** | Keyboard table chips |
+| `outline_button` | `RADIUS_PILL` | Icon left of label (Reset section / Reset all) |
+| `underline_text` | ~**160 px** | Files ignore pattern; 1 px bottom line |
+| `danger_text` | — | **Reset all settings** (red, confirm) on Updates |
+
+Appearance adds a bounded **Preview** box (outline, live caption) above the color/font rows. Keyboard: full-width shortcut search, two-column grouped table, **Ctrl+Tab behavior** segmented row under the table.
 
 ## Home surface
 

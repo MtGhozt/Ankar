@@ -291,3 +291,18 @@ Same counter as § Idle CPU 2026-12-06: `Get-Process` `TotalProcessorTime` over 
 | Focused | 1.41% / 0.088% | 0.16% / 0.01% |
 
 After was 15.625 ms in 10 s (0.16% of one core), under the 0.3% target. A focused sample before the watcher dropped `git status`'s own index rewrite was about 30% of one core (one extra status in the window).
+
+## Prompt 51 (2026-12-10, step 9)
+
+Same counters as § baseline 2026-12-06: `Get-Process ankar` Private / WS; idle CPU is `TotalProcessorTime` over **10 s** (% of one core). Release `ankar.exe` from `target\release` or `CARGO_TARGET_DIR`. Isolated `%TEMP%\ankar-p51-ram\Roaming\ankar` (`check_updates = false`), `--window-size=1280x800`, **~35 s** idle before read.
+
+| Scenario | ankar Private | ankar WS | Idle CPU (10 s) |
+|---|---:|---:|---|
+| 3 PowerShell tabs idle | not measured | not measured | not measured |
+
+Notes:
+
+- **Target unchanged** vs prompt 50 and § prompt 48 (**91.1** MB Private for 3 tabs, &lt; 100 MB goal).
+- Agent sent **Ctrl+Shift+T** twice but could not verify foreground hwnd or a shell count of three; no valid 3-tab reading was recorded.
+- One opportunistic launch with the same isolated config (likely default shell only) read **131.8** Private / **98.5** WS and **31 ms** CPU in 10 s — not comparable to the 3-tab protocol. Not verified by eye.
+- Matias should re-run the § prompt 48 method after prompt 51.

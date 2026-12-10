@@ -132,3 +132,9 @@ Finish or stash unrelated WIP before a multi-step prompt; `git status` and stage
 Prompt 50 chrome reused `#111` fills on panels and cards at rest; the mockup rule is black + 1 px `#262626` with `#181818` only for hover or selection.
 
 At rest: `BG` fill and `BORDER` stroke. Use `SURFACE_2` only while hovered or selected (segment thumb, menu row, card hover). See `docs/harness/DESIGN.md` identity section.
+
+## 2026-12-10 — Look at the pixels
+
+Prompt 51 settings matched structure in code and tests but missed mockup details until release `--screenshot` PNGs were compared to `docs/harness/shots/06-settings.png` and `07-settings-keyboard.png`.
+
+Every UI step ends with a screenshot compared to the mockup (`docs/harness/screenshots.md`), element by element — not only headless layout guards.
