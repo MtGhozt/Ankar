@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Settings header:** Appearance (and every Settings page) keeps title / subtitle / Reset / close **X** in a fixed band; the rows scroll in a clipped rect below (`--scroll` for shots).
+- **Updates & About:** same row layout as other pages (toggle, check-now pill + status subtitle, version mono value, config Open / View pills, log level select + Open log folder, red Reset all); select popups use full-width rows with a check mark (no gray selected pill).
+- **Tabs:** short titles like **Matias** no longer ellipsize; pills hug content (left-aligned) up to 220 px.
 - **Polish 52:** session row context menu (sidebar and Home) is a fixed-width popup at the pointer; Settings closes via Home tab, **X**, or **Esc**; **+** profiles menu anchors under the button and dismisses on outside click or **Esc**; agent tabs revert when the child exits; group/tab close applies on press. Spanish/English settings strings; distinct on/off toggles; smaller nav segments and keyboard key caps; compact searchable terminal font picker (`term_fonts`). Sidebar filters show all labels or all marks together; Sessions/Files title morph; stats badge spacing; cog settings icon. Tab focus ring on keyboard nav only; narrower tabs (96–220 px) with visible monochrome logos on the selected pill; Git Bash profile when installed. RAM 3-tab private under 100 MB with `ANKAR_CONFIG_DIR` (see `docs/ram.md`).
 - **Black chrome (prompt 50):** controls at rest are black with a 1 px `#262626` outline; `#181818` only on hover or selection. Settings use shared outline controls (`settings_controls`); context menus and popups match; Home pinned/recent cards and launcher pills follow the grid; short ease-out motion (~120–250 ms) repaints only while animating.
 - File viewer: `file:line` jumps scroll the target line to about one-third down the pane.

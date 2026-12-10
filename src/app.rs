@@ -278,15 +278,17 @@ impl AnkarApp {
                     }
                 }
             }
-            if job.demo_tabs >= 2 && job.page == "terminal" {
-                const DEMO_NAMES: &[&str] = &["junie", "opencode", "PowerShell"];
+            if job.demo_tabs >= 1 && (job.page == "terminal" || job.page.starts_with("settings/")) {
+                const DEMO_NAMES: &[&str] = &["Matias", "junie", "opencode", "PowerShell"];
                 for (tab, name) in workspace.tabs.iter_mut().zip(DEMO_NAMES) {
                     tab.session_name = (*name).into();
                     tab.title = (*name).into();
                     tab.custom_title = Some((*name).into());
                 }
-                workspace.active_tab = workspace.tabs.len().min(2).saturating_sub(1);
-                workspace.showing_home = false;
+                if job.page == "terminal" {
+                    workspace.active_tab = workspace.tabs.len().min(2).saturating_sub(1);
+                    workspace.showing_home = false;
+                }
             }
         }
         #[cfg(debug_assertions)]

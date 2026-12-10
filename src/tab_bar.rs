@@ -21,8 +21,8 @@ const TOGGLE_TABS_GAP: f32 = 8.0;
 const TAB_FONT: f32 = ui_theme::SIZE_UI + 1.0;
 const TAB_PILL_H: f32 = 28.0;
 const TAB_PAD_X: f32 = 14.0;
-/// Logo, gaps, and the reserved close hit (visible even when the X is hidden).
-const TAB_PILL_CHROME: f32 = TAB_PAD_X * 2.0 + 16.0 + 4.0 + 13.0;
+/// Logo + gaps + horizontal padding. Close X is not reserved until hover (see paint).
+const TAB_PILL_CHROME: f32 = TAB_PAD_X * 2.0 + 16.0 + 4.0;
 const TAB_PILL_MIN: f32 = 96.0;
 const TAB_PILL_MAX: f32 = 220.0;
 const BAR_ICON_STROKE: f32 = 1.5;
@@ -305,14 +305,18 @@ pub(crate) fn draw_tab_bar(
                 ui_theme::TEXT_MUTED
             };
 
-            // The X is painted on hover only (midterm), but its slot is always reserved:
-            // titles stop before `close_rect`, so the X never lands on top of text.
+            // X only on hover (pinned never). Don't reserve the slot while idle — that made
+            // short titles like "Matias" ellipsize inside a min-width pill.
             let show_close = tab_hovered && !tab.pinned;
             let close_rect = egui::Rect::from_center_size(
                 egui::pos2(rect.right() - TAB_PAD_X, rect.center().y),
                 Vec2::splat(18.0),
             );
-            let title_right = close_rect.left() - 4.0;
+            let title_right = if show_close {
+                close_rect.left() - 4.0
+            } else {
+                rect.right() - TAB_PAD_X
+            };
             let full_title = tab.bar_title();
 
             if editing {
@@ -351,17 +355,9 @@ pub(crate) fn draw_tab_bar(
                     TitleField::Editing => {}
                 }
             } else {
-                let font = egui::FontId::proportional(TAB_FONT);
-                let full_galley =
-                    ui.fonts_mut(|f| f.layout_no_wrap(full_title.to_owned(), font.clone(), title_color));
-                let title_only_w = full_galley.size().x;
-                let content_w = 16.0 + 4.0 + title_only_w;
-                let fits_centered = content_w <= title_right - (rect.left() + TAB_PAD_X);
-                let icon_center_x = if fits_centered {
-                    rect.center().x - content_w * 0.5 + 8.0
-                } else {
-                    rect.left() + TAB_PAD_X + 8.0
-                };
+                // Left-align always. Centering in a min-width pill ate the close slot and
+                // truncated short titles like "Matias" even when the hug width was enough.
+                let icon_center_x = rect.left() + TAB_PAD_X + 8.0;
                 paint_tab_icon(
                     ui,
                     logo_tex.as_ref(),
@@ -751,7 +747,7 @@ pub(crate) fn tab_title_layout(text_w: f32, max_w: f32) -> TabTitleLayout {
     }
 }
 
-/// Title text width inside a pill of the given outer width (matches `paint_tab_title` clipping).
+/// Title text width inside a pill of the given outer width (idle, no close X).
 #[cfg(test)]
 pub(crate) fn tab_title_visible_width(pill_w: f32) -> f32 {
     (pill_w - TAB_PILL_CHROME).max(0.0)
@@ -1154,30 +1150,48 @@ mod tests {
         };
         ctx.begin_pass(raw);
         let font = egui::FontId::proportional(TAB_FONT);
-        let junie = ctx.fonts_mut(|f| {
-            f.layout_no_wrap("junie".to_owned(), font.clone(), Color32::WHITE)
-                .size()
-                .x
-        });
-        let junie_pill = TAB_PILL_CHROME + junie;
+        let measure = |s: &str| {
+            ctx.fonts_mut(|f| {
+                f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+        };
+        for name in ["Matias", "junie", "opencode", "medicitas-estudio-defensa"] {
+            let text_w = measure(name);
+            let pill = (TAB_PILL_CHROME + text_w).clamp(TAB_PILL_MIN, TAB_PILL_MAX);
+            let visible = tab_title_visible_width(pill);
+            if text_w <= tab_title_visible_width(TAB_PILL_MAX) {
+                assert_eq!(
+                    tab_title_layout(text_w, visible),
+                    TabTitleLayout::Fit,
+                    "{name} ({text_w}) must fit in pill {pill} (visible {visible})"
+                );
+            } else {
+                assert_eq!(
+                    tab_title_layout(text_w, visible),
+                    TabTitleLayout::Truncate,
+                    "{name} should ellipsize only past max"
+                );
+                assert!((pill - TAB_PILL_MAX).abs() < f32::EPSILON);
+            }
+        }
+        let junie = measure("junie");
         assert!(
-            junie_pill < TAB_PILL_MIN + 0.5,
-            "short title junie pill {junie_pill} should hug below min width"
+            TAB_PILL_CHROME + junie < TAB_PILL_MIN + 0.5,
+            "short title junie should hug below min width"
         );
-        let opencode = ctx.fonts_mut(|f| {
-            f.layout_no_wrap("opencode".to_owned(), font, Color32::WHITE)
-                .size()
-                .x
-        });
+        let opencode = measure("opencode");
         let opencode_pill = (TAB_PILL_CHROME + opencode).clamp(TAB_PILL_MIN, TAB_PILL_MAX);
-        let visible_opencode = tab_title_visible_width(opencode_pill);
-        assert!(
-            tab_title_layout(opencode, visible_opencode) == TabTitleLayout::Fit,
-            "opencode ({opencode}) should fit in its pill ({visible_opencode})"
-        );
         assert!(
             opencode_pill > TAB_PILL_MIN + 0.5,
             "opencode pill should grow past the hugged minimum"
+        );
+        let matias = measure("Matias");
+        let matias_pill = (TAB_PILL_CHROME + matias).clamp(TAB_PILL_MIN, TAB_PILL_MAX);
+        assert!(
+            tab_title_layout(matias, tab_title_visible_width(matias_pill)) == TabTitleLayout::Fit,
+            "Matias must not ellipsize"
         );
         let mut out = ctx.end_pass();
         out.textures_delta.clear();
