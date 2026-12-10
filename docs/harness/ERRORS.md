@@ -421,3 +421,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `Popup::width(180)` and `set_width(180)`, anchored at the bottom start of the pointer. The row widget still opens from a real secondary click. Home cards use the same menu. Esc is consumed while it is open.
 
 **If it comes back:** Menu rect nearly as wide as the window, or Pin does nothing after a right-click. `session_context_menu` in `sidebar.rs`. Test: `right_click_on_the_session_row_opens_the_menu_and_pins`.
+
+## 2026-12-10 — Settings Appearance preview drew over the page title
+
+**Symptom:** Scrolling Appearance still painted the preview box over the title, subtitle, and Reset pill after the prompt 52 clip attempt.
+
+**Cause:** Header and scroll shared one `Ui`. `ui.horizontal` (Center cross-align) and `ui.min_rect().bottom()` did not give a hard scroll rect; `draw_preview` also painted with a painter whose clip still reached the header band.
+
+**Fix:** Fixed `header_rect` at the top of the content column; scroll gets a rect strictly below with `set_clip_rect(scroll_rect)`. Header is drawn after the scroll with an opaque `#000` fill. Preview galleys use `ui.clip_rect()`. Screenshot tool: `--scroll <px>`.
+
+**If it comes back:** Preview over "Appearance" after scroll. `draw_content` / `draw_preview` in `settings.rs`. Capture with `--scroll 200`.

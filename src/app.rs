@@ -110,6 +110,8 @@ pub struct ScreenshotJob {
     pub open_menu: Option<ShotOpenMenu>,
     pub demo_tabs: u8,
     pub sidebar_files: bool,
+    /// Settings rows vertical scroll offset (px). 0 = top.
+    pub scroll_y: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +264,9 @@ impl AnkarApp {
                     shot_open_stats = true;
                 }
                 None => {}
+            }
+            if job.scroll_y > 0.0 {
+                settings.shot_scroll_y = job.scroll_y;
             }
             if job.demo_tabs > workspace.tabs.len() as u8 {
                 let want = job.demo_tabs as usize;

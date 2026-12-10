@@ -72,6 +72,7 @@ enum Cli {
         open_menu: Option<app::ShotOpenMenu>,
         demo_tabs: u8,
         sidebar_files: bool,
+        scroll_y: f32,
     },
     /// Hidden installer helpers. Not listed in `--help`.
     PathAdd(String),
@@ -95,6 +96,7 @@ where
     let mut shot_open_menu: Option<app::ShotOpenMenu> = None;
     let mut shot_demo_tabs: Option<u8> = None;
     let mut shot_sidebar_files = false;
+    let mut shot_scroll_y = 0.0_f32;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let arg = arg.as_ref();
@@ -191,6 +193,17 @@ where
             shot_demo_tabs = Some(n);
             continue;
         }
+        if arg == "--scroll" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--scroll needs a pixel offset");
+            };
+            let y: f32 = match val.as_ref().to_string_lossy().parse() {
+                Ok(y) if y >= 0.0 => y,
+                _ => return Cli::Fail("--scroll needs a non-negative pixel offset"),
+            };
+            shot_scroll_y = y;
+            continue;
+        }
         if let Some(rest) = text.strip_prefix("--window-size=") {
             window_size = parse_wh(rest);
             continue;
@@ -266,6 +279,7 @@ where
             open_menu: shot_open_menu,
             demo_tabs: shot_demo_tabs.unwrap_or(1),
             sidebar_files: shot_sidebar_files,
+            scroll_y: shot_scroll_y,
         };
     }
     Cli::Run {
@@ -495,6 +509,7 @@ fn main() -> anyhow::Result<()> {
             open_menu,
             demo_tabs,
             sidebar_files,
+            scroll_y,
         } => (
             Some(size),
             None,
@@ -506,6 +521,7 @@ fn main() -> anyhow::Result<()> {
                 open_menu,
                 demo_tabs,
                 sidebar_files,
+                scroll_y,
             }),
             0,
         ),
@@ -630,6 +646,7 @@ mod tests {
                 open_menu,
                 demo_tabs,
                 sidebar_files,
+                scroll_y,
             } => {
                 assert_eq!(out, PathBuf::from("docs/harness/shots/home.png"));
                 assert_eq!(page, "settings/keyboard");
@@ -639,6 +656,7 @@ mod tests {
                 assert!(open_menu.is_none());
                 assert_eq!(demo_tabs, 1);
                 assert!(!sidebar_files);
+                assert_eq!(scroll_y, 0.0);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -653,6 +671,8 @@ mod tests {
             "language",
             "--demo-tabs",
             "3",
+            "--scroll",
+            "200",
         ]) {
             Cli::Screenshot {
                 page,
@@ -661,6 +681,7 @@ mod tests {
                 lang,
                 open_menu,
                 demo_tabs,
+                scroll_y,
                 ..
             } => {
                 assert_eq!(page, "home");
@@ -669,6 +690,7 @@ mod tests {
                 assert_eq!(lang, Some(i18n::Language::Es));
                 assert_eq!(open_menu, Some(app::ShotOpenMenu::Language));
                 assert_eq!(demo_tabs, 3);
+                assert_eq!(scroll_y, 200.0);
             }
             other => panic!("unexpected {other:?}"),
         }

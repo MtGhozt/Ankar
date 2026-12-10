@@ -128,6 +128,8 @@ pub struct SettingsModal {
     rebind_conflict: Option<Action>,
     /// Dev screenshot: keep this settings select popup open on capture.
     pub(crate) shot_force_select: Option<&'static str>,
+    /// Dev screenshot: vertical scroll offset in the settings rows area (px).
+    pub(crate) shot_scroll_y: f32,
 }
 
 impl Default for SettingsModal {
@@ -146,6 +148,7 @@ impl Default for SettingsModal {
             rebind: None,
             rebind_conflict: None,
             shot_force_select: None,
+            shot_scroll_y: 0.0,
         }
     }
 }
@@ -330,56 +333,84 @@ impl SettingsModal {
             t(lang, Key::SetResetSection)
         };
         let mut close_page = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(title).size(22.0).strong().color(TEXT));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (close_rect, close_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                if close_resp.hovered() {
-                    ui.painter().rect_filled(
-                        close_rect,
-                        CornerRadius::same(ui_theme::RADIUS_PILL),
-                        ui_theme::HOVER,
-                    );
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                paint_settings_close(ui.painter(), close_rect.center(), ui_theme::TEXT_MUTED);
-                close_page = close_resp.clicked();
-                close_resp.on_hover_text(t(config.language, Key::CloseEsc));
-                ui.add_space(8.0);
-                if ctl::outline_button(ui, Some(Icon::LoaderCircle), reset_label).clicked() {
-                    self.reset_section(config);
-                }
-            });
-        });
-        ui.label(ui_theme::text_sub(subtitle));
-        ui.add_space(8.0);
-        let scroll_top = ui.min_rect().bottom();
+        let full = ui.max_rect();
+        // Title row (outline pill ~32) + subtitle + gap. Scroll never shares this Ui.
+        let header_h = 34.0 + 4.0 + ui_theme::SIZE_SUB + 2.0 + 10.0;
+        let header_rect = Rect::from_min_size(full.min, Vec2::new(full.width(), header_h));
         let scroll_rect = Rect::from_min_max(
-            egui::pos2(ui.max_rect().left(), scroll_top),
-            ui.max_rect().right_bottom(),
+            egui::pos2(full.left(), header_rect.bottom()),
+            full.right_bottom(),
         );
         let q = self.query.trim().to_lowercase();
         let show = |label: &str| q.is_empty() || label.to_lowercase().contains(&q);
         let mut action = None;
-        let scroll_h = scroll_rect.height();
+        let scroll_h = scroll_rect.height().max(0.0);
+        let shot_y = self.shot_scroll_y;
+        // Hard clip on the scroll band only.
         ui.scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
-            ui.set_clip_rect(scroll_rect.intersect(ui.clip_rect()));
-            egui::ScrollArea::vertical()
+            ui.set_clip_rect(scroll_rect);
+            let mut area = egui::ScrollArea::vertical()
                 .id_salt("settings_rows")
                 .max_height(scroll_h)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    action = match self.section {
-                        Section::Appearance => self.draw_appearance(ui, config, &show),
-                        Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
-                        Section::Sessions => self.draw_sessions(ui, config, &show),
-                        Section::Notifications => self.draw_notifications(ui, config, &show),
-                        Section::Keyboard => self.draw_keyboard(ui, config),
-                        Section::Files => self.draw_files(ui, config, &show),
-                        Section::Updates => self.draw_updates(ui, config, config_path, updates, &show),
-                    };
-                });
+                .auto_shrink([false, false]);
+            if shot_y > 0.0 {
+                area = area.vertical_scroll_offset(shot_y);
+            }
+            area.show(ui, |ui| {
+                ui.set_clip_rect(scroll_rect.intersect(ui.clip_rect()));
+                action = match self.section {
+                    Section::Appearance => self.draw_appearance(ui, config, &show),
+                    Section::Terminal => self.draw_terminal(ui, config, profiles, &show),
+                    Section::Sessions => self.draw_sessions(ui, config, &show),
+                    Section::Notifications => self.draw_notifications(ui, config, &show),
+                    Section::Keyboard => self.draw_keyboard(ui, config),
+                    Section::Files => self.draw_files(ui, config, &show),
+                    Section::Updates => self.draw_updates(ui, config, config_path, updates, &show),
+                };
+            });
         });
+        // Foreground Area: opaque header band always paints above scroll content.
+        let header_id = ui.scope_id().with("settings_page_header");
+        egui::Area::new(header_id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(header_rect.min)
+            .default_size(header_rect.size())
+            .constrain_to(header_rect)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(header_rect.size());
+                ui.set_max_size(header_rect.size());
+                let (fill, _) = ui.allocate_exact_size(header_rect.size(), Sense::hover());
+                ui.painter().rect_filled(fill, CornerRadius::ZERO, BG);
+                let mut body = ui.new_child(egui::UiBuilder::new().max_rect(fill));
+                body.horizontal_top(|ui| {
+                    ui.label(RichText::new(title).size(22.0).strong().color(TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        let (close_rect, close_resp) =
+                            ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if close_resp.hovered() {
+                            ui.painter().rect_filled(
+                                close_rect,
+                                CornerRadius::same(ui_theme::RADIUS_PILL),
+                                ui_theme::HOVER,
+                            );
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        paint_settings_close(
+                            ui.painter(),
+                            close_rect.center(),
+                            ui_theme::TEXT_MUTED,
+                        );
+                        close_page = close_resp.clicked();
+                        close_resp.on_hover_text(t(config.language, Key::CloseEsc));
+                        ui.add_space(8.0);
+                        if ctl::outline_button(ui, Some(Icon::LoaderCircle), reset_label).clicked()
+                        {
+                            self.reset_section(config);
+                        }
+                    });
+                });
+                body.label(ui_theme::text_sub(subtitle));
+            });
         if self.dirty && can_save {
             let appearance = self.section == Section::Appearance;
             if let Err(e) = config.save() {
@@ -941,7 +972,9 @@ fn draw_preview(ui: &mut Ui, config: &Config) {
     let box_h = 112.0;
     let gap = 6.0;
     let (block, _) = ui.allocate_exact_size(Vec2::new(w, label_h + gap + box_h), Sense::hover());
-    let painter = ui.painter();
+    // Use the scroll area's clip, not a parent painter that still covers the header.
+    let clip = ui.clip_rect();
+    let painter = ui.painter().with_clip_rect(clip);
     let small = egui::TextStyle::Small.resolve(ui.style());
     let label = painter.layout_no_wrap("PREVIEW".into(), small.clone(), ui_theme::TEXT_MUTED);
     painter.galley(block.left_top(), label, ui_theme::TEXT_MUTED);
@@ -963,7 +996,7 @@ fn draw_preview(ui: &mut Ui, config: &Config) {
     );
     let inner = box_rect.shrink(12.0);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    child.set_clip_rect(inner);
+    child.set_clip_rect(inner.intersect(clip));
     let gap = (config.font_size * (config.line_height - 1.0)).max(2.0);
     child.spacing_mut().item_spacing.y = gap;
     let font = egui::FontId::new(config.font_size, egui::FontFamily::Monospace);

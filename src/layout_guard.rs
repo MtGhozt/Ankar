@@ -714,7 +714,12 @@ mod tests {
                 if !in_settings_content(rect, content) || content_full_bleed(rect, content) {
                     continue;
                 }
-                let over = overflow_px(rect, panel);
+                // Scroll rows may straddle the panel bottom; AccessKit keeps the full rect.
+                // Only flag horizontal (or top) overflow — bottom clip is intentional.
+                let left = (panel.min.x - rect.min.x).max(0.0);
+                let right = (rect.max.x - panel.max.x).max(0.0);
+                let top = (panel.min.y - rect.min.y).max(0.0);
+                let over = left.max(right).max(top);
                 if over > TOL {
                     let label = node.label().unwrap_or("");
                     bad.push(format!(
@@ -724,13 +729,20 @@ mod tests {
             }
         }
         for clipped in &shapes {
+            let clip = clipped.clip_rect;
             row_rule_rights(&clipped.shape, content, section, &mut row_rights);
             walk_shapes(&clipped.shape, &mut |shape, vis| {
+                let vis = vis.intersect(clip);
+                if !finite_box(vis) {
+                    return;
+                }
                 if !in_settings_content(vis, content) || content_full_bleed(vis, content) {
                     return;
                 }
+                // Bottom straddle is scroll clip; flag left/right/top only.
                 let over = overflow_px(vis, panel);
-                if over > TOL {
+                let bottom_only = (vis.max.y - panel.max.y).max(0.0) + 0.1 >= over;
+                if over > TOL && !bottom_only {
                     bad.push(format!(
                         "{tag}: {} sticks out {over:.1}px (shape {vis:?} panel {panel:?})",
                         shape_label(shape)
@@ -740,11 +752,16 @@ mod tests {
             let mut galleys = Vec::new();
             each_galley(&clipped.shape, &mut galleys);
             for (rect, text) in galleys {
+                let rect = rect.intersect(clip);
+                if !finite_box(rect) {
+                    continue;
+                }
                 if !in_settings_content(rect, content) || content_full_bleed(rect, content) {
                     continue;
                 }
                 let over = overflow_px(rect, panel);
-                if over > TOL {
+                let bottom_only = (rect.max.y - panel.max.y).max(0.0) + 0.1 >= over;
+                if over > TOL && !bottom_only {
                     bad.push(format!(
                         "{tag}: galley {text:?} sticks out {over:.1}px (rect {rect:?} panel {panel:?})"
                     ));

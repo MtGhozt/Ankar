@@ -3,7 +3,7 @@
 Dev-only capture so a later step can compare the window to a mockup. Not listed in `--help`. A normal launch never takes this path and does not save config or sessions on the way out.
 
 ```text
-ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--size 1280x720] [--sidebar on|off] [--lang es|en] [--open-menu <name>] [--sidebar-view sessions|files] [--demo-tabs N]
+ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--size 1280x720] [--sidebar on|off] [--lang es|en] [--open-menu <name>] [--sidebar-view sessions|files] [--demo-tabs N] [--scroll PX]
 ```
 
 - `--page home` shows Home.
@@ -18,6 +18,7 @@ ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--si
   - `stats` — title-bar stats popover (Home or terminal page).
 - `--sidebar-view sessions|files` forces the sidebar column title/switch (default sessions).
 - `--demo-tabs N` opens `N` shell tabs (default 1). Used for tab-strip and RAM baselines. Does not restore or save `sessions.json`.
+- `--scroll PX` sets the Settings rows vertical scroll offset in pixels (Appearance preview over header checks).
 - Default size is 1280x720 logical pixels. Default sidebar is on. A settings page hides the sessions sidebar and fills the area under the tab bar.
 - The window paints two frames, then egui `request_screenshot` writes a PNG (the `image` crate already in the build) and the process exits.
 
