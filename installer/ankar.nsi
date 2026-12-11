@@ -1,12 +1,12 @@
 ; Per-user MUI2 installer. From the repo root:
-;   makensis /INPUTCHARSET UTF8 /DVERSION=0.1.1 installer\ankar.nsi
+;   makensis /INPUTCHARSET UTF8 /DVERSION=0.2.0 installer\ankar.nsi
 ; Writes ..\dist\Ankar-Setup-${VERSION}.exe.
 ; Never reads or deletes %APPDATA%\Ankar (settings and sessions stay).
 
 Unicode true
 
 !ifndef VERSION
-  !define VERSION "0.1.1"
+  !define VERSION "0.2.0"
 !endif
 
 !include "MUI2.nsh"

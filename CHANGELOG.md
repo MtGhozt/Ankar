@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.2.0 — 2026-12-11
+
 - **Settings header:** Appearance (and every Settings page) keeps title / subtitle / Reset / close **X** in a fixed band; the rows scroll in a clipped rect below (`--scroll` for shots).
 - **Updates & About:** same row layout as other pages (toggle, check-now pill + status subtitle, version mono value, config Open / View pills, log level select + Open log folder, red Reset all); select popups use full-width rows with a check mark (no gray selected pill).
 - **Tabs:** short titles like **Matias** no longer ellipsize; pills hug content (left-aligned) up to 220 px.
