@@ -431,3 +431,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Fixed `header_rect` at the top of the content column; scroll gets a rect strictly below with `set_clip_rect(scroll_rect)`. Header is drawn after the scroll with an opaque `#000` fill. Preview galleys use `ui.clip_rect()`. Screenshot tool: `--scroll <px>`.
 
 **If it comes back:** Preview over "Appearance" after scroll. `draw_content` / `draw_preview` in `settings.rs`. Capture with `--scroll 200`.
+
+## 2026-12-11 — Release workflow failed on a dated CHANGELOG heading
+
+**Symptom:** `Release` run for v0.2.0 passed the gate and built the installer, then died in **Release notes** with `Missing CHANGELOG.md section ## 0.2.0`.
+
+**Cause:** The awk matcher required `^## <version>$`. `CHANGELOG.md` uses `## 0.2.0 — 2026-12-11`, so nothing matched.
+
+**Fix:** Match a version prefix and allow trailing text: `^## <version>([[:space:]]|$)` (`cad0756`). Re-run with `gh workflow run Release -f tag=v0.2.0`.
+
+**If it comes back:** Release notes step fails right after **SHA256SUMS**; check the CHANGELOG heading and the awk pattern in `.github/workflows/release.yml`.
