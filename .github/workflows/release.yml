@@ -112,7 +112,7 @@ jobs:
           body=$(mktemp)
           if ! awk -v ver="$VERSION" '
             BEGIN { found=0 }
-            $0 ~ "^## " ver "$" { found=1; print; next }
+            $0 ~ "^## " ver "([[:space:]]|$)" { found=1; print; next }
             found && /^## / { exit }
             found { print }
             END { if (!found) exit 1 }
