@@ -2270,10 +2270,11 @@ fn draw_session_row(
     } else {
         row_rect.left() + SHELL_PAD + LOGO_PX + 8.0
     };
+    // Tree rows put the status on the left; end title at the age/actions on the right.
     let text_end = if row_hovered {
         pin_x - ACTION_HALF - 4.0
     } else if tree_row {
-        status_center.x - STATUS_HALF - STATUS_GAP
+        row_rect.right() - STATUS_INSET
     } else {
         l.time_right
     };
@@ -2314,10 +2315,12 @@ fn draw_session_row(
             egui::pos2(row_rect.right() - 4.0, row_rect.bottom() - 1.0),
         );
         if selected {
-            painter.rect_filled(
+            painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::ROW_SELECTED);
+            painter.rect_stroke(
                 bg,
                 CornerRadius::same(ui_theme::RADIUS_ROW),
-                ui_theme::ROW_SELECTED,
+                Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+                egui::StrokeKind::Inside,
             );
         } else {
             let fade = ui_theme::hover_fade(ui.ctx(), egui::Id::unique(("row_hover", tab.id)), row_hovered);
@@ -2329,6 +2332,11 @@ fn draw_session_row(
                 );
             }
         }
+        let title_color = if selected {
+            ui_theme::TEXT
+        } else {
+            ui_theme::TEXT_MUTED
+        };
 
         if tree_row {
             if !row_hovered && config.show_status_glyphs {
@@ -2376,7 +2384,7 @@ fn draw_session_row(
                 Align2::LEFT_CENTER,
                 title.clone(),
                 title_font.clone(),
-                ui_theme::TEXT,
+                title_color,
             );
             if !tree_row && tab.pinned {
                 let tw = painter

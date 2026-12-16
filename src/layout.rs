@@ -90,9 +90,18 @@ pub fn new_session_cwd(active: Option<&std::path::Path>) -> PathBuf {
 }
 
 impl Tab {
-    /// Name for the tab and the sidebar row: the running agent, else the session name.
+    /// Name for the tab and the sidebar row: detected agent, session name, profile, then Terminal.
     pub fn shown_name(&self) -> &str {
-        self.detected.as_deref().unwrap_or(&self.session_name)
+        if let Some(d) = self.detected.as_deref().filter(|s| !s.is_empty()) {
+            return d;
+        }
+        if !self.session_name.is_empty() {
+            return &self.session_name;
+        }
+        if !self.title.is_empty() {
+            return &self.title;
+        }
+        "Terminal"
     }
 
     /// Tab-bar label. A custom title wins; otherwise the automatic name.
@@ -100,8 +109,7 @@ impl Tab {
         if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.is_empty()) {
             return custom;
         }
-        let auto = self.shown_name();
-        if auto.is_empty() { &self.title } else { auto }
+        self.shown_name()
     }
 
     pub fn toggle_pane_zoom(&mut self) {
@@ -986,5 +994,19 @@ mod tests {
         ws.reorder_tabs(0, 1);
         assert_eq!(names(&ws), ["b", "a"]);
         assert!(ws.tabs.iter().all(|t| t.session_name != "Home"));
+    }
+
+    #[test]
+    fn shown_name_falls_back_to_profile_then_terminal() {
+        let mut tab = bare(&[("proj", false)]).tabs.remove(0);
+        assert_eq!(tab.shown_name(), "proj");
+        tab.detected = Some("OpenCode".into());
+        assert_eq!(tab.shown_name(), "OpenCode");
+        tab.detected = Some(String::new());
+        tab.session_name.clear();
+        tab.title = "PowerShell".into();
+        assert_eq!(tab.shown_name(), "PowerShell");
+        tab.title.clear();
+        assert_eq!(tab.shown_name(), "Terminal");
     }
 }

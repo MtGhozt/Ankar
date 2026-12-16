@@ -30,7 +30,8 @@ pub const BUTTON_BG: Color32 = SURFACE_2;
 pub const SURFACE_SEL: Color32 = SURFACE_2;
 pub const SEGMENT_ACTIVE: Color32 = SURFACE_2;
 pub const ROW_HOVER: Color32 = SURFACE_2;
-pub const ROW_SELECTED: Color32 = SURFACE_2;
+/// Selected session row fill (`#000`); outline is [`BORDER`].
+pub const ROW_SELECTED: Color32 = BG;
 pub const HOVER: Color32 = SURFACE_2;
 pub const PRESSED: Color32 = SURFACE_2;
 

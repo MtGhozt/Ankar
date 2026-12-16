@@ -451,3 +451,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Three measured lines — status dot + dim state + relative age; message; tab name. No dot-matrix in the popup. Click marks read (`inbox_row_height` test).
 
 **If it comes back:** Overlapping inbox text; `row` / `inbox_row_height` in `inbox.rs`.
+
+## 2026-12-15 — Project-tree session rows showed no name
+
+**Symptom:** Under an expanded project, session rows showed only the status dot and age; the title was blank.
+
+**Cause:** Tree rows move the status glyph to the left, but `text_end` still used that left-side `status_center`, so title width was zero. Selected rows also used a solid `#181818` fill.
+
+**Fix:** End tree-row titles at the right inset (age/actions). Selected: `#000` fill, `#262626` outline, white name; unselected muted. `shown_name` falls back to profile title then "Terminal".
+
+**If it comes back:** Blank names under a project; `draw_session_row` tree `text_end` in `sidebar.rs`; `shown_name` in `layout.rs`.
