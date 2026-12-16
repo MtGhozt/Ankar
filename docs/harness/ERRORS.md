@@ -491,3 +491,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `popup_open_start` keeps the start while frames keep coming and restarts it only after frames ran without the popup (closed and reopened).
 
 **If it comes back:** Popup or menu blinking while open; `popup_open_start` in `ui_theme.rs`; test `popup_open_start_survives_seconds_but_restarts_after_a_frame_gap`.
+
+## 2026-12-16 — Folder picker lit a row and "Open here" at the same time
+
+**Symptom:** Hovering "Open here" in the new-session folder picker left the last folder row lit behind it, so two things looked selected.
+
+**Cause:** Row fill follows the keyboard selection, which hovering the button never cleared; the button drew its own hover fill on top of that.
+
+**Fix:** `row_shown_selected` hides the row fill while "Open here" is hovered (state from the previous frame). The selection itself is kept, so Enter still opens that folder.
+
+**If it comes back:** Two lit rows in the picker; `row` and `session_open_here` in `dir_picker.rs`; test `selected_row_hides_while_the_pointer_is_on_open_here`.

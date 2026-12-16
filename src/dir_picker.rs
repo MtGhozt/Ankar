@@ -157,6 +157,8 @@ pub struct DirPicker {
     query: String,
     /// Index into the visible rows.
     selected: usize,
+    /// Pointer was on "Open here" last frame; hides the selected row's fill.
+    open_here_hovered: bool,
     just_opened: bool,
     /// Lists folders only (new session in folder); footer still shows greyed files.
     folders_only: bool,
@@ -232,6 +234,12 @@ fn step(rows: &[Row], entries: &[Entry], selected: usize, delta: isize) -> usize
     }
 }
 
+/// While the pointer is on "Open here", the keyboard-selected row stays unlit so
+/// two things never look selected at once.
+fn row_shown_selected(is_selected: bool, open_here_hovered: bool) -> bool {
+    is_selected && !open_here_hovered
+}
+
 /// First selectable row, so Enter right after typing picks the best match.
 fn first_selectable(rows: &[Row], entries: &[Entry]) -> usize {
     rows.iter().position(|&r| selectable(r, entries)).unwrap_or(0)
@@ -246,9 +254,11 @@ impl DirPicker {
         self.dir = None;
         self.new_session = false;
         self.folders_only = false;
+        self.open_here_hovered = false;
     }
 
     pub fn toggle(&mut self, cwd: &Path) {
+        self.open_here_hovered = false;
         if self.is_open() {
             self.dir = None;
             self.new_session = false;
@@ -268,6 +278,7 @@ impl DirPicker {
 
     /// Opens below the sidebar folder button; toggles closed when clicked again.
     pub fn toggle_new_session(&mut self) {
+        self.open_here_hovered = false;
         if self.is_open() && self.new_session {
             self.dir = None;
             self.new_session = false;
@@ -420,7 +431,7 @@ impl DirPicker {
                                 }
                             });
                         if self.new_session {
-                            session_open_here(ui, &dir, &mut spawn, lang);
+                            self.open_here_hovered = session_open_here(ui, &dir, &mut spawn, lang);
                             session_hint(ui, lang);
                         }
                     });
@@ -490,7 +501,7 @@ impl DirPicker {
         if can_pick && resp.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
             self.selected = i;
         }
-        let on = can_pick && i == self.selected;
+        let on = row_shown_selected(can_pick && i == self.selected, self.open_here_hovered);
         if on {
             ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_KBD), ui_theme::SURFACE_2);
             if scroll_here {
@@ -548,7 +559,7 @@ fn session_path_header(ui: &mut egui::Ui, dir: &Path, launcher_names: &[&str], s
     );
 }
 
-fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeSpawn>, lang: Language) {
+fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeSpawn>, lang: Language) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
     let fill = if resp.hovered() { ui_theme::ROW_HOVER } else { ui_theme::BG };
     ui.painter().rect(
@@ -568,6 +579,7 @@ fn session_open_here(ui: &mut egui::Ui, dir: &Path, spawn: &mut Option<FileTreeS
     if resp.clicked() {
         *spawn = Some(FileTreeSpawn::NewTerminal(new_session_cwd(dir, None)));
     }
+    resp.hovered()
 }
 
 fn session_hint(ui: &mut egui::Ui, lang: Language) {
@@ -638,6 +650,14 @@ mod tests {
         assert_eq!(step(&rows, &entries, 4, 1), 4, "end");
         assert_eq!(step(&rows, &entries, 0, -1), 0, "start");
         assert_eq!(first_selectable(&[Row::Entry(1), Row::Entry(3)], &entries), 1);
+    }
+
+    #[test]
+    fn selected_row_hides_while_the_pointer_is_on_open_here() {
+        assert!(row_shown_selected(true, false));
+        assert!(!row_shown_selected(true, true), "Open here hovered: no row stays lit behind it");
+        assert!(!row_shown_selected(false, false));
+        assert!(!row_shown_selected(false, true));
     }
 
     #[test]
