@@ -481,3 +481,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** End tree-row titles at the right inset (age/actions). Selected: `#000` fill, `#262626` outline, white name; unselected muted. `shown_name` falls back to profile title then "Terminal".
 
 **If it comes back:** Blank names under a project; `draw_session_row` tree `text_end` in `sidebar.rs`; `shown_name` in `layout.rs`.
+
+## 2026-12-16 — Popups flashed about once a second while open
+
+**Symptom:** The folder picker (and any popup or menu) flashed and its rows jumped slightly every ~1 s; the selection looked like it blinked.
+
+**Cause:** `apply_popup_open_anim` reset the opening instant whenever it was older than 1 s, even while the popup stayed open. Age zero means opacity zero plus the slide offset, so the fade replayed forever.
+
+**Fix:** `popup_open_start` keeps the start while frames keep coming and restarts it only after frames ran without the popup (closed and reopened).
+
+**If it comes back:** Popup or menu blinking while open; `popup_open_start` in `ui_theme.rs`; test `popup_open_start_survives_seconds_but_restarts_after_a_frame_gap`.

@@ -770,17 +770,24 @@ pub fn mix_color(from: Color32, to: Color32, t: f32) -> Color32 {
     Color32::from_rgb(ch(from.r(), to.r()), ch(from.g(), to.g()), ch(from.b(), to.b()))
 }
 
+/// Opening instant of a popup: kept while frames keep coming (however many seconds
+/// the popup stays open), restarted only when frames ran without it — i.e. it closed
+/// and reopened. Deciding by wall-clock age alone restarted the fade every second
+/// and flashed popups that stayed open.
+fn popup_open_start(stored: Option<(f64, u64)>, now: f64, frame_nr: u64) -> (f64, u64) {
+    match stored {
+        Some((start, last_frame)) if frame_nr <= last_frame + 1 => (start, frame_nr),
+        _ => (now, frame_nr),
+    }
+}
+
 /// Fade in and slide up slightly (~120 ms) when a popup opens.
 pub fn apply_popup_open_anim(ui: &mut Ui, anim_id: Id) {
     let key = anim_id.with("popup_open_at");
-    let now = ui.input(|i| i.time);
-    let mut start = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(now);
-    if now - start > 1.0 {
-        start = now;
-        ui.data_mut(|d| d.insert_temp(key, start));
-    } else if ui.data(|d| d.get_temp::<f64>(key).is_none()) {
-        ui.data_mut(|d| d.insert_temp(key, start));
-    }
+    let (now, frame_nr) = (ui.input(|i| i.time), ui.ctx().cumulative_frame_nr());
+    let stored = ui.data(|d| d.get_temp::<(f64, u64)>(key));
+    let (start, _) = popup_open_start(stored, now, frame_nr);
+    ui.data_mut(|d| d.insert_temp(key, (start, frame_nr)));
     let age = (now - start) as f32;
     let t = if motion::reduced_motion() {
         1.0
@@ -1284,6 +1291,17 @@ mod tests {
         assert_eq!(OK, TEXT);
         assert_eq!(ACCENT, NEEDS);
         assert_eq!(WAITING, NEEDS);
+    }
+
+    #[test]
+    fn popup_open_start_survives_seconds_but_restarts_after_a_frame_gap() {
+        // Popup stays open for seconds: consecutive frames keep the start, so the
+        // fade does not restart (and flash) every second.
+        assert_eq!(popup_open_start(Some((10.0, 100)), 15.0, 101), (10.0, 101));
+        assert_eq!(popup_open_start(Some((10.0, 101)), 15.0, 101), (10.0, 101));
+        // Frames ran without this popup (it was closed): reopening restarts the fade.
+        assert_eq!(popup_open_start(Some((10.0, 100)), 15.0, 500), (15.0, 500));
+        assert_eq!(popup_open_start(None, 15.0, 7), (15.0, 7));
     }
 
     #[test]
