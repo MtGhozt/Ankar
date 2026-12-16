@@ -1121,9 +1121,11 @@ mod tests {
 
     #[test]
     fn settings_and_shortcut_searches_are_independent() {
-        let mut m = SettingsModal::default();
-        m.query = "font".into();
-        m.shortcut_query = "copy".into();
+        let mut m = SettingsModal {
+            query: "font".into(),
+            shortcut_query: "copy".into(),
+            ..SettingsModal::default()
+        };
         m.query.clear();
         assert_eq!(m.shortcut_query, "copy");
         m.close();
