@@ -2,15 +2,13 @@
 
 ## [Unreleased]
 
-- **Settings:** "Search settings" and "Search shortcuts" no longer share text or focus — separate queries, distinct egui Ids (`settings_search` / `keyboard_search`), click focuses one box only.
-- **Notifications:** toasts use Ankar's own AUMID (`MtGhozt.Ankar`, registered by the installer with name/icon) instead of showing as "Windows PowerShell"; dev runs without the registration fall back.
-- **RAM:** 3 idle PowerShell tabs read 93.9 MB Private (under the 100 MB goal; see `docs/ram.md`).
-- **Sidebar:** nested project-tree session rows show the session name again; selected row is black with a `#262626` outline (not a gray fill).
-- **Agent usage:** range selector starts with **Today** (local midnight); redundant per-KPI Today lines removed.
-- **Settings:** Search settings / Search shortcuts accept typing; icon and text are vertically centered; shortcuts search capped at ~360 px.
-- **Notifications:** agent working→waiting always adds an inbox entry; Windows toast still respects long-job and unfocused/inactive-tab settings.
-- **Notifications layout (55):** inbox rows are status dot + dim state + relative age, then message, then tab name; click marks read.
-- **Sidebar (55):** Projects tree (folder rows, hover chevron/+, nested sessions); expand state in `sessions.json`.
+## 0.2.1 — 2026-12-16
+
+- **Sidebar:** Projects tree (folder rows, nested sessions); Sessions/Files title morphs between the two words.
+- **Notifications:** inbox popup; agent finished always adds an entry; Windows toasts show as Ankar (installer AUMID).
+- **Usage:** range selector starts with **Today** (local midnight).
+- **Settings:** separate search boxes for settings and shortcuts; focus and centering fixes.
+- **Folder picker:** no flicker while open; **Open here** no longer lights a second row behind the selection.
 
 ## 0.2.0 — 2026-12-11
 
