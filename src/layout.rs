@@ -183,6 +183,8 @@ pub struct Workspace {
 impl Workspace {
     /// `initial_cwd` is the first shell's directory when nothing was restored.
     /// The bool is true when saved tabs were loaded (pinned tabs included).
+    /// The final `Vec<String>` is expanded project group keys from `sessions.json`.
+    #[allow(clippy::type_complexity)]
     pub fn new(
         ctx: &Context,
         scrollback_lines: usize,

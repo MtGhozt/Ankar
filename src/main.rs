@@ -300,7 +300,7 @@ where
             sidebar_files: shot_sidebar_files,
             scroll_y: shot_scroll_y,
             sidebar_projects_expanded: shot_sidebar_projects_expanded,
-            shot_hover_project_row: shot_hover_project_row,
+            shot_hover_project_row,
         };
     }
     Cli::Run {

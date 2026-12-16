@@ -1907,6 +1907,7 @@ fn draw_projects_section_header(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_project_row(
     ui: &mut Ui,
     lang: crate::i18n::Language,
