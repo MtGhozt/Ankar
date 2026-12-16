@@ -18,12 +18,12 @@ pub(crate) const SEARCH_RADIUS: u8 = RADIUS;
 
 #[inline]
 pub fn settings_search_id() -> egui::Id {
-    egui::Id::unique("ankar_settings_search")
+    egui::Id::unique("settings_search")
 }
 
 #[inline]
 pub fn shortcuts_search_id() -> egui::Id {
-    egui::Id::unique("ankar_shortcuts_search")
+    egui::Id::unique("keyboard_search")
 }
 const TOGGLE_W: f32 = 36.0;
 const TOGGLE_H: f32 = 20.0;
@@ -643,7 +643,14 @@ fn search_pill_sized(
             .align(Align2::LEFT_CENTER)
             .desired_width(edit.width()),
     );
+    // One click must own keys: drop the sibling search focus before taking ours.
     if resp.clicked() && !edit_resp.has_focus() {
+        let other = if edit_id == settings_search_id() {
+            shortcuts_search_id()
+        } else {
+            settings_search_id()
+        };
+        ui.memory_mut(|m| m.surrender_focus(other));
         edit_resp.request_focus();
     }
     edit_resp

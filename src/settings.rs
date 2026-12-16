@@ -1132,6 +1132,89 @@ mod tests {
         assert!(m.query.is_empty() && m.shortcut_query.is_empty());
     }
 
+    /// Draws the open settings pane for one frame at 1000x700.
+    fn pane_frame(
+        ctx: &egui::Context,
+        m: &mut SettingsModal,
+        cfg: &mut Config,
+        updates: &mut crate::update::UpdateState,
+        events: Vec<egui::Event>,
+    ) {
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            m.draw_pane(ui, rect, cfg, &[], std::path::Path::new(""), true, updates, false);
+        });
+        out.textures_delta.clear();
+    }
+
+    fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    #[test]
+    fn settings_and_keyboard_search_ids_differ() {
+        assert_ne!(ctl::settings_search_id(), ctl::shortcuts_search_id());
+    }
+
+    #[test]
+    fn typing_goes_to_the_focused_search_box_only() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut cfg = Config::default();
+        let mut updates = crate::update::UpdateState::load();
+        let mut m = SettingsModal {
+            open: true,
+            section: Section::Keyboard,
+            ..SettingsModal::default()
+        };
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![]);
+
+        // Keyboard search sits in the content column on the shared baseline (~y 72).
+        let kb = egui::pos2(424.0, 72.0);
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, click_at(kb));
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![]);
+        assert_eq!(
+            ctx.memory(|mm| mm.focused()),
+            Some(ctl::shortcuts_search_id()),
+            "click focuses Keyboard search"
+        );
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![egui::Event::Text("clo".into())]);
+        assert_eq!(m.shortcut_query, "clo", "Keyboard search takes the keys");
+        assert!(m.query.is_empty(), "settings search must stay empty");
+
+        // Nav "Search settings" is in the left column on the same baseline.
+        let settings = egui::pos2(80.0, 72.0);
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, click_at(settings));
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![]);
+        assert_eq!(
+            ctx.memory(|mm| mm.focused()),
+            Some(ctl::settings_search_id()),
+            "click moves focus to settings search"
+        );
+        pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![egui::Event::Text("x".into())]);
+        assert_eq!(m.query, "x", "settings search takes the keys");
+        assert_eq!(m.shortcut_query, "clo", "Keyboard search must not change");
+    }
+
     #[test]
     fn screenshot_leaf_picks_a_category() {
         assert_eq!(section_from_leaf("keyboard"), Section::Keyboard);

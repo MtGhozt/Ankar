@@ -511,3 +511,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `notify::APP_ID` ("MtGhozt.Ankar") is set on the process at startup via `SetCurrentProcessExplicitAppUserModelID`, passed to the toast as `app_id`, and registered by the installer under `HKCU\Software\Classes\AppUserModelId` with DisplayName/IconUri. Unregistered dev runs fall back to the default host.
 
 **If it comes back:** Toast still says PowerShell; `notify.rs` `APP_ID` / `register_app_id`, installer `AppUserModelId` key; test `aumid_is_wired_everywhere`.
+
+## 2026-12-16 — Typing went into both settings search boxes
+
+**Symptom:** On the Keyboard page, typing e.g. "clo" appeared in both "Search settings" (nav) and "Search shortcuts" at once.
+
+**Cause:** Both pills bound to `self.query`, so one focused TextEdit updated the string both painted. Distinct egui Ids alone were not enough. A struct-field-only test also missed egui focus sharing.
+
+**Fix:** Separate `query` / `shortcut_query`; stable Ids `settings_search` and `keyboard_search`; clicking one surrenders the other. Regression `typing_goes_to_the_focused_search_box_only` drives a Context frame, clicks, and `Event::Text`.
+
+**If it comes back:** Both boxes show the same keys; `search_pill_sized` ids / surrender in `settings_controls.rs`; `draw_keyboard` must use `shortcut_query`.
