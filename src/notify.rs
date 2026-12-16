@@ -1,10 +1,8 @@
 use crate::layout::SessionStatus;
 use notify_rust::Notification;
 
-pub fn session_status_changed(session_name: &str, status: SessionStatus, window_focused: bool) {
-    if window_focused {
-        return;
-    }
+pub fn session_status_changed(session_name: &str, status: SessionStatus, _window_focused: bool) {
+    // Focus / active-tab gating lives in `status::agent_finish_notify` before this is called.
     let (summary, body) = match status {
         SessionStatus::Waiting => (
             "WAITING",

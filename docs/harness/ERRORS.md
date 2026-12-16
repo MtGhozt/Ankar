@@ -452,6 +452,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** Overlapping inbox text; `row` / `inbox_row_height` in `inbox.rs`.
 
+## 2026-12-15 — Agent finished with no inbox entry
+
+**Symptom:** OpenCode finished (sidebar red "needs you"), but the notifications popup stayed empty and no Windows toast appeared.
+
+**Cause:** Inbox push was gated by `in_app_toasts` and the long-job threshold, so short runs never recorded. Windows toast also bailed when the window was focused, ignoring an inactive tab.
+
+**Fix:** `agent_finish_notify` always records the inbox on working→waiting (when notify-waiting is on); Windows toast still needs long job + notifications + unfocused-or-inactive-tab.
+
+**If it comes back:** Empty popup after Waiting; `agent_finish_notify` / `StatusTracker::tick` in `status.rs`.
+
 ## 2026-12-15 — Settings search box would not accept typing
 
 **Symptom:** Clicking "Search settings" (or Search shortcuts) did not let you type; text sat high in the outline.

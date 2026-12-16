@@ -66,11 +66,43 @@ impl Default for StatusTracker {
     }
 }
 
+/// Whether a working→waiting edge should record an inbox row and/or a Windows toast.
+pub(crate) fn agent_finish_notify(
+    waiting: bool,
+    notify_ok: bool,
+    long_enough: bool,
+    notify_agent_waiting: bool,
+    notify_long_job_finished: bool,
+    notifications: bool,
+    window_focused: bool,
+    tab_active: bool,
+    notify_only_unfocused: bool,
+) -> (bool, bool) {
+    if !(notify_ok && waiting && notify_agent_waiting) {
+        return (false, false);
+    }
+    let inbox = true;
+    let toast = long_enough
+        && notify_long_job_finished
+        && notifications
+        && toast_should_fire(notify_only_unfocused, window_focused, tab_active);
+    (inbox, toast)
+}
+
+fn toast_should_fire(notify_only_unfocused: bool, window_focused: bool, tab_active: bool) -> bool {
+    if !notify_only_unfocused {
+        return true;
+    }
+    // Unfocused window, or another tab is active in a focused window.
+    !window_focused || !tab_active
+}
+
 impl StatusTracker {
     pub fn tick(&mut self, workspace: &mut Workspace, config: &Config, window_focused: bool, inbox: &mut Inbox) {
         let timeout = Duration::from_secs(config.waiting_timeout_secs.max(1));
         let long_job = Duration::from_secs(clamp_long_job_threshold(config.long_job_threshold_secs).max(1));
         let notify_ok = self.started.elapsed() >= Duration::from_secs(3);
+        let active_id = workspace.tabs.get(workspace.active_tab).map(|t| t.id);
         for tab in &mut workspace.tabs {
             let shell_alive = tab.sessions.values().any(|s| !s.is_exited());
             let named = tab.detected.is_some() || tab.command.is_some();
@@ -129,25 +161,34 @@ impl StatusTracker {
             if tab.status != new_status {
                 tab.status_changed_at = Instant::now();
             }
-            // Toast only for an agent-reported working -> idle after a long job. Quiet prompts,
-            // bells and exits never notify.
+            // Agent-reported working → waiting: inbox always; Windows toast per settings/focus.
             if s.reported == Some(true) {
                 self.working_since.entry(tab.id).or_insert_with(Instant::now);
             } else if let Some(since) = self.working_since.remove(&tab.id) {
                 let waiting = new_status == SessionStatus::Waiting;
                 let long_enough = since.elapsed() >= long_job;
-                if notify_ok
-                    && waiting
-                    && long_enough
-                    && config.notify_agent_waiting
-                    && config.notify_long_job_finished
-                {
-                    if config.in_app_toasts {
-                        inbox.push(Kind::Done, tab.id, &tab.session_name, format!("{} finished working", tab.session_name));
-                    }
-                    if config.notifications && notify_should_fire(config, window_focused) {
-                        notify::session_status_changed(&tab.session_name, new_status, window_focused);
-                    }
+                let tab_active = active_id == Some(tab.id);
+                let (push_inbox, push_toast) = agent_finish_notify(
+                    waiting,
+                    notify_ok,
+                    long_enough,
+                    config.notify_agent_waiting,
+                    config.notify_long_job_finished,
+                    config.notifications,
+                    window_focused,
+                    tab_active,
+                    config.notify_only_unfocused,
+                );
+                if push_inbox {
+                    inbox.push(
+                        Kind::Done,
+                        tab.id,
+                        &tab.session_name,
+                        format!("{} finished working", tab.session_name),
+                    );
+                }
+                if push_toast {
+                    notify::session_status_changed(&tab.session_name, new_status, window_focused);
                 }
             }
             if notify_ok && new_status == SessionStatus::Finished && tab.status != SessionStatus::Finished {
@@ -212,14 +253,36 @@ fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
     tab.status_changed_at = Instant::now();
 }
 
-fn notify_should_fire(config: &Config, window_focused: bool) -> bool {
-    !(config.notify_only_unfocused && window_focused)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use SessionStatus::*;
+
+    #[test]
+    fn agent_finish_always_records_inbox_even_when_short() {
+        let (inbox, toast) = agent_finish_notify(
+            true, true, false, true, true, true, true, true, true,
+        );
+        assert!(inbox, "popup gets an entry on working→waiting");
+        assert!(!toast, "short job skips Windows toast");
+    }
+
+    #[test]
+    fn agent_finish_toast_when_tab_inactive_even_if_window_focused() {
+        let (inbox, toast) = agent_finish_notify(
+            true, true, true, true, true, true, true, false, true,
+        );
+        assert!(inbox);
+        assert!(toast, "inactive tab may toast while the window is focused");
+    }
+
+    #[test]
+    fn agent_finish_skips_toast_on_active_focused_tab() {
+        let (_, toast) = agent_finish_notify(
+            true, true, true, true, true, true, true, true, true,
+        );
+        assert!(!toast);
+    }
 
     #[test]
     fn an_idle_shell_waits_and_only_a_running_child_works() {
