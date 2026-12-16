@@ -1,15 +1,30 @@
 //! Settings controls: black fill, 1 px #262626, #181818 only for hover or selected.
 
 use crate::ui_theme::{self, Icon, BORDER, NEEDS, SURFACE_2, TEXT, TEXT_MUTED};
-use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Margin, Rect,
+    Response, RichText, Sense, Stroke, Ui, Vec2,
+};
 
 pub(crate) const CTRL_H: f32 = 28.0;
 /// Shared settings search field height (~28 px).
 pub(crate) const SEARCH_H: f32 = CTRL_H;
+/// Cap for Keyboard "Search shortcuts" so it does not span the content column.
+pub(crate) const SEARCH_MAX_W: f32 = 360.0;
 const ROW_PAD_V: f32 = 10.0;
 const RADIUS: u8 = 8;
 /// Corner radius for settings search pills (matches other controls).
 pub(crate) const SEARCH_RADIUS: u8 = RADIUS;
+
+#[inline]
+pub fn settings_search_id() -> egui::Id {
+    egui::Id::unique("ankar_settings_search")
+}
+
+#[inline]
+pub fn shortcuts_search_id() -> egui::Id {
+    egui::Id::unique("ankar_shortcuts_search")
+}
 const TOGGLE_W: f32 = 36.0;
 const TOGGLE_H: f32 = 20.0;
 const TOGGLE_KNOB_R: f32 = 6.0;
@@ -548,7 +563,7 @@ pub fn danger_text(ui: &mut Ui, label: &str) -> Response {
 }
 
 pub fn search_pill(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
-    search_pill_tail(ui, text, hint, "")
+    search_pill_sized(ui, text, hint, "", settings_search_id(), ui.available_width())
 }
 
 /// How much width the trailing count may use without clipping `hint`.
@@ -578,31 +593,60 @@ pub(crate) fn search_pill_tail_width(ui: &Ui, field_w: f32, hint: &str, tail: &s
 }
 
 pub fn search_pill_tail(ui: &mut Ui, text: &mut String, hint: &str, tail: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SEARCH_H), Sense::hover());
+    let w = ui.available_width().min(SEARCH_MAX_W);
+    search_pill_sized(ui, text, hint, tail, shortcuts_search_id(), w)
+}
+
+fn search_pill_sized(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    tail: &str,
+    edit_id: egui::Id,
+    width: f32,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, SEARCH_H), Sense::click());
     outline(ui, rect, SEARCH_RADIUS);
     let ig = icon_galley(ui, Icon::Search, 14.0, TEXT_MUTED);
-    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5),
+        ig,
+        TEXT_MUTED,
+    );
     let tail_w = search_pill_tail_width(ui, rect.width(), hint, tail);
     if tail_w > 0.0 {
-        let g = ui.painter().layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
-        ui.painter().galley(egui::pos2(rect.right() - 10.0 - g.size().x, rect.center().y - g.size().y * 0.5), g, TEXT_MUTED);
+        let g = ui
+            .painter()
+            .layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
+        ui.painter().galley(
+            egui::pos2(rect.right() - 10.0 - g.size().x, rect.center().y - g.size().y * 0.5),
+            g,
+            TEXT_MUTED,
+        );
     }
     let edit = Rect::from_min_max(
-        egui::pos2(rect.left() + 28.0, rect.center().y - 10.0),
-        egui::pos2(rect.right() - 8.0 - tail_w, rect.center().y + 10.0),
+        egui::pos2(rect.left() + 28.0, rect.top()),
+        egui::pos2(rect.right() - 8.0 - tail_w, rect.bottom()),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
+            .id_salt(edit_id.with("edit_ui"))
             .max_rect(edit)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            .layout(egui::Layout::left_to_right(Align::Center)),
     );
-    child.add(
+    let edit_resp = child.add(
         egui::TextEdit::singleline(text)
+            .id(edit_id)
             .hint_text(RichText::new(hint).color(TEXT_MUTED))
-            .frame(egui::Frame::NONE)
+            .frame(Frame::NONE)
+            .margin(Margin::ZERO)
+            .align(Align2::LEFT_CENTER)
             .desired_width(edit.width()),
     );
-    resp
+    if resp.clicked() && !edit_resp.has_focus() {
+        edit_resp.request_focus();
+    }
+    edit_resp
 }
 
 #[cfg(test)]

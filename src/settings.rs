@@ -258,8 +258,15 @@ impl SettingsModal {
         {
             self.focused = rect.contains(p);
         }
+        // Hold pane focus for Esc, but never steal from TextEdit / other widgets.
         if self.focused {
-            ui.memory_mut(|m| m.request_focus(id));
+            let steal = ui.memory(|m| match m.focused() {
+                None => true,
+                Some(f) => f == id,
+            });
+            if steal {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         }
         ui.painter().rect_filled(rect, CornerRadius::ZERO, BG);
         let catalog = catalog(config.language);

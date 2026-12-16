@@ -452,6 +452,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** Overlapping inbox text; `row` / `inbox_row_height` in `inbox.rs`.
 
+## 2026-12-15 — Settings search box would not accept typing
+
+**Symptom:** Clicking "Search settings" (or Search shortcuts) did not let you type; text sat high in the outline.
+
+**Cause:** `draw_pane` called `request_focus` on the settings pane id every frame while `self.focused`, stealing focus from TextEdit. Search pills also lacked a stable id, zero margin, and full-height vertical align.
+
+**Fix:** Only take pane focus when nothing else is focused (or the pane already has it). Search pills use stable ids, `Margin::ZERO` + `LEFT_CENTER`, click-to-focus; shortcuts width capped at 360.
+
+**If it comes back:** Settings search ignores keys; `draw_pane` focus gate in `settings.rs`; `search_pill_sized` in `settings_controls.rs`.
+
 ## 2026-12-15 — Project-tree session rows showed no name
 
 **Symptom:** Under an expanded project, session rows showed only the status dot and age; the title was blank.
