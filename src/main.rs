@@ -506,6 +506,7 @@ fn finish_path(result: Result<(), String>) -> ! {
 }
 
 fn main() -> anyhow::Result<()> {
+    notify::register_app_id();
     let cli = parse_cli(std::env::args_os().skip(1));
     let (window_override, raw_dir, shot, demo_tabs) = match cli {
         Cli::Version => print_and_exit(&version_text()),

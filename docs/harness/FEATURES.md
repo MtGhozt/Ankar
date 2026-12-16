@@ -202,7 +202,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Working terminal pane sits in a rounded `#000`
   frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (IDLE /
   WAITING / WORKING / EXITED; red for Waiting only).   Notifications inbox: agent working→waiting always records a row (when notify-waiting is on);
-  Windows toast still needs long-job + notifications + unfocused or inactive tab. Rows: status
+  Windows toast still needs long-job + notifications + unfocused or inactive tab; toasts use the
+  registered AUMID `MtGhozt.Ankar` (installer registers DisplayName/IconUri; dev runs fall back). Rows: status
   dot + dim state + relative age, then message, then tab name (no dot-matrix); hover `#181818`,
   click focuses the tab and marks read.
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).

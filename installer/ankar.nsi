@@ -88,6 +88,7 @@ Section "$(ANKAR_SEC_CORE)" SecCore
   SetOutPath "$INSTDIR"
   File "..\target\release\ankar.exe"
   File "..\target\release\conpty.dll"
+  File "..\assets\ankar.ico"
 
   SetOutPath "$INSTDIR\x64"
   File "..\target\release\x64\OpenConsole.exe"
@@ -104,6 +105,10 @@ Section "$(ANKAR_SEC_CORE)" SecCore
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "NoRepair" 1
 
   CreateShortCut "$SMPROGRAMS\Ankar.lnk" "$INSTDIR\ankar.exe" "" "$INSTDIR\ankar.exe" 0
+
+  ; Same AUMID that src/notify.rs registers: Windows shows "Ankar" and this icon on toasts.
+  WriteRegStr HKCU "Software\Classes\AppUserModelId\MtGhozt.Ankar" "DisplayName" "Ankar"
+  WriteRegStr HKCU "Software\Classes\AppUserModelId\MtGhozt.Ankar" "IconUri" "$INSTDIR\ankar.ico"
 SectionEnd
 
 Section "$(ANKAR_SEC_PATH)" SecPath
@@ -161,7 +166,9 @@ Section "Uninstall"
   Delete "$INSTDIR\x64\OpenConsole.exe"
   RMDir "$INSTDIR\x64"
   Delete "$INSTDIR\ankar.exe"
+  Delete "$INSTDIR\ankar.ico"
   Delete "$INSTDIR\conpty.dll"
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\MtGhozt.Ankar"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 

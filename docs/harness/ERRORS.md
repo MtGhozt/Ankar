@@ -501,3 +501,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `row_shown_selected` hides the row fill while "Open here" is hovered (state from the previous frame). The selection itself is kept, so Enter still opens that folder.
 
 **If it comes back:** Two lit rows in the picker; `row` and `session_open_here` in `dir_picker.rs`; test `selected_row_hides_while_the_pointer_is_on_open_here`.
+
+## 2026-12-16 — Windows toast showed "Windows PowerShell"
+
+**Symptom:** Agent-finished toasts appeared, but the sender was labeled "Windows PowerShell" with the PowerShell icon.
+
+**Cause:** `notify-rust` falls back to PowerShell's `POWERSHELL_APP_ID` when no `app_id` is set, and Ankar never registered its own AUMID with Windows.
+
+**Fix:** `notify::APP_ID` ("MtGhozt.Ankar") is set on the process at startup via `SetCurrentProcessExplicitAppUserModelID`, passed to the toast as `app_id`, and registered by the installer under `HKCU\Software\Classes\AppUserModelId` with DisplayName/IconUri. Unregistered dev runs fall back to the default host.
+
+**If it comes back:** Toast still says PowerShell; `notify.rs` `APP_ID` / `register_app_id`, installer `AppUserModelId` key; test `aumid_is_wired_everywhere`.
