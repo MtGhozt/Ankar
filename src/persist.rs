@@ -12,6 +12,9 @@ pub struct SavedWorkspace {
     pub active_tab: usize,
     pub tabs: Vec<SavedTab>,
     pub archived: Vec<ArchivedSession>,
+    /// Sidebar project groups (`sidebar::project_group_key`) that stay expanded.
+    #[serde(default)]
+    pub expanded_projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -89,7 +92,11 @@ pub struct ArchivedSession {
     pub args: Vec<String>,
 }
 
-pub fn save_workspace(ws: &Workspace, archived: &[ArchivedSession]) -> anyhow::Result<()> {
+pub fn save_workspace(
+    ws: &Workspace,
+    archived: &[ArchivedSession],
+    expanded_projects: &[String],
+) -> anyhow::Result<()> {
     let path = crate::config::Config::sessions_path()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -98,6 +105,7 @@ pub fn save_workspace(ws: &Workspace, archived: &[ArchivedSession]) -> anyhow::R
         active_tab: ws.active_tab,
         tabs: ws.tabs.iter().map(tab_to_saved).collect(),
         archived: archived.to_vec(),
+        expanded_projects: expanded_projects.to_vec(),
     };
     let text = serde_json::to_string_pretty(&saved)?;
     atomic_write(&path, &text)?;
@@ -130,6 +138,7 @@ pub type LoadedWorkspace = (
     u64,
     bool,
     Vec<DeferredSpawn>,
+    Vec<String>,
 );
 
 /// A saved pane whose console starts after the first frame, off the UI thread.
@@ -179,7 +188,7 @@ pub fn load_workspace(
 ) -> anyhow::Result<LoadedWorkspace> {
     let path = crate::config::Config::sessions_path()?;
     if !path.exists() {
-        return Ok((Vec::new(), 0, Vec::new(), 1, false, Vec::new()));
+        return Ok((Vec::new(), 0, Vec::new(), 1, false, Vec::new(), Vec::new()));
     }
     let text = fs::read_to_string(&path)?;
     let saved: SavedWorkspace = match serde_json::from_str(&text) {
@@ -192,11 +201,20 @@ pub fn load_workspace(
             } else {
                 log::warn!("broken sessions copied to {}", bad.display());
             }
-            return Ok((Vec::new(), 0, Vec::new(), 1, true, Vec::new()));
+            return Ok((Vec::new(), 0, Vec::new(), 1, true, Vec::new(), Vec::new()));
         }
     };
+    let expanded_projects = saved.expanded_projects.clone();
     if !restore_sessions {
-        return Ok((Vec::new(), 0, saved.archived, 1, false, Vec::new()));
+        return Ok((
+            Vec::new(),
+            0,
+            saved.archived,
+            1,
+            false,
+            Vec::new(),
+            expanded_projects,
+        ));
     }
     let mut next_id = 1u64;
     let built: Vec<_> = saved
@@ -225,7 +243,15 @@ pub fn load_workspace(
         }
         tabs.push(tab);
     }
-    Ok((tabs, active, saved.archived, next_id, false, deferred))
+    Ok((
+        tabs,
+        active,
+        saved.archived,
+        next_id,
+        false,
+        deferred,
+        expanded_projects,
+    ))
 }
 
 fn tab_to_saved(tab: &Tab) -> SavedTab {
@@ -717,9 +743,11 @@ mod tests {
             active_tab: 0,
             tabs: vec![tab_to_saved(&tab)],
             archived: Vec::new(),
+            expanded_projects: vec!["Ankar".into()],
         };
         let json = serde_json::to_string(&saved).unwrap();
         let back: SavedWorkspace = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.expanded_projects, vec!["Ankar"]);
         let st = &back.tabs[0];
         let mut next_id = 1u64;
         let mut panes = Vec::new();
@@ -785,6 +813,7 @@ mod tests {
             active_tab: 0,
             tabs: vec![saved],
             archived: vec![],
+            expanded_projects: vec![],
         };
         let json = serde_json::to_string(&ws).unwrap();
         let back: SavedWorkspace = serde_json::from_str(&json).unwrap();
@@ -820,6 +849,7 @@ mod tests {
             "archived": []
         }"#;
         let saved: SavedWorkspace = serde_json::from_str(old).expect("old sessions.json");
+        assert!(saved.expanded_projects.is_empty());
         assert_eq!(saved.tabs.len(), 1);
         let mut next = 1u64;
         let (tab, _) = restore_tab(&saved.tabs[0], &[], &mut next);
@@ -829,6 +859,7 @@ mod tests {
             active_tab: 0,
             tabs: vec![tab_to_saved(&tab)],
             archived: vec![],
+            expanded_projects: vec![],
         };
         assert_eq!(round.tabs.len(), 1);
         let json = serde_json::to_string(&round).unwrap();

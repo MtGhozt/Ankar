@@ -112,6 +112,10 @@ pub struct ScreenshotJob {
     pub sidebar_files: bool,
     /// Settings rows vertical scroll offset (px). 0 = top.
     pub scroll_y: f32,
+    /// Dev screenshot: expand all project groups in the Sessions sidebar.
+    pub sidebar_projects_expanded: bool,
+    /// Dev screenshot: force hover chrome on the first project row.
+    pub shot_hover_project_row: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,7 +195,7 @@ impl AnkarApp {
             )
         });
         let demo_hold = shot.is_none() && demo_tabs > 0;
-        let (mut workspace, archived, deferred_spawns, had_saved_tabs) = Workspace::new(
+        let (mut workspace, archived, deferred_spawns, had_saved_tabs, expanded_projects) = Workspace::new(
             &cc.egui_ctx,
             config.scrollback_lines,
             term_spawn,
@@ -232,6 +236,8 @@ impl AnkarApp {
         let mut show_profile_menu = false;
         let mut shot_force_session_menu = false;
         let mut shot_open_stats = false;
+        let mut shot_sidebar_projects_expanded = false;
+        let mut shot_hover_project_row = false;
         let mut sidebar_view = match config.sidebar_default_view {
             crate::config::SidebarDefaultView::Files => crate::sidebar::SidebarView::Files,
             crate::config::SidebarDefaultView::Sessions => crate::sidebar::SidebarView::Sessions,
@@ -268,6 +274,8 @@ impl AnkarApp {
             if job.scroll_y > 0.0 {
                 settings.shot_scroll_y = job.scroll_y;
             }
+            shot_sidebar_projects_expanded = job.sidebar_projects_expanded;
+            shot_hover_project_row = job.shot_hover_project_row;
             if job.demo_tabs > workspace.tabs.len() as u8 {
                 let want = job.demo_tabs as usize;
                 let profile = workspace.profile_by_id(&config.default_shell);
@@ -299,6 +307,16 @@ impl AnkarApp {
         if shot_open_stats {
             stats.open = true;
         }
+        let mut sidebar_expanded_projects = expanded_projects;
+        if shot_sidebar_projects_expanded {
+            let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            for tab in workspace.tabs.iter() {
+                if !tab.pinned {
+                    keys.insert(sidebar::project_group_key(&tab.project_key));
+                }
+            }
+            sidebar_expanded_projects = keys.into_iter().collect();
+        }
         Ok(Self {
             workspace,
             config,
@@ -306,9 +324,11 @@ impl AnkarApp {
             sidebar: {
                 let mut s = SidebarState::default();
                 s.archived = archived;
+                s.expanded_projects = sidebar_expanded_projects;
                 s.show = show_sidebar;
                 s.set_view_silent(sidebar_view);
                 s.shot_force_session_menu = shot_force_session_menu;
+                s.shot_hover_project_row = shot_hover_project_row;
                 s
             },
             show_profile_menu,
@@ -864,7 +884,11 @@ impl eframe::App for AnkarApp {
             && self.shot.is_none()
             && self.workspace.last_autosave.elapsed() >= Duration::from_secs(30)
         {
-            if let Err(e) = persist::save_workspace(&self.workspace, &self.sidebar.archived) {
+            if let Err(e) = persist::save_workspace(
+                &self.workspace,
+                &self.sidebar.archived,
+                &self.sidebar.expanded_projects,
+            ) {
                 log::warn!("autosave failed: {e}");
             } else {
                 self.workspace.dirty = false;
@@ -1621,7 +1645,11 @@ impl eframe::App for AnkarApp {
             store.flush_sync();
         }
         if self.workspace.should_persist() {
-            let _ = persist::save_workspace(&self.workspace, &self.sidebar.archived);
+            let _ = persist::save_workspace(
+                &self.workspace,
+                &self.sidebar.archived,
+                &self.sidebar.expanded_projects,
+            );
         }
         if !self.config_load_failed {
             let _ = self.config.save();
@@ -2099,7 +2127,11 @@ fn handle_shortcuts(
                 }
                 Action::NewTabMenu => *show_menu = !*show_menu,
                 Action::SaveWorkspace => {
-                    if let Err(e) = persist::save_workspace(workspace, &sidebar.archived) {
+                    if let Err(e) = persist::save_workspace(
+                        workspace,
+                        &sidebar.archived,
+                        &sidebar.expanded_projects,
+                    ) {
                         log::warn!("manual save failed: {e}");
                     } else {
                         workspace.dirty = false;

@@ -105,7 +105,7 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 | File | Writer | Notes |
 |---|---|---|
 | `%APPDATA%\ankar\config.toml` (release) or `%APPDATA%\Ankar-dev\config.toml` (debug); override with `ANKAR_CONFIG_DIR` | `Config::save` | temp file then rename; parse error keeps the file. `[shortcuts]` is only overridden chords (`shortcuts.rs` keymap); `ctrl_tab_behavior` is `next_previous` or `most_recent` |
-| same folder `sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit; Home is not stored |
+| same folder `sessions.json` | `persist::save_workspace` | autosave every 30 s when dirty, on exit; Home is not stored; `expanded_projects` holds open sidebar project groups (`project_group_key`) |
 | same folder `window.json` | `persist::save_window` | outer position and inner size in physical pixels, scale, maximized; written on exit |
 | same folder `ankar-log.txt` | `logging::init` | renames the prior run to `ankar-log.prev.txt`; panic hook; RUST_LOG else `log_level` |
 | same folder `update.json` | `update` | last GitHub check (unix time) and the version hidden by Later |

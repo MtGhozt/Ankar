@@ -73,6 +73,8 @@ enum Cli {
         demo_tabs: u8,
         sidebar_files: bool,
         scroll_y: f32,
+        sidebar_projects_expanded: bool,
+        shot_hover_project_row: bool,
     },
     /// Hidden installer helpers. Not listed in `--help`.
     PathAdd(String),
@@ -97,6 +99,8 @@ where
     let mut shot_demo_tabs: Option<u8> = None;
     let mut shot_sidebar_files = false;
     let mut shot_scroll_y = 0.0_f32;
+    let mut shot_sidebar_projects_expanded = false;
+    let mut shot_hover_project_row = false;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let arg = arg.as_ref();
@@ -193,6 +197,21 @@ where
             shot_demo_tabs = Some(n);
             continue;
         }
+        if arg == "--sidebar-projects" {
+            let Some(val) = iter.next() else {
+                return Cli::Fail("--sidebar-projects is expanded or collapsed");
+            };
+            shot_sidebar_projects_expanded = match val.as_ref().to_string_lossy().as_ref() {
+                "expanded" => true,
+                "collapsed" => false,
+                _ => return Cli::Fail("--sidebar-projects is expanded or collapsed"),
+            };
+            continue;
+        }
+        if arg == "--sidebar-hover-project" {
+            shot_hover_project_row = true;
+            continue;
+        }
         if arg == "--scroll" {
             let Some(val) = iter.next() else {
                 return Cli::Fail("--scroll needs a pixel offset");
@@ -280,6 +299,8 @@ where
             demo_tabs: shot_demo_tabs.unwrap_or(1),
             sidebar_files: shot_sidebar_files,
             scroll_y: shot_scroll_y,
+            sidebar_projects_expanded: shot_sidebar_projects_expanded,
+            shot_hover_project_row: shot_hover_project_row,
         };
     }
     Cli::Run {
@@ -510,6 +531,8 @@ fn main() -> anyhow::Result<()> {
             demo_tabs,
             sidebar_files,
             scroll_y,
+            sidebar_projects_expanded,
+            shot_hover_project_row,
         } => (
             Some(size),
             None,
@@ -522,6 +545,8 @@ fn main() -> anyhow::Result<()> {
                 demo_tabs,
                 sidebar_files,
                 scroll_y,
+                sidebar_projects_expanded,
+                shot_hover_project_row,
             }),
             0,
         ),
@@ -647,6 +672,7 @@ mod tests {
                 demo_tabs,
                 sidebar_files,
                 scroll_y,
+                ..
             } => {
                 assert_eq!(out, PathBuf::from("docs/harness/shots/home.png"));
                 assert_eq!(page, "settings/keyboard");

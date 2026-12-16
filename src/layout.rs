@@ -196,12 +196,13 @@ impl Workspace {
         Vec<crate::persist::ArchivedSession>,
         Vec<crate::persist::DeferredSpawn>,
         bool,
+        Vec<String>,
     )> {
         let profiles = crate::shell::list_profiles();
-        let (tabs, active_tab, archived, next_id, corrupt, deferred) =
+        let (tabs, active_tab, archived, next_id, corrupt, deferred, expanded_projects) =
             crate::persist::load_workspace(ctx, &profiles, &term_spawn, restore_sessions).unwrap_or_else(|e| {
                 log::warn!("session restore failed: {e}");
-                (Vec::new(), 0, Vec::new(), 1, false, Vec::new())
+                (Vec::new(), 0, Vec::new(), 1, false, Vec::new(), Vec::new())
             });
         let had_saved_tabs = !tabs.is_empty();
         let mut ws = Self {
@@ -227,7 +228,7 @@ impl Workspace {
                 ws.dirty = false;
             }
         }
-        Ok((ws, archived, deferred, had_saved_tabs))
+        Ok((ws, archived, deferred, had_saved_tabs, expanded_projects))
     }
 
     /// A console that finished spawning off the UI thread. A tab or pane the user already

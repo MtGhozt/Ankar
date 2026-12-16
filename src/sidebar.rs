@@ -13,7 +13,7 @@ use egui::{
     Sense, Stroke, Ui, Vec2,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Stable focus id for the sidebar search field.
@@ -94,6 +94,9 @@ const FILTER_H: f32 = 28.0;
 const ARCHIVED_EMPTY_H: f32 = 22.0;
 /// Project group row (UI font, not dot-matrix).
 const GROUP_H: f32 = 22.0;
+const PROJECT_ROW_H: f32 = 28.0;
+/// Nested session rows under an expanded project.
+const PROJECT_TREE_INDENT: f32 = 16.0;
 /// Gap between filter pills. [`fit_pills`] uses the same value.
 const PILL_GAP: f32 = 6.0;
 const SWITCH_H: f32 = 26.0;
@@ -491,6 +494,10 @@ pub struct SidebarState {
     pub new_session_picker: DirPicker,
     /// Dev screenshot: force the active session row context menu open.
     pub shot_force_session_menu: bool,
+    /// `project_group_key` values with an expanded tree body.
+    pub expanded_projects: Vec<String>,
+    /// Dev screenshot: paint hover chrome on the first project row.
+    pub shot_hover_project_row: bool,
     /// Title word currently settled. Differs from [`SidebarView`] only during the fade.
     title_from: SidebarView,
     title_fade_at: Option<Instant>,
@@ -515,6 +522,8 @@ impl Default for SidebarState {
             cached_now: Instant::now(),
             new_session_picker: DirPicker::default(),
             shot_force_session_menu: false,
+            expanded_projects: Vec::new(),
+            shot_hover_project_row: false,
             title_from: SidebarView::Sessions,
             title_fade_at: None,
         }
@@ -585,6 +594,7 @@ pub fn draw(
     let mut restore = None;
     let mut forget = None;
     let mut start_rename: Option<usize> = None;
+    let mut new_terminal_in_project: Option<PathBuf> = None;
 
     let (title_rect, _) =
         ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), title_row_h()), Sense::hover());
@@ -918,6 +928,8 @@ pub fn draw(
                             &mut toggle_pin_session,
                             &mut start_rename,
                             force_menu,
+                            0.0,
+                            false,
                         );
                     }
                 }
@@ -934,35 +946,52 @@ pub fn draw(
                 });
 
                 let flat = !config.group_sessions_by_project;
-                for key in keys {
-                    let indices = groups.get(&key).cloned().unwrap_or_default();
+                if !flat && !keys.is_empty() {
+                    let mut add_folder = false;
+                    draw_projects_section_header(ui, config.language, &mut add_folder);
+                    if add_folder {
+                        toggle_session_folder_picker = true;
+                    }
+                }
+                for (proj_i, key) in keys.iter().enumerate() {
+                    let indices = groups.get(key).cloned().unwrap_or_default();
                     let display = key.clone();
-                    let mut collapsed = config.collapsed_groups.iter().any(|g| g == &key);
-                    let open_id = ui.scope_id().with(("group_open", &key));
+                    let expanded = sidebar.expanded_projects.iter().any(|g| g == key);
+                    let open_id = ui.scope_id().with(("group_open", key));
                     let mut openness = if flat {
                         1.0
                     } else {
-                        open_amount(ui, open_id, !collapsed)
+                        open_amount(ui, open_id, expanded)
                     };
                     if !flat {
                         let key_toggle = key.clone();
                         let mut toggled = false;
-                        draw_group_header(ui, &display, openness, true, || {
-                            toggled = true;
-                            if let Some(pos) = config.collapsed_groups.iter().position(|g| g == &key_toggle) {
-                                config.collapsed_groups.remove(pos);
-                                collapsed = false;
-                            } else {
-                                config.collapsed_groups.push(key_toggle.clone());
-                                collapsed = true;
+                        let mut spawn_here = false;
+                        let force_hover =
+                            sidebar.shot_hover_project_row && proj_i == 0 && keys.first() == Some(key);
+                        draw_project_row(
+                            ui,
+                            config.language,
+                            &display,
+                            expanded,
+                            openness,
+                            force_hover,
+                            &mut toggled,
+                            &mut spawn_here,
+                        );
+                        if spawn_here {
+                            if let Some(cwd) = project_cwd(workspace, &indices) {
+                                new_terminal_in_project = Some(cwd);
                             }
-                            if allow_config_save {
-                                let _ = config.save();
-                            }
-                        });
+                        }
                         if toggled {
+                            set_project_expanded(sidebar, workspace, &key_toggle, !expanded);
                             ui.ctx().request_repaint();
-                            openness = open_amount(ui, open_id, !collapsed);
+                            openness = open_amount(
+                                ui,
+                                open_id,
+                                sidebar.expanded_projects.iter().any(|g| g == key),
+                            );
                         }
                     }
                     let mut ordered = indices;
@@ -984,6 +1013,8 @@ pub fn draw(
                                 &mut toggle_pin_session,
                                 &mut start_rename,
                                 force_menu,
+                                if flat { 0.0 } else { PROJECT_TREE_INDENT },
+                                !flat,
                             );
                         }
                     };
@@ -993,7 +1024,7 @@ pub fn draw(
                     } else if show > 0.001 && !ordered.is_empty() {
                         let h = (ordered.len() as f32 * ROW_H * show).max(1.0);
                         egui::ScrollArea::vertical()
-                            .id_salt(("group_body", &key))
+                            .id_salt(("group_body", key))
                             .max_height(h)
                             .auto_shrink([false, true])
                             .scroll_source(egui::containers::scroll_area::ScrollSource::NONE)
@@ -1202,6 +1233,10 @@ pub fn draw(
     if new_session {
         let profile = workspace.profile_by_id(&config.default_shell);
         workspace.new_session(ui.ctx(), &profile, config);
+    }
+    if let Some(cwd) = new_terminal_in_project {
+        let profile = workspace.profile_by_id(&config.default_shell);
+        workspace.new_session_in(ui.ctx(), cwd, &profile);
     }
     if toggle_session_folder_picker {
         sidebar.new_session_picker.toggle_new_session();
@@ -1428,7 +1463,7 @@ fn matches_filter(status: SessionStatus, filter: SessionFilter) -> bool {
 
 /// Sidebar group of a session: the last folder of its project path (git root, else cwd);
 /// a drive root is its drive (`C:\` -> `C:`).
-fn project_group_key(project_key: &str) -> String {
+pub(crate) fn project_group_key(project_key: &str) -> String {
     if project_key.is_empty() || project_key == "(no project)" {
         return "C:".into();
     }
@@ -1803,6 +1838,143 @@ fn draw_archived_row(
     }
     let _ = resp;
 }
+fn set_project_expanded(
+    sidebar: &mut SidebarState,
+    workspace: &mut Workspace,
+    key: &str,
+    expanded: bool,
+) {
+    if expanded {
+        if !sidebar.expanded_projects.iter().any(|g| g == key) {
+            sidebar.expanded_projects.push(key.to_string());
+        }
+    } else {
+        sidebar.expanded_projects.retain(|g| g != key);
+    }
+    workspace.mark_dirty();
+}
+
+fn project_cwd(workspace: &Workspace, indices: &[usize]) -> Option<PathBuf> {
+    indices.iter().find_map(|&i| {
+        let tab = workspace.tabs.get(i)?;
+        tab.cwd.clone().or_else(|| {
+            let pk = tab.project_key.as_str();
+            if pk != "(no project)" && !pk.is_empty() {
+                Some(PathBuf::from(pk))
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn draw_projects_section_header(
+    ui: &mut Ui,
+    lang: crate::i18n::Language,
+    add_folder: &mut bool,
+) {
+    let row = ui.available_rect_before_wrap();
+    let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(row.width(), GROUP_H), Sense::hover());
+    let painter = ui.painter();
+    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let y = hdr_rect.center().y;
+    let x = hdr_rect.left() + ui_theme::CHROME_INSET;
+    let title = t(lang, Key::Projects).to_uppercase();
+    let plus_r = Rect::from_center_size(
+        egui::pos2(hdr_rect.right() - ui_theme::CHROME_INSET - 7.0, y),
+        Vec2::splat(18.0),
+    );
+    let max_w = (plus_r.left() - 6.0 - x).max(0.0);
+    let shown = ellipsize(ui, &title, font.clone(), max_w);
+    painter.text(
+        egui::pos2(x, y),
+        Align2::LEFT_CENTER,
+        shown,
+        font,
+        ui_theme::TEXT_MUTED,
+    );
+    let plus = ui
+        .interact(
+            plus_r,
+            ui.scope_id().with("projects_add_folder"),
+            Sense::click(),
+        )
+        .on_hover_text(t(lang, Key::NewSessionInFolder));
+    paint_plus(painter, plus_r.center(), ui_theme::TEXT_MUTED);
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &plus);
+    if plus.clicked() {
+        *add_folder = true;
+    }
+}
+
+fn draw_project_row(
+    ui: &mut Ui,
+    lang: crate::i18n::Language,
+    name: &str,
+    _expanded: bool,
+    open_t: f32,
+    force_hover: bool,
+    toggled: &mut bool,
+    spawn_here: &mut bool,
+) {
+    let row = ui.available_rect_before_wrap();
+    let (row_rect, resp) =
+        ui.allocate_exact_size(Vec2::new(row.width(), PROJECT_ROW_H), Sense::click());
+    let row_hovered = force_hover || ui.rect_contains_pointer(row_rect);
+    let painter = ui.painter();
+    let y = row_rect.center().y;
+    let mut x = row_rect.left() + ui_theme::CHROME_INSET;
+    let icon_font = FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into()));
+    let slot = 14.0;
+    if row_hovered {
+        paint_chevron(
+            painter,
+            egui::pos2(x + slot * 0.5, y),
+            open_t,
+            ui_theme::TEXT_MUTED,
+        );
+    } else {
+        painter.text(
+            egui::pos2(x + slot * 0.5, y),
+            Align2::CENTER_CENTER,
+            Icon::Folder.codepoint().to_string(),
+            icon_font,
+            ui_theme::TEXT_MUTED,
+        );
+    }
+    x += slot + 6.0;
+    let plus_r = Rect::from_center_size(
+        egui::pos2(row_rect.right() - ui_theme::CHROME_INSET - 7.0, y),
+        Vec2::splat(18.0),
+    );
+    let name_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let max_w = (plus_r.left() - 6.0 - x).max(0.0);
+    let shown = ellipsize(ui, name, name_font.clone(), max_w);
+    painter.text(
+        egui::pos2(x, y),
+        Align2::LEFT_CENTER,
+        shown,
+        name_font,
+        ui_theme::TEXT,
+    );
+    let plus = ui
+        .interact(
+            plus_r,
+            ui.scope_id().with(("proj_plus", name)),
+            Sense::click(),
+        )
+        .on_hover_text(t(lang, Key::NewSession));
+    if row_hovered {
+        paint_plus(painter, plus_r.center(), ui_theme::TEXT_MUTED);
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &plus);
+    }
+    if plus.clicked() {
+        *spawn_here = true;
+    } else if resp.clicked() {
+        *toggled = true;
+    }
+}
+
 fn draw_group_header(
     ui: &mut Ui,
     name: &str,
@@ -1949,7 +2121,7 @@ pub(crate) fn run_session_menu(
             }
             workspace.focus_home_if_no_tabs();
             workspace.mark_dirty();
-            let _ = persist::save_workspace(workspace, &sidebar.archived);
+            let _ = persist::save_workspace(workspace, &sidebar.archived, &sidebar.expanded_projects);
             workspace.dirty = false;
             workspace.skip_save_until_dirty = false;
             ctx.request_repaint();
@@ -2042,14 +2214,21 @@ fn draw_session_row(
     toggle_pin: &mut Option<usize>,
     start_rename: &mut Option<usize>,
     force_menu: bool,
+    tree_indent: f32,
+    tree_row: bool,
 ) {
     let Some(tab) = workspace.tabs.get(idx) else {
         return;
     };
     let selected = idx == workspace.active_tab;
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual(tab, config);
-    let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, LOGO_PX));
+    let logo_tex = if tree_row {
+        None
+    } else {
+        logo_key.and_then(|k| logos.get(ui.ctx(), k, LOGO_PX))
+    };
     let sub = row_subtitle(tab, config.language, now);
+    let age = relative_time(now.saturating_duration_since(tab.status_changed_at));
 
     let full = ui.available_rect_before_wrap();
     // Stable id: auto ids shift when a row above adds a hover widget, so the
@@ -2065,18 +2244,35 @@ fn draw_session_row(
 
     let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let age_font = sub_font.clone();
     let l = row_layout(row_rect);
     // Hover puts pin + archive where the status glyph sits, on the same centre line.
     let archive_x = l.status_center.x;
     let pin_x = archive_x - ACTION_HALF - STATUS_GAP - ACTION_HALF;
+    let indent = SHELL_PAD + tree_indent;
+    let status_center = if tree_row {
+        egui::pos2(row_rect.left() + indent + STATUS_HALF, l.icon_y)
+    } else {
+        l.status_center
+    };
     let glyph_rect = Rect::from_center_size(
-        egui::pos2(row_rect.left() + SHELL_PAD + LOGO_PX * 0.5, l.icon_y),
+        egui::pos2(row_rect.left() + indent + LOGO_PX * 0.5, l.icon_y),
         Vec2::splat(LOGO_PX),
     );
-    let (title_y, sub_y) = (l.title_y, l.sub_y);
-    let text_left = row_rect.left() + SHELL_PAD + LOGO_PX + 8.0;
+    let (title_y, sub_y) = if tree_row {
+        (l.icon_y, l.icon_y)
+    } else {
+        (l.title_y, l.sub_y)
+    };
+    let text_left = if tree_row {
+        row_rect.left() + indent + STATUS_HALF * 2.0 + 6.0
+    } else {
+        row_rect.left() + SHELL_PAD + LOGO_PX + 8.0
+    };
     let text_end = if row_hovered {
         pin_x - ACTION_HALF - 4.0
+    } else if tree_row {
+        status_center.x - STATUS_HALF - STATUS_GAP
     } else {
         l.time_right
     };
@@ -2133,7 +2329,11 @@ fn draw_session_row(
             }
         }
 
-        if let Some(tex) = logo_tex.as_ref() {
+        if tree_row {
+            if !row_hovered && config.show_status_glyphs {
+                paint_session_status(ui, status_center, tab.status);
+            }
+        } else if let Some(tex) = logo_tex.as_ref() {
             painter.image(
                 tex.id(),
                 glyph_rect,
@@ -2149,13 +2349,27 @@ fn draw_session_row(
                 agent_color,
             );
         }
-        if !row_hovered && config.show_status_glyphs {
+        if !tree_row && !row_hovered && config.show_status_glyphs {
             paint_session_status(ui, l.status_center, tab.status);
         }
 
         if sidebar.rename_idx != Some(idx) {
-            let pin_reserve = if tab.pinned { 16.0 } else { 0.0 };
-            let title = ellipsize(ui, tab.shown_name(), title_font.clone(), (text_w - pin_reserve).max(0.0));
+            let pin_reserve = if !tree_row && tab.pinned { 16.0 } else { 0.0 };
+            let age_w = if tree_row && !row_hovered {
+                painter
+                    .layout_no_wrap(age.clone(), age_font.clone(), ui_theme::TEXT_MUTED)
+                    .size()
+                    .x
+                    + 4.0
+            } else {
+                0.0
+            };
+            let title = ellipsize(
+                ui,
+                tab.shown_name(),
+                title_font.clone(),
+                (text_w - pin_reserve - age_w).max(0.0),
+            );
             painter.text(
                 egui::pos2(text_left, title_y),
                 Align2::LEFT_CENTER,
@@ -2163,7 +2377,7 @@ fn draw_session_row(
                 title_font.clone(),
                 ui_theme::TEXT,
             );
-            if tab.pinned {
+            if !tree_row && tab.pinned {
                 let tw = painter
                     .layout_no_wrap(title, title_font.clone(), ui_theme::TEXT)
                     .size()
@@ -2176,15 +2390,26 @@ fn draw_session_row(
                     ui_theme::TEXT_MUTED,
                 );
             }
+            if tree_row && !row_hovered {
+                painter.text(
+                    egui::pos2(row_rect.right() - STATUS_INSET, title_y),
+                    Align2::RIGHT_CENTER,
+                    age,
+                    age_font,
+                    ui_theme::TEXT_MUTED,
+                );
+            }
         }
-        let sub_text = ellipsize(ui, &sub, sub_font.clone(), sub_w);
-        painter.text(
-            egui::pos2(text_left, sub_y),
-            Align2::LEFT_CENTER,
-            sub_text,
-            sub_font,
-            ui_theme::TEXT_MUTED,
-        );
+        if !tree_row {
+            let sub_text = ellipsize(ui, &sub, sub_font.clone(), sub_w);
+            painter.text(
+                egui::pos2(text_left, sub_y),
+                Align2::LEFT_CENTER,
+                sub_text,
+                sub_font,
+                ui_theme::TEXT_MUTED,
+            );
+        }
 
         if row_hovered {
             let pin_ic = if tab.pinned {
@@ -2739,6 +2964,7 @@ mod tests {
         let mut ws = empty_workspace();
         ws.tabs.push(sample_tab(7, "Alpha"));
         let mut config = Config::default();
+        sidebar.expanded_projects.push(project_group_key(&ws.tabs[0].project_key));
         sidebar_frame(&ctx, &mut ws, &mut config, &mut sidebar, Vec::new());
         let row_id = egui::Id::unique(("session_row", 7u64));
         let rect = ctx

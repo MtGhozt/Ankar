@@ -120,13 +120,12 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 
 - Below the full-width tab bar: a dot-matrix SESSIONS/FILES title (250 ms dot morph on switch — scatter/fade plus a left→right wave; **Reduced** UI animations keeps the cross-fade; repaint only while it runs), then the Sessions/Files switch. The selected segment background slides (~180 ms). Hide/show slides the column width (~200 ms); the terminal resizes once when the slide ends. Row, pill, and button hover fills fade in over ~100 ms. Sidebar filter row: if every segment fits `label · count` with 6 px gaps, all four show words; otherwise all four are mark + count only. Opening a launcher shows a centered loader (pulsing dots, logo, dim "starting name…") until the PTY prints or 10 s.
 - Width 220..420 px, drag the edge, persisted in config.toml.
-- Sessions: groups named after the project folder (git root else cwd; `C:\` shows `C:`),
-  recomputed when any tab's cwd changes (OSC 7). Pinned group first.
-- Rows: 20 px logo, title (pin after it when pinned), dim subtitle `2m · working`. Status glyph on the right (three dots / red dot / gray dot); hover replaces it with pin and archive, vertically centred. Selected fill `#181818`.
+- Sessions: pinned rows first, then a **Projects** section (dim uppercase label, **+** opens the folder picker). Each project is a folder row (name + icon); hover swaps the icon for a chevron and shows **+** to spawn in that project. Click toggles expand; open groups persist in `sessions.json` (`expanded_projects`, keyed by `project_group_key`). Expanded sessions nest with ~16 px indent: status dot, title, relative age on the right (`5d`). Grouping uses the project folder name (git root else cwd; `C:\` shows `C:`), recomputed when any tab's cwd changes (OSC 7).
+- Pinned rows keep the 20 px logo, title (pin glyph after it when pinned), and dim subtitle `2m · working`; status on the right; hover pin/archive. Nested project rows use the tree layout above; selected fill `#181818`.
   Right-click menu: black chrome, 28 px rows with 14 px icons (rename, pin/unpin, archive, close);
   opens up-left so it does not cover the hover pin/archive icons.
 - New session pill (plus, folder icon and chevron on the right segment), search (Ctrl+Shift+L), and one full-width All/Waiting/Working/Idle control (~28 px, equal segments, label + count centered, selected `#181818` sliding between segments). Waiting has a red dot, Working has three dots. A segment that does not fit drops to its number.
-  Project headers are dim uppercase UI type with a chevron that rotates as the group height eases open or closed. Launcher pills are black with a 1 px border (~18 px logo, 13 px name) and wrap.
+  Launcher pills are black with a 1 px border (~18 px logo, 13 px name) and wrap.
 - Files: opens at the active tab's cwd, re-roots when that tab or its cwd changes, and still
   lets you navigate up. Home (`%USERPROFILE%`) and a current-tab-folder button sit together.
   Browse-only tree, gitignored entries dimmed; selected-row highlight lines up with the indent;
