@@ -125,6 +125,7 @@ pub enum ShotOpenMenu {
     FontPicker,
     Language,
     Stats,
+    Inbox,
 }
 
 impl ShotOpenMenu {
@@ -135,6 +136,7 @@ impl ShotOpenMenu {
             "font-picker" => Some(Self::FontPicker),
             "language" => Some(Self::Language),
             "stats" => Some(Self::Stats),
+            "inbox" => Some(Self::Inbox),
             _ => None,
         }
     }
@@ -236,6 +238,7 @@ impl AnkarApp {
         let mut show_profile_menu = false;
         let mut shot_force_session_menu = false;
         let mut shot_open_stats = false;
+        let mut shot_open_inbox = false;
         let mut shot_sidebar_projects_expanded = false;
         let mut shot_hover_project_row = false;
         let mut sidebar_view = match config.sidebar_default_view {
@@ -268,6 +271,10 @@ impl AnkarApp {
                 Some(ShotOpenMenu::Stats) => {
                     workspace.showing_home = true;
                     shot_open_stats = true;
+                }
+                Some(ShotOpenMenu::Inbox) => {
+                    workspace.showing_home = false;
+                    shot_open_inbox = true;
                 }
                 None => {}
             }
@@ -305,7 +312,26 @@ impl AnkarApp {
         let win_fx_stamp = Some((config.window_opacity, config.window_backdrop));
         let mut stats = StatsPanel::new(ankar_stats.clone());
         if shot_open_stats {
+            // Match StatsPanel::toggle open path so Home keeps the side pane on frame 1.
             stats.open = true;
+            stats.just_opened = true;
+            stats.focused = true;
+            stats.range = crate::stats::StatsRange::Today;
+        }
+        let mut inbox = Inbox::default();
+        if shot_open_inbox {
+            let name = workspace
+                .tabs
+                .get(workspace.active_tab)
+                .map(|t| t.session_name.as_str())
+                .unwrap_or("OpenCode");
+            inbox.push(
+                crate::inbox::Kind::Done,
+                workspace.tabs.get(workspace.active_tab).map(|t| t.id).unwrap_or(1),
+                name,
+                format!("{name} finished working"),
+            );
+            inbox.toggle();
         }
         let mut sidebar_expanded_projects = expanded_projects;
         if shot_sidebar_projects_expanded {
@@ -345,7 +371,7 @@ impl AnkarApp {
             footer: ShellFooter::default(),
             git: GitWatch::default(),
             changes: ChangesPane::default(),
-            inbox: Inbox::default(),
+            inbox,
             window: WindowWatch::default(),
             window_geom,
             #[cfg(windows)]

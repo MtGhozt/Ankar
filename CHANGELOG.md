@@ -2,10 +2,12 @@
 
 ## [Unreleased]
 
-- **Notifications:** inbox rows are status dot + dim state + relative age, then message, then tab name (no overlapping dot-matrix); click marks read.
-- **Agent usage:** each KPI shows a Today figure from local midnight beside the range total.
-- **Settings:** nav and Keyboard search boxes share height, radius, and baseline; rebind hint sits under the shortcuts search.
-- **Sidebar:** Projects tree (folder rows, hover chevron/+, nested sessions); expand state in `sessions.json`.
+- **Sidebar:** nested project-tree session rows show the session name again; selected row is black with a `#262626` outline (not a gray fill).
+- **Agent usage:** range selector starts with **Today** (local midnight); redundant per-KPI Today lines removed.
+- **Settings:** Search settings / Search shortcuts accept typing; icon and text are vertically centered; shortcuts search capped at ~360 px.
+- **Notifications:** agent working→waiting always adds an inbox entry; Windows toast still respects long-job and unfocused/inactive-tab settings.
+- **Notifications layout (55):** inbox rows are status dot + dim state + relative age, then message, then tab name; click marks read.
+- **Sidebar (55):** Projects tree (folder rows, hover chevron/+, nested sessions); expand state in `sessions.json`.
 
 ## 0.2.0 — 2026-12-11
 

@@ -66,26 +66,30 @@ impl Default for StatusTracker {
     }
 }
 
+/// Inputs for a working→waiting notification decision.
+#[derive(Clone, Copy)]
+pub(crate) struct FinishNotify {
+    pub waiting: bool,
+    pub notify_ok: bool,
+    pub long_enough: bool,
+    pub notify_agent_waiting: bool,
+    pub notify_long_job_finished: bool,
+    pub notifications: bool,
+    pub window_focused: bool,
+    pub tab_active: bool,
+    pub notify_only_unfocused: bool,
+}
+
 /// Whether a working→waiting edge should record an inbox row and/or a Windows toast.
-pub(crate) fn agent_finish_notify(
-    waiting: bool,
-    notify_ok: bool,
-    long_enough: bool,
-    notify_agent_waiting: bool,
-    notify_long_job_finished: bool,
-    notifications: bool,
-    window_focused: bool,
-    tab_active: bool,
-    notify_only_unfocused: bool,
-) -> (bool, bool) {
-    if !(notify_ok && waiting && notify_agent_waiting) {
+pub(crate) fn agent_finish_notify(n: FinishNotify) -> (bool, bool) {
+    if !(n.notify_ok && n.waiting && n.notify_agent_waiting) {
         return (false, false);
     }
     let inbox = true;
-    let toast = long_enough
-        && notify_long_job_finished
-        && notifications
-        && toast_should_fire(notify_only_unfocused, window_focused, tab_active);
+    let toast = n.long_enough
+        && n.notify_long_job_finished
+        && n.notifications
+        && toast_should_fire(n.notify_only_unfocused, n.window_focused, n.tab_active);
     (inbox, toast)
 }
 
@@ -168,17 +172,17 @@ impl StatusTracker {
                 let waiting = new_status == SessionStatus::Waiting;
                 let long_enough = since.elapsed() >= long_job;
                 let tab_active = active_id == Some(tab.id);
-                let (push_inbox, push_toast) = agent_finish_notify(
+                let (push_inbox, push_toast) = agent_finish_notify(FinishNotify {
                     waiting,
                     notify_ok,
                     long_enough,
-                    config.notify_agent_waiting,
-                    config.notify_long_job_finished,
-                    config.notifications,
+                    notify_agent_waiting: config.notify_agent_waiting,
+                    notify_long_job_finished: config.notify_long_job_finished,
+                    notifications: config.notifications,
                     window_focused,
                     tab_active,
-                    config.notify_only_unfocused,
-                );
+                    notify_only_unfocused: config.notify_only_unfocused,
+                });
                 if push_inbox {
                     inbox.push(
                         Kind::Done,
@@ -258,29 +262,37 @@ mod tests {
     use super::*;
     use SessionStatus::*;
 
+    fn finish(long_enough: bool, window_focused: bool, tab_active: bool) -> FinishNotify {
+        FinishNotify {
+            waiting: true,
+            notify_ok: true,
+            long_enough,
+            notify_agent_waiting: true,
+            notify_long_job_finished: true,
+            notifications: true,
+            window_focused,
+            tab_active,
+            notify_only_unfocused: true,
+        }
+    }
+
     #[test]
     fn agent_finish_always_records_inbox_even_when_short() {
-        let (inbox, toast) = agent_finish_notify(
-            true, true, false, true, true, true, true, true, true,
-        );
+        let (inbox, toast) = agent_finish_notify(finish(false, true, true));
         assert!(inbox, "popup gets an entry on working→waiting");
         assert!(!toast, "short job skips Windows toast");
     }
 
     #[test]
     fn agent_finish_toast_when_tab_inactive_even_if_window_focused() {
-        let (inbox, toast) = agent_finish_notify(
-            true, true, true, true, true, true, true, false, true,
-        );
+        let (inbox, toast) = agent_finish_notify(finish(true, true, false));
         assert!(inbox);
         assert!(toast, "inactive tab may toast while the window is focused");
     }
 
     #[test]
     fn agent_finish_skips_toast_on_active_focused_tab() {
-        let (_, toast) = agent_finish_notify(
-            true, true, true, true, true, true, true, true, true,
-        );
+        let (_, toast) = agent_finish_notify(finish(true, true, true));
         assert!(!toast);
     }
 

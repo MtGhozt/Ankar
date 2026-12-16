@@ -194,12 +194,16 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Dot-matrix SESSIONS/FILES title, then a Sessions/Files pill (`>_` and file icons) and a round hide toggle. New session is a full-width outline
   pill (plus, chord hint, folder and chevron open the directory picker). Underline search. Filter pills
   All/Waiting/Working/Idle are UI type (label + count; Waiting dot, Working dots), wrap, then count-only when narrow.
-  Dim uppercase UI project headers; session rows with a 20 px logo and `2m · working`.
+  Projects tree: folder rows with hover chevron/+; nested session rows show name (fallback
+  profile then Terminal), status on the left, age on the right; selected row is `#000` with a
+  1 px `#262626` outline and white name, unselected muted. Flat/pinned rows keep the 20 px logo
+  and `2m · working` subtitle. Expand state in `sessions.json`.
   Launcher pills wrap (logo + name), same atlas as Home.
   Working terminal pane sits in a rounded `#000`
   frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (IDLE /
-  WAITING / WORKING / EXITED; red for Waiting only). Notifications inbox rows: status dot +
-  dim state text + relative age, then message, then tab name (no dot-matrix); hover `#181818`,
+  WAITING / WORKING / EXITED; red for Waiting only).   Notifications inbox: agent working→waiting always records a row (when notify-waiting is on);
+  Windows toast still needs long-job + notifications + unfocused or inactive tab. Rows: status
+  dot + dim state + relative age, then message, then tab name (no dot-matrix); hover `#181818`,
   click focuses the tab and marks read.
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).
   Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
@@ -228,7 +232,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   path, log level, open `config.toml` in Explorer or the viewer, **Open logs**; **Reset all settings**
   (red, confirm) resets config but keeps pins, archive collapse, and launchers. Keyboard:
   `shortcuts::ROW_COUNT` (**24**) rebindable chords in a searchable two-column table (key-cap chips);
-  nav and Keyboard search boxes share height/radius/baseline; rebind hint sits under the shortcuts search;
+  nav and Keyboard search boxes share height/radius/baseline (shortcuts capped ~360 px); typing
+  works (pane focus does not steal from TextEdit); rebind hint sits under the shortcuts search;
   click a row to rebind (Esc cancels); per-row reset and **Reset all**; **Ctrl+Tab behavior**
   Next/previous vs Most recent. Overrides live in `config.toml` `[shortcuts]`; `Keymap` blocks rebound
   chords from the PTY. Ctrl+Click is listed and not rebindable. Settings chrome follows
@@ -244,9 +249,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   not forwarded to the shell); Ctrl+, is consumed the same way.
 - Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right
   split pane (same slot as file viewer / changes), including while Home is focused; KPI cards show a
-  Today figure (local midnight) beside each range total; KPI cards and
-  the range track are black with a 1 px outline. Range pills
-  All, 90 days, 30 days, and 7 days stay on one horizontal row; one scrollable page.
+  Range pills Today / 7 / 30 / 90 / All (default 30) filter every KPI and chart from local
+  midnight when Today is selected; KPI cards and the range track are black with a 1 px outline.
+  Pills stay on one horizontal row; one scrollable page.
   Esc clears an agent filter first, then closes; vector × close control (tooltip Close (Esc));
   Ctrl+Shift+I or the icon
   toggles.   While metadata loads, KPIs and charts show a dim **loading…** line (EN/ES); MODELS/AGENTS

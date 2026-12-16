@@ -15,7 +15,9 @@ ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--si
   - `new-tab-profiles` — tab-bar **+** profiles menu.
   - `font-picker` — Settings → Appearance terminal font select list.
   - `language` — Settings → Appearance UI language select list.
-  - `stats` — title-bar stats popover (Home or terminal page).
+  - `stats` — usage panel open on the **Today** range (Home).
+  - `inbox` — notifications popup with one demo “finished working” row (terminal page).
+- `--sidebar-projects expanded|collapsed` expands or collapses project groups for the capture.
 - `--sidebar-view sessions|files` forces the sidebar column title/switch (default sessions).
 - `--demo-tabs N` opens `N` shell tabs (default 1). Used for tab-strip and RAM baselines. Does not restore or save `sessions.json`.
 - `--scroll PX` sets the Settings rows vertical scroll offset in pixels (Appearance preview over header checks).

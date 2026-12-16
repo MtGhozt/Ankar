@@ -542,7 +542,8 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-                        for r in StatsRange::all() {
+                        // Parent header is right-to-left; rev so Today stays leftmost.
+                        for r in StatsRange::all().into_iter().rev() {
                             let active = panel.range == r;
                             let resp = Frame::NONE
                                 .fill(if active {
