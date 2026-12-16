@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Settings:** "Search settings" and "Search shortcuts" keep separate queries, so typing in one no longer filters the other.
+- **Notifications:** toasts use Ankar's own AUMID (`MtGhozt.Ankar`, registered by the installer with name/icon) instead of showing as "Windows PowerShell"; dev runs without the registration fall back.
+- **RAM:** 3 idle PowerShell tabs read 93.9 MB Private (under the 100 MB goal; see `docs/ram.md`).
 - **Sidebar:** nested project-tree session rows show the session name again; selected row is black with a `#262626` outline (not a gray fill).
 - **Agent usage:** range selector starts with **Today** (local midnight); redundant per-KPI Today lines removed.
 - **Settings:** Search settings / Search shortcuts accept typing; icon and text are vertically centered; shortcuts search capped at ~360 px.
