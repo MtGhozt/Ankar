@@ -274,3 +274,67 @@ pub struct AnkarHourCell {
     #[serde(default)]
     pub starts: u64,
 }
+
+/// Local calendar day `YYYY-MM-DD` for `time_ms` in `tz` (falls back to epoch day).
+pub fn local_calendar_day(tz: &jiff::tz::TimeZone, time_ms: i64) -> String {
+    let Ok(ts) = jiff::Timestamp::from_millisecond(time_ms) else {
+        return "1970-01-01".into();
+    };
+    ts.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%d").to_string()
+}
+
+/// Day bucket for `ymd`, or empty defaults when missing.
+pub fn day_bucket_on(days: &[DayBucket], ymd: &str) -> DayBucket {
+    days.iter()
+        .find(|d| d.day == ymd)
+        .cloned()
+        .unwrap_or_else(|| DayBucket {
+            day: ymd.to_owned(),
+            ..DayBucket::default()
+        })
+}
+
+#[cfg(test)]
+mod day_bucket_tests {
+    use super::local_calendar_day;
+
+    fn event_on_local_day(event_ms: i64, now_ms: i64, tz: &jiff::tz::TimeZone) -> bool {
+        local_calendar_day(tz, event_ms) == local_calendar_day(tz, now_ms)
+    }
+
+    #[test]
+    fn local_midnight_splits_today_from_yesterday() {
+        let tz = jiff::tz::TimeZone::get("America/Chicago").expect("tz");
+        let day = jiff::civil::date(2026, 3, 15);
+        let yesterday_2359 = day
+            .checked_sub(jiff::Span::new().days(1))
+            .unwrap()
+            .at(23, 59, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        let today_0001 = day
+            .at(0, 1, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        let noon = day
+            .at(12, 0, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        assert_eq!(local_calendar_day(&tz, today_0001), "2026-03-15");
+        assert_eq!(local_calendar_day(&tz, yesterday_2359), "2026-03-14");
+        assert!(
+            !event_on_local_day(yesterday_2359, noon, &tz),
+            "23:59 yesterday must not count as today"
+        );
+        assert!(
+            event_on_local_day(today_0001, noon, &tz),
+            "00:01 today must count as today"
+        );
+    }
+}

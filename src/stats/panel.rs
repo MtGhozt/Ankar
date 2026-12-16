@@ -695,12 +695,27 @@ fn draw_metric(
     w: f32,
     lang: Language,
 ) {
-    let (title, value, delta, sub, tip, tick_ring, tick_minute) = match (i, snap) {
-        (0, Some(snap)) => (
+    let today = snap.map(|s| super::day_bucket_on(&s.days, &today_str()));
+    let today_word = match lang {
+        Language::En => "Today",
+        Language::Es => "Hoy",
+    };
+    let with_today = |fig: String, rest: String| -> String {
+        if rest.is_empty() {
+            fig
+        } else {
+            format!("{fig} · {rest}")
+        }
+    };
+    let (title, value, delta, sub, tip, tick_ring, tick_minute) = match (i, snap, today) {
+        (0, Some(snap), Some(today)) => (
             t(lang, Key::InputTokens),
             format_tokens(snap.tokens.input),
             snap.delta_input_pct,
-            cache_subtext(snap),
+            with_today(
+                format!("{today_word} {}", format_tokens(today.input)),
+                cache_subtext(snap),
+            ),
             format!(
                 "reasoning {} · cache read {} · write {}",
                 format_tokens(snap.tokens.reasoning),
@@ -710,23 +725,29 @@ fn draw_metric(
             false,
             0,
         ),
-        (1, Some(snap)) => (
+        (1, Some(snap), Some(today)) => (
             t(lang, Key::OutputTokens),
             format_tokens(snap.tokens.output),
             snap.delta_output_pct,
-            format!(
-                "{} per turn",
-                format_tokens(snap.tokens.output.checked_div(snap.steps).unwrap_or(0))
+            with_today(
+                format!("{today_word} {}", format_tokens(today.output)),
+                format!(
+                    "{} per turn",
+                    format_tokens(snap.tokens.output.checked_div(snap.steps).unwrap_or(0))
+                ),
             ),
             "Assistant output tokens (OpenCode)".into(),
             false,
             0,
         ),
-        (2, Some(snap)) => (
+        (2, Some(snap), Some(today)) => (
             t(lang, Key::Tasks),
             format_with_commas(snap.sessions.saturating_add(snap.ankar_starts)),
             snap.delta_tasks_pct,
-            format!("{} turns", format_with_commas(snap.steps)),
+            with_today(
+                format!("{today_word} {}", format_with_commas(today.tasks)),
+                format!("{} turns", format_with_commas(snap.steps)),
+            ),
             format!(
                 "OpenCode+cursor sessions {} · Ankar starts {}",
                 snap.sessions, snap.ankar_starts
@@ -734,16 +755,19 @@ fn draw_metric(
             false,
             0,
         ),
-        (_, Some(snap)) => {
+        (_, Some(snap), Some(today)) => {
             let secs = super::summed_busy_secs(&snap.agents);
             (
                 t(lang, Key::AgentTime),
                 format_active_time_dm(secs),
                 snap.delta_hours_pct,
-                match snap.agents.len() {
-                    1 => "1 agent".to_string(),
-                    n => format!("{n} agents"),
-                },
+                with_today(
+                    format!("{today_word} {}", format_active_time_dm(today.busy_secs)),
+                    match snap.agents.len() {
+                        1 => "1 agent".to_string(),
+                        n => format!("{n} agents"),
+                    },
+                ),
                 format!(
                     "Ankar busy {} · OpenCode {:.1} h · cursor-agent {:.1} h",
                     format_hours_short(snap.ankar_busy_secs),

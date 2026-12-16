@@ -191,12 +191,7 @@ fn bump_activity(activity: &mut [[u32; 24]; 7], tz: &jiff::tz::TimeZone, time_ms
 }
 
 fn local_day(tz: &jiff::tz::TimeZone, time_ms: i64) -> String {
-    let Ok(ts) = jiff::Timestamp::from_millisecond(time_ms) else {
-        return "1970-01-01".into();
-    };
-    ts.to_zoned_datetime(tz.clone())
-        .strftime("%Y-%m-%d")
-        .to_string()
+    super::local_calendar_day(tz, time_ms)
 }
 
 #[cfg(test)]

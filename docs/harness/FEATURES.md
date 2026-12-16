@@ -243,7 +243,8 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   "Open log folder", "Debug: check colors (log)". Ankar consumes both chords before the PTY (^K is
   not forwarded to the shell); Ctrl+, is consumed the same way.
 - Stats panel (Ctrl+Shift+I, tab-bar chart icon, palette): read-only local usage. Opens in the right
-  split pane (same slot as file viewer / changes), including while Home is focused; KPI cards and
+  split pane (same slot as file viewer / changes), including while Home is focused; KPI cards show a
+  Today figure (local midnight) beside each range total; KPI cards and
   the range track are black with a 1 px outline. Range pills
   All, 90 days, 30 days, and 7 days stay on one horizontal row; one scrollable page.
   Esc clears an agent filter first, then closes; vector × close control (tooltip Close (Esc));
