@@ -299,3 +299,19 @@ Notes:
 - Under the **&lt; 100 MB** Private goal (prompt 48 was **91.1** / **79.9** at font 13). 1 tab matches § baseline **83.6**.
 - Idle path does not hold the suspects: font bytes stay names-only unless the face is not Hack; settings preview, keymap, and syntect load when that UI or a file opens; screenshot pixels exist only for `--screenshot`; motion is scalars. No separate disable-build: 1-tab private is within 0.3 MB of the December 6 baseline, so nothing in that list is a resident +20 MB.
 - A same-binary launch without `ANKAR_CONFIG_DIR` restored the real session (many shells) and read about **131** Private. That is the prompt 50/51 band.
+
+## Prompt 57 (2026-12-16, step 3)
+
+Same counters and method as § Prompt 52: `Get-Process -Id <pid>` Private / WS of `ankar.exe` only. Release `target\release\ankar.exe` **13,250,048** bytes (build mark r15). Fresh `ANKAR_CONFIG_DIR` temp folder (`check_updates = false`; migration set font 12, scrollback 2000), `--window-size=1280x800`, `--demo-tabs N`, ~32 s after launch (10 s later for a second read). Child `powershell.exe` / `OpenConsole.exe` counts matched N and are not in these numbers. Not verified by eye.
+
+| Scenario | ankar Private | ankar WS | shells |
+|---|---:|---:|---:|
+| 1 PowerShell tab idle | 83.1 | 79.0 | 1 |
+| 3 PowerShell tabs idle (t+32 s) | 93.9 | 82.4 | 3 |
+| 3 PowerShell tabs idle (t+42 s) | 96.0 | 84.4 | 3 |
+
+Notes:
+
+- 3 tabs **93.9 MB** Private at t+32 s (96.0 at t+42 s), under the **100 MB** goal; 1 tab 83.1 matches § Prompt 52's 83.3. No refactor needed.
+- One earlier reading on a reused config dir showed 134.9 MB with 1 shell; it did not repeat (same dir 82.5 at t+32 s, 84.2 at t+42 s; fresh dir 83.1). Treated as a first-run outlier, cause not found.
+- Idle CPU and suspects not re-measured; nothing over the goal to explain.
