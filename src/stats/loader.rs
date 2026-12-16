@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StatsRange {
+    Today,
     Days7,
     Days30,
     Days90,
@@ -20,6 +21,10 @@ pub enum StatsRange {
 impl StatsRange {
     pub fn label(self, lang: Language) -> &'static str {
         match self {
+            Self::Today => match lang {
+                Language::En => "Today",
+                Language::Es => "Hoy",
+            },
             Self::Days7 => t(lang, Key::Days7),
             Self::Days30 => t(lang, Key::Days30),
             Self::Days90 => t(lang, Key::Days90),
@@ -27,8 +32,10 @@ impl StatsRange {
         }
     }
 
+    /// Calendar days in the chart axis; `None` = all time. Today is one local day.
     pub fn days(self) -> Option<i64> {
         match self {
+            Self::Today => Some(1),
             Self::Days7 => Some(7),
             Self::Days30 => Some(30),
             Self::Days90 => Some(90),
@@ -36,8 +43,46 @@ impl StatsRange {
         }
     }
 
-    pub fn all() -> [StatsRange; 4] {
-        [Self::Days7, Self::Days30, Self::Days90, Self::All]
+    pub fn all() -> [StatsRange; 5] {
+        [Self::Today, Self::Days7, Self::Days30, Self::Days90, Self::All]
+    }
+}
+
+/// Start of the local calendar day for `now`, in epoch ms.
+pub fn local_midnight_ms(now: &jiff::ZonedDateTime) -> i64 {
+    now.date()
+        .at(0, 0, 0, 0)
+        .to_zoned_datetime(now.time_zone().clone())
+        .map(|z| z.timestamp().as_millisecond())
+        .unwrap_or(0)
+}
+
+/// `(since, prev_since, prev_until)` for a range ending at `now`.
+pub fn range_bounds(range: StatsRange, now: &jiff::ZonedDateTime) -> (i64, i64, i64) {
+    match range {
+        StatsRange::Today => {
+            let since = local_midnight_ms(now);
+            let prev_until = since;
+            let prev_since = now
+                .checked_sub(jiff::Span::new().days(1))
+                .map(|z| local_midnight_ms(&z))
+                .unwrap_or(0);
+            (since, prev_since, prev_until)
+        }
+        StatsRange::All => (0, 0, 0),
+        other => {
+            let d = other.days().unwrap_or(0);
+            let since = now
+                .checked_sub(jiff::Span::new().days(d))
+                .map(|z| z.timestamp().as_millisecond())
+                .unwrap_or(0);
+            let prev_until = since;
+            let prev_since = now
+                .checked_sub(jiff::Span::new().days(d * 2))
+                .map(|z| z.timestamp().as_millisecond())
+                .unwrap_or(0);
+            (since, prev_since, prev_until)
+        }
     }
 }
 
@@ -243,26 +288,12 @@ fn compute(
 
     let now = jiff::ZonedDateTime::now();
     let until_ms = now.timestamp().as_millisecond();
-    let (since_ms, prev_since, prev_until) = match range.days() {
-        Some(d) => {
-            let since = now
-                .checked_sub(jiff::Span::new().days(d))
-                .map(|z| z.timestamp().as_millisecond())
-                .unwrap_or(0);
-            let prev_until = since;
-            let prev_since = now
-                .checked_sub(jiff::Span::new().days(d * 2))
-                .map(|z| z.timestamp().as_millisecond())
-                .unwrap_or(0);
-            (since, prev_since, prev_until)
-        }
-        None => (0, 0, 0),
-    };
+    let (since_ms, prev_since, prev_until) = range_bounds(range, &now);
 
     snap.range_label = range_label(range, since_ms, until_ms);
 
     // One scan from prev_since to until fills both windows; rows before `since_ms` go to `prev`.
-    let with_prev = range.days().is_some() && prev_until > prev_since;
+    let with_prev = range != StatsRange::All && prev_until > prev_since;
     let scan_since = if with_prev { prev_since } else { since_ms };
     let mut windows = [snap, StatsSnapshot::default()];
     let n = if with_prev { 2 } else { 1 };
@@ -350,6 +381,9 @@ fn compute(
 fn range_label(range: StatsRange, since_ms: i64, _until_ms: i64) -> String {
     if range == StatsRange::All {
         return "all time".into();
+    }
+    if range == StatsRange::Today {
+        return "today".into();
     }
     let Ok(ts) = jiff::Timestamp::from_millisecond(since_ms) else {
         return range.label(Language::En).into();
