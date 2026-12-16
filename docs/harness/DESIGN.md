@@ -22,7 +22,7 @@ Use `NEEDS` only for a waiting agent, an error, an unsaved or pinned marker, and
 
 Animations are **short (120–250 ms)**, **ease-out** (`motion::ease_out_cubic` or `ctx.animate_*_with_time_and_easing`). Drive them with an explicit **start time** or egui animation ids; call **`request_repaint` only while the animation is still running** so idle CPU and RAM do not drift.
 
-Examples in code: popup open **~120 ms** fade/slide (`apply_popup_open_anim`); menu/hover fills **100 ms** (`hover_fade`); sidebar Sessions/Files and filter **~180 ms** sliding thumb (`seg_pos`); sidebar show/hide **200 ms**; collapsible sections **200 ms** (`open_amount`); dot-matrix view title cross-fade **200 ms**; launch loader and toasts only repaint while visible.
+Examples in code: popup open **~120 ms** fade/slide (`apply_popup_open_anim`); menu/hover fills **100 ms** (`hover_fade`); sidebar Sessions/Files and filter **~180 ms** sliding thumb (`seg_pos`); sidebar show/hide **200 ms**; collapsible sections **200 ms** (`open_amount`); dot-matrix view title morph **250 ms** (`paint_morph`); launch loader and toasts only repaint while visible.
 
 There is no always-on decorative motion beyond the working spinner (three static dots in the sidebar unless a session is Active).
 

@@ -128,8 +128,43 @@ pub fn paint(painter: &Painter, pos: Pos2, text: &str, dot_px: f32, color: Color
     rect
 }
 
-/// Morph `from` into `to`: outgoing dots scatter and fade as a wave moves left → right; incoming
-/// dots follow the same wave. `t` is 0..1 over the animation.
+/// Greedy nearest pairing: each target dot takes the nearest still-unused source dot.
+fn match_dots(from: &[Pos2], to: &[Pos2]) -> Vec<(usize, usize)> {
+    let mut used = vec![false; from.len()];
+    let mut pairs = Vec::with_capacity(to.len());
+    for (j, target) in to.iter().enumerate() {
+        let mut best: Option<(usize, f32)> = None;
+        for (i, source) in from.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            let dx = source.x - target.x;
+            let dy = source.y - target.y;
+            let d = dx * dx + dy * dy;
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((i, d));
+            }
+        }
+        if let Some((i, _)) = best {
+            used[i] = true;
+            pairs.push((i, j));
+        }
+    }
+    pairs
+}
+
+/// A dot travelling from `a` to `b`: the straight line lifted by a sine hop.
+fn travel_pos(a: Pos2, b: Pos2, t: f32, hop: f32) -> Pos2 {
+    let t = t.clamp(0.0, 1.0);
+    Pos2::new(
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t - (t * std::f32::consts::PI).sin() * hop,
+    )
+}
+
+/// Morph `from` into `to`: each dot of the new word claims its nearest dot of the old
+/// one and travels there; leftover dots scatter/fade out with a left → right wave, and
+/// targets nothing claimed fade in with the same wave. `t` is 0..1 over the animation.
 pub fn paint_morph(
     painter: &Painter,
     pos: Pos2,
@@ -156,84 +191,73 @@ pub fn paint_morph(
     let radius = snap(dot_px * (DOT_SCALE * 0.5), ppp);
     const WAVE: f32 = 0.2;
 
-    for (i, ch) in from_c.iter().enumerate() {
-        paint_morph_glyph(
-            painter,
-            pos,
-            i,
-            glyph(*ch),
-            dot_px,
-            radius,
-            ppp,
-            extent,
-            wave,
-            WAVE,
-            false,
-            color,
-        );
+    let from_dots = glyph_dots(pos, from, dot_px, ppp, extent);
+    let to_dots = glyph_dots(pos, to, dot_px, ppp, extent);
+    let from_pos: Vec<Pos2> = from_dots.iter().map(|d| d.0).collect();
+    let to_pos: Vec<Pos2> = to_dots.iter().map(|d| d.0).collect();
+    let pairs = match_dots(&from_pos, &to_pos);
+    let mut from_used = vec![false; from_dots.len()];
+    let mut to_used = vec![false; to_dots.len()];
+
+    let eased = crate::ui_theme::motion::ease_out_cubic(wave);
+    for &(i, j) in &pairs {
+        from_used[i] = true;
+        to_used[j] = true;
+        let center = travel_pos(from_dots[i].0, to_dots[j].0, eased, dot_px * 0.6);
+        painter.circle_filled(center, radius, color);
     }
-    for (i, ch) in to_c.iter().enumerate() {
-        paint_morph_glyph(
-            painter,
-            pos,
-            i,
-            glyph(*ch),
-            dot_px,
-            radius,
-            ppp,
-            extent,
-            wave,
-            WAVE,
-            true,
-            color,
-        );
+    for (i, &(center, norm)) in from_dots.iter().enumerate() {
+        if from_used[i] {
+            continue;
+        }
+        let edge = ((wave - norm) / WAVE).clamp(0.0, 1.0);
+        if edge >= 1.0 {
+            continue;
+        }
+        if edge <= 0.0 {
+            painter.circle_filled(center, radius, color);
+        } else {
+            let scatter = edge * dot_px * 0.65;
+            painter.circle_filled(
+                Pos2::new(center.x + scatter * 0.35, center.y - scatter * 0.55),
+                radius,
+                color.gamma_multiply(1.0 - edge),
+            );
+        }
+    }
+    for (j, &(center, norm)) in to_dots.iter().enumerate() {
+        if to_used[j] {
+            continue;
+        }
+        let alpha = ((wave - norm) / WAVE).clamp(0.0, 1.0);
+        if alpha > 0.001 {
+            painter.circle_filled(center, radius, color.gamma_multiply(alpha));
+        }
     }
     rect
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_morph_glyph(
-    painter: &Painter,
-    pos: Pos2,
-    glyph_i: usize,
-    rows: [u8; ROWS],
-    dot_px: f32,
-    radius: f32,
-    ppp: f32,
-    extent: f32,
-    wave: f32,
-    wave_w: f32,
-    incoming: bool,
-    color: Color32,
-) {
-    let origin_x = pos.x + glyph_i as f32 * ADVANCE as f32 * dot_px;
-    for (row, bits) in rows.into_iter().enumerate() {
-        for col in 0..COLS {
-            if bits & (1 << (COLS - 1 - col)) == 0 {
-                continue;
+/// Lit-dot centers of `text` at `pos`, each with its 0..1 position along the word
+/// (the wave coordinate).
+fn glyph_dots(pos: Pos2, text: &str, dot_px: f32, ppp: f32, extent: f32) -> Vec<(Pos2, f32)> {
+    let mut dots = Vec::new();
+    for (i, ch) in text.chars().enumerate() {
+        let origin_x = pos.x + i as f32 * ADVANCE as f32 * dot_px;
+        for (row, bits) in glyph(ch).into_iter().enumerate() {
+            for col in 0..COLS {
+                if bits & (1 << (COLS - 1 - col)) == 0 {
+                    continue;
+                }
+                let center = Pos2::new(
+                    snap(origin_x + (col as f32 + 0.5) * dot_px, ppp),
+                    snap(pos.y + (row as f32 + 0.5) * dot_px, ppp),
+                );
+                let norm = (i as f32 * ADVANCE as f32 + col as f32) / extent;
+                dots.push((center, norm));
             }
-            let norm = (glyph_i as f32 * ADVANCE as f32 + col as f32) / extent;
-            let edge = (wave - norm) / wave_w;
-            let alpha = if incoming {
-                edge.clamp(0.0, 1.0)
-            } else {
-                1.0 - edge.clamp(0.0, 1.0)
-            };
-            if alpha <= 0.001 {
-                continue;
-            }
-            let mut center = Pos2::new(
-                snap(origin_x + (col as f32 + 0.5) * dot_px, ppp),
-                snap(pos.y + (row as f32 + 0.5) * dot_px, ppp),
-            );
-            if !incoming {
-                let scatter = edge.clamp(0.0, 1.0) * dot_px * 0.65;
-                center.x += scatter * 0.35;
-                center.y -= scatter * 0.55;
-            }
-            painter.circle_filled(center, radius, color.gamma_multiply(alpha));
         }
     }
+    dots
 }
 
 /// Draws a single 5×7 bitmap centered on `center` (same row bit order as [`glyph`]).
@@ -362,5 +386,79 @@ mod tests {
             assert!(drew);
         });
         lit.textures_delta.clear();
+    }
+
+    #[test]
+    fn match_dots_pairs_each_target_with_its_nearest_unused_source() {
+        let from = [Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(20.0, 0.0)];
+        let to = [Pos2::new(19.0, 0.0), Pos2::new(1.0, 0.0)];
+        assert_eq!(match_dots(&from, &to), vec![(2, 0), (0, 1)], "leftover from-dot scatters");
+        assert!(match_dots(&[], &to).is_empty());
+        assert!(match_dots(&from, &[]).is_empty());
+    }
+
+    #[test]
+    fn paint_morph_starts_on_the_old_word_and_lands_on_the_new_one() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 80.0))),
+            ..Default::default()
+        };
+        let pos = Pos2::new(4.0, 4.0);
+        fn circle_centers(shape: &egui::Shape, out: &mut Vec<Pos2>) {
+            match shape {
+                egui::Shape::Circle(c) => out.push(c.center),
+                egui::Shape::Vec(children) => children.iter().for_each(|s| circle_centers(s, out)),
+                _ => {}
+            }
+        }
+        let drawn = |from: &str, to: &str, t: f32, ctx: &egui::Context, raw: &egui::RawInput| {
+            let mut out = ctx.run_ui(raw.clone(), |ui| {
+                let painter = ui.painter().clone();
+                paint_morph(&painter, pos, from, to, 3.0, Color32::WHITE, t);
+            });
+            out.textures_delta.clear();
+            let mut centers = Vec::new();
+            for clipped in &out.shapes {
+                circle_centers(&clipped.shape, &mut centers);
+            }
+            centers
+        };
+        let sorted = |mut v: Vec<Pos2>| {
+            v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+            v
+        };
+        let extent = |a: &str, b: &str| ((a.chars().count().max(b.chars().count()) * ADVANCE - 1).max(1)) as f32;
+        let from_word = glyph_dots(pos, "SESSIONS", 3.0, 1.0, extent("SESSIONS", "FILES"))
+            .into_iter()
+            .map(|d| d.0)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sorted(drawn("SESSIONS", "FILES", 0.0, &ctx, &raw)),
+            sorted(from_word),
+            "t=0 draws the old word"
+        );
+        let to_word = glyph_dots(pos, "FILES", 3.0, 1.0, extent("SESSIONS", "FILES"))
+            .into_iter()
+            .map(|d| d.0)
+            .collect::<Vec<_>>();
+        let landed = drawn("SESSIONS", "FILES", 1.0, &ctx, &raw);
+        for target in &to_word {
+            assert!(
+                landed.iter().any(|c| (*c - *target).length() < 1e-3),
+                "t=1 lands a dot on {target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn travel_pos_runs_endpoint_to_endpoint_with_a_hop() {
+        let a = Pos2::new(0.0, 0.0);
+        let b = Pos2::new(10.0, 4.0);
+        assert_eq!(travel_pos(a, b, 0.0, 2.0), a);
+        assert_eq!(travel_pos(a, b, 1.0, 2.0), b);
+        let mid = travel_pos(a, b, 0.5, 2.0);
+        assert!((mid.x - 5.0).abs() < 1e-4);
+        assert!(mid.y < 2.0, "mid-flight hops above the straight line: {mid}");
     }
 }
