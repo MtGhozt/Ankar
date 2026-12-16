@@ -229,6 +229,7 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   path, log level, open `config.toml` in Explorer or the viewer, **Open logs**; **Reset all settings**
   (red, confirm) resets config but keeps pins, archive collapse, and launchers. Keyboard:
   `shortcuts::ROW_COUNT` (**24**) rebindable chords in a searchable two-column table (key-cap chips);
+  nav and Keyboard search boxes share height/radius/baseline; rebind hint sits under the shortcuts search;
   click a row to rebind (Esc cancels); per-row reset and **Reset all**; **Ctrl+Tab behavior**
   Next/previous vs Most recent. Overrides live in `config.toml` `[shortcuts]`; `Keymap` blocks rebound
   chords from the PTY. Ctrl+Click is listed and not rebindable. Settings chrome follows

@@ -3,9 +3,13 @@
 use crate::ui_theme::{self, Icon, BORDER, NEEDS, SURFACE_2, TEXT, TEXT_MUTED};
 use egui::{Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 
-const CTRL_H: f32 = 28.0;
+pub(crate) const CTRL_H: f32 = 28.0;
+/// Shared settings search field height (~28 px).
+pub(crate) const SEARCH_H: f32 = CTRL_H;
 const ROW_PAD_V: f32 = 10.0;
 const RADIUS: u8 = 8;
+/// Corner radius for settings search pills (matches other controls).
+pub(crate) const SEARCH_RADIUS: u8 = RADIUS;
 const TOGGLE_W: f32 = 36.0;
 const TOGGLE_H: f32 = 20.0;
 const TOGGLE_KNOB_R: f32 = 6.0;
@@ -547,16 +551,38 @@ pub fn search_pill(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     search_pill_tail(ui, text, hint, "")
 }
 
+/// How much width the trailing count may use without clipping `hint`.
+pub(crate) fn search_pill_tail_width(ui: &Ui, field_w: f32, hint: &str, tail: &str) -> f32 {
+    if tail.is_empty() {
+        return 0.0;
+    }
+    let hint_w = ui
+        .painter()
+        .layout_no_wrap(hint.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT_MUTED)
+        .size()
+        .x;
+    let raw_tail = ui
+        .painter()
+        .layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED)
+        .size()
+        .x
+        + 14.0;
+    // icon pad 28 + right pad 8
+    let edit_budget = (field_w - 28.0 - 8.0).max(0.0);
+    if edit_budget >= hint_w + raw_tail {
+        raw_tail
+    } else {
+        // Prefer a full placeholder over the count.
+        0.0
+    }
+}
+
 pub fn search_pill_tail(ui: &mut Ui, text: &mut String, hint: &str, tail: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), CTRL_H), Sense::hover());
-    outline(ui, rect, ui_theme::RADIUS_PILL);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SEARCH_H), Sense::hover());
+    outline(ui, rect, SEARCH_RADIUS);
     let ig = icon_galley(ui, Icon::Search, 14.0, TEXT_MUTED);
     ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - ig.size().y * 0.5), ig, TEXT_MUTED);
-    let tail_w = if tail.is_empty() {
-        0.0
-    } else {
-        ui.painter().layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED).size().x + 14.0
-    };
+    let tail_w = search_pill_tail_width(ui, rect.width(), hint, tail);
     if tail_w > 0.0 {
         let g = ui.painter().layout_no_wrap(tail.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
         ui.painter().galley(egui::pos2(rect.right() - 10.0 - g.size().x, rect.center().y - g.size().y * 0.5), g, TEXT_MUTED);
@@ -577,4 +603,22 @@ pub fn search_pill_tail(ui: &mut Ui, text: &mut String, hint: &str, tail: &str) 
             .desired_width(edit.width()),
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_search_drops_tail_so_placeholder_fits() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let wide = search_pill_tail_width(ui, 320.0, "Search shortcuts", "24 shortcuts");
+            assert!(wide > 0.0, "wide field keeps the count");
+            let narrow = search_pill_tail_width(ui, 100.0, "Search shortcuts", "24 shortcuts");
+            assert_eq!(narrow, 0.0, "narrow field drops the count so the hint is not cut off");
+        });
+        out.textures_delta.clear();
+    }
 }

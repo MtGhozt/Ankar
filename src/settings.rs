@@ -28,6 +28,11 @@ pub(crate) fn settings_content_panel(pane: Rect) -> Rect {
 }
 const TITLE_DOT_PX: f32 = 16.0 / 7.0;
 
+/// Shared top y for nav "Search settings" and Keyboard "Search shortcuts" (title row + gap).
+fn settings_search_top() -> f32 {
+    34.0 + 8.0
+}
+
 fn paint_settings_close(p: &egui::Painter, c: egui::Pos2, color: Color32) {
     let s = Stroke::new(1.4, color);
     let d = |x: f32, y: f32| c + Vec2::new(x, y);
@@ -297,7 +302,8 @@ impl SettingsModal {
         let title_line = dotmatrix::measure("SETTINGS", TITLE_DOT_PX).y;
         let (title_rect, _) = ui.allocate_exact_size(Vec2::new(NAV_W - 8.0, title_line), Sense::hover());
         dotmatrix::paint(ui.painter(), title_rect.left_top(), "SETTINGS", TITLE_DOT_PX, TEXT);
-        ui.add_space(14.0);
+        // Match the Keyboard page search baseline (title row + gap).
+        ui.add_space((settings_search_top() - title_line).max(0.0));
         ctl::search_pill(ui, &mut self.query, t(lang, Key::SetSearchSettings));
         ui.add_space(12.0);
         let n = shortcuts::ROW_COUNT;
@@ -334,8 +340,13 @@ impl SettingsModal {
         };
         let mut close_page = false;
         let full = ui.max_rect();
-        // Title row (outline pill ~32) + subtitle + gap. Scroll never shares this Ui.
-        let header_h = 34.0 + 4.0 + ui_theme::SIZE_SUB + 2.0 + 10.0;
+        // Title row (~34) + optional subtitle + gap. Keyboard drops the subtitle so its
+        // search field shares a top y with the nav "Search settings" box.
+        let header_h = if self.section == Section::Keyboard {
+            settings_search_top()
+        } else {
+            34.0 + 4.0 + ui_theme::SIZE_SUB + 2.0 + 10.0
+        };
         let header_rect = Rect::from_min_size(full.min, Vec2::new(full.width(), header_h));
         let scroll_rect = Rect::from_min_max(
             egui::pos2(full.left(), header_rect.bottom()),
@@ -409,7 +420,9 @@ impl SettingsModal {
                         }
                     });
                 });
-                body.label(ui_theme::text_sub(subtitle));
+                if self.section != Section::Keyboard {
+                    body.label(ui_theme::text_sub(subtitle));
+                }
             });
         if self.dirty && can_save {
             let appearance = self.section == Section::Appearance;
@@ -732,6 +745,8 @@ impl SettingsModal {
             i18n::fill(lang, Key::SetShortcutsMany, "{n}", &n.to_string())
         };
         ctl::search_pill_tail(ui, &mut self.query, t(lang, Key::SetSearchShortcuts), &tail);
+        ui.add_space(6.0);
+        ui.label(ui_theme::text_sub(t(lang, Key::SetNavKeyboardSub)));
         ui.add_space(8.0);
         let width = ui.available_width();
         let gap = 28.0;
@@ -1075,6 +1090,13 @@ fn nav_row(ui: &mut Ui, icon: Icon, label: &str, badge: Option<usize>, selected:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_search_boxes_share_height_and_baseline() {
+        assert_eq!(ctl::SEARCH_H, 28.0);
+        assert_eq!(ctl::SEARCH_RADIUS, 8);
+        assert_eq!(settings_search_top(), 42.0, "nav and Keyboard search share this top y");
+    }
 
     #[test]
     fn search_jumps_to_the_category_that_has_the_row() {
