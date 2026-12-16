@@ -1,23 +1,41 @@
-//! Notifications inbox (Warp look): the tab bar's tray icon opens a small panel listing past
+//! Notifications inbox: the tab bar's tray icon opens a small panel listing past
 //! notifications (agent done, sessions that exited with an error), newest first, at most 100,
-//! in memory only. Clicking one focuses its tab.
+//! in memory only. Clicking one focuses its tab and marks it read.
 
-use crate::footer::{measure_status_label, paint_status_label};
 use crate::i18n::{self, Key as I18nKey, Language};
 use crate::ui_theme::{self, Icon};
 use egui::{Align2, CornerRadius, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 pub const MAX_ITEMS: usize = 100;
 const WIDTH: f32 = 340.0;
-const ROW_H: f32 = 52.0;
+const PAD_Y: f32 = 8.0;
+const LINE_GAP: f32 = 3.0;
 
-fn toast_header(kind: Kind, lang: Language) -> String {
-    let key = match kind {
-        Kind::Done => I18nKey::Waiting,
-        Kind::Error => I18nKey::Exited,
-    };
-    i18n::t(lang, key).to_uppercase()
+fn state_label(kind: Kind, lang: Language) -> &'static str {
+    match kind {
+        Kind::Done => i18n::t(lang, I18nKey::Waiting),
+        Kind::Error => i18n::t(lang, I18nKey::Exited),
+    }
+}
+
+/// Stacked row: pad + line1 + gap + line2 + gap + line3 + pad.
+pub(crate) fn inbox_row_height(line1: f32, line2: f32, line3: f32) -> f32 {
+    PAD_Y + line1 + LINE_GAP + line2 + LINE_GAP + line3 + PAD_Y
+}
+
+fn relative_inbox_time(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h", secs / 3600)
+    } else {
+        format!("{}d", secs / 86_400)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +50,9 @@ pub struct Item {
     pub tab_id: u64,
     pub tab_name: String,
     pub text: String,
-    /// Local wall-clock "HH:MM" when it happened.
-    pub time: String,
+    /// When it was pushed (for relative age).
+    pub at: Instant,
+    pub read: bool,
 }
 
 #[derive(Default)]
@@ -46,8 +65,14 @@ pub struct Inbox {
 
 impl Inbox {
     pub fn push(&mut self, kind: Kind, tab_id: u64, tab_name: &str, text: String) {
-        let time = jiff::ZonedDateTime::now().strftime("%H:%M").to_string();
-        self.items.push_front(Item { kind, tab_id, tab_name: tab_name.to_owned(), text, time });
+        self.items.push_front(Item {
+            kind,
+            tab_id,
+            tab_name: tab_name.to_owned(),
+            text,
+            at: Instant::now(),
+            read: false,
+        });
         self.items.truncate(MAX_ITEMS);
     }
 
@@ -59,14 +84,21 @@ impl Inbox {
         self.open
     }
 
+    /// Unread notifications — drives the tab-bar red dot.
     pub fn has_items(&self) -> bool {
-        !self.items.is_empty()
+        self.items.iter().any(|i| !i.read)
     }
 
     /// Newest first; only `active_tab`'s when the filter says so.
     fn visible(&self, active_tab: Option<u64>) -> impl Iterator<Item = &Item> {
         let only = self.this_tab_only.then_some(active_tab).flatten();
         self.items.iter().filter(move |i| only.is_none_or(|id| i.tab_id == id))
+    }
+
+    fn mark_read(&mut self, tab_id: u64, text: &str) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.tab_id == tab_id && i.text == text && !i.read) {
+            item.read = true;
+        }
     }
 
     /// Draws the panel under `icon` (its right edge aligned); returns the tab to focus.
@@ -81,8 +113,10 @@ impl Inbox {
             return None;
         }
         let mut focus = None;
+        let mut clicked_text: Option<String> = None;
         let mut close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         let inbox_id = egui::Id::unique("notifications_inbox");
+        let now = Instant::now();
         let area = egui::Area::new(inbox_id)
             .order(egui::Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
@@ -120,8 +154,9 @@ impl Inbox {
                         egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for item in &items {
-                                if row(ui, item, lang).clicked() {
+                                if row(ui, item, lang, now).clicked() {
                                     focus = Some(item.tab_id);
+                                    clicked_text = Some(item.text.clone());
                                 }
                             }
                         });
@@ -131,6 +166,9 @@ impl Inbox {
             i.pointer.any_pressed()
                 && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !icon.contains(p))
         });
+        if let (Some(tab_id), Some(text)) = (focus, clicked_text.as_deref()) {
+            self.mark_read(tab_id, text);
+        }
         if close || clicked_away || focus.is_some() {
             self.open = false;
         }
@@ -138,40 +176,43 @@ impl Inbox {
     }
 }
 
-fn row(ui: &mut egui::Ui, item: &Item, lang: Language) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::click());
+fn row(ui: &mut egui::Ui, item: &Item, lang: Language, now: Instant) -> egui::Response {
+    let state = state_label(item.kind, lang);
+    let age = relative_inbox_time(now.saturating_duration_since(item.at));
+    let font_sm = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let font_body = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let state_galley = ui.fonts_mut(|f| f.layout_no_wrap(state.to_owned(), font_sm.clone(), ui_theme::TEXT_MUTED));
+    let msg_galley = ui.fonts_mut(|f| f.layout_no_wrap(item.text.clone(), font_body, ui_theme::TEXT));
+    let name_galley = ui.fonts_mut(|f| f.layout_no_wrap(item.tab_name.clone(), font_sm.clone(), ui_theme::TEXT_FAINT));
+    let age_galley = ui.fonts_mut(|f| f.layout_no_wrap(age, font_sm, ui_theme::TEXT_FAINT));
+    let state_h = state_galley.size().y;
+    let msg_h = msg_galley.size().y;
+    let name_h = name_galley.size().y;
+    let age_w = age_galley.size().x;
+    let h = inbox_row_height(state_h, msg_h, name_h);
+    let w = ui.available_width().max(WIDTH - 16.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter().with_clip_rect(rect);
     if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
     }
     let dot = match item.kind {
-        Kind::Done => ui_theme::STATUS_DOT_OK,
-        Kind::Error => ui_theme::ERROR,
+        Kind::Done => ui_theme::NEEDS,
+        Kind::Error => ui_theme::TEXT_MUTED,
     };
-    p.circle_filled(Pos2::new(rect.left() + 10.0, rect.top() + 16.0), 3.0, dot);
+    let line1_y = rect.top() + PAD_Y;
+    p.circle_filled(Pos2::new(rect.left() + 10.0, line1_y + state_h * 0.5), 3.0, dot);
     let text_x = rect.left() + 22.0;
-    let header = toast_header(item.kind, lang);
-    let header_color = match item.kind {
-        Kind::Done => ui_theme::TEXT_MUTED,
-        Kind::Error => ui_theme::NEEDS,
-    };
-    let dm = measure_status_label(&header);
-    paint_status_label(&p, Pos2::new(text_x, rect.top() + 8.0), &header, header_color);
-    let font = |size| FontId::new(size, FontFamily::Proportional);
-    p.text(
-        Pos2::new(text_x, rect.top() + 8.0 + dm.y + 4.0),
-        Align2::LEFT_TOP,
-        &item.text,
-        font(ui_theme::SIZE_UI),
-        ui_theme::TEXT,
-    );
-    p.text(
-        Pos2::new(text_x, rect.bottom() - 6.0),
-        Align2::LEFT_BOTTOM,
-        format!("{} · {}", item.time, item.tab_name),
-        font(ui_theme::SIZE_UI_SMALL),
+    p.galley(Pos2::new(text_x, line1_y), state_galley, ui_theme::TEXT_MUTED);
+    p.galley(
+        Pos2::new(rect.right() - 8.0 - age_w, line1_y),
+        age_galley,
         ui_theme::TEXT_FAINT,
     );
+    let line2_y = line1_y + state_h + LINE_GAP;
+    p.galley(Pos2::new(text_x, line2_y), msg_galley, ui_theme::TEXT);
+    let line3_y = line2_y + msg_h + LINE_GAP;
+    p.galley(Pos2::new(text_x, line3_y), name_galley, ui_theme::TEXT_FAINT);
     resp.on_hover_text("Go to tab")
 }
 
@@ -192,6 +233,22 @@ mod tests {
         assert!(inbox.visible(Some(1)).all(|i| i.tab_id == 1));
         assert_eq!(inbox.visible(Some(1)).count(), 50);
         assert_eq!(inbox.visible(None).count(), 100, "no active tab: nothing to filter by");
+    }
+
+    #[test]
+    fn inbox_row_height_stacks_three_lines_with_pad_and_gaps() {
+        assert_eq!(inbox_row_height(12.0, 14.0, 11.0), 8.0 + 12.0 + 3.0 + 14.0 + 3.0 + 11.0 + 8.0);
+        assert_eq!(inbox_row_height(0.0, 0.0, 0.0), PAD_Y + LINE_GAP + LINE_GAP + PAD_Y);
+    }
+
+    #[test]
+    fn click_marks_item_read_and_clears_badge() {
+        let mut inbox = Inbox::default();
+        inbox.push(Kind::Done, 1, "opencode", "opencode finished working".into());
+        assert!(inbox.has_items());
+        inbox.mark_read(1, "opencode finished working");
+        assert!(!inbox.has_items());
+        assert!(inbox.items[0].read);
     }
 
     #[test]

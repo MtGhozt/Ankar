@@ -171,11 +171,7 @@ pub(crate) fn session_status_label(status: SessionStatus, lang: Language) -> Str
     t(lang, key).to_uppercase()
 }
 
-pub(crate) fn measure_status_label(label: &str) -> Vec2 {
-    dotmatrix::measure(label, STATUS_WORD_DOT_PX)
-}
-
-pub(crate) fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label: &str, color: Color32) {
+fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label: &str, color: Color32) {
     dotmatrix::paint(painter, pos, label, STATUS_WORD_DOT_PX, color);
 }
 

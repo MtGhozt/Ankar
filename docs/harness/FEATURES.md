@@ -199,8 +199,9 @@ What exists today, by theme. Update when behaviour changes; keep it short.
   Launcher pills wrap (logo + name), same atlas as Home.
   Working terminal pane sits in a rounded `#000`
   frame. Shell footer: outline cwd/branch chips and a dot-matrix status word on the right (IDLE /
-  WAITING / WORKING / EXITED; red for Waiting only). Notifications inbox rows use a dot-matrix
-  status header (WAITING / EXITED) above the body line.
+  WAITING / WORKING / EXITED; red for Waiting only). Notifications inbox rows: status dot +
+  dim state text + relative age, then message, then tab name (no dot-matrix); hover `#181818`,
+  click focuses the tab and marks read.
   Taskbar/window icon decoded at 256 px (~4 MB saved versus the 1024 px PNG — `docs/ram.md`).
   Icon-only controls show tooltips with the action name and chord when one exists (EN/ES).
   Settings, command palette, multiline-paste confirm, and update popover: Tab moves focus

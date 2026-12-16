@@ -441,3 +441,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Match a version prefix and allow trailing text: `^## <version>([[:space:]]|$)` (`cad0756`). Re-run with `gh workflow run Release -f tag=v0.2.0`.
 
 **If it comes back:** Release notes step fails right after **SHA256SUMS**; check the CHANGELOG heading and the awk pattern in `.github/workflows/release.yml`.
+
+## 2026-12-15 — Notifications popup overlapped with dot-matrix state
+
+**Symptom:** Bell popup drew a big dot-matrix "WAITING" over the message, with a ghost project name under the body.
+
+**Cause:** Rows used `paint_status_label` (footer dot-matrix) at a fixed `ROW_H` and stacked time·tab on one line without measuring galley heights.
+
+**Fix:** Three measured lines — status dot + dim state + relative age; message; tab name. No dot-matrix in the popup. Click marks read (`inbox_row_height` test).
+
+**If it comes back:** Overlapping inbox text; `row` / `inbox_row_height` in `inbox.rs`.
