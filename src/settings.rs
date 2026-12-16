@@ -125,6 +125,7 @@ pub struct SettingsModal {
     section: Section,
     query: String,
     query_applied: String,
+    shortcut_query: String,
     files_ignore: String,
     dirty: bool,
     appearance_refresh: bool,
@@ -146,6 +147,7 @@ impl Default for SettingsModal {
             section: Section::Appearance,
             query: String::new(),
             query_applied: String::new(),
+            shortcut_query: String::new(),
             files_ignore: String::new(),
             dirty: false,
             appearance_refresh: false,
@@ -234,6 +236,7 @@ impl SettingsModal {
         self.focused = false;
         self.query.clear();
         self.query_applied.clear();
+        self.shortcut_query.clear();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -735,7 +738,7 @@ impl SettingsModal {
     fn draw_keyboard(&mut self, ui: &mut Ui, config: &mut Config) -> Option<SettingsAction> {
         let map = shortcuts::keymap(&config.shortcuts);
         let lang = config.language;
-        let q = self.query.trim().to_lowercase();
+        let q = self.shortcut_query.trim().to_lowercase();
         let visible = |row: &shortcuts::Binding| -> bool {
             if q.is_empty() {
                 return true;
@@ -751,7 +754,7 @@ impl SettingsModal {
         } else {
             i18n::fill(lang, Key::SetShortcutsMany, "{n}", &n.to_string())
         };
-        ctl::search_pill_tail(ui, &mut self.query, t(lang, Key::SetSearchShortcuts), &tail);
+        ctl::search_pill_tail(ui, &mut self.shortcut_query, t(lang, Key::SetSearchShortcuts), &tail);
         ui.add_space(6.0);
         ui.label(ui_theme::text_sub(t(lang, Key::SetNavKeyboardSub)));
         ui.add_space(8.0);
@@ -1114,6 +1117,17 @@ mod tests {
         assert_eq!(section_for_query(Section::Appearance, "profile", &rows), Section::Terminal);
         assert_eq!(section_for_query(Section::Terminal, "font", &rows), Section::Appearance);
         assert_eq!(section_for_query(Section::Appearance, "", &rows), Section::Appearance);
+    }
+
+    #[test]
+    fn settings_and_shortcut_searches_are_independent() {
+        let mut m = SettingsModal::default();
+        m.query = "font".into();
+        m.shortcut_query = "copy".into();
+        m.query.clear();
+        assert_eq!(m.shortcut_query, "copy");
+        m.close();
+        assert!(m.query.is_empty() && m.shortcut_query.is_empty());
     }
 
     #[test]
