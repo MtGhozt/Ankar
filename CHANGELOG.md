@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Notifications:** inbox rows are status dot + dim state + relative age, then message, then tab name (no overlapping dot-matrix); click marks read.
+- **Agent usage:** each KPI shows a Today figure from local midnight beside the range total.
+- **Settings:** nav and Keyboard search boxes share height, radius, and baseline; rebind hint sits under the shortcuts search.
+- **Sidebar:** Projects tree (folder rows, hover chevron/+, nested sessions); expand state in `sessions.json`.
+
 ## 0.2.0 — 2026-12-11
 
 - **Settings header:** Appearance (and every Settings page) keeps title / subtitle / Reset / close **X** in a fixed band; the rows scroll in a clipped rect below (`--scroll` for shots).
