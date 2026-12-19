@@ -21,12 +21,8 @@ pub const SURFACE_1: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 /// Sidebar column. Rows and pills use surfaces; the column matches the window.
 pub const SIDEBAR_BG: Color32 = BG;
 pub const SURFACE_SUNKEN: Color32 = SURFACE_1;
-#[allow(dead_code)] // Input fill. The sidebar search is an underline, not a box.
-pub const INPUT_BG: Color32 = SURFACE_1;
 /// Hover and raised.
 pub const SURFACE_2: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
-#[allow(dead_code)] // Resting controls use BG. Gray is hover or selected only.
-pub const BUTTON_BG: Color32 = SURFACE_2;
 pub const SURFACE_SEL: Color32 = SURFACE_2;
 pub const SEGMENT_ACTIVE: Color32 = SURFACE_2;
 pub const ROW_HOVER: Color32 = SURFACE_2;
@@ -42,19 +38,6 @@ pub const CHROME_DIVIDER: Color32 = BORDER;
 /// Height of the full-width caption bar (tabs).
 pub const BAR_H: f32 = 37.0;
 pub const INPUT_BORDER: Color32 = BORDER;
-#[allow(dead_code)] // Design alias. The sidebar no longer paints rules above Archived.
-pub const DIVIDER: Color32 = BORDER;
-#[allow(dead_code)]
-pub const SIDEBAR_DIVIDER: Color32 = DIVIDER;
-#[allow(dead_code)] // Design alias. The sidebar no longer paints a top highlight or kbd chip.
-pub const BUTTON_HIGHLIGHT: Color32 = SURFACE_2;
-#[allow(dead_code)]
-pub const KBD_BG: Color32 = SURFACE_1;
-#[allow(dead_code)]
-pub const KBD_BORDER: Color32 = BORDER;
-/// Footer chips and the popups over them.
-#[allow(dead_code)] // Resting chips use BG. This token is the old #111 chip fill.
-pub const CHIP_BG: Color32 = SURFACE_1;
 pub const CHIP_BORDER: Color32 = BORDER;
 /// Chrome stroke width in logical px.
 pub const STROKE: f32 = 1.0;
@@ -71,14 +54,10 @@ pub const NEEDS: Color32 = Color32::from_rgb(0xE5, 0x31, 0x2B);
 /// Same as [`NEEDS`]. Not a general highlight.
 pub const ACCENT: Color32 = NEEDS;
 /// Success is white.
-#[allow(dead_code)] // Design alias of TEXT. Session subtitles use the dim tokens.
-pub const OK: Color32 = TEXT;
 pub const STATUS_DOT_OK: Color32 = TEXT;
 pub const WAITING: Color32 = NEEDS;
 pub const FILTER_WAITING_DOT: Color32 = NEEDS;
 pub const WORKING_RING: Color32 = TEXT_MUTED;
-#[allow(dead_code)] // Design alias. Launcher pills no longer draw a badge ring.
-pub const LAUNCHER_BADGE: Color32 = TEXT;
 pub const ERROR: Color32 = NEEDS;
 /// Added counts stay white; removed counts are dim. No green or red.
 pub const DIFF_ADD: Color32 = TEXT;
@@ -1288,7 +1267,6 @@ mod tests {
             "dim on bg {}",
             contrast_ratio(TEXT_MUTED, BG)
         );
-        assert_eq!(OK, TEXT);
         assert_eq!(ACCENT, NEEDS);
         assert_eq!(WAITING, NEEDS);
     }

@@ -64,7 +64,6 @@ pub enum Key {
     Archive,
     Close,
     Idle,
-    #[allow(dead_code)]
     Done,
     Exited,
     ExitedCode,
@@ -73,7 +72,6 @@ pub enum Key {
     MissingName,
     Home,
     Refresh,
-    #[allow(dead_code)]
     Terminal,
     NewTabChord,
     Maximize,
@@ -189,8 +187,6 @@ pub enum Key {
     StatsColInput,
     StatsColOutput,
     StatsColTasks,
-    #[allow(dead_code)]
-    StatsColTime,
     StatsLoading,
     ConfirmMultilinePaste,
     HomeRecent,
@@ -518,7 +514,6 @@ const ALL: &[Key] = &[
     Key::StatsColInput,
     Key::StatsColOutput,
     Key::StatsColTasks,
-    Key::StatsColTime,
     Key::StatsLoading,
     Key::ConfirmMultilinePaste,
     Key::HomeRecent,
@@ -941,7 +936,6 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::StatsColInput => ("input", "entrada"),
         Key::StatsColOutput => ("output", "salida"),
         Key::StatsColTasks => ("tasks", "tareas"),
-        Key::StatsColTime => ("time", "tiempo"),
         Key::StatsLoading => ("loading…", "cargando…"),
         Key::ConfirmMultilinePaste => (
             "Confirm multiline paste",

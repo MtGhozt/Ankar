@@ -260,46 +260,6 @@ fn glyph_dots(pos: Pos2, text: &str, dot_px: f32, ppp: f32, extent: f32) -> Vec<
     dots
 }
 
-/// Draws a single 5×7 bitmap centered on `center` (same row bit order as [`glyph`]).
-#[allow(dead_code)]
-pub fn paint_bitmap(painter: &Painter, center: Pos2, rows: [u8; ROWS], dot_px: f32, color: Color32) -> Rect {
-    paint_bitmap_cols(painter, center, &rows, COLS, dot_px, color)
-}
-
-/// Centered bitmap. `cols` is 1..=8; bit `cols - 1` is the left column.
-#[allow(dead_code)]
-pub fn paint_bitmap_cols(
-    painter: &Painter,
-    center: Pos2,
-    rows: &[u8],
-    cols: usize,
-    dot_px: f32,
-    color: Color32,
-) -> Rect {
-    let cols = cols.clamp(1, 8);
-    if dot_px <= 0.0 || rows.is_empty() {
-        return Rect::from_center_size(center, Vec2::ZERO);
-    }
-    let size = Vec2::new(cols as f32 * dot_px, rows.len() as f32 * dot_px);
-    let pos = center - size * 0.5;
-    let rect = Rect::from_min_size(pos, size);
-    let ppp = painter.pixels_per_point();
-    let radius = snap(dot_px * (DOT_SCALE * 0.5), ppp);
-    for (row, bits) in rows.iter().copied().enumerate() {
-        for col in 0..cols {
-            if bits & (1 << (cols - 1 - col)) == 0 {
-                continue;
-            }
-            let center = Pos2::new(
-                snap(pos.x + (col as f32 + 0.5) * dot_px, ppp),
-                snap(pos.y + (row as f32 + 0.5) * dot_px, ppp),
-            );
-            painter.circle_filled(center, radius, color);
-        }
-    }
-    rect
-}
-
 fn snap(v: f32, pixels_per_point: f32) -> f32 {
     (v * pixels_per_point).round() / pixels_per_point
 }

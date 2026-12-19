@@ -176,9 +176,6 @@ pub struct Workspace {
     pub showing_home: bool,
     pub next_id: u64,
     pub profiles: Vec<ShellProfile>,
-    /// Mirrors `term_spawn.scrollback_lines` for older call sites.
-    #[allow(dead_code)]
-    pub scrollback_lines: usize,
     pub term_spawn: crate::config::TermSpawnOpts,
     /// Structural changes since last successful persist.
     pub dirty: bool,
@@ -195,7 +192,6 @@ impl Workspace {
     #[allow(clippy::type_complexity)]
     pub fn new(
         ctx: &Context,
-        scrollback_lines: usize,
         term_spawn: crate::config::TermSpawnOpts,
         default_shell: &str,
         initial_cwd: Option<PathBuf>,
@@ -221,7 +217,6 @@ impl Workspace {
             showing_home: false,
             next_id,
             profiles,
-            scrollback_lines,
             term_spawn,
             dirty: false,
             skip_save_until_dirty: corrupt,
@@ -857,7 +852,6 @@ mod tests {
             showing_home: false,
             next_id: 50,
             profiles: Vec::new(),
-            scrollback_lines: 10,
             term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
             dirty: false,
             skip_save_until_dirty: false,

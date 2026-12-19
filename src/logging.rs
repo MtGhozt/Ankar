@@ -41,12 +41,12 @@ struct Tee(Arc<Mutex<File>>);
 impl Write for Tee {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let _ = io::stderr().write_all(buf);
-        self.0.lock().unwrap().write_all(buf)?;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).write_all(buf)?;
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.0.lock().unwrap().flush()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).flush()
     }
 }
 

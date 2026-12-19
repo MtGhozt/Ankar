@@ -199,7 +199,6 @@ impl AnkarApp {
         let demo_hold = shot.is_none() && demo_tabs > 0;
         let (mut workspace, archived, deferred_spawns, had_saved_tabs, expanded_projects) = Workspace::new(
             &cc.egui_ctx,
-            config.scrollback_lines,
             term_spawn,
             &config.default_shell,
             startup_cwd,
@@ -765,9 +764,9 @@ impl AnkarApp {
 
     /// After two painted frames, write a PNG of this viewport and close. Does not touch config.
     fn capture_shot(&mut self, ctx: &Context) {
-        if self.shot.is_none() {
+        let Some(path) = self.shot.as_ref().map(|s| s.path.clone()) else {
             return;
-        }
+        };
         if let Some(flag) = &self.shot_done {
             if flag.load(std::sync::atomic::Ordering::SeqCst) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -781,7 +780,6 @@ impl AnkarApp {
             ctx.request_repaint();
             return;
         }
-        let path = self.shot.as_ref().unwrap().path.clone();
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.shot_done = Some(flag.clone());
         let repaint = ctx.clone();
@@ -2838,7 +2836,6 @@ mod tests {
                 showing_home: false,
                 next_id: 1,
                 profiles: crate::shell::list_profiles(),
-                scrollback_lines: 100,
                 term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
                 dirty: false,
                 skip_save_until_dirty: true,

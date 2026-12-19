@@ -916,7 +916,7 @@ fn highlight_lines(path: &Path, text: &str, truncated: bool) -> HighlightedText 
         ts.themes
             .remove("base16-ocean.dark")
             .or_else(|| ts.themes.into_values().next())
-            .expect("syntect theme")
+            .unwrap_or_default()
     };
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let syntax = ss
