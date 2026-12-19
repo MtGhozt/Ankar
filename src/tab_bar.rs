@@ -209,6 +209,8 @@ pub(crate) fn draw_tab_bar(
             egui::pos2(track_left + cluster_w, content.center().y + track_h * 0.5),
         );
         ui.painter().rect_filled(track, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::SURFACE_1);
+        let pill_slot = ui.painter().add(egui::Shape::Noop);
+        let mut active_pill: Option<(Option<u64>, egui::Rect)> = None;
         let drag_lead_left = if show_reopen {
             slots.logo.right() + LOGO_TOGGLE_GAP + sidebar::TOGGLE_SIDE
         } else {
@@ -238,10 +240,11 @@ pub(crate) fn draw_tab_bar(
             let home_active = workspace.showing_home;
             let home_radius = CornerRadius::same(ui_theme::RADIUS_PILL);
             if home_active {
-                ui.painter()
-                    .rect_filled(home_rect, home_radius, ui_theme::TAB_ACTIVE_BG);
-            } else if home_resp.hovered() {
-                ui.painter().rect_filled(home_rect, home_radius, ui_theme::HOVER);
+                active_pill = Some((None, home_rect));
+            }
+            let fade = ui_theme::hover_fade(ui.ctx(), home_resp.id.with("hover"), !home_active && home_resp.hovered());
+            if fade > 0.01 {
+                ui.painter().rect_filled(home_rect, home_radius, ui_theme::HOVER.gamma_multiply(fade));
             }
             ui.painter().text(
                 home_rect.center(),
@@ -264,11 +267,6 @@ pub(crate) fn draw_tab_bar(
             let selected = !workspace.showing_home && i == active;
             let (icon, color, logo_key) = crate::logos::agent_visual(tab, config);
             let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, 16.0));
-            let fill = if selected {
-                ui_theme::TAB_ACTIVE_BG
-            } else {
-                Color32::TRANSPARENT
-            };
             let pill_r = CornerRadius::same(ui_theme::RADIUS_PILL);
 
             // Hover allocation, then a stable id so a drag follows the tab after it moves.
@@ -285,14 +283,15 @@ pub(crate) fn draw_tab_bar(
             );
             rects.push(rect);
             let body = rect;
-            if fill != Color32::TRANSPARENT {
-                ui.painter().rect_filled(body, pill_r, fill);
+            if selected {
+                active_pill = Some((Some(tab.id), body));
             }
 
             // Not `resp.hovered()`: that turns false while the pointer is on the close button.
             let tab_hovered = ui.rect_contains_pointer(rect);
-            if tab_hovered && !selected {
-                ui.painter().rect_filled(body, pill_r, ui_theme::HOVER);
+            let fade = ui_theme::hover_fade(ui.ctx(), resp.id.with("hover"), tab_hovered && !selected);
+            if fade > 0.01 {
+                ui.painter().rect_filled(body, pill_r, ui_theme::HOVER.gamma_multiply(fade));
             }
             let title_color = if selected {
                 ui_theme::TAB_ACTIVE_FG
@@ -475,6 +474,24 @@ pub(crate) fn draw_tab_bar(
             if changed {
                 workspace.mark_dirty();
             }
+        }
+
+        let pill_id = ui.scope_id().with("active_pill");
+        match active_pill {
+            Some((key, target)) => {
+                let now = ui.input(|i| i.time);
+                let prev = ui.data(|d| d.get_temp::<PillAnim>(pill_id));
+                let (anim, running) = pill_step(prev, key, target, now, ui_theme::motion::reduced_motion());
+                ui.data_mut(|d| d.insert_temp(pill_id, anim));
+                ui.painter().set(
+                    pill_slot,
+                    egui::Shape::rect_filled(anim.shown, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::TAB_ACTIVE_BG),
+                );
+                if running && ui.input(|i| i.focused) {
+                    ui.ctx().request_repaint();
+                }
+            }
+            None => ui.data_mut(|d| d.remove::<PillAnim>(pill_id)),
         }
 
         let plus = plus_in_track(ui, track_h, t(config.language, Msg::NewTabChord));
@@ -1011,11 +1028,8 @@ fn bar_tool_icon(
     tip: &str,
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(BAR_ICON_HIT), Sense::click());
-    let color = if resp.hovered() {
-        ui_theme::TEXT
-    } else {
-        ui_theme::TEXT_MUTED
-    };
+    let fade = ui_theme::hover_fade(ui.ctx(), resp.id.with("hover"), resp.hovered());
+    let color = ui_theme::mix_color(ui_theme::TEXT_MUTED, ui_theme::TEXT, fade);
     paint(ui.painter(), rect.center(), color);
     ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     resp.on_hover_text(tip)
@@ -1075,11 +1089,39 @@ fn paint_inbox_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32)
     painter.circle_filled(center + egui::vec2(0.0, 3.5), 1.0, color);
 }
 
+const PILL_SLIDE_SECS: f32 = 0.16;
+
+/// Active pill: `shown` slides from `from` toward the active tab's rect after a switch.
+#[derive(Clone, Copy, Debug)]
+struct PillAnim {
+    key: Option<u64>,
+    from: egui::Rect,
+    shown: egui::Rect,
+    start: f64,
+}
+
+/// Next pill state and whether it still slides. No previous pill (first frame): snap.
+/// Same active tab: follows its rect directly (window resize, reorder) without sliding.
+fn pill_step(prev: Option<PillAnim>, key: Option<u64>, target: egui::Rect, now: f64, reduced: bool) -> (PillAnim, bool) {
+    let mut a = match prev {
+        Some(p) if p.key != key => PillAnim { key, from: p.shown, shown: p.shown, start: now },
+        Some(p) => p,
+        None => PillAnim { key, from: target, shown: target, start: now },
+    };
+    let (e, running) = ui_theme::motion::sample_with((now - a.start) as f32, PILL_SLIDE_SECS, reduced);
+    if !running {
+        a.from = target;
+    }
+    a.shown = ui_theme::motion::lerp_rect(a.from, target, e);
+    (a, running && a.from != target)
+}
+
 fn plus_in_track(ui: &mut egui::Ui, track_h: f32, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(26.0, track_h), Sense::click());
-    if resp.hovered() {
+    let fade = ui_theme::hover_fade(ui.ctx(), resp.id.with("hover"), resp.hovered());
+    if fade > 0.01 {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::HOVER);
+            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), ui_theme::HOVER.gamma_multiply(fade));
     }
     ui.painter().text(
         rect.center(),
@@ -1127,6 +1169,30 @@ fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_pill_snaps_first_then_slides_and_settles() {
+        let home = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(60.0, 28.0));
+        let tab = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), Vec2::new(120.0, 28.0));
+        let (a, running) = pill_step(None, None, home, 0.0, false);
+        assert_eq!(a.shown, home, "first frame snaps");
+        assert!(!running);
+        let (a, running) = pill_step(Some(a), Some(7), tab, 1.0, false);
+        assert_eq!(a.shown, home, "switch starts from the old pill");
+        assert!(running);
+        let (mid, running) = pill_step(Some(a), Some(7), tab, 1.08, false);
+        assert!(running && mid.shown.left() > 0.0 && mid.shown.left() < 100.0);
+        let (end, running) = pill_step(Some(mid), Some(7), tab, 1.16, false);
+        assert_eq!(end.shown, tab);
+        assert!(!running, "settled: no more repaints");
+        let moved = tab.translate(Vec2::new(30.0, 0.0));
+        let (follow, running) = pill_step(Some(end), Some(7), moved, 5.0, false);
+        assert_eq!(follow.shown, moved, "same tab follows a resize without sliding");
+        assert!(!running);
+        let (snap, running) = pill_step(Some(end), None, home, 6.0, true);
+        assert_eq!(snap.shown, home, "reduced motion snaps");
+        assert!(!running);
+    }
 
     #[test]
     fn tab_title_layout_fit_and_truncate() {
