@@ -531,3 +531,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** `status::agent_working`: agent tabs without a report notify on the guessed Working→Waiting edge. Copilot's OSC `9;4` progress (`osc::parse_progress`) counts as a report in agent tabs only. Display names "Junie" / "Copilot".
 
 **If it comes back:** Check `agent_working`, `AgentInfo::progress`, and that `tab.detected` is set (`procs::agent_under`).
+
+## 2026-12-18 — Junie silent on finish; Copilot stuck in Working after replying
+
+**Symptom:** Junie's tab turned Waiting but the bell stayed empty and no toast fired. Copilot stayed Working long after its reply.
+
+**Cause:** Junie (read from its jar) sends OSC 7501 only with `JUNIE_PROGRAM_STATUS` set or when the terminal answers `7501;?`, and OSC 9;4 only to known terminals (its "blocked" is `9;4;4;100`), so Ankar guessed. The Windows toast also needed the 30 s long-job threshold. Copilot writes `9;4;3` / `9;4;0` and a lone BEL on `session.idle`; its `9;4;0` comes late, and the progress branch ignored the bell and had no timeout.
+
+**Fix:** PTY env `JUNIE_PROGRAM_STATUS=on`; 7501 `blocked`/`done`/`error` = idle; `9;4;4` = not busy. A bell or `waiting_timeout_secs` of silence ends a 9;4 turn (`clear_progress`). `agent_finish_notify`: "agent waiting" alone toasts; turns under 1 s of output (empty Enter) post nothing.
+
+**If it comes back:** `status.rs` progress branch / `agent_finish_notify`; `osc.rs` `parse_progress` / `apply_report`; Junie's env var name in `backend.rs`.

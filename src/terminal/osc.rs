@@ -201,12 +201,12 @@ impl OscScanner {
     }
 }
 
-/// ConEmu progress `9;4;<state>;<pct>`: 1 normal, 3 indeterminate, 4 paused are busy;
-/// 0 cleared and 2 error are not.
+/// ConEmu progress `9;4;<state>;<pct>`: 1 normal and 3 indeterminate are busy; 0 cleared,
+/// 2 error and 4 paused are not (Junie sends 4 while it waits for approval or an answer).
 fn parse_progress(rest: &[u8]) -> Option<bool> {
     match rest.split(|&b| b == b';').next()? {
-        b"0" | b"2" => Some(false),
-        b"1" | b"3" | b"4" => Some(true),
+        b"0" | b"2" | b"4" => Some(false),
+        b"1" | b"3" => Some(true),
         _ => None,
     }
 }
@@ -295,7 +295,8 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
     let mut title = None;
     for pair in report.split([':', ';']) {
         match pair.split_once('=') {
-            Some(("state", "idle")) => state = Some(AgentState::Idle),
+            // Junie also sends blocked (needs approval / an answer), done and error.
+            Some(("state", "idle" | "blocked" | "done" | "error")) => state = Some(AgentState::Idle),
             Some(("state", "working")) => state = Some(AgentState::Working),
             Some(("state", "clear")) => state = Some(AgentState::Clear),
             Some(("id", v)) => id = Some(v.to_owned()),
@@ -523,7 +524,19 @@ mod tests {
         assert_eq!((done.progress, done.notice), (Some(false), None), "no OSC 9 notice either");
         assert_eq!(scan(&[b"\x1b]9;4;2;50\x07"]).progress, Some(false));
         assert_eq!(scan(&[b"\x1b]9;4;x\x07"]).progress, None);
+        // Junie: ST terminator; 3 while working, 4;100 while blocked on the user.
+        assert_eq!(scan(&[b"\x1b]9;4;3;0\x1b\\"]).progress, Some(true));
+        assert_eq!(scan(&[b"\x1b]9;4;3;0\x1b\\", b"\x1b]9;4;4;100\x1b\\"]).progress, Some(false));
+        assert_eq!(scan(&[b"\x1b]9;4;1;40\x1b\\"]).progress, Some(true));
         assert_eq!(scan(&[b"\x1b]7501;state=idle\x07"]).progress, None);
+    }
+
+    #[test]
+    fn junie_program_status_ends_work_on_blocked_done_and_error() {
+        for end in ["blocked;kind=input", "done", "error"] {
+            let seq = format!("\x1b]7501;state=working;app=junie\x1b\\\x1b]7501;state={end};app=junie\x1b\\");
+            assert_eq!(scan(&[seq.as_bytes()]).state, Some(AgentState::Idle), "{end}");
+        }
     }
 
     #[test]

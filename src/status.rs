@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 /// No OSC 7501 for this long while "working" means the agent is gone.
 pub(crate) const AGENT_STALE: Duration = Duration::from_secs(5 * 60);
 
+/// Shorter "work" is an empty Enter redrawing the prompt; it posts nothing.
+const MIN_TURN: Duration = Duration::from_secs(1);
+
 /// A session without OSC 7501 reports looks busy only while its shell runs a child that is still
 /// printing; a shell at its prompt is idle however recently it redrew.
 fn guess_busy(has_child: bool, bell: bool, idle: Duration, timeout: Duration) -> bool {
@@ -80,6 +83,8 @@ impl Default for StatusTracker {
 pub(crate) struct FinishNotify {
     pub waiting: bool,
     pub notify_ok: bool,
+    /// Worked at least `MIN_TURN`: not an empty Enter that only redrew the prompt.
+    pub real_turn: bool,
     pub long_enough: bool,
     pub notify_agent_waiting: bool,
     pub notify_long_job_finished: bool,
@@ -90,16 +95,14 @@ pub(crate) struct FinishNotify {
 }
 
 /// Whether a working→waiting edge should record an inbox row and/or a Windows toast.
+/// Either toggle is enough: "agent waiting" for every real turn, "long job" for long ones.
 pub(crate) fn agent_finish_notify(n: FinishNotify) -> (bool, bool) {
-    if !(n.notify_ok && n.waiting && n.notify_agent_waiting) {
+    let wanted = n.notify_agent_waiting || (n.notify_long_job_finished && n.long_enough);
+    if !(n.notify_ok && n.waiting && n.real_turn && wanted) {
         return (false, false);
     }
-    let inbox = true;
-    let toast = n.long_enough
-        && n.notify_long_job_finished
-        && n.notifications
-        && toast_should_fire(n.notify_only_unfocused, n.window_focused, n.tab_active);
-    (inbox, toast)
+    let toast = n.notifications && toast_should_fire(n.notify_only_unfocused, n.window_focused, n.tab_active);
+    (true, toast)
 }
 
 fn toast_should_fire(notify_only_unfocused: bool, window_focused: bool, tab_active: bool) -> bool {
@@ -129,6 +132,7 @@ impl StatusTracker {
             let mut s = Signals { exited: !tab.sessions.is_empty(), ..Signals::default() };
             let mut exit_code = None;
             let mut activity = None;
+            let mut quiet = Duration::MAX;
 
             for session in tab.sessions.values() {
                 if let Some(a) = session.activity() {
@@ -144,6 +148,7 @@ impl StatusTracker {
                     continue;
                 }
                 s.exited = false;
+                quiet = quiet.min(session.idle_for());
                 s.submitted |= session.last_submit().is_some_and(|t| t > tab.status_changed_at);
                 let agent = session.agent();
                 match agent.state {
@@ -153,8 +158,15 @@ impl StatusTracker {
                             && agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE);
                         s.reported = Some(s.reported.unwrap_or(false) || working);
                     }
+                    // Copilot clears 9;4 late (or never); its bell or a quiet pane ends the turn.
                     None => match agent.progress.filter(|_| named) {
-                        Some(busy) => s.reported = Some(s.reported.unwrap_or(false) || busy),
+                        Some(busy) => {
+                            let still = guess_busy(busy, session.saw_bell(), session.idle_for(), timeout);
+                            if busy && !still {
+                                session.clear_progress();
+                            }
+                            s.reported = Some(s.reported.unwrap_or(false) || still);
+                        }
                         None => {
                             let bell = session.saw_bell();
                             s.looks_busy |= guess_busy(tab.busy_child, bell, session.idle_for(), timeout);
@@ -182,12 +194,14 @@ impl StatusTracker {
                 self.working_since.entry(tab.id).or_insert_with(Instant::now);
             } else if let Some(since) = self.working_since.remove(&tab.id) {
                 let waiting = new_status == SessionStatus::Waiting;
-                let long_enough = since.elapsed() >= long_job;
+                // A guessed turn ends only after `timeout` of silence; that silence is not work.
+                let worked = since.elapsed().saturating_sub(quiet);
                 let tab_active = active_id == Some(tab.id);
                 let (push_inbox, push_toast) = agent_finish_notify(FinishNotify {
                     waiting,
                     notify_ok,
-                    long_enough,
+                    real_turn: worked >= MIN_TURN,
+                    long_enough: worked >= long_job,
                     notify_agent_waiting: config.notify_agent_waiting,
                     notify_long_job_finished: config.notify_long_job_finished,
                     notifications: config.notifications,
@@ -278,6 +292,7 @@ mod tests {
         FinishNotify {
             waiting: true,
             notify_ok: true,
+            real_turn: true,
             long_enough,
             notify_agent_waiting: true,
             notify_long_job_finished: true,
@@ -292,7 +307,30 @@ mod tests {
     fn agent_finish_always_records_inbox_even_when_short() {
         let (inbox, toast) = agent_finish_notify(finish(false, true, true));
         assert!(inbox, "popup gets an entry on working→waiting");
-        assert!(!toast, "short job skips Windows toast");
+        assert!(!toast, "active tab in a focused window: no Windows toast");
+    }
+
+    #[test]
+    fn a_short_junie_reply_in_a_background_tab_toasts_but_an_empty_enter_does_not() {
+        assert_eq!(agent_finish_notify(finish(false, true, false)), (true, true), "short reply, other tab active");
+        assert_eq!(agent_finish_notify(finish(false, false, true)), (true, true), "short reply, window unfocused");
+        let empty_enter = FinishNotify { real_turn: false, ..finish(false, false, false) };
+        assert_eq!(agent_finish_notify(empty_enter), (false, false));
+        let waiting_off = FinishNotify { notify_agent_waiting: false, ..finish(false, false, false) };
+        assert_eq!(agent_finish_notify(waiting_off), (false, false), "only the long-job toggle, short job");
+        assert_eq!(
+            agent_finish_notify(FinishNotify { long_enough: true, ..waiting_off }),
+            (true, true),
+            "long-job toggle alone still covers long jobs"
+        );
+    }
+
+    #[test]
+    fn a_copilot_turn_left_busy_by_progress_ends_on_its_bell_or_silence() {
+        let (s, t) = (Duration::from_secs, Duration::from_secs(30));
+        assert!(guess_busy(true, false, s(1), t), "9;4;3 while it streams");
+        assert!(!guess_busy(true, true, s(0), t), "session.idle bell, 9;4;0 not sent yet");
+        assert!(!guess_busy(true, false, s(30), t), "9;4;0 never came: normal idle timeout");
     }
 
     #[test]

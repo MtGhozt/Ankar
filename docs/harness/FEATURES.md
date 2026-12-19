@@ -91,8 +91,10 @@ What exists today, by theme. Update when behaviour changes; keep it short.
 - Plain shells take the name/icon of the agent running inside them (process snapshot).
 - Status: Idle (no dot) until the first work; Working while an agent reports it (OSC 7501, or
   OSC 9;4 progress in agent tabs: Copilot) or, after Enter, while a child prints; Waiting once
-  that work stops; Finished on exit. Agent tabs (detected or launcher) post "finished working"
-  on Working→Waiting either way (Junie has no report, so its finish is output going quiet).
+  that work stops (a bell or `waiting_timeout_secs` of silence also ends a 9;4 turn); Finished
+  on exit. Junie reports OSC 7501 because PTYs get `JUNIE_PROGRAM_STATUS=on` (blocked / done /
+  error count as idle). Agent tabs (detected or launcher) post "finished working" on any turn
+  of 1 s+ of output; the Windows toast follows "agent waiting" (or "long job" for long ones).
   An unfocused or minimized window does not schedule redraws. Git refreshes when the work tree
   or `.git` changes (object, target, and node_modules churn ignored) and on a 60 s fallback while
   focused, and repaints only if the branch or file list changed. The terminal cursor blinks

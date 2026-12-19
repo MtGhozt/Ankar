@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- **Agents:** Junie and GitHub Copilot CLI show as "Junie" / "Copilot" and post "finished working" (inbox, toast) like OpenCode. Copilot's working state comes from its OSC 9;4 progress; Junie's from its output going quiet.
+- **Agents:** Junie and GitHub Copilot CLI show as "Junie" / "Copilot" and post "finished working" (inbox, toast) like OpenCode. Copilot's working state comes from its OSC 9;4 progress; Junie's from its own OSC 7501 state reports.
+- **Agents:** Short agent replies in a background tab now toast (the long-job threshold no longer gates "agent waiting"); empty Enters post nothing. Copilot no longer sits in Working after it replies.
 
 ## 0.2.1 — 2026-12-16
 

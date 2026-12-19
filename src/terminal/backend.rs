@@ -409,6 +409,8 @@ impl TerminalSession {
             ("COLORFGBG".to_owned(), "15;0".to_owned()),
             ("TERM_PROGRAM".to_owned(), "Ankar".to_owned()),
             ("TERM_PROGRAM_VERSION".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
+            // Junie sends OSC 7501 state reports only with this set (or to terminals it knows).
+            ("JUNIE_PROGRAM_STATUS".to_owned(), "on".to_owned()),
         ]);
         // cmd has no prompt function. PROMPT is expanded by cmd.exe itself; ConPTY just
         // hosts the process, so `$E]9;9;$P` reaches the OSC scanner (and OSC 0 the title).
@@ -820,6 +822,13 @@ impl TerminalSession {
 
     pub fn agent(&self) -> AgentInfo {
         self.agent.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// Forget OSC `9;4` progress, so a missed "cleared" cannot keep the tab Working.
+    pub fn clear_progress(&self) {
+        if let Ok(mut g) = self.agent.lock() {
+            g.progress = None;
+        }
     }
 
     /// OSC 9 / 777 body, once. Already stripped of control characters.
