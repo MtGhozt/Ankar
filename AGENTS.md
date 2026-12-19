@@ -6,8 +6,8 @@ update check (Settings toggle).
 
 ## Before starting
 
-1. Read `docs/harness/LESSONS.md`, then search `docs/harness/ERRORS.md` for the symptom or area
-   you will touch. Read this file next.
+1. Grep `docs/harness/LESSONS.md` and `docs/harness/ERRORS.md` for the symptom or area you will
+   touch. Read this file next.
 2. Skim `docs/harness/ARCHITECTURE.md` for the modules you will touch.
 3. Check `docs/harness/FEATURES.md` so you do not rebuild or break something that exists.
 4. Read `docs/harness/TESTING.md`: the gate, headless egui tests, what cannot be tested.
@@ -74,44 +74,26 @@ update check (Settings toggle).
 - Never claim something visual works unless you saw it; report it as "not verified by eye".
 - Work stays on the local branch; push only when Matias asks. One commit per step.
 
-## Token budget
+## Budget mode
 
-1. **Orchestrate, don't do.** For any prompt with more than 2 steps, the main chat is a
-   coordinator: it delegates each step to a subagent (one subagent per step, sequential, never
-   parallel on the same files) and keeps only the subagent's short report. Mechanical steps
-   (docs, logs, renames, small UI tweaks, config) go to the `ankar-step` subagent. Hard steps
-   (new modules, threading, parsing, tricky bugs) go to the `ankar-hard` subagent. Never launch
-   a subagent without one of those two pinned agents; never use High or Fast variants. The
-   coordinator never reads source files itself beyond what it needs to brief the subagent.
-2. **Subagent brief** = the step text + file hints + the gate. **Subagent report back** = max
-   ~10 lines: what changed, files, commit hash, gate result, anything blocked. No diffs, no logs
-   pasted back.
-3. **Read narrow.** Find code with `rg -n` and read only the line range needed. Never read a
-   whole file over ~300 lines. Don't re-read a file you just edited or a large file you already
-   read in this chat.
-4. **Quiet commands.** Iterate with `cargo check -q`. Run the full gate once per step, at the end
-   (quiet:
-   `cargo build --release -q`, `cargo clippy --all-targets -q -- -D warnings`, `cargo test -q`),
-   plus once after a fix attempt — not more. On failure, look only at the first error, not the
-   full output.
-5. **No extra work.** No tests beyond what the prompt asks for (no smoke tests, no headless
-   render tests unless requested). No "let me verify the binary / double-check the commit"
-   passes: if `git commit` exits 0 and the gate passed, move on.
-6. **Short status.** No narration between tool calls. Final report: one line per step (commit
-   hash + one sentence) plus open issues.
-7. **One chat per 2–3 steps** if subagents aren't available: Matias opens a new chat with "do
-   steps X–Y of NN-*.md, read AGENTS.md first".
+1. **3–4 steps max per prompt.** Do the steps in the main chat. Use a subagent only when truly
+   stuck or the step is large: `ankar-step` (Composer 2.5, no Fast) for mechanical work,
+   `ankar-hard` (Grok 4.7 Medium, no Fast) for hard work. Never unpinned, High, or Fast.
+   Subagent report: max ~10 lines (files, commit hash, gate result, blockers).
+2. **Read narrow.** `rg -n` then read only the needed range; never a whole file over ~300
+   lines, never re-read what you already read or just edited. Grep `LESSONS.md` and
+   `ERRORS.md` for your area instead of reading them whole.
+3. **Checks.** Per step: `cargo check -q` plus the targeted tests for what you touched. Full
+   gate once at the end of the prompt (and once after a fix). On failure read the first error.
+4. **Files.** UTF-8 without BOM, LF. PowerShell: one command per line, no `&&`.
+5. **No extra work.** No tests or verification passes the prompt did not ask for. One commit per
+   step. Final report: one line per step (hash + sentence) plus open issues.
+6. **Loop guard.** Same gate failure or bug after two fix attempts with the same approach: STOP
+   and report what was tried, what failed, best hypothesis, and ask.
+7. **Journals.** Bug fix: entry in `docs/harness/ERRORS.md` in the same commit. Wasted effort:
+   entry in `docs/harness/LESSONS.md`. Merge into an existing entry when one fits.
 
-## Loop and token guard
-
-- **Loop guard:** if the same gate failure or the same bug survives two fix attempts with the
-  same approach, STOP. Do not try a third variation. In the final report, note what was tried,
-  what failed, your best hypothesis, and ask.
-- **When a step finishes:** if you fixed a bug, add or update `docs/harness/ERRORS.md` in the
-  same commit as the fix. If you wasted effort (loop, wrong model or tool, repeated reads, a rule
-  you broke), add `docs/harness/LESSONS.md`.
-
-## Gate (every code commit)
+## Gate (end of every prompt)
 
 ```powershell
 cargo build --release
@@ -125,7 +107,7 @@ All three green. `cargo test` runs in debug, where egui's debug asserts fire.
 
 1. Bug: first write a test that fails for the reported reason; run it and watch it fail.
 2. Make it pass with the smallest change. No drive-by refactors.
-3. Run the full gate, then commit with a message that says what changed for the user.
+3. Run the targeted tests, then commit with a message that says what changed for the user.
 4. Features: put the logic in a pure function and test that (layout maths, parsers, status
    decisions); keep the egui drawing thin.
 5. What cannot be tested headlessly (pixels, a real ConPTY, focus, other apps) goes in the

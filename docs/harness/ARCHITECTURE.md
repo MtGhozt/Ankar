@@ -1,8 +1,8 @@
 # Architecture
 
 One process, one window, egui immediate mode. Every frame `AnkarApp::ui` (`src/app.rs`) rebuilds
-the UI from state; the tab strip, caption buttons, and edge resize live in `src/tab_bar.rs`
-(file-size notes in `docs/harness/REVIEW.md`). `main` parses
+the UI from state; the tab strip, caption buttons, and edge resize live in `src/tab_bar.rs`.
+`main` parses
 `ankar [PATH]`, `--version`, and `--help` with `std::env::args_os`. A valid directory is passed
 into `AnkarApp::new`: it is the first shell when nothing was saved, or one extra focused tab
 after pinned and other saved tabs are restored.
