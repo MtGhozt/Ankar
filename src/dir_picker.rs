@@ -165,6 +165,9 @@ pub struct DirPicker {
     /// Folder rows navigate. Ctrl+Enter, "Open here", or the menu starts a session.
     new_session: bool,
     forget_popup_size: bool,
+    /// `dir` changed; `show` starts the listing thread (it has the `Context` for the repaint).
+    list_wanted: bool,
+    listing: Option<std::sync::mpsc::Receiver<Vec<Entry>>>,
 }
 
 /// Folders first, then files, each sorted case-insensitively; dot entries hidden like Warp.
@@ -267,13 +270,53 @@ impl DirPicker {
         }
         self.new_session = false;
         self.folders_only = false;
-        self.entries = list(cwd, false);
-        self.dir = Some(cwd.to_path_buf());
-        self.query.clear();
+        self.open_dir(cwd.to_path_buf());
         self.just_opened = true;
+    }
+
+    /// Clears the rows and queues a listing of `dir` for `show`.
+    fn open_dir(&mut self, dir: PathBuf) {
+        self.entries.clear();
+        self.selected = 0;
+        self.listing = None;
+        self.list_wanted = true;
+        self.dir = Some(dir);
+        self.query.clear();
         self.forget_popup_size = true;
-        let rows = visible_rows(&self.entries, cwd.parent().is_some(), "");
-        self.selected = first_selectable(&rows, &self.entries);
+    }
+
+    /// Starts a queued listing, and swaps the rows in once the thread has read the folder.
+    fn pump_listing(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.list_wanted) {
+            if let Some(dir) = self.dir.clone() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = ctx.clone();
+                let folders_only = self.folders_only;
+                let spawned = std::thread::Builder::new().name("dir-picker-list".into()).spawn(move || {
+                    if tx.send(list(&dir, folders_only)).is_ok() {
+                        ctx.request_repaint();
+                    }
+                });
+                match spawned {
+                    Ok(_) => self.listing = Some(rx),
+                    Err(e) => log::warn!("dir picker listing thread failed to start: {e}"),
+                }
+            }
+        }
+        let Some(rx) = &self.listing else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(entries) => {
+                self.entries = entries;
+                self.listing = None;
+                let has_parent = self.dir.as_ref().and_then(|d| d.parent()).is_some();
+                let rows = visible_rows(&self.entries, has_parent, &self.query);
+                self.selected = first_selectable(&rows, &self.entries);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.listing = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
     }
 
     /// Opens below the sidebar folder button; toggles closed when clicked again.
@@ -287,15 +330,8 @@ impl DirPicker {
         }
         self.new_session = true;
         self.folders_only = true;
-        let start = PathBuf::from(r"C:\");
-        self.entries = list(&start, true);
-        self.dir = Some(start);
-        self.query.clear();
+        self.open_dir(PathBuf::from(r"C:\"));
         self.just_opened = true;
-        self.forget_popup_size = true;
-        let has_parent = self.dir.as_ref().and_then(|d| d.parent()).is_some();
-        let rows = visible_rows(&self.entries, has_parent, "");
-        self.selected = first_selectable(&rows, &self.entries);
     }
 
     /// Draws the popup at `anchor` (footer: bottom-left above the chip; new session: top-left below the button).
@@ -312,15 +348,11 @@ impl DirPicker {
         if !self.new_session {
             if let Some(cwd) = external_cwd {
                 if self.dir.as_deref().is_some_and(|d| d != cwd) {
-                    self.entries = list(cwd, false);
-                    self.dir = Some(cwd.to_path_buf());
-                    self.query.clear();
-                    self.forget_popup_size = true;
-                    let rows = visible_rows(&self.entries, cwd.parent().is_some(), "");
-                    self.selected = first_selectable(&rows, &self.entries);
+                    self.open_dir(cwd.to_path_buf());
                 }
             }
         }
+        self.pump_listing(ctx);
         let dir = self.dir.clone()?;
         let rows = visible_rows(&self.entries, dir.parent().is_some(), &self.query);
         let new_session = self.new_session;
@@ -429,6 +461,16 @@ impl DirPicker {
                                         chosen = Some(hit);
                                     }
                                 }
+                                if self.listing.is_some() {
+                                    let (rect, _) = ui.allocate_exact_size(Vec2::new(WIDTH, ROW_H), Sense::hover());
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 28.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        "\u{2026}",
+                                        FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+                                        ui_theme::TEXT_FAINT,
+                                    );
+                                }
                             });
                         if self.new_session {
                             self.open_here_hovered = session_open_here(ui, &dir, &mut spawn, lang);
@@ -456,12 +498,7 @@ impl DirPicker {
                     Row::Parent => dir.parent().unwrap_or(&dir).to_path_buf(),
                     Row::Entry(i) => dir.join(&self.entries[i].name),
                 };
-                self.entries = list(&next, true);
-                self.dir = Some(next);
-                self.query.clear();
-                self.forget_popup_size = true;
-                let rows = visible_rows(&self.entries, self.dir.as_ref().and_then(|d| d.parent()).is_some(), "");
-                self.selected = first_selectable(&rows, &self.entries);
+                self.open_dir(next);
                 return None;
             }
             return None;

@@ -169,6 +169,20 @@ pub fn reorder_tab(pinned: &[bool], from: usize, to: usize) -> usize {
     }
 }
 
+fn spawn_wsl_discovery(ctx: &Context) -> std::sync::mpsc::Receiver<Vec<ShellProfile>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    let spawned = std::thread::Builder::new().name("wsl-profiles".into()).spawn(move || {
+        if tx.send(crate::shell::wsl_profiles()).is_ok() {
+            ctx.request_repaint();
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("WSL discovery thread failed to start: {e}");
+    }
+    rx
+}
+
 pub struct Workspace {
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
@@ -176,6 +190,8 @@ pub struct Workspace {
     pub showing_home: bool,
     pub next_id: u64,
     pub profiles: Vec<ShellProfile>,
+    /// WSL distro discovery running off the UI thread; merged by `poll_profiles`.
+    pub pending_profiles: Option<std::sync::mpsc::Receiver<Vec<ShellProfile>>>,
     pub term_spawn: crate::config::TermSpawnOpts,
     /// Structural changes since last successful persist.
     pub dirty: bool,
@@ -217,6 +233,7 @@ impl Workspace {
             showing_home: false,
             next_id,
             profiles,
+            pending_profiles: Some(spawn_wsl_discovery(ctx)),
             term_spawn,
             dirty: false,
             skip_save_until_dirty: corrupt,
@@ -580,11 +597,22 @@ impl Workspace {
     }
 
     pub fn profile_by_id(&self, id: &str) -> ShellProfile {
-        self.profiles
-            .iter()
-            .find(|p| p.id == id)
-            .cloned()
-            .unwrap_or_else(crate::shell::default_profile)
+        crate::shell::profile_for_id(&self.profiles, id)
+    }
+
+    /// Appends WSL profiles once discovery finishes. Cheap when nothing is pending.
+    pub fn poll_profiles(&mut self) {
+        let Some(rx) = &self.pending_profiles else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(found) => {
+                self.profiles.extend(found);
+                self.pending_profiles = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending_profiles = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
     }
 
     pub fn split_focused(&mut self, ctx: &Context, direction: SplitDir) -> anyhow::Result<()> {
@@ -912,6 +940,7 @@ pub(crate) mod tests {
             showing_home: false,
             next_id: 50,
             profiles: Vec::new(),
+            pending_profiles: None,
             term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
             dirty: false,
             skip_save_until_dirty: false,

@@ -26,6 +26,66 @@ struct DirEntryInfo {
     ignored: bool,
 }
 
+/// Folder listings for the tree. Folders not read yet are listed on a thread.
+#[derive(Default)]
+struct DirCache {
+    ready: HashMap<PathBuf, Vec<DirEntryInfo>>,
+    pending: HashMap<PathBuf, Receiver<Vec<DirEntryInfo>>>,
+}
+
+impl DirCache {
+    fn clear(&mut self) {
+        self.ready.clear();
+        self.pending.clear();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ready.is_empty() && self.pending.is_empty()
+    }
+
+    /// `None` while `dir` is still being read; the thread repaints when it lands.
+    fn get(&mut self, dir: &Path, ctx: &egui::Context) -> Option<Vec<DirEntryInfo>> {
+        if let Some(items) = self.ready.get(dir) {
+            return Some(items.clone());
+        }
+        if let Some(rx) = self.pending.get(dir) {
+            return match rx.try_recv() {
+                Ok(items) => {
+                    self.pending.remove(dir);
+                    self.ready.insert(dir.to_path_buf(), items.clone());
+                    Some(items)
+                }
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    self.pending.remove(dir);
+                    self.ready.insert(dir.to_path_buf(), Vec::new());
+                    Some(Vec::new())
+                }
+            };
+        }
+        let (tx, rx) = mpsc::channel();
+        let owned = dir.to_path_buf();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new().name("file-tree-list".into()).spawn(move || {
+            if tx.send(list_dir(&owned)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+        match spawned {
+            Ok(_) => {
+                self.pending.insert(dir.to_path_buf(), rx);
+                None
+            }
+            Err(e) => {
+                log::warn!("file tree listing thread failed to start: {e}");
+                let items = list_dir(dir);
+                self.ready.insert(dir.to_path_buf(), items.clone());
+                Some(items)
+            }
+        }
+    }
+}
+
 struct HighlightedText {
     lines: Vec<Arc<LayoutJob>>,
     max_cols: usize,
@@ -57,7 +117,7 @@ pub struct FileViewer {
     /// Bumped on every load so results for a file the user already left are dropped.
     generation: u64,
     load_rx: Option<Receiver<LoadResult>>,
-    dir_cache: HashMap<PathBuf, Vec<DirEntryInfo>>,
+    dir_cache: DirCache,
     expanded: HashSet<PathBuf>,
     /// The viewer pane right of the terminal shows `open_file`.
     pub pane_open: bool,
@@ -703,10 +763,7 @@ fn read_file_capped(path: &Path) -> std::io::Result<(String, bool)> {
 /// Names that are ignored even without a `.gitignore` (kept visible, painted dim).
 const COMMON_IGNORED: &[&str] = &["node_modules", "dist", "target", "build", "__pycache__"];
 
-fn list_dir_cached(dir: &Path, cache: &mut HashMap<PathBuf, Vec<DirEntryInfo>>) -> Vec<DirEntryInfo> {
-    if let Some(items) = cache.get(dir) {
-        return items.clone();
-    }
+fn list_dir(dir: &Path) -> Vec<DirEntryInfo> {
     let rules = read_gitignore(dir);
     let mut items = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
@@ -717,13 +774,15 @@ fn list_dir_cached(dir: &Path, cache: &mut HashMap<PathBuf, Vec<DirEntryInfo>>) 
             if name == ".git" {
                 continue;
             }
-            let is_dir = path.is_dir();
+            // Only links need a stat to see whether they point at a folder.
+            let is_dir = entry
+                .file_type()
+                .is_ok_and(|t| t.is_dir() || (t.is_symlink() && path.is_dir()));
             let ignored = name.starts_with('.') || is_dir_ignored(&rules, &name);
             items.push(DirEntryInfo { path, name, is_dir, ignored });
         }
         items.sort_by_key(|e| (!e.is_dir, e.name.to_lowercase()));
     }
-    cache.insert(dir.to_path_buf(), items.clone());
     items
 }
 
@@ -859,11 +918,14 @@ fn draw_tree(
     clicked: &mut Option<PathBuf>,
     spawn: &mut Option<FileTreeSpawn>,
     launcher_names: &[&str],
-    cache: &mut HashMap<PathBuf, Vec<DirEntryInfo>>,
+    cache: &mut DirCache,
     expanded: &mut HashSet<PathBuf>,
     lang: Language,
 ) {
-    let items = list_dir_cached(dir, cache);
+    let Some(items) = cache.get(dir, ui.ctx()) else {
+        ui.label(egui::RichText::new("\u{2026}").color(ui_theme::TEXT_FAINT));
+        return;
+    };
 
     for entry in items {
         if entry.is_dir {

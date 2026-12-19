@@ -889,6 +889,7 @@ mod tests {
             showing_home: true,
             next_id: 3,
             profiles: Vec::new(),
+            pending_profiles: None,
             term_spawn: crate::config::TermSpawnOpts::from(&Config::default()),
             dirty: false,
             skip_save_until_dirty: true,

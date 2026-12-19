@@ -91,11 +91,13 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
   session list or the file tree.
   Launcher pills and Archived sit on the bottom.
 - Bottom: shell footer (39 px) only when the active tab is a plain shell; the cd picker
-  (`dir_picker`) floats above its cwd chip.
-- Centre: the tab's split tree (`render_layout`), and, when open for this tab, one right-hand
-  pane (`files::pane_split`): the file viewer or the changes pane (`changes.rs`).
+  (`dir_picker`) floats above its cwd chip and lists folders on a thread (like the file tree).
+- Centre: the tab's split tree (`pane_tree::render_layout`), and, when open for this tab, one
+  right-hand pane (`files::pane_split`): the file viewer or the changes pane (`changes.rs`).
 - `changes::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
-- Right pane slot: viewer, changes, or stats panel (`stats/` charts and tables).
+- Right pane slot (`app::RightPane`): viewer, changes, stats (`stats/`), or settings; the pane
+  that opened last closes the others.
+- Startup lists built-in shells only; WSL distros arrive from a thread (`Workspace::poll_profiles`).
 - Overlays: palette, inbox panel, zoom toast, colour check, 1 px window outline.
 - Headless: `layout_guard.rs` panel/galley checks for sidebar (flush column rect, 220/280/340),
   tab bar, settings header (TESTING.md).

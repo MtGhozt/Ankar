@@ -404,11 +404,7 @@ fn spawn_argv(
     args: &[String],
     profiles: &[ShellProfile],
 ) -> (String, Vec<String>) {
-    let profile = profiles
-        .iter()
-        .find(|p| p.id == profile_id)
-        .cloned()
-        .unwrap_or_else(shell::default_profile);
+    let profile = shell::profile_for_id(profiles, profile_id);
     if let Some(prog) = program.as_ref().filter(|p| !p.is_empty()) {
         (prog.clone(), args.to_vec())
     } else if command.is_some() {

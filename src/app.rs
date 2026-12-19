@@ -80,6 +80,8 @@ pub struct AnkarApp {
     /// Picker `cd` in flight: tab id, pane id, target, directory from before the cd, when it was typed.
     /// Kept until the shell reports the target or some other directory. Not written into the session cwd.
     pending_cd: Option<(u64, u64, PathBuf, PathBuf, std::time::Instant)>,
+    /// Project key per cwd, so cwd changes and the per-frame footer lookup skip the `.git` walk.
+    project_keys: std::collections::HashMap<PathBuf, String>,
     /// Debug colour check in flight: swatch origin, and the flag the screenshot callback sets.
     color_check: Option<(egui::Pos2, Option<Arc<std::sync::atomic::AtomicBool>>)>,
     /// Hidden tabs' consoles, started on the frame after the window is up.
@@ -383,6 +385,7 @@ impl AnkarApp {
             last_pane_layout: (false, false),
             last_footer_shown: false,
             pending_cd: None,
+            project_keys: Default::default(),
             color_check: None,
             deferred_spawns,
             restore_rx: None,
@@ -873,6 +876,7 @@ impl eframe::App for AnkarApp {
         }
         let seen_a_frame = self.saw_first_frame;
         self.pump_deferred_sessions(ui.ctx());
+        self.workspace.poll_profiles();
         if seen_a_frame {
             remember_window_geom(&mut self.window_geom, frame);
         }
@@ -940,7 +944,7 @@ impl eframe::App for AnkarApp {
                     footer::footer_cwd(session.cwd().as_deref(), session.launch_cwd()).to_path_buf();
                 if tab.cwd.as_ref() != Some(&new_cwd) {
                     // The sidebar group follows the shell (OSC 7) into another project.
-                    tab.project_key = persist::project_key_for(Some(&new_cwd));
+                    tab.project_key = cached_project_key(&mut self.project_keys, &new_cwd);
                     tab.cwd = Some(new_cwd);
                     cwd_dirty = true;
                 }
@@ -1011,7 +1015,7 @@ impl eframe::App for AnkarApp {
             ui.ctx().request_repaint_after(left);
         }
         let project_key = self.workspace.active_tab().map(|t| match shown_cwd.as_ref() {
-            Some(shown) if t.cwd.as_ref() != Some(shown) => persist::project_key_for(Some(shown)),
+            Some(shown) if t.cwd.as_ref() != Some(shown) => cached_project_key(&mut self.project_keys, shown),
             _ => t.project_key.clone(),
         });
         let mut open_keys: Vec<String> = self.workspace.tabs.iter().map(|t| t.project_key.clone()).collect();
@@ -1599,6 +1603,18 @@ fn place_saved_window(cc: &eframe::CreationContext<'_>) -> Option<persist::Saved
         place.maximized
     );
     Some(place)
+}
+
+/// shortcut: a `git init` in a folder already visited this run keeps its old group until restart;
+/// key by `.git` mtime if that ever matters.
+fn cached_project_key(cache: &mut std::collections::HashMap<PathBuf, String>, cwd: &std::path::Path) -> String {
+    if cache.len() > 512 {
+        cache.clear();
+    }
+    cache
+        .entry(cwd.to_path_buf())
+        .or_insert_with_key(|k| persist::project_key_for(Some(k)))
+        .clone()
 }
 
 fn running_terminals(workspace: &Workspace) -> u32 {
@@ -2279,6 +2295,7 @@ mod tests {
                 showing_home: false,
                 next_id: 1,
                 profiles: crate::shell::list_profiles(),
+                pending_profiles: None,
                 term_spawn: crate::config::TermSpawnOpts::from(&crate::config::Config::default()),
                 dirty: false,
                 skip_save_until_dirty: true,

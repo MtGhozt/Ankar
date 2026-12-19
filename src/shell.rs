@@ -203,22 +203,41 @@ impl ShellProfile {
     }
 }
 
+/// Built-in profiles that need no process spawn. WSL distros come later from `wsl_profiles`.
 pub fn list_profiles() -> Vec<ShellProfile> {
     let mut profiles = vec![ShellProfile::powershell(), ShellProfile::cmd()];
     if let Some(path) = git_bash_exe() {
         profiles.push(ShellProfile::git_bash(path.to_string_lossy().into_owned()));
     }
-    if which_exists("wsl.exe") {
-        let distros = list_wsl_distros();
-        if distros.is_empty() {
-            profiles.push(ShellProfile::wsl(None));
-        } else {
-            for d in distros {
-                profiles.push(ShellProfile::wsl(Some(d)));
-            }
-        }
-    }
     profiles
+}
+
+/// WSL profiles, one per distro. Runs `wsl.exe -l -q`, so call it off the UI thread.
+pub fn wsl_profiles() -> Vec<ShellProfile> {
+    if !PathBuf::from(r"C:\Windows\System32\wsl.exe").exists() {
+        return Vec::new();
+    }
+    let distros = list_wsl_distros();
+    if distros.is_empty() {
+        return vec![ShellProfile::wsl(None)];
+    }
+    distros.into_iter().map(|d| ShellProfile::wsl(Some(d))).collect()
+}
+
+/// Profile `id` from `profiles`. A WSL id (`wsl`, `wsl:<distro>`) still resolves before
+/// discovery finishes; anything else unknown falls back to the default shell.
+pub fn profile_for_id(profiles: &[ShellProfile], id: &str) -> ShellProfile {
+    if let Some(p) = profiles.iter().find(|p| p.id == id) {
+        return p.clone();
+    }
+    match id.strip_prefix("wsl") {
+        Some("") => ShellProfile::wsl(None),
+        Some(rest) => match rest.strip_prefix(':').filter(|d| !d.is_empty()) {
+            Some(distro) => ShellProfile::wsl(Some(distro.to_string())),
+            None => default_profile(),
+        },
+        None => default_profile(),
+    }
 }
 
 pub fn default_profile() -> ShellProfile {
@@ -380,29 +399,6 @@ pub fn spawn_cwd_for_program(program: &str, cwd: Option<PathBuf>) -> Option<Path
     }
 }
 
-fn which_exists(name: &str) -> bool {
-    if name.eq_ignore_ascii_case("wsl.exe") {
-        return PathBuf::from(r"C:\Windows\System32\wsl.exe").exists();
-    }
-    #[cfg(windows)]
-    {
-        Command::new("where.exe")
-            .arg(name)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        Command::new("which")
-            .arg(name)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-}
-
 /// `wsl -l -q` returns UTF-16LE on Windows.
 pub fn list_wsl_distros() -> Vec<String> {
     let mut cmd = Command::new("wsl.exe");
@@ -442,7 +438,7 @@ fn decode_wsl_list(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ShellKind, ShellProfile};
+    use super::{default_profile, list_profiles, profile_for_id, ShellKind, ShellProfile};
 
     #[test]
     fn quote_powershell_literal_escapes_single_quotes() {
@@ -451,6 +447,17 @@ mod tests {
             ShellKind::quote_powershell_literal(s),
             "'a b''&;$x'"
         );
+    }
+
+    #[test]
+    fn wsl_ids_resolve_before_discovery_and_unknown_ids_fall_back() {
+        let builtins = list_profiles();
+        assert_eq!(profile_for_id(&builtins, "cmd").id, "cmd");
+        let ubuntu = profile_for_id(&builtins, "wsl:Ubuntu");
+        assert_eq!(ubuntu.args, vec!["-d".to_string(), "Ubuntu".to_string()]);
+        assert_eq!(profile_for_id(&builtins, "wsl").id, "wsl");
+        assert_eq!(profile_for_id(&builtins, "wslx").id, default_profile().id);
+        assert_eq!(profile_for_id(&builtins, "nope").id, default_profile().id);
     }
 
     #[test]
