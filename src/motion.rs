@@ -1,5 +1,6 @@
 //! Easing for short UI motion. Callers request a repaint only while `sample` says it is still running.
 
+use egui::{Rect, Ui};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
@@ -102,6 +103,102 @@ pub fn toast_motion(age: f32, total: f32, edge: f32) -> Option<ToastMotion> {
         animating: sliding || fade_running,
         hold_for: if fading { 0.0 } else { (fade_at - age).max(0.0) },
     })
+}
+
+#[derive(Clone, Copy)]
+struct SegAnim {
+    from: f32,
+    to: f32,
+    start: f64,
+}
+
+#[derive(Clone, Copy)]
+struct OpenAnim {
+    open: bool,
+    start: f64,
+    from: f32,
+}
+
+/// 0..1 for a collapsing section. The first time a value is seen it is already settled.
+/// A repaint is requested only while the value is moving.
+pub fn open_amount(ui: &Ui, id: egui::Id, open: bool) -> f32 {
+    let now = ui.input(|i| i.time);
+    let target = if open { 1.0 } else { 0.0 };
+    let Some(mut anim) = ui.data(|d| d.get_temp::<OpenAnim>(id)) else {
+        ui.data_mut(|d| {
+            d.insert_temp(
+                id,
+                OpenAnim {
+                    open,
+                    start: now,
+                    from: target,
+                },
+            )
+        });
+        return target;
+    };
+    if anim.open != open {
+        let (e, _) = sample((now - anim.start) as f32, 0.20);
+        anim.from = lerp(anim.from, if anim.open { 1.0 } else { 0.0 }, e);
+        anim.open = open;
+        anim.start = now;
+        ui.data_mut(|d| d.insert_temp(id, anim));
+        ui.ctx().request_repaint();
+        return anim.from;
+    }
+    let (e, running) = sample((now - anim.start) as f32, 0.20);
+    if (anim.from - target).abs() > 0.001 && running {
+        ui.ctx().request_repaint();
+    }
+    lerp(anim.from, target, e)
+}
+
+/// Float index of the sliding selected segment. Settled positions do not repaint.
+pub fn seg_pos(ui: &Ui, id: egui::Id, selected: usize) -> f32 {
+    let now = ui.input(|i| i.time);
+    let target = selected as f32;
+    let Some(mut anim) = ui.data(|d| d.get_temp::<SegAnim>(id)) else {
+        ui.data_mut(|d| {
+            d.insert_temp(
+                id,
+                SegAnim {
+                    from: target,
+                    to: target,
+                    start: now,
+                },
+            )
+        });
+        return target;
+    };
+    if (anim.to - target).abs() > 0.01 {
+        let (e, _) = sample((now - anim.start) as f32, 0.18);
+        anim.from = lerp(anim.from, anim.to, e);
+        anim.to = target;
+        anim.start = now;
+        ui.data_mut(|d| d.insert_temp(id, anim));
+    }
+    let (e, running) = sample((now - anim.start) as f32, 0.18);
+    if (anim.from - anim.to).abs() > 0.01 && running {
+        ui.ctx().request_repaint();
+    }
+    lerp(anim.from, anim.to, e)
+}
+
+pub fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
+    Rect::from_min_max(a.min + (b.min - a.min) * t, a.max + (b.max - a.max) * t)
+}
+
+/// Sliding thumb over segment rects; `pos` is a float segment index.
+pub fn thumb_rect(segs: &[Rect], pos: f32) -> Rect {
+    if segs.is_empty() {
+        return Rect::NOTHING;
+    }
+    let max = segs.len() - 1;
+    let pos = pos.clamp(0.0, max as f32);
+    let i = (pos.floor() as usize).min(max);
+    let j = (i + 1).min(max);
+    let t = if i == j { 0.0 } else { pos - i as f32 };
+    lerp_rect(segs[i].shrink(1.0), segs[j].shrink(1.0), t)
 }
 
 #[cfg(test)]
