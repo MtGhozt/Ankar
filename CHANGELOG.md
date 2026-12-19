@@ -8,6 +8,8 @@
 - **Stability:** a few rare panics (screenshot capture, syntax theme load, a poisoned log lock) now fail safely.
 - **Command Palette:** Enter now runs the highlighted match after typing a filter that shrinks the list (it used to do nothing when the old selection was past the end).
 - **Idle CPU:** session ages, the Home clock and the Working spinner no longer repaint while Ankar is unfocused; ages over a minute tick once a minute, and the spinner stays still with reduced motion. The sidebar width cap is now 420 px.
+- **Faster startup:** the window no longer waits for `wsl.exe -l -q`; WSL distros join the shell list a moment later. A WSL default shell or restored WSL session still opens as WSL.
+- **No more stalls on slow folders:** the footer folder picker and the Files tree list folders in the background and show "…" until the listing lands.
 
 ## 0.2.1 — 2026-12-16
 
