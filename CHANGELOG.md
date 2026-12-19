@@ -10,6 +10,7 @@
 - **Idle CPU:** session ages, the Home clock and the Working spinner no longer repaint while Ankar is unfocused; ages over a minute tick once a minute, and the spinner stays still with reduced motion. The sidebar width cap is now 420 px.
 - **Faster startup:** the window no longer waits for `wsl.exe -l -q`; WSL distros join the shell list a moment later. A WSL default shell or restored WSL session still opens as WSL.
 - **No more stalls on slow folders:** the footer folder picker and the Files tree list folders in the background and show "…" until the listing lands.
+- **Micro-animations:** sidebar Working dots pull into one dot (or split back out) on a status change, and the footer status word morphs between states. The active tab pill slides between Home and tabs; tab, **+** and bar icon hovers fade in over 100 ms. Popups rise into place as one piece, so the border no longer squishes while they open. All of them snap with reduced motion and stop repainting when they finish.
 
 ## 0.2.1 — 2026-12-16
 
