@@ -509,14 +509,6 @@ mod tests {
     }
 
     #[test]
-    fn accent_normalization_rejects_red_and_maps_unknown_to_white() {
-        assert_eq!(normalize_accent("#E5312B"), "#EDEDED");
-        assert_eq!(normalize_accent("#EDEDED"), "#EDEDED");
-        assert_eq!(normalize_accent("#0F8CEC"), "#0F8CEC");
-        assert_eq!(normalize_accent("#ABCDEF"), "#EDEDED");
-    }
-
-    #[test]
     fn outline_header_rejects_collections() {
         assert!(outline_font(&[0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert!(!outline_font(b"ttcf\0\0\0\0\0\0\0"));

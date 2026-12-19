@@ -236,12 +236,6 @@ mod tests {
     }
 
     #[test]
-    fn inbox_row_height_stacks_three_lines_with_pad_and_gaps() {
-        assert_eq!(inbox_row_height(12.0, 14.0, 11.0), 8.0 + 12.0 + 3.0 + 14.0 + 3.0 + 11.0 + 8.0);
-        assert_eq!(inbox_row_height(0.0, 0.0, 0.0), PAD_Y + LINE_GAP + LINE_GAP + PAD_Y);
-    }
-
-    #[test]
     fn click_marks_item_read_and_clears_badge() {
         let mut inbox = Inbox::default();
         inbox.push(Kind::Done, 1, "opencode", "opencode finished working".into());

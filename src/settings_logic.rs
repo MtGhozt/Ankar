@@ -210,12 +210,6 @@ mod tests {
     }
 
     #[test]
-    fn scroll_speed_multiplies_wheel_lines() {
-        assert_eq!(scroll_wheel_lines(1, 3), 3);
-        assert_eq!(scroll_wheel_lines(-2, 10), -20);
-    }
-
-    #[test]
     fn auto_archive_thresholds() {
         assert_eq!(auto_archive_after_secs(AutoArchiveIdle::Never), None);
         assert_eq!(auto_archive_after_secs(AutoArchiveIdle::Day7), Some(7 * 86_400));

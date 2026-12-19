@@ -939,13 +939,20 @@ mod tests {
     }
 
     #[test]
-    fn accent_sanitize_maps_red_to_white() {
-        let mut cfg = Config {
-            accent: "#E5312B".into(),
-            ..Config::default()
-        };
-        cfg.sanitize_accent();
-        assert_eq!(cfg.accent, "#EDEDED");
+    fn accent_sanitize_rejects_red_and_maps_unknown_to_white() {
+        for (input, want) in [
+            ("#E5312B", "#EDEDED"),
+            ("#EDEDED", "#EDEDED"),
+            ("#0F8CEC", "#0F8CEC"),
+            ("#ABCDEF", "#EDEDED"),
+        ] {
+            let mut cfg = Config {
+                accent: input.into(),
+                ..Config::default()
+            };
+            cfg.sanitize_accent();
+            assert_eq!(cfg.accent, want, "{input}");
+        }
     }
 
     #[test]

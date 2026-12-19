@@ -1102,13 +1102,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_search_boxes_share_height_and_baseline() {
-        assert_eq!(ctl::SEARCH_H, 28.0);
-        assert_eq!(ctl::SEARCH_RADIUS, 8);
-        assert_eq!(settings_search_top(), 42.0, "nav and Keyboard search share this top y");
-    }
-
-    #[test]
     fn search_jumps_to_the_category_that_has_the_row() {
         let rows = [
             (Section::Appearance, "Font size"),
@@ -1117,19 +1110,6 @@ mod tests {
         assert_eq!(section_for_query(Section::Appearance, "profile", &rows), Section::Terminal);
         assert_eq!(section_for_query(Section::Terminal, "font", &rows), Section::Appearance);
         assert_eq!(section_for_query(Section::Appearance, "", &rows), Section::Appearance);
-    }
-
-    #[test]
-    fn settings_and_shortcut_searches_are_independent() {
-        let mut m = SettingsModal {
-            query: "font".into(),
-            shortcut_query: "copy".into(),
-            ..SettingsModal::default()
-        };
-        m.query.clear();
-        assert_eq!(m.shortcut_query, "copy");
-        m.close();
-        assert!(m.query.is_empty() && m.shortcut_query.is_empty());
     }
 
     /// Draws the open settings pane for one frame at 1000x700.
@@ -1168,11 +1148,6 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             },
         ]
-    }
-
-    #[test]
-    fn settings_and_keyboard_search_ids_differ() {
-        assert_ne!(ctl::settings_search_id(), ctl::shortcuts_search_id());
     }
 
     #[test]

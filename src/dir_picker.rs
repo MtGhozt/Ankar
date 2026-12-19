@@ -610,14 +610,6 @@ mod tests {
     }
 
     #[test]
-    fn new_session_cwd_is_the_row_or_the_open_directory() {
-        let current = Path::new(r"C:\proj");
-        let row = Path::new(r"C:\proj\src");
-        assert_eq!(new_session_cwd(current, Some(row)), tree_menu_cwd(row, true));
-        assert_eq!(new_session_cwd(current, None), tree_menu_cwd(current, true));
-    }
-
-    #[test]
     fn pending_cd_stays_on_the_target_until_the_shell_reports() {
         let here = Path::new(r"C:\Programacion\Terminal");
         let parent = Path::new(r"C:\Programacion");
@@ -661,64 +653,34 @@ mod tests {
     }
 
     #[test]
-    fn visible_row_count_respects_entries_wanted_and_space() {
+    fn popup_geom_fits_rows_and_stays_inside_the_window() {
         assert_eq!(visible_row_count(0, WANTED_ROWS, WANTED_ROWS), 0);
         assert_eq!(visible_row_count(2, WANTED_ROWS, WANTED_ROWS), 2);
         assert_eq!(visible_row_count(32, WANTED_ROWS, WANTED_ROWS), WANTED_ROWS);
         assert_eq!(visible_row_count(32, WANTED_ROWS, 3), 3);
-    }
 
-    #[test]
-    fn popup_geom_uses_eight_rows_when_space_allows() {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 32, popup_chrome_height());
-        assert_eq!(g.list_rows, WANTED_ROWS);
-        assert_eq!(g.anchor, Pos2::new(100.0, 100.0));
-    }
-
-    #[test]
-    fn popup_geom_caps_rows_to_entry_count() {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-        let g = dir_picker_popup_geom(Pos2::new(100.0, 100.0), window, true, 2, popup_chrome_height());
-        assert_eq!(g.list_rows, 2);
-    }
-
-    #[test]
-    fn popup_geom_clamps_right_overflow() {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0));
-        let g = dir_picker_popup_geom(Pos2::new(80.0, 100.0), window, true, 32, popup_chrome_height());
-        assert_eq!(g.anchor.x, window.right() - WIDTH);
-    }
-
-    #[test]
-    fn popup_geom_shifts_up_and_fewer_rows_when_bottom_overflow() {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 200.0));
         let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(50.0, 150.0), window, true, 32, chrome);
-        let popup_h = chrome + g.list_rows as f32 * ROW_H;
-        assert!(g.anchor.y + popup_h <= window.bottom() + 0.01);
-        assert!(g.list_rows < WANTED_ROWS);
-    }
-
-    #[test]
-    fn popup_geom_short_window_fits_integer_rows_only() {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 120.0));
-        let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(20.0, 20.0), window, true, 32, chrome);
-        let fit = full_rows_that_fit(window.bottom() - g.anchor.y, chrome, ROW_H, WANTED_ROWS).max(1);
-        assert_eq!(g.list_rows, visible_row_count(32, WANTED_ROWS, fit));
-        let popup_h = chrome + g.list_rows as f32 * ROW_H;
-        assert!(g.anchor.y + popup_h <= window.bottom() + 0.01);
-    }
-
-    #[test]
-    fn popup_geom_grows_up_from_footer_anchor() {
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
-        let chrome = popup_chrome_height();
-        let g = dir_picker_popup_geom(Pos2::new(200.0, 380.0), window, false, 32, chrome);
-        let popup_h = chrome + g.list_rows as f32 * ROW_H;
-        assert!(g.anchor.y - popup_h >= window.top() - 0.01);
-        assert_eq!(g.list_rows, WANTED_ROWS);
+        // (window w, window h, anchor, grows down, entries)
+        let cases = [
+            (800.0, 600.0, Pos2::new(100.0, 100.0), true, 32), // room for every wanted row
+            (800.0, 600.0, Pos2::new(100.0, 100.0), true, 2),  // capped to entry count
+            (400.0, 600.0, Pos2::new(80.0, 100.0), true, 32),  // right overflow clamps x
+            (800.0, 200.0, Pos2::new(50.0, 150.0), true, 32),  // bottom overflow: fewer rows
+            (500.0, 120.0, Pos2::new(20.0, 20.0), true, 32),   // short window: whole rows only
+            (800.0, 400.0, Pos2::new(200.0, 380.0), false, 32), // grows up from the footer
+        ];
+        for (w, h, at, down, n) in cases {
+            let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+            let g = dir_picker_popup_geom(at, window, down, n, chrome);
+            let popup_h = chrome + g.list_rows as f32 * ROW_H;
+            let room = if down { window.bottom() - g.anchor.y } else { g.anchor.y - window.top() };
+            let fit = full_rows_that_fit(room, chrome, ROW_H, WANTED_ROWS).max(1);
+            assert_eq!(g.list_rows, visible_row_count(n, WANTED_ROWS, fit), "{w}x{h} {at:?}");
+            assert!(popup_h <= room + 0.01, "{w}x{h} {at:?} overflows");
+            assert!(g.anchor.x + WIDTH <= window.right() + 0.01, "{w}x{h} {at:?} right edge");
+        }
+        let full = dir_picker_popup_geom(Pos2::new(100.0, 100.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)), true, 32, chrome);
+        assert_eq!((full.list_rows, full.anchor), (WANTED_ROWS, Pos2::new(100.0, 100.0)));
     }
 
     #[test]

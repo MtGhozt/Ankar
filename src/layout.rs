@@ -779,34 +779,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pane_zoom_toggle_on_and_off() {
-        assert_eq!(pane_zoom_toggle(None, 5, 2), Some(5));
-        assert_eq!(pane_zoom_toggle(Some(5), 5, 2), None);
-    }
-
-    #[test]
-    fn single_pane_zoom_toggle_is_no_op() {
-        assert_eq!(pane_zoom_toggle(None, 5, 1), None);
+    fn pane_zoom_state_transitions() {
+        assert_eq!(pane_zoom_toggle(None, 5, 1), None, "single pane: no-op");
         assert_eq!(pane_zoom_toggle(Some(5), 5, 1), None);
-    }
-
-    #[test]
-    fn pane_zoom_clears_when_the_zoomed_pane_is_closed() {
-        assert_eq!(pane_zoom_after_close(Some(5), 5), None);
-        assert_eq!(pane_zoom_after_close(Some(5), 6), Some(5));
-    }
-
-    #[test]
-    fn pane_zoom_clears_when_a_new_split_is_opened() {
-        assert_eq!(pane_zoom_after_split(Some(5)), None);
-        assert_eq!(pane_zoom_after_split(None), None);
-    }
-
-    #[test]
-    fn pane_zoom_clears_when_focus_moves_to_another_pane() {
-        assert_eq!(pane_zoom_after_focus_change(Some(5), 5, 6), None);
-        assert_eq!(pane_zoom_after_focus_change(Some(5), 5, 5), Some(5));
+        let z = pane_zoom_toggle(None, 5, 2);
+        assert_eq!(z, Some(5), "toggle on");
+        assert_eq!(pane_zoom_after_focus_change(z, 5, 5), z, "same pane keeps zoom");
+        assert_eq!(pane_zoom_after_close(z, 6), z, "closing another pane keeps zoom");
+        assert_eq!(pane_zoom_toggle(z, 5, 2), None, "toggle off");
+        assert_eq!(pane_zoom_after_focus_change(z, 5, 6), None, "focus moves away");
         assert_eq!(pane_zoom_after_focus_change(None, 5, 6), None);
+        assert_eq!(pane_zoom_after_close(z, 5), None, "zoomed pane closed");
+        assert_eq!(pane_zoom_after_split(z), None, "new split");
+        assert_eq!(pane_zoom_after_split(None), None);
     }
 
     #[test]

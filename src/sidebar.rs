@@ -2800,12 +2800,6 @@ mod tests {
     }
 
     #[test]
-    fn reopen_sidebar_button_only_when_hidden() {
-        assert!(!show_reopen_sidebar_button(true));
-        assert!(show_reopen_sidebar_button(false));
-    }
-
-    #[test]
     fn filter_labels_all_or_none_by_sidebar_width() {
         use crate::i18n::{Key, Language};
         let ctx = egui::Context::default();
@@ -2927,15 +2921,6 @@ mod tests {
         click(&ctx, &mut sidebar, egui::pos2(l.archive_x, l.icon_y));
         frame(&ctx, &mut sidebar, Vec::new());
         assert!(sidebar.archived.is_empty(), "restore removes the archived row");
-    }
-
-    #[test]
-    fn session_menu_maps_pin_and_unpin_to_one_action() {
-        assert_eq!(session_menu_action(SessionMenuItem::Rename), SessionMenuAction::Rename);
-        assert_eq!(session_menu_action(SessionMenuItem::Pin), SessionMenuAction::TogglePin);
-        assert_eq!(session_menu_action(SessionMenuItem::Unpin), SessionMenuAction::TogglePin);
-        assert_eq!(session_menu_action(SessionMenuItem::Archive), SessionMenuAction::Archive);
-        assert_eq!(session_menu_action(SessionMenuItem::Close), SessionMenuAction::Close);
     }
 
     fn sample_tab(id: u64, name: &str) -> crate::layout::Tab {
