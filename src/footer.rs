@@ -5,7 +5,7 @@
 use crate::changes::{GitSnapshot, GitWatch};
 use crate::dotmatrix;
 use crate::i18n::{t, Key as I18nKey, Language};
-use crate::layout::SessionStatus;
+use crate::layout::{SessionStatus, StatusChange};
 use crate::dir_picker::{self, DirPicker};
 use crate::gitinfo;
 use crate::ui_theme::{self, Icon};
@@ -84,7 +84,7 @@ impl ShellFooter {
         git: &GitSnapshot,
         watch: &GitWatch,
         lang: Language,
-        session_status: Option<SessionStatus>,
+        session_status: Option<StatusChange>,
     ) -> Option<FooterAction> {
         let block_bottom = rect.bottom() - FOOTER_BOTTOM_MARGIN;
         let block_top = block_bottom - FOOTER_BLOCK_H;
@@ -176,19 +176,43 @@ fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label: &str, col
     dotmatrix::paint(painter, pos, label, STATUS_WORD_DOT_PX, color);
 }
 
-fn paint_shell_status(ui: &Ui, footer_rect: Rect, row: Rect, status: SessionStatus, lang: Language) {
-    let word = session_status_label(status, lang);
-    let size = dotmatrix::measure(&word, STATUS_DOT_PX);
-    let pos = egui::pos2(
-        footer_rect.right() - FOOTER_EDGE_INSET - size.x,
-        row.center().y - size.y * 0.5,
-    );
-    let color = if status == SessionStatus::Waiting {
+const STATUS_MORPH_SECS: f32 = 0.22;
+
+fn status_color(status: SessionStatus) -> Color32 {
+    if status == SessionStatus::Waiting {
         ui_theme::NEEDS
     } else {
         ui_theme::TEXT
+    }
+}
+
+/// Morph progress for the footer word; `None` once settled (or under reduced motion).
+fn status_morph_t(change: StatusChange, reduced: bool) -> Option<f32> {
+    if change.from == change.to {
+        return None;
+    }
+    let (_, running) = ui_theme::motion::sample_with(change.secs, STATUS_MORPH_SECS, reduced);
+    running.then(|| ui_theme::motion::unit(change.secs, STATUS_MORPH_SECS).0)
+}
+
+fn paint_shell_status(ui: &Ui, footer_rect: Rect, row: Rect, change: StatusChange, lang: Language) {
+    let word = session_status_label(change.to, lang);
+    let size = dotmatrix::measure(&word, STATUS_DOT_PX);
+    let right = footer_rect.right() - FOOTER_EDGE_INSET;
+    let pos = egui::pos2(right - size.x, row.center().y - size.y * 0.5);
+    let Some(t) = status_morph_t(change, ui_theme::motion::reduced_motion()) else {
+        paint_status_label(ui.painter(), pos, &word, status_color(change.to));
+        return;
     };
-    paint_status_label(ui.painter(), pos, &word, color);
+    let from = session_status_label(change.from, lang);
+    let e = ui_theme::motion::ease_out_cubic(t);
+    let from_x = right - dotmatrix::measure(&from, STATUS_DOT_PX).x;
+    let pos = egui::pos2(ui_theme::motion::lerp(from_x, pos.x, e), pos.y);
+    let color = status_color(change.from).lerp_to_gamma(status_color(change.to), e);
+    dotmatrix::paint_morph(ui.painter(), pos, &from, &word, STATUS_WORD_DOT_PX, color, t);
+    if ui.input(|i| i.focused) {
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Rounded chip (#1a1a1a fill, 1 px #333 border, 11 px text); clickable, advances `x` past it.
@@ -435,6 +459,19 @@ impl BranchMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn footer_status_morph_runs_then_settles() {
+        use SessionStatus::*;
+        let ch = |from, to, secs| StatusChange { from, to, secs };
+        assert_eq!(status_morph_t(ch(Active, Waiting, 0.0), false), Some(0.0));
+        assert!(status_morph_t(ch(Active, Waiting, 0.11), false).is_some_and(|t| t > 0.4 && t < 0.6));
+        assert_eq!(status_morph_t(ch(Active, Waiting, 0.22), false), None, "settled: no repaint");
+        assert_eq!(status_morph_t(ch(Idle, Idle, 0.0), false), None, "startup: nothing to morph");
+        assert_eq!(status_morph_t(ch(Active, Waiting, 0.0), true), None, "reduced motion snaps");
+        assert_eq!(status_color(Waiting), ui_theme::NEEDS);
+        assert_eq!(status_color(Finished), ui_theme::TEXT);
+    }
 
     #[test]
     fn the_home_prefix_becomes_a_tilde() {

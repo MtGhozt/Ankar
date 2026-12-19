@@ -55,6 +55,7 @@ mod tests {
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
+            prev_status: status,
             detected: None,
             busy_child: false,
             zoomed_pane: None,

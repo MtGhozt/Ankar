@@ -186,9 +186,6 @@ impl StatusTracker {
             }
 
             let new_status = next_status(tab.status, s);
-            if tab.status != new_status {
-                tab.status_changed_at = Instant::now();
-            }
             // Agent working → waiting: inbox always; Windows toast per settings/focus.
             if agent_working(s.reported, named, new_status) {
                 self.working_since.entry(tab.id).or_insert_with(Instant::now);
@@ -229,7 +226,7 @@ impl StatusTracker {
             if agent_left {
                 revert_tab_to_shell(tab);
             } else {
-                tab.status = new_status;
+                tab.set_status(new_status);
             }
         }
     }
@@ -279,7 +276,7 @@ fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
         tab.program = None;
         tab.args.clear();
     }
-    tab.status = SessionStatus::Idle;
+    tab.set_status(SessionStatus::Idle);
     tab.status_changed_at = Instant::now();
 }
 

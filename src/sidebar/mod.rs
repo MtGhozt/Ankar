@@ -1730,6 +1730,42 @@ fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus) {
     }
 }
 
+const STATUS_DOT_SECS: f32 = 0.18;
+
+/// Working's three dots pulled into one (or split back out) as `(dx, radius, colour)`.
+/// `None` when there is no Working edge to animate or the motion has finished.
+fn status_dots(change: crate::layout::StatusChange, reduced: bool) -> Option<[(f32, f32, Color32); 3]> {
+    use SessionStatus::{Active, Waiting};
+    let (e, running) = ui_theme::motion::sample_with(change.secs, STATUS_DOT_SECS, reduced);
+    if !running {
+        return None;
+    }
+    let (single, merge) = match (change.from, change.to) {
+        (Active, to) if to != Active => (to, e),
+        (from, Active) if from != Active => (from, 1.0 - e),
+        _ => return None,
+    };
+    let target = if single == Waiting { ui_theme::FILTER_WAITING_DOT } else { ui_theme::TEXT_FAINT };
+    let spread = 4.5 * (1.0 - merge);
+    let r = ui_theme::motion::lerp(1.5, 3.5, merge);
+    let c = ui_theme::TEXT.lerp_to_gamma(target, merge);
+    Some([(-spread, r, c), (0.0, r, c), (spread, r, c)])
+}
+
+/// Row status glyph, morphing for `STATUS_DOT_SECS` after a Working edge.
+fn paint_status_change(ui: &Ui, center: egui::Pos2, change: crate::layout::StatusChange) {
+    let Some(dots) = status_dots(change, ui_theme::motion::reduced_motion()) else {
+        paint_session_status(ui, center, change.to);
+        return;
+    };
+    for (dx, r, c) in dots {
+        ui.painter().circle_filled(center + Vec2::new(dx, 0.0), r, c);
+    }
+    if ui.input(|i| i.focused) {
+        ui.ctx().request_repaint();
+    }
+}
+
 fn ellipsize(ui: &Ui, text: &str, font_id: FontId, max_width: f32) -> String {
     if max_width <= 0.0 {
         return String::new();
@@ -1772,6 +1808,22 @@ fn paint_working_dots(painter: &egui::Painter, center: egui::Pos2) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn status_dots_coalesce_split_and_settle() {
+        use crate::layout::StatusChange;
+        use SessionStatus::*;
+        let ch = |from, to, secs| StatusChange { from, to, secs };
+        let start = status_dots(ch(Active, Waiting, 0.0), false).unwrap();
+        assert_eq!((start[0].0, start[0].1, start[0].2), (-4.5, 1.5, ui_theme::TEXT));
+        let end = status_dots(ch(Active, Waiting, 0.179), false).unwrap();
+        assert!(end[2].0 < 0.1 && end[2].1 > 3.4, "outer dots pulled in and grown");
+        let split = status_dots(ch(Idle, Active, 0.0), false).unwrap();
+        assert_eq!((split[2].0, split[2].1, split[2].2), (0.0, 3.5, ui_theme::TEXT_FAINT));
+        assert!(status_dots(ch(Active, Waiting, 0.18), false).is_none(), "settled: static glyph, no repaint");
+        assert!(status_dots(ch(Waiting, Idle, 0.0), false).is_none(), "no Working edge");
+        assert!(status_dots(ch(Active, Waiting, 0.0), true).is_none(), "reduced motion snaps");
+    }
 
     #[test]
     fn age_repaint_follows_youngest_label_bucket() {
@@ -2002,6 +2054,7 @@ mod tests {
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
+            prev_status: SessionStatus::Idle,
             detected: None,
             busy_child: false,
             zoomed_pane: None,

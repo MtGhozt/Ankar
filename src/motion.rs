@@ -30,7 +30,12 @@ pub fn unit(elapsed: f32, duration: f32) -> (f32, bool) {
 
 /// Eased 0..1. `running` is false once `elapsed` reaches `duration`.
 pub fn sample(elapsed: f32, duration: f32) -> (f32, bool) {
-    if reduced_motion() {
+    sample_with(elapsed, duration, reduced_motion())
+}
+
+/// `sample` with the reduced-motion flag passed in, so tests do not touch the global.
+pub fn sample_with(elapsed: f32, duration: f32, reduced: bool) -> (f32, bool) {
+    if reduced {
         return (1.0, false);
     }
     let (p, running) = unit(elapsed, duration);
@@ -228,6 +233,7 @@ mod tests {
         let (w, running) = slide(10.0, 10.0, 0.0, 0.20);
         assert_eq!(w, 10.0);
         assert!(!running, "a settled value does not keep animating");
+        assert_eq!(sample_with(0.0, 0.18, true), (1.0, false), "reduced motion snaps");
     }
 
     #[test]

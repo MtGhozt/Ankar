@@ -709,7 +709,7 @@ pub(super) fn draw_session_row(
 
         if tree_row {
             if !row_hovered && config.show_status_glyphs {
-                paint_session_status(ui, status_center, tab.status);
+                paint_status_change(ui, status_center, tab.status_change(now));
             }
         } else if let Some(tex) = logo_tex.as_ref() {
             painter.image(
@@ -728,7 +728,7 @@ pub(super) fn draw_session_row(
             );
         }
         if !tree_row && !row_hovered && config.show_status_glyphs {
-            paint_session_status(ui, l.status_center, tab.status);
+            paint_status_change(ui, l.status_center, tab.status_change(now));
         }
 
         if sidebar.rename_idx != Some(idx) {

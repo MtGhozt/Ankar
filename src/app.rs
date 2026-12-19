@@ -1250,7 +1250,7 @@ impl eframe::App for AnkarApp {
                                 .map(|s| s.launch_cwd())
                         })
                     });
-                    let shell_status = self.workspace.active_tab().map(|t| t.status);
+                    let shell_status = self.workspace.active_tab().map(|t| t.status_change(std::time::Instant::now()));
                     match self.footer.draw(
                         ui,
                         rect,

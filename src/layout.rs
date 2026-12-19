@@ -56,6 +56,8 @@ pub struct Tab {
     pub activity: Option<String>,
     pub exit_code: Option<i32>,
     pub status_changed_at: Instant,
+    /// Status before the last change; drives the status-dot and footer morphs.
+    pub prev_status: SessionStatus,
     /// Launcher name of the agent a plain terminal is running right now (see `procs`). Not saved.
     pub detected: Option<String>,
     /// A shell in this tab is running a command (child process), from the last `procs` probe.
@@ -89,7 +91,32 @@ pub fn new_session_cwd(active: Option<&std::path::Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\"))
 }
 
+/// A tab's last status change, for short transition animations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatusChange {
+    pub from: SessionStatus,
+    pub to: SessionStatus,
+    pub secs: f32,
+}
+
 impl Tab {
+    /// Records `prev_status` and the change time only when the status really changes.
+    pub fn set_status(&mut self, status: SessionStatus) {
+        if self.status != status {
+            self.prev_status = self.status;
+            self.status = status;
+            self.status_changed_at = Instant::now();
+        }
+    }
+
+    pub fn status_change(&self, now: Instant) -> StatusChange {
+        StatusChange {
+            from: self.prev_status,
+            to: self.status,
+            secs: now.saturating_duration_since(self.status_changed_at).as_secs_f32(),
+        }
+    }
+
     /// Name for the tab and the sidebar row: detected agent, session name, profile, then Terminal.
     pub fn shown_name(&self) -> &str {
         if let Some(d) = self.detected.as_deref().filter(|s| !s.is_empty()) {
@@ -341,6 +368,7 @@ impl Workspace {
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
+            prev_status: SessionStatus::Idle,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -414,6 +442,7 @@ impl Workspace {
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
+            prev_status: SessionStatus::Idle,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -906,6 +935,20 @@ pub(crate) mod tests {
         assert_eq!(new_session_cwd(Some(&gone)), PathBuf::from(r"C:\"), "a deleted folder falls back");
     }
 
+    #[test]
+    fn set_status_keeps_prev_status_only_on_a_real_change() {
+        let mut ws = bare(&[("a", false)]);
+        let tab = &mut ws.tabs[0];
+        let t0 = tab.status_changed_at;
+        tab.set_status(SessionStatus::Idle);
+        assert_eq!(tab.status_changed_at, t0, "same status: no restart");
+        tab.set_status(SessionStatus::Active);
+        tab.set_status(SessionStatus::Waiting);
+        let c = tab.status_change(Instant::now());
+        assert_eq!((c.from, c.to), (SessionStatus::Active, SessionStatus::Waiting));
+        assert!(c.secs < 1.0);
+    }
+
     pub(crate) fn bare(specs: &[(&str, bool)]) -> Workspace {
         let tabs = specs
             .iter()
@@ -929,6 +972,7 @@ pub(crate) mod tests {
                 activity: None,
                 exit_code: None,
                 status_changed_at: Instant::now(),
+                prev_status: SessionStatus::Idle,
                 detected: None,
                 busy_child: false,
                 zoomed_pane: None,
