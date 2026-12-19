@@ -425,7 +425,7 @@ impl DirPicker {
             .show(ctx, |ui| {
                 ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
-                        ui_theme::apply_popup_open_anim(ui, area_id);
+                        ui_theme::apply_popup_open_anim_up(ui, area_id);
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         if self.new_session {

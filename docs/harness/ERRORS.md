@@ -139,6 +139,12 @@ branch in `sidebar.rs`.
 `popup_open_start` must keep the start instant while frames keep coming
 (`popup_open_start_survives_seconds_but_restarts_after_a_frame_gap`).
 
+## Popup border squished while opening
+
+`ui.add_space(slide)` inside the frame changed its height for 120 ms. The open motion now
+shifts the whole layer (`transform_layer_shapes_after_rounding`) from an `on_end_pass` hook,
+because a layer transform only reaches shapes already painted (`popup_open_moves_rigidly_then_stops`).
+
 ## Windows toast labelled "Windows PowerShell"
 
 `notify-rust` falls back to PowerShell's AUMID. `notify::APP_ID` is set on the process, passed

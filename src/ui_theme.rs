@@ -760,26 +760,60 @@ fn popup_open_start(stored: Option<(f64, u64)>, now: f64, frame_nr: u64) -> (f64
     }
 }
 
-/// Fade in and slide up slightly (~120 ms) when a popup opens.
+fn popup_shift_key() -> Id {
+    Id::unique("ankar_popup_open_shift")
+}
+
+/// Popup layers are shifted at the end of the pass: a layer transform only reaches shapes
+/// already painted, and the frame border is painted after the popup content.
+fn install_popup_shift(ctx: &Context) {
+    ctx.on_end_pass(
+        "ankar_popup_open_shift",
+        Arc::new(|ui: &mut Ui| {
+            let shifts = ui.data_mut(|d| d.remove_temp::<Vec<(egui::LayerId, f32)>>(popup_shift_key()));
+            for (layer, dy) in shifts.unwrap_or_default() {
+                ui.ctx().transform_layer_shapes_after_rounding(
+                    layer,
+                    egui::emath::TSTransform::from_translation(egui::vec2(0.0, dy)),
+                );
+            }
+        }),
+    );
+}
+
+/// Opacity, vertical offset and whether the open motion still runs, `age` seconds in.
+fn popup_open_motion(age: f32, from_y: f32, reduced: bool) -> (f32, f32, bool) {
+    let t = if reduced { 1.0 } else { (age / POPUP_OPEN_SEC).clamp(0.0, 1.0) };
+    let ease = t * (2.0 - t);
+    (ease, (1.0 - ease) * from_y, t < 1.0)
+}
+
+/// Fade in and rise ~4 px into place (~120 ms) when a menu or panel opens below its anchor.
 pub fn apply_popup_open_anim(ui: &mut Ui, anim_id: Id) {
+    popup_open_anim(ui, anim_id, POPUP_SLIDE_PX);
+}
+
+/// Same as `apply_popup_open_anim` for popups that open upward (footer).
+pub fn apply_popup_open_anim_up(ui: &mut Ui, anim_id: Id) {
+    popup_open_anim(ui, anim_id, -POPUP_SLIDE_PX);
+}
+
+/// Moves the whole layer rigidly; padding the content instead squished the frame's border.
+fn popup_open_anim(ui: &mut Ui, anim_id: Id, from_y: f32) {
     let key = anim_id.with("popup_open_at");
     let (now, frame_nr) = (ui.input(|i| i.time), ui.ctx().cumulative_frame_nr());
     let stored = ui.data(|d| d.get_temp::<(f64, u64)>(key));
     let (start, _) = popup_open_start(stored, now, frame_nr);
     ui.data_mut(|d| d.insert_temp(key, (start, frame_nr)));
-    let age = (now - start) as f32;
-    let t = if motion::reduced_motion() {
-        1.0
-    } else {
-        (age / POPUP_OPEN_SEC).clamp(0.0, 1.0)
-    };
-    let ease = t * (2.0 - t);
-    ui.multiply_opacity(ease);
-    let slide = (1.0 - ease) * POPUP_SLIDE_PX;
-    if slide > 0.05 {
-        ui.add_space(slide);
+    // Unfocused windows get no animation frames, so snap rather than sit half-faded.
+    let snap = motion::reduced_motion() || !ui.input(|i| i.focused);
+    let (opacity, dy, running) = popup_open_motion((now - start) as f32, from_y, snap);
+    ui.multiply_opacity(opacity);
+    if dy.abs() > 0.05 {
+        let layer = ui.layer_id();
+        ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<(egui::LayerId, f32)>>(popup_shift_key()).push((layer, dy)));
     }
-    if t < 1.0 {
+    if running {
         ui.ctx().request_repaint();
     }
 }
@@ -977,6 +1011,7 @@ pub fn apply(ctx: &Context) {
     #[cfg(debug_assertions)]
     crate::procs::memlog("before fonts");
     install_fonts(ctx);
+    install_popup_shift(ctx);
     ctx.set_theme(ThemePreference::Dark);
     ctx.options_mut(|o| {
         o.fallback_theme = Theme::Dark;
@@ -1269,6 +1304,16 @@ mod tests {
         );
         assert_eq!(ACCENT, NEEDS);
         assert_eq!(WAITING, NEEDS);
+    }
+
+    #[test]
+    fn popup_open_moves_rigidly_then_stops() {
+        assert_eq!(popup_open_motion(0.0, 4.0, false), (0.0, 4.0, true), "starts 4 px low, invisible");
+        assert_eq!(popup_open_motion(0.0, -4.0, false), (0.0, -4.0, true), "footer popups start 4 px high");
+        let (o, dy, running) = popup_open_motion(0.06, 4.0, false);
+        assert!(running && o > 0.5 && dy > 0.0 && dy < 2.0);
+        assert_eq!(popup_open_motion(POPUP_OPEN_SEC, 4.0, false), (1.0, 0.0, false), "settled: no repaint");
+        assert_eq!(popup_open_motion(0.0, -4.0, true), (1.0, 0.0, false), "reduced motion snaps");
     }
 
     #[test]

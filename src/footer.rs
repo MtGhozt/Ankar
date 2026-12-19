@@ -379,7 +379,7 @@ impl BranchMenu {
             .show(ctx, |ui| {
                 ui_theme::popup_chrome_frame()
                     .show(ui, |ui| {
-                        ui_theme::apply_popup_open_anim(ui, area_id);
+                        ui_theme::apply_popup_open_anim_up(ui, area_id);
                         ui.set_width(MENU_W);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         let edit = egui::TextEdit::singleline(&mut self.query)
