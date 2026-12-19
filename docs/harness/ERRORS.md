@@ -151,3 +151,9 @@ OSC 7501 by default: the PTY sets `JUNIE_PROGRAM_STATUS=on`; 7501 `blocked`/`don
 idle; Copilot's OSC `9;4` counts as a report in agent tabs only, and a lone BEL or
 `waiting_timeout_secs` of silence ends a 9;4 turn. Turns under 1 s of output post nothing.
 Look at `status::agent_working`, `agent_finish_notify`, `osc::parse_progress`.
+
+## Command Palette Enter does nothing after filtering
+
+`selected` kept its old index when the query narrowed the list, so `flat.get(selected)` was
+`None`. `CommandPalette::navigate` clamps it to the filtered length every frame
+(`palette::tests`).

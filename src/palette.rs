@@ -101,20 +101,21 @@ impl CommandPalette {
 
                         let flat: Vec<&PaletteItem> =
                             groups.iter().flat_map(|g| g.items.iter()).collect();
-                        let total = flat.len();
-                        if ui.input(|i| i.key_pressed(EKey::ArrowDown)) && total > 0 {
-                            self.selected = (self.selected + 1) % total;
-                        }
-                        if ui.input(|i| i.key_pressed(EKey::ArrowUp)) && total > 0 {
-                            self.selected = (self.selected + total - 1) % total;
-                        }
-                        if ui.input(|i| i.key_pressed(EKey::Enter)) {
-                            if let Some(item) = flat.get(self.selected) {
-                                action = Some(item.action.clone());
-                                self.open = false;
-                                self.query.clear();
-                                self.selected = 0;
-                            }
+                        let (down, up, enter) = ui.input(|i| {
+                            (
+                                i.key_pressed(EKey::ArrowDown),
+                                i.key_pressed(EKey::ArrowUp),
+                                i.key_pressed(EKey::Enter),
+                            )
+                        });
+                        if let Some(item) = self
+                            .navigate(flat.len(), down, up, enter)
+                            .and_then(|i| flat.get(i))
+                        {
+                            action = Some(item.action.clone());
+                            self.open = false;
+                            self.query.clear();
+                            self.selected = 0;
                         }
 
                         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
@@ -205,6 +206,22 @@ impl CommandPalette {
         }
 
         action
+    }
+
+    /// Keeps `selected` inside the filtered list, moves it, and returns the row Enter picks.
+    fn navigate(&mut self, total: usize, down: bool, up: bool, enter: bool) -> Option<usize> {
+        if total == 0 {
+            self.selected = 0;
+            return None;
+        }
+        self.selected = self.selected.min(total - 1);
+        if down {
+            self.selected = (self.selected + 1) % total;
+        }
+        if up {
+            self.selected = (self.selected + total - 1) % total;
+        }
+        enter.then_some(self.selected)
     }
 }
 
@@ -353,4 +370,36 @@ fn build_groups(
     }
 
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrowing_filter_clamps_selection_and_enter_picks_the_match() {
+        let mut p = CommandPalette { selected: 5, ..Default::default() };
+        assert_eq!(p.navigate(1, false, false, false), None);
+        assert_eq!(p.selected, 0);
+        assert_eq!(p.navigate(1, false, false, true), Some(0));
+    }
+
+    #[test]
+    fn empty_results_do_not_panic_or_pick() {
+        let mut p = CommandPalette { selected: 3, ..Default::default() };
+        assert_eq!(p.navigate(0, true, false, false), None);
+        assert_eq!(p.navigate(0, false, true, true), None);
+        assert_eq!(p.selected, 0);
+    }
+
+    #[test]
+    fn up_down_wrap_within_bounds() {
+        let mut p = CommandPalette::default();
+        p.navigate(3, false, true, false);
+        assert_eq!(p.selected, 2);
+        p.navigate(3, true, false, false);
+        assert_eq!(p.selected, 0);
+        p.navigate(3, true, false, false);
+        assert_eq!(p.navigate(3, false, false, true), Some(1));
+    }
 }
