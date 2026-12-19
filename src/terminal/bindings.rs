@@ -157,3 +157,62 @@ fn ctrl_char(key: Key) -> Option<u8> {
     };
     Some(c)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bytes(key: Key, modifiers: Modifiers, mode: TermMode) -> Vec<u8> {
+        match map_key(key, modifiers, mode, true) {
+            KeyAction::Bytes(b) => b,
+            other => panic!("{key:?} gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn app_cursor_switches_arrows_home_end_to_ss3() {
+        let none = Modifiers::NONE;
+        let (app, normal) = (TermMode::APP_CURSOR, TermMode::empty());
+        for (key, app_seq, normal_seq) in [
+            (Key::ArrowUp, "\x1bOA", "\x1b[A"),
+            (Key::ArrowDown, "\x1bOB", "\x1b[B"),
+            (Key::ArrowRight, "\x1bOC", "\x1b[C"),
+            (Key::ArrowLeft, "\x1bOD", "\x1b[D"),
+            (Key::Home, "\x1bOH", "\x1b[H"),
+            (Key::End, "\x1bOF", "\x1b[F"),
+        ] {
+            assert_eq!(bytes(key, none, app), app_seq.as_bytes());
+            assert_eq!(bytes(key, none, normal), normal_seq.as_bytes());
+        }
+    }
+
+    #[test]
+    fn modified_arrows_use_csi_1_mod() {
+        let mode = TermMode::APP_CURSOR;
+        assert_eq!(bytes(Key::ArrowUp, Modifiers::CTRL, mode), b"\x1b[1;5A");
+        assert_eq!(bytes(Key::ArrowLeft, Modifiers::SHIFT, mode), b"\x1b[1;2D");
+        assert_eq!(bytes(Key::ArrowRight, Modifiers::ALT, mode), b"\x1b[1;3C");
+    }
+
+    #[test]
+    fn ctrl_v_is_legacy_byte_unless_kitty_flags() {
+        assert_eq!(ctrl_v_bytes(TermMode::empty()), vec![0x16]);
+        assert_eq!(ctrl_v_bytes(TermMode::DISAMBIGUATE_ESC_CODES), b"\x1b[118;5u");
+        assert_eq!(
+            ctrl_v_bytes(
+                TermMode::REPORT_ALL_KEYS_AS_ESC
+                    | TermMode::REPORT_ALTERNATE_KEYS
+                    | TermMode::REPORT_EVENT_TYPES
+            ),
+            b"\x1b[118:86;5:1u"
+        );
+    }
+
+    #[test]
+    fn ctrl_space_is_nul_and_alt_backspace_is_esc_del() {
+        let mode = TermMode::empty();
+        assert_eq!(bytes(Key::Space, Modifiers::CTRL, mode), vec![0x00]);
+        assert_eq!(bytes(Key::Backspace, Modifiers::ALT, mode), b"\x1b\x7f");
+        assert_eq!(bytes(Key::Backspace, Modifiers::NONE, mode), b"\x7f");
+    }
+}
