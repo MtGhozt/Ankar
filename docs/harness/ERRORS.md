@@ -521,3 +521,13 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 **Fix:** Separate `query` / `shortcut_query`; stable Ids `settings_search` and `keyboard_search`; clicking one surrenders the other. Regression `typing_goes_to_the_focused_search_box_only` drives a Context frame, clicks, and `Event::Text`.
 
 **If it comes back:** Both boxes show the same keys; `search_pill_sized` ids / surrender in `settings_controls.rs`; `draw_keyboard` must use `shortcut_query`.
+
+## 2026-12-18 — Junie and Copilot never posted "finished working"
+
+**Symptom:** Junie in a tab gave no inbox entry or toast when it finished; only OpenCode did.
+
+**Cause:** Detection was fine (`junie.exe`, and `copilot.exe` under its node shim, were in `procs::KNOWN`), but the finish notification fired only on OSC 7501 working→waiting, which only OpenCode sends.
+
+**Fix:** `status::agent_working`: agent tabs without a report notify on the guessed Working→Waiting edge. Copilot's OSC `9;4` progress (`osc::parse_progress`) counts as a report in agent tabs only. Display names "Junie" / "Copilot".
+
+**If it comes back:** Check `agent_working`, `AgentInfo::progress`, and that `tab.detected` is set (`procs::agent_under`).

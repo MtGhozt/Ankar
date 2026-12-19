@@ -7,16 +7,18 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// (executable stem, launcher name shown for the session).
-/// shortcut: matches the exe name only, so CLIs run through a node shim (`claude.cmd` ->
-/// `node.exe`) are not recognised; read the process command line to cover them.
+/// The walk goes through shims: Copilot is `copilot.cmd` -> `node.exe` -> native `copilot.exe`,
+/// Junie is `junie.bat` -> `cmd.exe` -> `junie.exe` (JVM in-process), so a bare `node.exe` never matches.
+/// shortcut: matches the exe name only, so a CLI that stays pure node (`claude.cmd` ->
+/// `node.exe`) is not recognised; read the process command line to cover it.
 const KNOWN: &[(&str, &str)] = &[
     ("opencode", "opencode"),
-    ("copilot", "copilot"),
+    ("copilot", "Copilot"),
     ("cursor-agent", "cursor-agent"),
     ("claude", "claude"),
     ("codex", "codex"),
     ("gemini", "gemini"),
-    ("junie", "junie"),
+    ("junie", "Junie"),
     ("grok", "grok"),
     ("antigravity", "antigravity"),
 ];
@@ -557,6 +559,27 @@ mod tests {
         assert_eq!(agent_under(11, &procs), Some("opencode"));
         assert_eq!(agent_under(12, &procs), None, "the agent itself has no agent below it");
         assert_eq!(agent_under(1, &[p(2, 1, "git.exe")]), None);
+    }
+
+    #[test]
+    fn junie_and_copilot_are_found_through_their_shims_but_plain_node_is_not() {
+        let procs = [
+            p(10, 1, "pwsh.exe"),
+            p(11, 10, "cmd.exe"),
+            p(12, 11, "junie.exe"),
+            p(20, 1, "pwsh.exe"),
+            p(21, 20, "copilot.exe"),
+            p(22, 21, "cmd.exe"),
+            p(23, 22, "node.exe"),
+            p(24, 23, "copilot.exe"),
+            p(30, 1, "pwsh.exe"),
+            p(31, 30, "node.exe"),
+            p(32, 31, "esbuild.exe"),
+        ];
+        assert_eq!(agent_under(10, &procs), Some("Junie"));
+        assert_eq!(agent_under(20, &procs), Some("Copilot"));
+        assert_eq!(agent_under(22, &procs), Some("Copilot"), "npm shim: node.exe -> copilot.exe");
+        assert_eq!(agent_under(30, &procs), None, "a plain node script is not an agent");
     }
 
     #[test]

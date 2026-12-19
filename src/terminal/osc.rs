@@ -29,6 +29,9 @@ pub struct AgentInfo {
     pub updated: Option<Instant>,
     /// OSC 9 / 777 text, already sanitized. Taken once by the status tick.
     pub notice: Option<String>,
+    /// OSC `9;4` progress (Copilot CLI): `Some(true)` while busy. Any program may send it, so
+    /// status trusts it only in agent tabs.
+    pub progress: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -177,6 +180,12 @@ impl OscScanner {
                         }
                     }
                 }
+            } else if let Some(rest) = self.buf.strip_prefix(b"9;4;") {
+                if let Some(busy) = parse_progress(rest) {
+                    if let Ok(mut info) = self.info.lock() {
+                        info.progress = Some(busy);
+                    }
+                }
             } else if let Some(rest) = self.buf.strip_prefix(b"9;9;") {
                 // Windows Terminal cwd. Same rule: the path may contain `;`.
                 if let Ok(payload) = std::str::from_utf8(rest) {
@@ -189,6 +198,16 @@ impl OscScanner {
             }
         }
         Mode::Ground
+    }
+}
+
+/// ConEmu progress `9;4;<state>;<pct>`: 1 normal, 3 indeterminate, 4 paused are busy;
+/// 0 cleared and 2 error are not.
+fn parse_progress(rest: &[u8]) -> Option<bool> {
+    match rest.split(|&b| b == b';').next()? {
+        b"0" | b"2" => Some(false),
+        b"1" | b"3" | b"4" => Some(true),
+        _ => None,
     }
 }
 
@@ -495,6 +514,16 @@ mod tests {
 
         let b = scan(&[b"\x1b]75", b"01;state=id", b"le:app=opencode\x1b", b"\\"]);
         assert_eq!(b.state, Some(AgentState::Idle));
+    }
+
+    #[test]
+    fn progress_osc_tracks_copilot_busy_and_done() {
+        assert_eq!(scan(&[b"\x1b]9;4;3;0\x07"]).progress, Some(true));
+        let done = scan(&[b"\x1b]9;4;3;0\x07", b"\x1b]9;4;0;0\x07"]);
+        assert_eq!((done.progress, done.notice), (Some(false), None), "no OSC 9 notice either");
+        assert_eq!(scan(&[b"\x1b]9;4;2;50\x07"]).progress, Some(false));
+        assert_eq!(scan(&[b"\x1b]9;4;x\x07"]).progress, None);
+        assert_eq!(scan(&[b"\x1b]7501;state=idle\x07"]).progress, None);
     }
 
     #[test]

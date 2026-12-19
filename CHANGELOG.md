@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Agents:** Junie and GitHub Copilot CLI show as "Junie" / "Copilot" and post "finished working" (inbox, toast) like OpenCode. Copilot's working state comes from its OSC 9;4 progress; Junie's from its output going quiet.
+
 ## 0.2.1 — 2026-12-16
 
 - **Sidebar:** Projects tree (folder rows, nested sessions); Sessions/Files title morphs between the two words.

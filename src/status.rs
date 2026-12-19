@@ -46,6 +46,15 @@ fn next_status(prev: SessionStatus, s: Signals) -> SessionStatus {
     }
 }
 
+/// An agent tab is working: it says so (OSC 7501 / 9;4), or it sends neither and the guess says
+/// busy (Junie). Plain shell commands never count, so they never post "finished working".
+fn agent_working(reported: Option<bool>, named: bool, status: SessionStatus) -> bool {
+    match reported {
+        Some(working) => working,
+        None => named && status == SessionStatus::Active,
+    }
+}
+
 /// Track when agent work started, so only long jobs toast.
 pub struct StatusTracker {
     /// When each tab's agent started its current run of work (OSC 7501 `working`).
@@ -144,10 +153,13 @@ impl StatusTracker {
                             && agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE);
                         s.reported = Some(s.reported.unwrap_or(false) || working);
                     }
-                    None => {
-                        let bell = session.saw_bell();
-                        s.looks_busy |= guess_busy(tab.busy_child, bell, session.idle_for(), timeout);
-                    }
+                    None => match agent.progress.filter(|_| named) {
+                        Some(busy) => s.reported = Some(s.reported.unwrap_or(false) || busy),
+                        None => {
+                            let bell = session.saw_bell();
+                            s.looks_busy |= guess_busy(tab.busy_child, bell, session.idle_for(), timeout);
+                        }
+                    },
                 }
                 if let Some(title) = agent.title {
                     activity = Some(title);
@@ -165,8 +177,8 @@ impl StatusTracker {
             if tab.status != new_status {
                 tab.status_changed_at = Instant::now();
             }
-            // Agent-reported working → waiting: inbox always; Windows toast per settings/focus.
-            if s.reported == Some(true) {
+            // Agent working → waiting: inbox always; Windows toast per settings/focus.
+            if agent_working(s.reported, named, new_status) {
                 self.working_since.entry(tab.id).or_insert_with(Instant::now);
             } else if let Some(since) = self.working_since.remove(&tab.id) {
                 let waiting = new_status == SessionStatus::Waiting;
@@ -346,5 +358,14 @@ mod tests {
         assert_eq!(next_status(Active, idle), Waiting);
         assert_eq!(next_status(Waiting, working), Active);
         assert_eq!(next_status(Active, Signals { exited: true, ..working }), Finished);
+    }
+
+    #[test]
+    fn agents_without_reports_notify_but_plain_commands_do_not() {
+        assert!(agent_working(None, true, Active), "Junie busy by the guess");
+        assert!(!agent_working(None, true, Waiting));
+        assert!(!agent_working(None, false, Active), "cargo build in a plain shell");
+        assert!(agent_working(Some(true), true, Idle), "OpenCode / Copilot report wins");
+        assert!(!agent_working(Some(false), true, Active));
     }
 }
