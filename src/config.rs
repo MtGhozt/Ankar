@@ -287,7 +287,7 @@ pub struct Config {
     pub cursor_shape: CursorShapePref,
     #[serde(default = "default_terminal_padding")]
     pub terminal_padding: f32,
-    /// Width the sidebar opens with (220–480 logical px).
+    /// Width the sidebar opens with (220–420 logical px).
     #[serde(default = "default_default_sidebar_width")]
     pub default_sidebar_width: f32,
     #[serde(default = "default_false")]
@@ -638,7 +638,7 @@ impl From<&Config> for TermSpawnOpts {
 impl Config {
     /// Sidebar width in logical px.
     pub fn clamp_sidebar_width(width: f32) -> f32 {
-        width.clamp(220.0, 480.0)
+        width.clamp(220.0, 420.0)
     }
 
     pub fn clamp_line_height(h: f32) -> f32 {
@@ -932,10 +932,10 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_width_is_clamped_to_220_480() {
+    fn sidebar_width_is_clamped_to_220_420() {
         assert_eq!(Config::clamp_sidebar_width(50.0), 220.0);
         assert_eq!(Config::clamp_sidebar_width(300.0), 300.0);
-        assert_eq!(Config::clamp_sidebar_width(900.0), 480.0);
+        assert_eq!(Config::clamp_sidebar_width(900.0), 420.0);
     }
 
     #[test]

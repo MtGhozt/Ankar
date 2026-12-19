@@ -648,7 +648,7 @@ impl SettingsModal {
         if show(sidebar_w) {
             ctl::row(ui, sidebar_w, t(lang, Key::SetDefaultSidebarWidthSub), |ui| {
                 let text = format!("{:.0} px", config.default_sidebar_width);
-                if ctl::slider(ui, &mut config.default_sidebar_width, 220.0..=480.0, &text) {
+                if ctl::slider(ui, &mut config.default_sidebar_width, 220.0..=420.0, &text) {
                     config.default_sidebar_width =
                         Config::clamp_sidebar_width(config.default_sidebar_width);
                     config.sidebar_width = config.default_sidebar_width;

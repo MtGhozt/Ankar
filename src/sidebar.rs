@@ -491,6 +491,8 @@ pub struct SidebarState {
     /// Relative times (`2m`) share one clock and only move forward once a second.
     last_relative_tick: Instant,
     cached_now: Instant,
+    /// Youngest age label painted last frame; picks the next repaint tick.
+    min_age: Option<Duration>,
     pub new_session_picker: DirPicker,
     /// Dev screenshot: force the active session row context menu open.
     pub shot_force_session_menu: bool,
@@ -520,6 +522,7 @@ impl Default for SidebarState {
             confirm_delete: None,
             last_relative_tick: Instant::now(),
             cached_now: Instant::now(),
+            min_age: None,
             new_session_picker: DirPicker::default(),
             shot_force_session_menu: false,
             expanded_projects: Vec::new(),
@@ -703,8 +706,11 @@ pub fn draw(
         }
         return;
     }
-    // Ages in the subtitles (`2m`) move once a second. Glyphs themselves stay still.
-    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    // Ages in the subtitles (`2m`) tick only while focused. Glyphs themselves stay still.
+    if let Some(after) = age_repaint_after(sidebar.min_age).filter(|_| ui.input(|i| i.focused)) {
+        ui.ctx().request_repaint_after(after);
+    }
+    sidebar.min_age = None;
     let now = sidebar.now();
     ui.add_space(TOP_GAP);
     let (folder_rect, open_session, open_picker) = draw_new_session(ui, config.language);
@@ -2228,6 +2234,8 @@ fn draw_session_row(
     } else {
         logo_key.and_then(|k| logos.get(ui.ctx(), k, LOGO_PX))
     };
+    let age_d = now.saturating_duration_since(tab.status_changed_at);
+    sidebar.min_age = Some(sidebar.min_age.map_or(age_d, |m| m.min(age_d)));
     let sub = row_subtitle(tab, config.language, now);
     let age = relative_time(now.saturating_duration_since(tab.status_changed_at));
 
@@ -2595,6 +2603,11 @@ fn activity_line(tab: &crate::layout::Tab) -> Option<&str> {
     }
 }
 
+/// Seconds labels move every second; minute and longer labels at most once a minute.
+fn age_repaint_after(min_age: Option<Duration>) -> Option<Duration> {
+    min_age.map(|d| Duration::from_secs(if d.as_secs() < 60 { 1 } else { 60 }))
+}
+
 fn relative_time(d: Duration) -> String {
     let secs = d.as_secs();
     if secs < 60 {
@@ -2688,6 +2701,13 @@ fn paint_working_dots(painter: &egui::Painter, center: egui::Pos2) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn age_repaint_follows_youngest_label_bucket() {
+        assert_eq!(age_repaint_after(None), None);
+        assert_eq!(age_repaint_after(Some(Duration::from_secs(5))), Some(Duration::from_secs(1)));
+        assert_eq!(age_repaint_after(Some(Duration::from_secs(60))), Some(Duration::from_secs(60)));
+    }
 
     fn empty_workspace() -> Workspace {
         Workspace {

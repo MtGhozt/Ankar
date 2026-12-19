@@ -728,7 +728,9 @@ fn paint_tab_icon(
                 let p = badge + Vec2::new(a.cos(), a.sin()) * 3.0;
                 ui.painter().circle_filled(p, 1.0, c);
             }
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            if ui.input(|i| i.focused) && !crate::ui_theme::motion::reduced_motion() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
         }
     }
 }

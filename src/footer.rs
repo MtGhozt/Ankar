@@ -101,7 +101,8 @@ impl ShellFooter {
         self.branches.poll(watch);
         let mut cd = None;
         if let Some(cwd) = cwd {
-            let text = display_cwd(cwd, dirs::home_dir().as_deref());
+            static HOME: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+            let text = display_cwd(cwd, HOME.get_or_init(dirs::home_dir).as_deref());
             let job = plain(&text, ui_theme::TEXT_MUTED);
             let resp = chip(ui, &mut x, rect, Some(ChipIcon::Glyph(Icon::Folder)), job, "cwd");
             if resp.clicked() {

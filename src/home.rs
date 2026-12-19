@@ -74,7 +74,9 @@ pub fn draw(
 
     let (hour, minute, second, ms) = local_hms();
     let delay = Duration::from_millis(u64::from(1000_u32.saturating_sub(ms).max(1)));
-    ui.ctx().request_repaint_after(delay);
+    if ui.input(|i| i.focused) {
+        ui.ctx().request_repaint_after(delay);
+    }
 
     let snap = crate::sysinfo::snapshot();
     let host = snap
