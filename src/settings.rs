@@ -1163,8 +1163,9 @@ mod tests {
         };
         pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![]);
 
-        // Keyboard search sits in the content column on the shared baseline (~y 72).
-        let kb = egui::pos2(424.0, 72.0);
+        let center_of = |id| ctx.read_response(id).expect("search box drawn").rect.center();
+        let kb = center_of(ctl::shortcuts_search_id());
+        let settings = center_of(ctl::settings_search_id());
         pane_frame(&ctx, &mut m, &mut cfg, &mut updates, click_at(kb));
         pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![]);
         assert_eq!(
@@ -1176,8 +1177,6 @@ mod tests {
         assert_eq!(m.shortcut_query, "clo", "Keyboard search takes the keys");
         assert!(m.query.is_empty(), "settings search must stay empty");
 
-        // Nav "Search settings" is in the left column on the same baseline.
-        let settings = egui::pos2(80.0, 72.0);
         pane_frame(&ctx, &mut m, &mut cfg, &mut updates, click_at(settings));
         pane_frame(&ctx, &mut m, &mut cfg, &mut updates, vec![]);
         assert_eq!(

@@ -1154,9 +1154,9 @@ pub fn draw(
         ui.set_width(ui.available_width());
         let arch_count = sidebar.archived.len();
         let row_h = ROW_H.min(archived_rect.height().max(1.0));
-        let (arch_row, arch_resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
-        {
+        let arch_row = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), row_h));
+        ui.advance_cursor_after_rect(arch_row);
+        let arch_resp = ui.interact(arch_row, archived_bar_id(), Sense::click());        {
             let painter = ui.painter();
             let y = arch_row.center().y;
             let head_hover = ui.rect_contains_pointer(arch_row);
@@ -1715,7 +1715,9 @@ fn draw_archived_row(
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual_named(&name, config);
     let logo_tex = logo_key.and_then(|k| logos.get(ui.ctx(), k, LOGO_PX));
     let full = ui.available_rect_before_wrap();
-    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::hover());
+    let row_rect = Rect::from_min_size(full.min, Vec2::new(full.width(), ROW_H));
+    ui.advance_cursor_after_rect(row_rect);
+    let resp = ui.interact(row_rect, archived_row_id(idx), Sense::hover());
     let row_hovered = ui.rect_contains_pointer(row_rect);
     let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let l = row_layout(row_rect);
@@ -1816,7 +1818,7 @@ fn draw_archived_row(
     }
 
     if row_hovered || sidebar.confirm_delete == Some(idx) {
-        let sid = ui.scope_id().with(("arch_row", idx));
+        let sid = archived_row_id(idx);
         if sidebar.confirm_delete == Some(idx) {
             if ui.interact(restore_r, sid.with("yes"), Sense::click()).clicked() {
                 *forget = Some(idx);
@@ -2071,6 +2073,14 @@ fn session_menu_icon(item: SessionMenuItem) -> Icon {
         SessionMenuItem::Archive => Icon::Archive,
         SessionMenuItem::Close => Icon::X,
     }
+}
+
+fn archived_bar_id() -> egui::Id {
+    egui::Id::unique("sidebar_archived_bar")
+}
+
+fn archived_row_id(idx: usize) -> egui::Id {
+    egui::Id::unique(("sidebar_arch_row", idx))
 }
 
 /// Context menu that stays open until the item is chosen.
@@ -2888,37 +2898,24 @@ mod tests {
         frame(&ctx, &mut sidebar, Vec::new());
         assert!(!sidebar.show_archived);
 
-        let arch_bar_y = 700.0 - ARCHIVED_BAND + 14.0;
-        click(&ctx, &mut sidebar, egui::pos2(100.0, arch_bar_y));
+        let rect_of = |id| ctx.read_response(id).expect("widget drawn last frame").rect;
+        let bar = rect_of(archived_bar_id()).center();
+        click(&ctx, &mut sidebar, bar);
         assert!(sidebar.show_archived);
         for _ in 0..16 {
             frame(&ctx, &mut sidebar, Vec::new());
         }
-        click(&ctx, &mut sidebar, egui::pos2(100.0, arch_bar_y));
+        click(&ctx, &mut sidebar, rect_of(archived_bar_id()).center());
         assert!(!sidebar.show_archived, "the archived row collapses itself");
 
         sidebar.show_archived = true;
         for _ in 0..16 {
             frame(&ctx, &mut sidebar, Vec::new());
         }
-        let font = FontId::new(LAUNCHER_TEXT, FontFamily::Proportional);
-        let names: Vec<String> = Config::default().launchers.iter().map(|l| l.name.clone()).collect();
-        let widths: Vec<f32> = names
-            .iter()
-            .map(|name| {
-                let text = ctx.fonts_mut(|f| {
-                    f.layout_no_wrap(name.clone(), font.clone(), ui_theme::TEXT)
-                        .size()
-                        .x
-                });
-                launcher_pill_width(text)
-            })
-            .collect();
-        let launcher_rows = fit_pills(&widths, 360.0 - SHELL_PAD * 2.0).len();
-        let archive_top = 700.0 - ARCHIVED_BAND - launcher_block_height(launcher_rows) - ROW_H;
-        let row_rect = Rect::from_min_size(egui::pos2(0.0, archive_top), Vec2::new(360.0, ROW_H));
-        let l = row_layout(row_rect);
-        click(&ctx, &mut sidebar, egui::pos2(l.archive_x, l.icon_y));
+        let row = rect_of(archived_row_id(0)).center();
+        frame(&ctx, &mut sidebar, vec![egui::Event::PointerMoved(row)]);
+        let restore = rect_of(archived_row_id(0).with("restore")).center();
+        click(&ctx, &mut sidebar, restore);
         frame(&ctx, &mut sidebar, Vec::new());
         assert!(sidebar.archived.is_empty(), "restore removes the archived row");
     }
@@ -3029,8 +3026,11 @@ mod tests {
             menu.width() < 220.0,
             "menu stays a menu, not the window (got {menu:?})"
         );
-        // Pad 8 + Rename 28 + half of Pin.
-        let pin_at = egui::pos2(menu.center().x, menu.top() + 50.0);
+        // Menu rows have auto ids: Pin is the second row below the frame's inner pad.
+        let pin_at = egui::pos2(
+            menu.center().x,
+            menu.top() + ui_theme::POPUP_INNER_PAD + ui_theme::MENU_ROW_H * 1.5,
+        );
         let click = |pressed| egui::Event::PointerButton {
             pos: pin_at,
             button: egui::PointerButton::Primary,
