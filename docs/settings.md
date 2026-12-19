@@ -36,7 +36,7 @@ The pane is one scrolling column (right split), not the mockup's left nav. Two c
 | Line height | Slider 1.0–2.0. | `line_height` (default 1.2) | Appearance → Line height | Multiplies terminal row height. |
 | Cursor shape / blink | Segmented Block/Bar/Underline; toggle. | `cursor_shape`, `cursor_blink` | Appearance → Cursor | New PTYs use shape; blink unchanged behaviour. |
 | Terminal padding | Slider 0–24 px. | `terminal_padding` (default 12) | Appearance → Terminal padding | `pane_pad_x()` in `terminal/view.rs`. |
-| Default sidebar width | Slider 220–480 px. | `default_sidebar_width` + live `sidebar_width` | Appearance → Default sidebar width | Slider writes both default and current width. |
+| Default sidebar width | Slider 220–420 px. | `default_sidebar_width` + live `sidebar_width` | Appearance → Default sidebar width | Slider writes both default and current width. |
 | Dim inactive panes / focus on hover | Toggles. | `dim_inactive_panes`, `focus_pane_on_hover` | Appearance | Hover focus in split layout when enabled. |
 | UI animations | On / Reduced. | `ui_animations` | Appearance → UI animations | `motion::reduced_motion` gates slides and fades. |
 | Window opacity / backdrop | Live on Windows: layered alpha + DWM backdrop. | `window_opacity`, `window_backdrop` | Appearance | `win_effect.rs`; 100 % opacity clears `WS_EX_LAYERED`. |

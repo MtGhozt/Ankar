@@ -6,6 +6,8 @@
 - **Agents:** Short agent replies in a background tab now toast (the long-job threshold no longer gates "agent waiting"); empty Enters post nothing. Copilot no longer sits in Working after it replies.
 - **Settings:** Spanish rows no longer cut off at the right edge (startup / new-tab directory, terminal bell, open logs). Shorter Spanish labels; the bell row is now "Terminal bell" / "Aviso del terminal" with Off / Flash / Sound and says it is not a notification.
 - **Stability:** a few rare panics (screenshot capture, syntax theme load, a poisoned log lock) now fail safely.
+- **Command Palette:** Enter now runs the highlighted match after typing a filter that shrinks the list (it used to do nothing when the old selection was past the end).
+- **Idle CPU:** session ages, the Home clock and the Working spinner no longer repaint while Ankar is unfocused; ages over a minute tick once a minute, and the spinner stays still with reduced motion. The sidebar width cap is now 420 px.
 
 ## 0.2.1 — 2026-12-16
 
