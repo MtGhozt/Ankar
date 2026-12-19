@@ -20,6 +20,7 @@ mod logging;
 mod logos;
 mod notify;
 mod palette;
+mod pane_tree;
 mod settings;
 mod settings_controls;
 mod settings_logic;

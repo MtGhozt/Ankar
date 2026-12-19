@@ -18,7 +18,8 @@ update check (Settings toggle).
 | Path | What lives there |
 |---|---|
 | `src/main.rs` | entry point, logging setup, window options, build mark |
-| `src/app.rs` | `AnkarApp`: frame loop, panels, shortcuts, splits, viewer pane, zoom |
+| `src/app.rs` | `AnkarApp`: frame loop, panels, shortcuts, zoom; `RightPane` (viewer/changes/stats/settings slot) |
+| `src/pane_tree.rs` | split-tree painting: panes, zoom chip, dividers, file-drop highlight |
 | `src/tab_bar.rs` | tab strip, caption buttons, chromeless edge resize |
 | `src/sidebar/` | `mod.rs`: sidebar chrome, filters, search, launchers, Sessions/Files switch; `rows.rs`: project/session/archived rows, rename, context menu |
 | `src/motion.rs` | easing plus shared egui animation helpers (`open_amount`, `seg_pos`, `thumb_rect`) |
@@ -49,7 +50,8 @@ update check (Settings toggle).
 | `src/terminal/links.rs` | URL/file link detection in the grid |
 | `src/terminal/search.rs` | in-pane scrollback search |
 | `src/terminal/bindings.rs` | key/modifier routing for the terminal view |
-| `src/terminal/view.rs` | grid painting, box drawing, cursor, keyboard and mouse input |
+| `src/terminal/view.rs` | grid painting, cursor, keyboard and mouse input |
+| `src/terminal/box_drawing.rs` | box/block/braille glyph geometry, pixel-snapped |
 | `src/terminal/resize.rs` | resize debounce and the held frame after a resize |
 | `src/terminal/theme.rs`, `src/ui_theme.rs` | terminal palette; UI colours, fonts, icons |
 | `src/stats/` | local usage stats panel (read-only metadata) |

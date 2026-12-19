@@ -1,7 +1,6 @@
 use crate::changes::{ChangesAction, ChangesPane, GitWatch};
 use crate::color_check;
 use crate::config::Config;
-use crate::dotmatrix;
 use crate::files::{self, FileViewer};
 use crate::folder_pick;
 use crate::footer::{self, FooterAction, ShellFooter};
@@ -9,7 +8,7 @@ use crate::i18n::{t, Key as Msg};
 use crate::inbox::Inbox;
 use crate::window_watch::WindowWatch;
 use crate::launchers;
-use crate::layout::{home_file_viewer_tab_index, new_session_cwd, LayoutNode, SplitDir, Workspace};
+use crate::layout::{home_file_viewer_tab_index, new_session_cwd, SplitDir, Workspace};
 use crate::logos::LogoAtlas;
 use crate::palette::{CommandPalette, PaletteAction};
 use crate::settings::{SettingsAction, SettingsModal};
@@ -18,18 +17,19 @@ use crate::persist;
 use crate::sidebar::{self, SidebarState, SidebarView};
 use crate::stats::{AnkarStatsStore, StatsPanel};
 use crate::status::StatusTracker;
-use crate::terminal::{TermSearch, TerminalView};
+use crate::terminal::TermSearch;
 use crate::tab_bar::{
     drag_resize_edge, draw_tab_bar, paint_window_outline, window_edge_resize, BarRight,
     HOME_PANE_TAB, TAB_BAR_H,
 };
 use crate::ui_theme;
 use egui::{
-    Align2, Context, CornerRadius, FontId, Frame, Key, Modifiers, Sense, Shape, Stroke, Vec2,
+    Context, CornerRadius, FontId, Frame, Key, Modifiers, Stroke, Vec2,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use crate::pane_tree::render_layout;
 
 pub struct AnkarApp {
     workspace: Workspace,
@@ -485,7 +485,7 @@ impl AnkarApp {
             self.pane_tab = None;
             return;
         }
-        if !self.files.pane_open && !self.changes.open && !self.stats.open && !self.settings.open {
+        if self.right_pane() == RightPane::None {
             self.files.pane_ratio = 0.5;
         }
         self.changes.open_here();
@@ -516,17 +516,13 @@ impl AnkarApp {
                 self.workspace.tabs[idx].id
             }
         };
-        self.changes.close();
-        self.stats.close();
-        self.settings.close();
+        self.close_right_panes_except(RightPane::Files);
         self.pane_tab = Some(tab_id);
     }
 
     fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
         if std::mem::take(&mut self.settings.just_opened) {
-            self.files.close_pane();
-            self.changes.close();
-            self.stats.close();
+            self.close_right_panes_except(RightPane::Settings);
             self.pane_tab = None;
         }
         let config_path = Config::config_path().unwrap_or_default();
@@ -1027,7 +1023,7 @@ impl eframe::App for AnkarApp {
         self.git.refresh(ui.ctx(), project_key.as_deref(), &open_keys);
         let git = self.git.snapshot();
         let active_id = self.workspace.active_tab().map(|t| t.id);
-        let changes_shown = self.changes.open && self.pane_tab.is_some() && self.pane_tab == active_id;
+        let changes_shown = self.right_pane() == RightPane::Changes && self.pane_tab.is_some() && self.pane_tab == active_id;
 
         // Our own title bar, full width above the sidebar (Warp layout): the OS frame is gone.
         let profile_menu_was_open = self.show_profile_menu;
@@ -1284,142 +1280,139 @@ impl eframe::App for AnkarApp {
                 // Settings is the whole area under the tab bar. A pane that just opened
                 // falls through so the existing split path can take the slot.
                 if self.settings.open
-                    && !self.stats.just_opened
-                    && !self.files.just_opened
-                    && !self.changes.just_opened
+                    && matches!(self.pending_right_pane(), RightPane::None | RightPane::Settings)
                 {
                     self.draw_settings_page(ui);
                     return;
                 }
                 let on_home = self.workspace.showing_home;
-                let home_side_pane = self.stats.open || self.settings.open;
-                let pause_home_prompt = home_side_pane;
-                if on_home && !home_side_pane {
+                if on_home && !(self.stats.open || self.settings.open) {
                     crate::home::draw(
                         ui,
                         &mut self.workspace,
                         &mut self.config,
                         &mut self.sidebar,
                         &mut self.logos,
-                        pause_home_prompt,
+                        false,
                     );
                     return;
                 }
-                if on_home {
-                    let pane_slot = HOME_PANE_TAB;
-                    let config_path = Config::config_path().unwrap_or_default();
-                    let stats_new = std::mem::take(&mut self.stats.just_opened);
-                    let settings_new = std::mem::take(&mut self.settings.just_opened);
-                    if stats_new || settings_new {
-                        self.files.pane_ratio = 0.5;
-                        self.files.close_pane();
-                        self.changes.close();
-                        if stats_new {
-                            self.settings.close();
-                        }
-                        if settings_new {
-                            self.stats.close();
-                        }
-                        self.pane_tab = Some(pane_slot);
-                    }
-                    let esc_pressed =
-                        |ui: &egui::Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-                    let stats_esc = self.stats.open
-                        && self.stats.focused
-                        && self.pane_tab == Some(pane_slot)
-                        && esc_pressed(ui)
-                        && self.stats.esc();
-                    let settings_esc = self.settings.open
-                        && self.settings.focused
-                        && self.pane_tab == Some(pane_slot)
-                        && esc_pressed(ui)
-                        && self.settings.esc();
-                    if stats_esc {
+                let active = self.workspace.active_tab;
+                let slot = if on_home { HOME_PANE_TAB } else { self.workspace.tabs[active].id };
+                // The viewer, changes, stats, and settings share the right-hand slot.
+                self.claim_right_pane(slot, on_home);
+                let stale = !on_home
+                    && self.pane_tab.is_some_and(|id| {
+                        id != HOME_PANE_TAB && !self.workspace.tabs.iter().any(|t| t.id == id)
+                    });
+                if self.right_pane_esc(ui, slot) || stale {
+                    self.close_right_panes_except(RightPane::None);
+                    self.pane_tab = None;
+                }
+                if !on_home {
+                    if self.stats.open && self.pane_tab != Some(slot) {
                         self.stats.close();
-                        self.pane_tab = None;
                     }
-                    if settings_esc {
+                    if self.settings.open && self.pane_tab != Some(slot) {
                         self.settings.close();
+                    }
+                    if self.right_pane() == RightPane::None {
                         self.pane_tab = None;
                     }
-                    if !home_side_pane {
-                        self.pane_tab = None;
+                }
+                let shown = self.right_pane();
+                let pane = shown != RightPane::None && self.pane_tab == Some(slot);
+                let maximized = match shown {
+                    RightPane::Changes => self.changes.maximized,
+                    RightPane::Files => self.files.maximized,
+                    _ => false,
+                };
+                let pane_layout = (pane, pane && maximized);
+                if pane_layout != self.last_pane_layout {
+                    self.last_pane_layout = pane_layout;
+                    resize_now(&mut self.workspace);
+                }
+                let area = ui.available_rect_before_wrap();
+                let (term_rect, divider, viewer) = if pane {
+                    files::pane_split(area, self.files.pane_ratio, maximized)
+                } else {
+                    (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
+                };
+                if let Some(term_rect) = term_rect {
+                    let (frame_rect, inner) = terminal_chrome_rect(term_rect);
+                    ui_theme::paint_terminal_frame(ui.painter(), frame_rect);
+                    if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))) {
+                        self.files.pane_focused = false;
+                        self.stats.focused = false;
+                        self.settings.focused = false;
                     }
-                    let pane = home_side_pane && self.pane_tab == Some(pane_slot);
-                    let pane_layout = (pane, false);
-                    if pane_layout != self.last_pane_layout {
-                        self.last_pane_layout = pane_layout;
-                        resize_now(&mut self.workspace);
-                    }
-                    let area = ui.available_rect_before_wrap();
-                    let (term_rect, divider, viewer) = if pane {
-                        files::pane_split(area, self.files.pane_ratio, false)
-                    } else {
-                        (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
-                    };
-                    if let Some(term_rect) = term_rect {
-                        let (frame_rect, inner) = terminal_chrome_rect(term_rect);
-                        ui_theme::paint_terminal_frame(ui.painter(), frame_rect);
-                        if ui.input(|i| {
-                            i.pointer.any_pressed()
-                                && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))
-                        }) {
-                            self.stats.focused = false;
-                            self.settings.focused = false;
-                        }
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                    if on_home {
                         crate::home::draw(
                             &mut child,
                             &mut self.workspace,
                             &mut self.config,
                             &mut self.sidebar,
                             &mut self.logos,
-                            pause_home_prompt,
+                            true,
                         );
-                    }
-                    if !pane {
-                        return;
-                    }
-                    if term_rect.is_some() {
-                        let resp = ui.interact(
-                            divider,
-                            ui.scope_id().with("home_stats_divider"),
-                            egui::Sense::drag(),
+                    } else {
+                        let mut open_file = None;
+                        let ui_lang = self.config.language;
+                        let ratio_changed = render_layout(
+                            &mut child,
+                            &mut self.workspace.tabs[active],
+                            self.config.font_size,
+                            self.config.dim_inactive_panes,
+                            self.config.focus_pane_on_hover,
+                            &mut self.term_search,
+                            &mut open_file,
+                            ui_lang,
+                            &mut self.config,
                         );
-                        if resp.hovered() || resp.dragged() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        if let Some((path, line)) = open_file {
+                            self.files.open_in_pane(ui.ctx(), path, line);
                         }
-                        if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
-                            let ratio = (pos.x - area.left()) / area.width();
-                            let half = files::PANE_DIVIDER * 0.5;
-                            let min_w = if self.stats.open {
-                                crate::stats::STATS_PANE_MIN_W
-                            } else {
-                                crate::settings::SETTINGS_PANE_MIN_W
-                            };
-                            let max_ratio =
-                                (1.0 - (min_w + half) / area.width()).clamp(0.2, 0.8);
-                            self.files.pane_ratio = ratio.clamp(0.2, max_ratio);
+                        if ratio_changed {
+                            self.workspace.mark_dirty();
                         }
-                        if resp.drag_stopped() {
-                            resize_now(&mut self.workspace);
-                        }
-                        let color = if resp.hovered() || resp.dragged() {
-                            ui_theme::DIVIDER_ACTIVE
-                        } else {
-                            ui_theme::BORDER
+                    }
+                }
+                if !pane {
+                    return;
+                }
+                if term_rect.is_some() {
+                    let resp = ui.interact(divider, ui.scope_id().with("viewer_divider"), egui::Sense::drag());
+                    if resp.hovered() || resp.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
+                        let ratio = (pos.x - area.left()) / area.width();
+                        let min_w = match shown {
+                            RightPane::Stats => Some(crate::stats::STATS_PANE_MIN_W),
+                            RightPane::Settings => Some(crate::settings::SETTINGS_PANE_MIN_W),
+                            _ => None,
                         };
-                        ui.painter().vline(
-                            divider.center().x,
-                            divider.y_range(),
-                            Stroke::new(1.0, color),
-                        );
+                        let max_ratio = min_w.map_or(0.8, |min_w| {
+                            let half = files::PANE_DIVIDER * 0.5;
+                            (1.0 - (min_w + half) / area.width()).clamp(0.2, 0.8)
+                        });
+                        self.files.pane_ratio = ratio.clamp(0.2, max_ratio);
                     }
-                    if self.stats.open {
+                    if resp.drag_stopped() {
+                        resize_now(&mut self.workspace);
+                    }
+                    let color = if resp.hovered() || resp.dragged() { ui_theme::DIVIDER_ACTIVE } else { ui_theme::BORDER };
+                    ui.painter().vline(divider.center().x, divider.y_range(), Stroke::new(1.0, color));
+                }
+                match shown {
+                    RightPane::Stats => {
                         if self.stats.draw_pane(ui, viewer, &self.config, &mut self.logos) {
                             self.pane_tab = None;
                         }
-                    } else if self.settings.open {
+                    }
+                    RightPane::Settings => {
+                        let config_path = Config::config_path().unwrap_or_default();
                         let can_save = !self.config_load_failed;
                         let esc_ok = !self.popup_blocks_settings_esc();
                         let (closed, action) = self.settings.draw_pane(
@@ -1442,199 +1435,20 @@ impl eframe::App for AnkarApp {
                             self.pane_tab = None;
                         }
                     }
-                    return;
-                }
-                let active = self.workspace.active_tab;
-                let font_size = self.config.font_size;
-                let dim = self.config.dim_inactive_panes;
-                let active_id = self.workspace.tabs[active].id;
-                // The viewer, changes, stats, and settings share the right-hand slot.
-                let config_path = Config::config_path().unwrap_or_default();
-                if std::mem::take(&mut self.stats.just_opened) {
-                    if !self.files.pane_open && !self.changes.open && !self.settings.open {
-                        self.files.pane_ratio = 0.5;
-                    }
-                    self.files.close_pane();
-                    self.changes.close();
-                    self.settings.close();
-                    self.pane_tab = Some(active_id);
-                }
-                if std::mem::take(&mut self.settings.just_opened) {
-                    if !self.files.pane_open && !self.changes.open && !self.stats.open {
-                        self.files.pane_ratio = 0.5;
-                    }
-                    self.files.close_pane();
-                    self.changes.close();
-                    self.stats.close();
-                    self.pane_tab = Some(active_id);
-                }
-                if std::mem::take(&mut self.files.just_opened) {
-                    self.changes.close();
-                    self.stats.close();
-                    self.settings.close();
-                    self.pane_tab = Some(active_id);
-                }
-                if std::mem::take(&mut self.changes.just_opened) {
-                    self.files.close_pane();
-                    self.stats.close();
-                    self.settings.close();
-                    self.pane_tab = Some(active_id);
-                }
-                let esc_pressed = |ui: &egui::Ui| ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-                let pane_esc = self.files.pane_open
-                    && self.files.pane_focused
-                    && self.pane_tab == Some(active_id)
-                    && esc_pressed(ui);
-                let stats_esc = self.stats.open
-                    && self.stats.focused
-                    && self.pane_tab == Some(active_id)
-                    && esc_pressed(ui)
-                    && self.stats.esc();
-                let settings_esc = self.settings.open
-                    && self.settings.focused
-                    && self.pane_tab == Some(active_id)
-                    && esc_pressed(ui)
-                    && self.settings.esc();
-                if pane_esc
-                    || stats_esc
-                    || settings_esc
-                    || self.pane_tab.is_some_and(|id| {
-                        id != HOME_PANE_TAB && !self.workspace.tabs.iter().any(|t| t.id == id)
-                    })
-                {
-                    self.files.close_pane();
-                    self.changes.close();
-                    self.stats.close();
-                    self.settings.close();
-                    self.pane_tab = None;
-                }
-                if self.stats.open && self.pane_tab != Some(active_id) {
-                    self.stats.close();
-                }
-                if self.settings.open && self.pane_tab != Some(active_id) {
-                    self.settings.close();
-                }
-                if !(self.files.pane_open || self.changes.open || self.stats.open || self.settings.open) {
-                    self.pane_tab = None;
-                }
-                let pane = (self.files.pane_open
-                    || self.changes.open
-                    || self.stats.open
-                    || self.settings.open)
-                    && self.pane_tab == Some(active_id);
-                let maximized = if self.stats.open || self.settings.open {
-                    false
-                } else if self.changes.open {
-                    self.changes.maximized
-                } else {
-                    self.files.maximized
-                };
-                let pane_layout = (pane, pane && maximized);
-                if pane_layout != self.last_pane_layout {
-                    self.last_pane_layout = pane_layout;
-                    resize_now(&mut self.workspace);
-                }
-                let area = ui.available_rect_before_wrap();
-                let (term_rect, divider, viewer) = if pane {
-                    files::pane_split(area, self.files.pane_ratio, maximized)
-                } else {
-                    (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
-                };
-                if let Some(term_rect) = term_rect {
-                    let (frame_rect, inner) = terminal_chrome_rect(term_rect);
-                    ui_theme::paint_terminal_frame(ui.painter(), frame_rect);
-                    if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))) {
-                        self.files.pane_focused = false;
-                        self.stats.focused = false;
-                        self.settings.focused = false;
-                    }
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-                    let mut open_file = None;
-                    let ui_lang = self.config.language;
-                    let ratio_changed = render_layout(
-                        &mut child,
-                        &mut self.workspace.tabs[active],
-                        font_size,
-                        dim,
-                        self.config.focus_pane_on_hover,
-                        &mut self.term_search,
-                        &mut open_file,
-                        ui_lang,
-                        &mut self.config,
-                    );
-                    if let Some((path, line)) = open_file {
-                        self.files.open_in_pane(ui.ctx(), path, line);
-                    }
-                    if ratio_changed {
-                        self.workspace.mark_dirty();
-                    }
-                }
-                if !pane {
-                    return;
-                }
-                if term_rect.is_some() {
-                    let resp = ui.interact(divider, ui.scope_id().with("viewer_divider"), egui::Sense::drag());
-                    if resp.hovered() || resp.dragged() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                    }
-                    if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
-                        let ratio = (pos.x - area.left()) / area.width();
-                        let max_ratio = if self.stats.open {
-                            let half = files::PANE_DIVIDER * 0.5;
-                            (1.0 - (crate::stats::STATS_PANE_MIN_W + half) / area.width()).clamp(0.2, 0.8)
-                        } else if self.settings.open {
-                            let half = files::PANE_DIVIDER * 0.5;
-                            (1.0 - (crate::settings::SETTINGS_PANE_MIN_W + half) / area.width())
-                                .clamp(0.2, 0.8)
-                        } else {
-                            0.8
-                        };
-                        self.files.pane_ratio = ratio.clamp(0.2, max_ratio);
-                    }
-                    if resp.drag_stopped() {
-                        resize_now(&mut self.workspace);
-                    }
-                    let color = if resp.hovered() || resp.dragged() { ui_theme::DIVIDER_ACTIVE } else { ui_theme::BORDER };
-                    ui.painter().vline(divider.center().x, divider.y_range(), Stroke::new(1.0, color));
-                }
-                if self.stats.open {
-                    if self.stats.draw_pane(ui, viewer, &self.config, &mut self.logos) {
-                        self.pane_tab = None;
-                    }
-                } else if self.settings.open {
-                    let can_save = !self.config_load_failed;
-                    let esc_ok = !self.popup_blocks_settings_esc();
-                    let (closed, action) = self.settings.draw_pane(
-                        ui,
-                        viewer,
-                        &mut self.config,
-                        &self.workspace.profiles,
-                        &config_path,
-                        can_save,
-                        &mut self.updates,
-                        esc_ok,
-                    );
-                    if let Some(action) = action {
-                        self.apply_settings_action(ui.ctx(), action);
-                    }
-                    if self.settings.take_appearance_refresh() {
-                        refresh_terminal_accent(&mut self.workspace, &self.config.accent);
-                    }
-                    if closed {
-                        self.pane_tab = None;
-                    }
-                } else if self.changes.open {
-                    match self.changes.draw(ui, viewer, &git, &self.git) {
+                    RightPane::Changes => match self.changes.draw(ui, viewer, &git, &self.git) {
                         Some(ChangesAction::Close) => {
                             self.changes.close();
                             self.pane_tab = None;
                         }
                         Some(ChangesAction::OpenFile(path)) => self.files.open_in_pane(ui.ctx(), path, None),
                         None => {}
+                    },
+                    RightPane::Files | RightPane::None => {
+                        if self.files.draw_pane(ui, viewer) == files::PaneAction::Close {
+                            self.files.close_pane();
+                            self.pane_tab = None;
+                        }
                     }
-                } else if self.files.draw_pane(ui, viewer) == files::PaneAction::Close {
-                    self.files.close_pane();
-                    self.pane_tab = None;
                 }
             });
 
@@ -1876,7 +1690,125 @@ fn sidebar_slide_width(
     (w, false, finished)
 }
 
+/// Which panel holds the right-hand slot beside the terminal (or Home).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RightPane {
+    None,
+    Files,
+    Changes,
+    Stats,
+    Settings,
+}
+
+impl RightPane {
+    /// Open flags in draw order: stats and settings cover changes, changes covers the viewer.
+    fn shown(files: bool, changes: bool, stats: bool, settings: bool) -> Self {
+        if stats {
+            Self::Stats
+        } else if settings {
+            Self::Settings
+        } else if changes {
+            Self::Changes
+        } else if files {
+            Self::Files
+        } else {
+            Self::None
+        }
+    }
+
+    /// `just_opened` flags in one frame; the later opener wins.
+    fn opened(files: bool, changes: bool, stats: bool, settings: bool) -> Self {
+        if changes {
+            Self::Changes
+        } else if files {
+            Self::Files
+        } else if stats {
+            Self::Stats
+        } else if settings {
+            Self::Settings
+        } else {
+            Self::None
+        }
+    }
+
+    /// Only a focused viewer, stats, or settings pane takes Esc.
+    fn takes_esc(self, files_focused: bool, stats_focused: bool, settings_focused: bool) -> bool {
+        match self {
+            Self::Files => files_focused,
+            Self::Stats => stats_focused,
+            Self::Settings => settings_focused,
+            Self::Changes | Self::None => false,
+        }
+    }
+}
+
 impl AnkarApp {
+    fn right_pane(&self) -> RightPane {
+        RightPane::shown(self.files.pane_open, self.changes.open, self.stats.open, self.settings.open)
+    }
+
+    fn pending_right_pane(&self) -> RightPane {
+        RightPane::opened(
+            self.files.just_opened,
+            self.changes.just_opened,
+            self.stats.just_opened,
+            self.settings.just_opened,
+        )
+    }
+
+    fn close_right_panes_except(&mut self, keep: RightPane) {
+        if keep != RightPane::Files {
+            self.files.close_pane();
+        }
+        if keep != RightPane::Changes {
+            self.changes.close();
+        }
+        if keep != RightPane::Stats {
+            self.stats.close();
+        }
+        if keep != RightPane::Settings {
+            self.settings.close();
+        }
+    }
+
+    /// Takes this frame's `just_opened` flags: the new pane closes the others and claims `slot`.
+    /// Home only hosts stats and settings, so the viewer and changes flags wait for a tab.
+    fn claim_right_pane(&mut self, slot: u64, on_home: bool) {
+        let opened = RightPane::opened(
+            !on_home && std::mem::take(&mut self.files.just_opened),
+            !on_home && std::mem::take(&mut self.changes.just_opened),
+            std::mem::take(&mut self.stats.just_opened),
+            std::mem::take(&mut self.settings.just_opened),
+        );
+        if opened == RightPane::None {
+            return;
+        }
+        let alone = RightPane::shown(
+            self.files.pane_open && opened != RightPane::Files,
+            self.changes.open && opened != RightPane::Changes,
+            self.stats.open && opened != RightPane::Stats,
+            self.settings.open && opened != RightPane::Settings,
+        ) == RightPane::None;
+        if matches!(opened, RightPane::Stats | RightPane::Settings) && (on_home || alone) {
+            self.files.pane_ratio = 0.5;
+        }
+        self.close_right_panes_except(opened);
+        self.pane_tab = Some(slot);
+    }
+
+    /// Esc in the focused right pane of `slot`. Stats and settings may keep it for an inner step.
+    fn right_pane_esc(&mut self, ui: &egui::Ui, slot: u64) -> bool {
+        let pane = self.right_pane();
+        self.pane_tab == Some(slot)
+            && pane.takes_esc(self.files.pane_focused, self.stats.focused, self.settings.focused)
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && match pane {
+                RightPane::Stats => self.stats.esc(),
+                RightPane::Settings => self.settings.esc(),
+                _ => true,
+            }
+    }
+
     fn popup_blocks_settings_esc(&self) -> bool {
         self.show_profile_menu
             || self.palette.open
@@ -2236,153 +2168,6 @@ fn terminal_chrome_rect(area: egui::Rect) -> (egui::Rect, egui::Rect) {
     (frame, inner)
 }
 
-/// Subtle "ZOOM" chip on a zoomed pane; click to unzoom.
-fn paint_pane_zoom_chip(ui: &egui::Ui, pane_rect: egui::Rect) -> bool {
-    const CHIP_H: f32 = 18.0;
-    let galley = ui.painter().layout_no_wrap(
-        "ZOOM".to_string(),
-        FontId::proportional(11.0),
-        ui_theme::TEXT_MUTED,
-    );
-    let w = galley.size().x + 16.0;
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(pane_rect.right() - w - 8.0, pane_rect.top() + 8.0),
-        egui::vec2(w, CHIP_H),
-    );
-    let resp = ui.interact(rect, ui.scope_id().with("pane_zoom_chip"), Sense::click());
-    let fill = if resp.hovered() {
-        ui_theme::SURFACE_SEL
-    } else {
-        ui_theme::BG
-    };
-    let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_PILL), fill);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(ui_theme::RADIUS_PILL),
-        Stroke::new(1.0, ui_theme::CHIP_BORDER),
-        egui::StrokeKind::Inside,
-    );
-    let text_pos = egui::pos2(
-        rect.left() + 8.0,
-        rect.center().y - galley.size().y / 2.0,
-    );
-    painter.galley(text_pos, galley, ui_theme::TEXT_MUTED);
-    resp.clicked()
-}
-
-const PANE_DIVIDER_HIT: f32 = 5.0;
-
-fn split_pane_child_rects(
-    rect: egui::Rect,
-    direction: SplitDir,
-    ratio: f32,
-) -> (egui::Rect, egui::Rect) {
-    match direction {
-        SplitDir::Vertical => {
-            let split_x = rect.min.x + rect.width() * ratio;
-            let first = egui::Rect::from_min_max(
-                rect.min,
-                egui::pos2(split_x - PANE_DIVIDER_HIT * 0.5, rect.max.y),
-            );
-            let second = egui::Rect::from_min_max(
-                egui::pos2(split_x + PANE_DIVIDER_HIT * 0.5, rect.min.y),
-                rect.max,
-            );
-            (first, second)
-        }
-        SplitDir::Horizontal => {
-            let split_y = rect.min.y + rect.height() * ratio;
-            let first = egui::Rect::from_min_max(
-                rect.min,
-                egui::pos2(rect.max.x, split_y - PANE_DIVIDER_HIT * 0.5),
-            );
-            let second = egui::Rect::from_min_max(
-                egui::pos2(rect.min.x, split_y + PANE_DIVIDER_HIT * 0.5),
-                rect.max,
-            );
-            (first, second)
-        }
-    }
-}
-
-fn pane_under_pointer(
-    node: &LayoutNode,
-    rect: egui::Rect,
-    pos: egui::Pos2,
-    zoom: Option<u64>,
-) -> Option<(u64, egui::Rect)> {
-    if let Some(zoom_id) = zoom {
-        return rect.contains(pos).then_some((zoom_id, rect));
-    }
-    if !rect.contains(pos) {
-        return None;
-    }
-    match node {
-        LayoutNode::Leaf(id) => Some((*id, rect)),
-        LayoutNode::Split {
-            direction,
-            ratio,
-            first,
-            second,
-        } => {
-            let (first_rect, second_rect) = split_pane_child_rects(rect, *direction, *ratio);
-            pane_under_pointer(first, first_rect, pos, None)
-                .or_else(|| pane_under_pointer(second, second_rect, pos, None))
-        }
-    }
-}
-
-fn paint_terminal_drop_highlight(ui: &egui::Ui, rect: egui::Rect, file_count: usize) {
-    const DROP_DOT_PX: f32 = 16.0 / 7.0;
-    const OVERLAY_ALPHA: u8 = 178; // ~70 % black scrim
-    const DASH: f32 = 3.0;
-    const GAP: f32 = 4.0;
-
-    let painter = ui.painter();
-    let fill = egui::Color32::from_black_alpha(OVERLAY_ALPHA);
-    painter.rect_filled(rect, CornerRadius::ZERO, fill);
-
-    let border = Stroke::new(ui_theme::STROKE, ui_theme::TEXT.gamma_multiply(0.55));
-    let tl = rect.left_top();
-    let tr = rect.right_top();
-    let br = rect.right_bottom();
-    let bl = rect.left_bottom();
-    for segment in [
-        [tl, tr],
-        [tr, br],
-        [br, bl],
-        [bl, tl],
-    ] {
-        for shape in Shape::dashed_line(&segment, border, DASH, GAP) {
-            painter.add(shape);
-        }
-    }
-
-    let drop_size = dotmatrix::measure("DROP", DROP_DOT_PX);
-    let sub = if file_count <= 1 {
-        "Paste path".to_owned()
-    } else {
-        format!("Paste {file_count} paths")
-    };
-    let sub_font = FontId::proportional(ui_theme::SIZE_SUB);
-    let sub_h = ui_theme::SIZE_SUB;
-    let gap = 8.0;
-    let block_h = drop_size.y + gap + sub_h;
-    let drop_pos = egui::pos2(
-        rect.center().x - drop_size.x * 0.5,
-        rect.center().y - block_h * 0.5,
-    );
-    dotmatrix::paint(painter, drop_pos, "DROP", DROP_DOT_PX, ui_theme::TEXT);
-    painter.text(
-        egui::pos2(rect.center().x, drop_pos.y + drop_size.y + gap),
-        Align2::CENTER_TOP,
-        sub,
-        sub_font,
-        ui_theme::TEXT_MUTED,
-    );
-}
-
 fn sync_appearance_runtime(ctx: &egui::Context, config: &crate::config::Config) {
     ui_theme::set_term_font_size(config.font_size);
     ui_theme::set_line_height(config.line_height);
@@ -2401,390 +2186,27 @@ fn refresh_terminal_accent(workspace: &mut Workspace, accent: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_layout(
-    ui: &mut egui::Ui,
-    tab: &mut crate::layout::Tab,
-    font_size: f32,
-    dim_inactive: bool,
-    focus_on_hover: bool,
-    search: &mut TermSearch,
-    open_file: &mut Option<(PathBuf, Option<u32>)>,
-    lang: crate::i18n::Language,
-    config: &mut crate::config::Config,
-) -> bool {
-    let rect = ui.available_rect_before_wrap();
-    ui.allocate_rect(rect, egui::Sense::hover());
-    let focused = tab.focused_pane;
-    let zoom = tab.zoomed_pane;
-
-    let (file_drag_active, pointer, dropped_paths, hover_file_count) = ui.ctx().input(|i| {
-        let hover_file_count = i.raw.hovered_files.len();
-        let active = hover_file_count > 0;
-        let pos = i.pointer.interact_pos();
-        let paths = i
-            .raw
-            .dropped_files
-            .iter()
-            .map(|f| f.path().to_string_lossy().into_owned())
-            .filter(|p| !p.is_empty())
-            .collect::<Vec<_>>();
-        (active, pos, paths, hover_file_count)
-    });
-
-    let pane_hit =
-        |pos: egui::Pos2| pane_under_pointer(&tab.layout, rect, pos, zoom);
-
-    let target_pane = pointer
-        .and_then(pane_hit)
-        .map(|(id, _)| id)
-        .unwrap_or(focused);
-
-    if !dropped_paths.is_empty() {
-        tab.focused_pane = target_pane;
-        if let Some(session) = tab.sessions.get_mut(&target_pane) {
-            TerminalView::paste_file_paths(
-                ui,
-                session,
-                &dropped_paths,
-                config.confirm_multiline_paste,
-            );
-        }
-    }
-
-    let drop_highlight = file_drag_active
-        .then(|| pointer.and_then(pane_hit).map(|(_, r)| (r, hover_file_count)))
-        .flatten();
-
-    let mut dirty = false;
-    if crate::layout::collect_leaves(&tab.layout).len() <= 1 {
-        tab.zoomed_pane = None;
-    }
-    if let Some(zoom_id) = tab.zoomed_pane {
-        render_node_zoomed(
-            ui,
-            &mut tab.layout,
-            &mut tab.sessions,
-            &mut tab.focused_pane,
-            focused,
-            zoom_id,
-            rect,
-            font_size,
-            dim_inactive,
-            focus_on_hover,
-            search,
-            open_file,
-            lang,
-            config,
-        );
-        if paint_pane_zoom_chip(ui, rect) {
-            tab.zoomed_pane = None;
-        }
-    } else {
-        let crate::layout::Tab {
-            layout,
-            sessions,
-            focused_pane,
-            zoomed_pane,
-            ..
-        } = tab;
-        render_node(
-            ui,
-            layout,
-            sessions,
-            focused_pane,
-            focused,
-            rect,
-            &[],
-            font_size,
-            dim_inactive,
-            focus_on_hover,
-            &mut dirty,
-            search,
-            open_file,
-            zoomed_pane,
-            lang,
-            config,
-        );
-    }
-    if let Some((hl, count)) = drop_highlight {
-        paint_terminal_drop_highlight(ui, hl, count);
-    }
-    dirty
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_node_zoomed(
-    ui: &mut egui::Ui,
-    node: &mut LayoutNode,
-    sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
-    focused_pane: &mut u64,
-    focused: u64,
-    zoom_id: u64,
-    outer_rect: egui::Rect,
-    font_size: f32,
-    dim_inactive: bool,
-    focus_on_hover: bool,
-    search: &mut TermSearch,
-    open_file: &mut Option<(PathBuf, Option<u32>)>,
-    lang: crate::i18n::Language,
-    config: &mut crate::config::Config,
-) {
-    match node {
-        LayoutNode::Leaf(id) => {
-            if *id != zoom_id {
-                return;
-            }
-            let is_focused = *id == focused;
-            if let Some(session) = sessions.get_mut(id) {
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(outer_rect)
-                        .layout(*ui.layout()),
-                );
-                Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                    let response = TerminalView::show(
-                        ui,
-                        session,
-                        is_focused,
-                        font_size,
-                        if is_focused { Some(search) } else { None },
-                        open_file,
-                        lang,
-                        config,
-                    );
-                    if response.clicked() || (focus_on_hover && response.hovered()) {
-                        *focused_pane = *id;
-                    }
-                });
-                if dim_inactive && !is_focused {
-                    ui.painter().rect_filled(outer_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
-                }
-            }
-        }
-        LayoutNode::Split { first, second, .. } => {
-            render_node_zoomed(
-                ui,
-                first,
-                sessions,
-                focused_pane,
-                focused,
-                zoom_id,
-                outer_rect,
-                font_size,
-                dim_inactive,
-                focus_on_hover,
-                search,
-                open_file,
-                lang,
-                config,
-            );
-            render_node_zoomed(
-                ui,
-                second,
-                sessions,
-                focused_pane,
-                focused,
-                zoom_id,
-                outer_rect,
-                font_size,
-                dim_inactive,
-                focus_on_hover,
-                search,
-                open_file,
-                lang,
-                config,
-            );
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_node(
-    ui: &mut egui::Ui,
-    node: &mut LayoutNode,
-    sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
-    focused_pane: &mut u64,
-    focused: u64,
-    rect: egui::Rect,
-    path: &[u8],
-    font_size: f32,
-    dim_inactive: bool,
-    focus_on_hover: bool,
-    dirty: &mut bool,
-    search: &mut TermSearch,
-    open_file: &mut Option<(PathBuf, Option<u32>)>,
-    zoomed_pane: &mut Option<u64>,
-    lang: crate::i18n::Language,
-    config: &mut crate::config::Config,
-) {
-    match node {
-        LayoutNode::Leaf(id) => {
-            let is_focused = *id == focused;
-            if let Some(session) = sessions.get_mut(id) {
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(rect)
-                        .layout(*ui.layout()),
-                );
-                // Edge-to-edge: padding created a visible black frame around TUIs.
-                Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                    let response = TerminalView::show(
-                        ui,
-                        session,
-                        is_focused,
-                        font_size,
-                        if is_focused { Some(search) } else { None },
-                        open_file,
-                        lang,
-                        config,
-                    );
-                    if response.clicked() || (focus_on_hover && response.hovered()) {
-                        let old = *focused_pane;
-                        *focused_pane = *id;
-                        if old != *id {
-                            *zoomed_pane =
-                                crate::layout::pane_zoom_after_focus_change(*zoomed_pane, old, *id);
-                        }
-                    }
-                });
-                if dim_inactive && !is_focused {
-                    // Midterm: black @ alpha 0.4 (measured brightness ×0.6).
-                    ui.painter().rect_filled(
-                        rect,
-                        CornerRadius::ZERO,
-                        ui_theme::PANE_DIM,
-                    );
-                }
-            }
-        }
-        LayoutNode::Split {
-            direction,
-            ratio,
-            first,
-            second,
-        } => {
-            let (first_rect, second_rect) = split_pane_child_rects(rect, *direction, *ratio);
-            let divider_rect = match *direction {
-                SplitDir::Vertical => {
-                    let split_x = rect.min.x + rect.width() * *ratio;
-                    egui::Rect::from_min_max(
-                        egui::pos2(split_x - PANE_DIVIDER_HIT * 0.5, rect.min.y),
-                        egui::pos2(split_x + PANE_DIVIDER_HIT * 0.5, rect.max.y),
-                    )
-                }
-                SplitDir::Horizontal => {
-                    let split_y = rect.min.y + rect.height() * *ratio;
-                    egui::Rect::from_min_max(
-                        egui::pos2(rect.min.x, split_y - PANE_DIVIDER_HIT * 0.5),
-                        egui::pos2(rect.max.x, split_y + PANE_DIVIDER_HIT * 0.5),
-                    )
-                }
-            };
-
-            let id = ui.scope_id().with(("split_div", path));
-            let response = ui.interact(divider_rect, id, egui::Sense::click_and_drag());
-            let hovering = response.hovered() || response.dragged();
-            if hovering {
-                let icon = match *direction {
-                    SplitDir::Vertical => egui::CursorIcon::ResizeHorizontal,
-                    SplitDir::Horizontal => egui::CursorIcon::ResizeVertical,
-                };
-                ui.ctx().set_cursor_icon(icon);
-            }
-            if response.dragged() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    let new_ratio = match *direction {
-                        SplitDir::Vertical => {
-                            ((pos.x - rect.min.x) / rect.width()).clamp(0.1, 0.9)
-                        }
-                        SplitDir::Horizontal => {
-                            ((pos.y - rect.min.y) / rect.height()).clamp(0.1, 0.9)
-                        }
-                    };
-                    if (new_ratio - *ratio).abs() > f32::EPSILON {
-                        *ratio = new_ratio;
-                        *dirty = true;
-                    }
-                }
-            }
-            if response.double_clicked() {
-                *ratio = 0.5;
-                *dirty = true;
-            }
-            let div_color = if hovering {
-                ui_theme::DIVIDER_ACTIVE
-            } else {
-                ui_theme::BORDER // pane divider #1C1C1C
-            };
-            let mid = match *direction {
-                SplitDir::Vertical => {
-                    let x = divider_rect.center().x;
-                    egui::Rect::from_min_max(
-                        egui::pos2(x, divider_rect.min.y),
-                        egui::pos2(x + 1.0, divider_rect.max.y),
-                    )
-                }
-                SplitDir::Horizontal => {
-                    let y = divider_rect.center().y;
-                    egui::Rect::from_min_max(
-                        egui::pos2(divider_rect.min.x, y),
-                        egui::pos2(divider_rect.max.x, y + 1.0),
-                    )
-                }
-            };
-            ui.painter().rect_filled(mid, 0.0, div_color);
-
-            let mut path_first = path.to_vec();
-            path_first.push(0);
-            render_node(
-                ui,
-                first,
-                sessions,
-                focused_pane,
-                focused,
-                first_rect,
-                &path_first,
-                font_size,
-                dim_inactive,
-                focus_on_hover,
-                dirty,
-                search,
-                open_file,
-                zoomed_pane,
-                lang,
-                config,
-            );
-            let mut path_second = path.to_vec();
-            path_second.push(1);
-            render_node(
-                ui,
-                second,
-                sessions,
-                focused_pane,
-                focused,
-                second_rect,
-                &path_second,
-                font_size,
-                dim_inactive,
-                focus_on_hover,
-                dirty,
-                search,
-                open_file,
-                zoomed_pane,
-                lang,
-                config,
-            );
-    }
-}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::shortcuts::consume_chord;
     use crate::tab_bar::{edge_at, strip_slots};
     use egui::viewport::ResizeDirection::*;
+
+    #[test]
+    fn right_pane_switches_to_the_latest_opener_and_esc_needs_focus() {
+        assert_eq!(RightPane::shown(true, false, true, false), RightPane::Stats);
+        assert_eq!(RightPane::shown(true, true, false, false), RightPane::Changes);
+        assert_eq!(RightPane::shown(false, false, false, false), RightPane::None);
+        assert_eq!(RightPane::opened(true, false, true, true), RightPane::Files);
+        assert_eq!(RightPane::opened(false, false, true, true), RightPane::Stats);
+        assert_eq!(RightPane::opened(false, false, false, true), RightPane::Settings);
+        assert!(RightPane::Files.takes_esc(true, false, false));
+        assert!(!RightPane::Files.takes_esc(false, true, true));
+        assert!(RightPane::Settings.takes_esc(false, false, true));
+        assert!(!RightPane::Changes.takes_esc(true, true, true));
+        assert!(!RightPane::None.takes_esc(true, true, true));
+    }
 
     /// epaint debug-asserts that a frame's texture uploads were handled before the output drops.
     fn discard(mut out: egui::FullOutput) {

@@ -1,6 +1,7 @@
 mod backend;
 mod cursor_blink;
 mod bindings;
+mod box_drawing;
 mod links;
 mod osc;
 mod resize;
