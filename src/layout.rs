@@ -608,16 +608,7 @@ impl Workspace {
         let tab = self
             .active_tab_mut()
             .ok_or_else(|| anyhow::anyhow!("no tab"))?;
-        if !replace_leaf(
-            &mut tab.layout,
-            focused,
-            LayoutNode::Split {
-                direction,
-                ratio: 0.5,
-                first: Box::new(LayoutNode::Leaf(focused)),
-                second: Box::new(LayoutNode::Leaf(new_id)),
-            },
-        ) {
+        if !split_leaf(&mut tab.layout, focused, new_id, direction) {
             anyhow::bail!("focused pane not found");
         }
         tab.sessions.insert(new_id, session);
@@ -695,6 +686,20 @@ pub fn collect_leaves(node: &LayoutNode) -> Vec<u64> {
             v
         }
     }
+}
+
+/// Splits leaf `target` in half: it stays first, `new_id` becomes the second pane.
+fn split_leaf(node: &mut LayoutNode, target: u64, new_id: u64, direction: SplitDir) -> bool {
+    replace_leaf(
+        node,
+        target,
+        LayoutNode::Split {
+            direction,
+            ratio: 0.5,
+            first: Box::new(LayoutNode::Leaf(target)),
+            second: Box::new(LayoutNode::Leaf(new_id)),
+        },
+    )
 }
 
 fn replace_leaf(node: &mut LayoutNode, target: u64, replacement: LayoutNode) -> bool {
@@ -775,8 +780,78 @@ fn split_ratio(node: &LayoutNode) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    fn shape(node: &LayoutNode) -> String {
+        match node {
+            LayoutNode::Leaf(id) => id.to_string(),
+            LayoutNode::Split { direction, first, second, .. } => {
+                let d = if *direction == SplitDir::Horizontal { 'H' } else { 'V' };
+                format!("{d}({},{})", shape(first), shape(second))
+            }
+        }
+    }
+
+    /// One tab whose pane 1 was split right (2), then pane 2 split down (3), then pane 1 down (4):
+    /// H(V(1,4),V(2,3)).
+    fn asymmetric() -> Workspace {
+        let mut ws = bare(&[("a", false)]);
+        let tab = &mut ws.tabs[0];
+        tab.layout = LayoutNode::Leaf(1);
+        assert!(split_leaf(&mut tab.layout, 1, 2, SplitDir::Horizontal));
+        assert!(split_leaf(&mut tab.layout, 2, 3, SplitDir::Vertical));
+        assert!(split_leaf(&mut tab.layout, 1, 4, SplitDir::Vertical));
+        assert!(!split_leaf(&mut tab.layout, 99, 5, SplitDir::Vertical), "missing pane");
+        tab.focused_pane = 4;
+        ws
+    }
+
+    #[test]
+    fn splits_nest_the_focused_pane_first_and_the_new_pane_second() {
+        let ws = asymmetric();
+        assert_eq!(shape(&ws.tabs[0].layout), "H(V(1,4),V(2,3))");
+        assert_eq!(collect_leaves(&ws.tabs[0].layout), vec![1, 4, 2, 3]);
+    }
+
+    #[test]
+    fn closing_a_nested_pane_promotes_its_sibling_and_focuses_it() {
+        let mut ws = asymmetric();
+        ws.tabs[0].focused_pane = 2;
+        assert!(!ws.close_focused_pane());
+        assert_eq!(shape(&ws.tabs[0].layout), "H(V(1,4),3)");
+        assert_eq!(ws.tabs[0].focused_pane, 3, "the promoted sibling takes focus");
+
+        ws.tabs[0].focused_pane = 1;
+        assert!(!ws.close_focused_pane());
+        assert_eq!(shape(&ws.tabs[0].layout), "H(4,3)");
+        assert_eq!(ws.tabs[0].focused_pane, 4);
+
+        assert!(!ws.close_focused_pane());
+        assert_eq!(shape(&ws.tabs[0].layout), "3");
+        assert!(ws.close_focused_pane(), "last pane closes the whole tab");
+    }
+
+    #[test]
+    fn alt_arrows_walk_panes_in_tree_order_and_wrap() {
+        let mut ws = asymmetric();
+        ws.tabs[0].focused_pane = 1;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            ws.focus_next_pane();
+            seen.push(ws.tabs[0].focused_pane);
+        }
+        assert_eq!(seen, [4, 2, 3, 1], "Alt+Right / Alt+Down");
+        seen.clear();
+        for _ in 0..4 {
+            ws.focus_prev_pane();
+            seen.push(ws.tabs[0].focused_pane);
+        }
+        assert_eq!(seen, [3, 2, 4, 1], "Alt+Left / Alt+Up");
+        ws.tabs[0].zoomed_pane = Some(1);
+        ws.focus_next_pane();
+        assert_eq!(ws.tabs[0].zoomed_pane, None, "moving focus drops pane zoom");
+    }
 
     #[test]
     fn pane_zoom_state_transitions() {
@@ -803,7 +878,7 @@ mod tests {
         assert_eq!(new_session_cwd(Some(&gone)), PathBuf::from(r"C:\"), "a deleted folder falls back");
     }
 
-    fn bare(specs: &[(&str, bool)]) -> Workspace {
+    pub(crate) fn bare(specs: &[(&str, bool)]) -> Workspace {
         let tabs = specs
             .iter()
             .enumerate()

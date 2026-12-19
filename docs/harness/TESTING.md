@@ -61,7 +61,9 @@ out.textures_delta.clear(); // dropping pending deltas panics in debug
 ```
 
 - A click is three frames: `PointerMoved(pos)`, then `PointerButton { pressed: true }`, then
-  `PointerButton { pressed: false }` (see `sidebar::tests::click`).
+  `PointerButton { pressed: false }` (see `sidebar::tests::click`). Aim with
+  `ctx.read_response(id).rect` from the previous frame, not hardcoded pixels; give the widget a
+  stable `Id::unique(..)` if it has an auto id.
 - Keys: `Event::Key { key, physical_key, pressed, repeat, modifiers }`; check the event was
   consumed (`ui.input(|i| i.events.len())`) so the terminal never sees a shortcut.
   `shortcuts::keymap` tests cover parse/format, conflicts, rebind, and that the old chord is not an app chord.

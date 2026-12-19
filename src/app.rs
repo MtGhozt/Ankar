@@ -2792,6 +2792,27 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_tab_steps_sequentially_or_swaps_with_the_last_tab() {
+        use crate::config::CtrlTabBehavior::{MostRecent, NextPrevious};
+        let mut ws = crate::layout::tests::bare(&[("a", false), ("b", false), ("c", false)]);
+        let (mut prev, mut seen) = (None, 0usize);
+        let mut step = |ws: &mut Workspace, dir, behavior| {
+            step_tab(ws, dir, behavior, &mut prev, &mut seen);
+            ws.active_tab
+        };
+        assert_eq!(step(&mut ws, 1, MostRecent), 0, "no history yet: stays put");
+        assert_eq!(step(&mut ws, 1, NextPrevious), 1);
+        assert_eq!(step(&mut ws, 1, NextPrevious), 2);
+        assert_eq!(step(&mut ws, 1, NextPrevious), 0, "wraps forward");
+        assert_eq!(step(&mut ws, -1, NextPrevious), 2, "wraps back");
+        assert_eq!(step(&mut ws, 1, MostRecent), 0, "swaps to the previous tab");
+        assert_eq!(step(&mut ws, 1, MostRecent), 2, "and back again");
+        assert_eq!(step(&mut ws, 1, MostRecent), 0);
+        ws.tabs.truncate(2);
+        assert_eq!(step(&mut ws, 1, MostRecent), 0, "a closed previous tab is ignored");
+    }
+
+    #[test]
     fn chord_matches_by_logical_or_physical_key() {
         let cs = Modifiers::COMMAND | Modifiers::SHIFT;
         let key_event = |key, physical_key| egui::Event::Key {
