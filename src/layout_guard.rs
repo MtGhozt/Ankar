@@ -556,7 +556,7 @@ mod tests {
         )
     }
 
-    fn paint_settings(window_w: f32, section: &str) -> (Vec<egui::epaint::ClippedShape>, Rect, Option<egui::accesskit::TreeUpdate>) {
+    fn paint_settings(window_w: f32, section: &str, language: Language) -> (Vec<egui::epaint::ClippedShape>, Rect, Option<egui::accesskit::TreeUpdate>) {
         let ctx = egui::Context::default();
         crate::ui_theme::apply(&ctx);
         ctx.enable_accesskit();
@@ -565,7 +565,7 @@ mod tests {
         let mut settings = SettingsModal::default();
         settings.open_section(section);
         let mut config = crate::config::Config {
-            language: Language::En,
+            language,
             ..Default::default()
         };
         let profiles = vec![ShellProfile::powershell(), ShellProfile::cmd()];
@@ -696,12 +696,12 @@ mod tests {
         }
     }
 
-    fn settings_content_overflow(window_w: f32, section: &str) -> Vec<String> {
-        let (shapes, content, tree) = paint_settings(window_w, section);
+    fn settings_content_overflow(window_w: f32, section: &str, language: Language) -> Vec<String> {
+        let (shapes, content, tree) = paint_settings(window_w, section, language);
         let panel = content;
         let mut bad = Vec::new();
         let mut row_rights: Vec<(f32, f32, f32)> = Vec::new();
-        let tag = format!("{window_w:.0}x{WINDOW_H:.0} settings {section}");
+        let tag = format!("{window_w:.0}x{WINDOW_H:.0} settings {section} {language:?}");
         if let Some(tree) = tree {
             for (_id, node) in &tree.nodes {
                 if node.role() == egui::accesskit::Role::Window {
@@ -750,8 +750,11 @@ mod tests {
             });
             let mut galleys = Vec::new();
             each_galley(&clipped.shape, &mut galleys);
-            for (rect, text) in galleys {
-                let rect = rect.intersect(clip);
+            for (full, text) in galleys {
+                let rect = full.intersect(clip);
+                if full.max.x > clip.max.x + TOL && in_settings_content(rect, content) {
+                    bad.push(format!("{tag}: galley {text:?} clipped {:.1}px at x {:.1}", full.max.x - clip.max.x, clip.max.x));
+                }
                 if !finite_box(rect) {
                     continue;
                 }
@@ -778,7 +781,9 @@ mod tests {
         let mut bad = Vec::new();
         for &window_w in &SETTINGS_WINDOW_WIDTHS {
             for section in SETTINGS_SECTIONS {
-                bad.extend(settings_content_overflow(window_w, section));
+                for language in [Language::En, Language::Es] {
+                    bad.extend(settings_content_overflow(window_w, section, language));
+                }
             }
         }
         assert!(

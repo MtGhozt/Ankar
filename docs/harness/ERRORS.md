@@ -312,6 +312,16 @@ Product bugs and regressions. Newest last. Agents add an entry when a user-visib
 
 **If it comes back:** A gray card when Archived is open, or the Files glyph off its label. `draw_archived_inline` and the switch paint in `sidebar.rs`.
 
+## 2026-12-18 — Spanish Settings controls cut off at the right edge
+
+**Symptom:** In Spanish, "Ruta personaliza…", "Sonido de W…" and "Abrir carpeta de regis…" were clipped; the guard was English-only and ignored text cut by its own clip.
+
+**Cause:** `settings_controls::row` capped the control slot at a fixed 280 px and clipped it there.
+
+**Fix:** The slot takes the width the row text leaves free (min 280); shorter Spanish labels. The guard runs En and Es and flags galleys wider than their clip.
+
+**If it comes back:** `settings_content_stays_inside_the_panel` (look for "clipped").
+
 ## 2026-12-10 — Files “Open files in” segmented control past the settings content panel
 
 **Symptom:** Headless settings layout guard reported painted rects ~55 px past the content column on the Files page at 900 / 1280 / 1920.

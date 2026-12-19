@@ -58,13 +58,16 @@ pub fn row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut U
     let title_g = painter.layout_no_wrap(title.to_string(), egui::TextStyle::Body.resolve(ui.style()), TEXT);
     let title_y = if sub { rect.top() + ROW_PAD_V } else { rect.center().y - title_g.size().y * 0.5 };
     let title_h = title_g.size().y;
+    let mut text_w = title_g.size().x;
     painter.galley(egui::pos2(rect.left(), title_y), title_g, TEXT);
     if sub {
         let sub_g = painter.layout_no_wrap(subtitle.to_string(), egui::TextStyle::Small.resolve(ui.style()), TEXT_MUTED);
+        text_w = text_w.max(sub_g.size().x);
         painter.galley(egui::pos2(rect.left(), rect.top() + ROW_PAD_V + title_h + 4.0), sub_g, TEXT_MUTED);
     }
     // Right-align on the next frame: this frame's content width is the slot width, left-to-right inside it.
-    let max_w = ui.available_width().min(280.0);
+    // The slot takes whatever the text leaves free so wide (Spanish) controls are not clipped.
+    let max_w = (rect.width() - text_w - 24.0).max(280.0).min(ui.available_width());
     let id = ui.auto_id_with("row_slot_w");
     let used = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(max_w).clamp(1.0, max_w);
     let slot_h = (rect.height() - ROW_PAD_V * 2.0).max(CTRL_H).min(rect.height());
