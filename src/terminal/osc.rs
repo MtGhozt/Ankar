@@ -17,22 +17,40 @@ const MAX_OSC: usize = 4096;
 pub enum AgentState {
     Idle,
     Working,
+    Blocked,
     Clear,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlockedKind {
+    Permission,
+    Question,
+    Auth,
+    #[default]
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Busy,
+    Stopped,
+    Paused,
 }
 
 /// Latest 7501 report. `state` stays `None` for PTYs that never send one.
 #[derive(Clone, Debug, Default)]
 pub struct AgentInfo {
     pub state: Option<AgentState>,
+    pub blocked: Option<BlockedKind>,
     pub session_id: Option<String>,
     pub title: Option<String>,
     /// When the last report arrived; a `Working` that stays silent for too long is stale.
     pub updated: Option<Instant>,
     /// OSC 9 / 777 text, already sanitized. Taken once by the status tick.
     pub notice: Option<String>,
-    /// OSC `9;4` progress (Copilot CLI): `Some(true)` while busy. Any program may send it, so
-    /// status trusts it only in agent tabs.
-    pub progress: Option<bool>,
+    /// OSC `9;4` progress (Copilot CLI). Any program may send it, so status trusts it only in
+    /// agent tabs.
+    pub progress: Option<Progress>,
 }
 
 #[derive(Clone, Copy)]
@@ -201,9 +219,9 @@ impl OscScanner {
                     }
                 }
             } else if let Some(rest) = self.buf.strip_prefix(b"9;4;") {
-                if let Some(busy) = parse_progress(rest) {
+                if let Some(progress) = parse_progress(rest) {
                     if let Ok(mut info) = self.info.lock() {
-                        info.progress = Some(busy);
+                        info.progress = Some(progress);
                     }
                 }
             } else if let Some(rest) = self.buf.strip_prefix(b"9;9;") {
@@ -222,11 +240,12 @@ impl OscScanner {
 }
 
 /// ConEmu progress `9;4;<state>;<pct>`: 1 normal and 3 indeterminate are busy; 0 cleared,
-/// 2 error and 4 paused are not (Junie sends 4 while it waits for approval or an answer).
-fn parse_progress(rest: &[u8]) -> Option<bool> {
+/// 2 error is stopped; 4 paused (Junie waits for approval or an answer).
+fn parse_progress(rest: &[u8]) -> Option<Progress> {
     match rest.split(|&b| b == b';').next()? {
-        b"0" | b"2" | b"4" => Some(false),
-        b"1" | b"3" => Some(true),
+        b"0" | b"2" => Some(Progress::Stopped),
+        b"1" | b"3" => Some(Progress::Busy),
+        b"4" => Some(Progress::Paused),
         _ => None,
     }
 }
@@ -311,14 +330,18 @@ fn hex(b: u8) -> Option<u8> {
 /// Reports without a known `state` (the `7501;?` query) are ignored.
 fn apply_report(info: &mut AgentInfo, report: &str) {
     let mut state = None;
+    let mut blocked = BlockedKind::Other;
     let mut id = None;
     let mut title = None;
     for pair in report.split([':', ';']) {
         match pair.split_once('=') {
-            // Junie also sends blocked (needs approval / an answer), done and error.
-            Some(("state", "idle" | "blocked" | "done" | "error")) => state = Some(AgentState::Idle),
+            Some(("state", "idle" | "done" | "error")) => state = Some(AgentState::Idle),
+            Some(("state", "blocked")) => state = Some(AgentState::Blocked),
             Some(("state", "working")) => state = Some(AgentState::Working),
             Some(("state", "clear")) => state = Some(AgentState::Clear),
+            Some(("kind", "permission")) => blocked = BlockedKind::Permission,
+            Some(("kind", "question")) => blocked = BlockedKind::Question,
+            Some(("kind", "auth")) => blocked = BlockedKind::Auth,
             Some(("id", v)) => id = Some(v.to_owned()),
             Some(("title", v)) => {
                 title = decode_base64(v)
@@ -341,6 +364,11 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
         Some(_) => {
             info.updated = Some(Instant::now());
             info.state = state;
+            info.blocked = if state == Some(AgentState::Blocked) {
+                Some(blocked)
+            } else {
+                None
+            };
             info.session_id = id.or(info.session_id.take());
             info.title = title.or(info.title.take());
         }
@@ -556,24 +584,61 @@ mod tests {
 
     #[test]
     fn progress_osc_tracks_copilot_busy_and_done() {
-        assert_eq!(scan(&[b"\x1b]9;4;3;0\x07"]).progress, Some(true));
+        assert_eq!(scan(&[b"\x1b]9;4;3;0\x07"]).progress, Some(Progress::Busy));
         let done = scan(&[b"\x1b]9;4;3;0\x07", b"\x1b]9;4;0;0\x07"]);
-        assert_eq!((done.progress, done.notice), (Some(false), None), "no OSC 9 notice either");
-        assert_eq!(scan(&[b"\x1b]9;4;2;50\x07"]).progress, Some(false));
+        assert_eq!((done.progress, done.notice), (Some(Progress::Stopped), None), "no OSC 9 notice either");
+        assert_eq!(scan(&[b"\x1b]9;4;2;50\x07"]).progress, Some(Progress::Stopped));
         assert_eq!(scan(&[b"\x1b]9;4;x\x07"]).progress, None);
         // Junie: ST terminator; 3 while working, 4;100 while blocked on the user.
-        assert_eq!(scan(&[b"\x1b]9;4;3;0\x1b\\"]).progress, Some(true));
-        assert_eq!(scan(&[b"\x1b]9;4;3;0\x1b\\", b"\x1b]9;4;4;100\x1b\\"]).progress, Some(false));
-        assert_eq!(scan(&[b"\x1b]9;4;1;40\x1b\\"]).progress, Some(true));
+        assert_eq!(scan(&[b"\x1b]9;4;3;0\x1b\\"]).progress, Some(Progress::Busy));
+        assert_eq!(scan(&[b"\x1b]9;4;3;0\x1b\\", b"\x1b]9;4;4;100\x1b\\"]).progress, Some(Progress::Paused));
+        assert_eq!(scan(&[b"\x1b]9;4;1;40\x1b\\"]).progress, Some(Progress::Busy));
+        assert_eq!(scan(&[b"\x1b]9;4;4;100\x1b\\"]).progress, Some(Progress::Paused));
         assert_eq!(scan(&[b"\x1b]7501;state=idle\x07"]).progress, None);
     }
 
     #[test]
     fn junie_program_status_ends_work_on_blocked_done_and_error() {
-        for end in ["blocked;kind=input", "done", "error"] {
+        let blocked = scan(&[
+            b"\x1b]7501;state=working;app=junie\x1b\\",
+            b"\x1b]7501;state=blocked;kind=input;app=junie\x1b\\",
+        ]);
+        assert_eq!(blocked.state, Some(AgentState::Blocked));
+        for end in ["done", "error"] {
             let seq = format!("\x1b]7501;state=working;app=junie\x1b\\\x1b]7501;state={end};app=junie\x1b\\");
             assert_eq!(scan(&[seq.as_bytes()]).state, Some(AgentState::Idle), "{end}");
         }
+    }
+
+    #[test]
+    fn blocked_reports_keep_copilot_needs_you_states() {
+        for kind in ["permission", "question", "auth"] {
+            let seq = format!("\x1b]7501;state=blocked:app=copilot:kind={kind}\x1b\\");
+            let info = scan(&[seq.as_bytes()]);
+            assert_eq!(info.state, Some(AgentState::Blocked), "{kind}");
+            let expected = match kind {
+                "permission" => BlockedKind::Permission,
+                "question" => BlockedKind::Question,
+                "auth" => BlockedKind::Auth,
+                _ => unreachable!(),
+            };
+            assert_eq!(info.blocked, Some(expected), "{kind}");
+        }
+        let without_kind = scan(&[b"\x1b]7501;state=blocked:app=copilot\x1b\\"]);
+        assert_eq!(without_kind.blocked, Some(BlockedKind::Other));
+
+        let cleared = scan(&[
+            b"\x1b]7501;state=blocked:kind=question\x1b\\",
+            b"\x1b]7501;state=working\x1b\\",
+        ]);
+        assert_eq!(cleared.state, Some(AgentState::Working));
+        assert_eq!(cleared.blocked, None);
+        let cleared = scan(&[
+            b"\x1b]7501;state=blocked:kind=question\x1b\\",
+            b"\x1b]7501;state=clear\x1b\\",
+        ]);
+        assert_eq!(cleared.state, Some(AgentState::Clear));
+        assert_eq!(cleared.blocked, None);
     }
 
     #[test]

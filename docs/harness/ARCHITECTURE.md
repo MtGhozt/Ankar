@@ -42,6 +42,8 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
 Shell spawn  -> cached clean env -> ConPTY lpEnvironment (does not inherit Ankar's parent env)
 ```
 
+- OSC 7501 keeps `blocked` and its permission/question/auth kind distinct from idle; OSC `9;4`
+  preserves busy, stopped, and paused so status can recognize agent waits for input.
 - The raw-byte scanner tracks DECSET 9001 beside OSC state and exposes it through the session
   snapshot. The focused view pairs `Event::Text` with key-down events so composed characters are
   encoded once; paste stays on the text-paste path.

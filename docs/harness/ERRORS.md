@@ -150,13 +150,13 @@ because a layer transform only reaches shapes already painted (`popup_open_moves
 `notify-rust` falls back to PowerShell's AUMID. `notify::APP_ID` is set on the process, passed
 to the toast, and registered by the installer (`aumid_is_wired_everywhere`).
 
-## Agent finished with no inbox entry or toast (OpenCode, Junie, Copilot)
+## Agent blocked state reported as finished (OpenCode, Junie, Copilot)
 
-Inbox recording must not depend on toast settings or the long-job threshold. Only OpenCode sends
-OSC 7501 by default: the PTY sets `JUNIE_PROGRAM_STATUS=on`; 7501 `blocked`/`done`/`error` mean
-idle; Copilot's OSC `9;4` counts as a report in agent tabs only, and a lone BEL or
-`waiting_timeout_secs` of silence ends a 9;4 turn. Turns under 1 s of output post nothing.
-Look at `status::agent_working`, `agent_finish_notify`, `osc::parse_progress`.
+OSC 7501 `blocked` is distinct from idle; preserve its `kind` so status can report needs-you
+without changing the shared `Waiting` status. OSC `9;4;4` is paused, not stopped: Junie uses it
+while waiting for approval. `status::tick` trusts progress only in named agent tabs. Keep inbox
+recording independent of toast settings and the long-job threshold; turns under 1 s post nothing.
+See `osc::apply_report`, `osc::parse_progress`, and `status::agent_finish_notify`.
 
 ## Command Palette Enter does nothing after filtering
 

@@ -3,7 +3,7 @@ use crate::settings_logic::clamp_long_job_threshold;
 use crate::inbox::{Inbox, Kind};
 use crate::layout::{SessionStatus, Workspace};
 use crate::notify;
-use crate::terminal::AgentState;
+use crate::terminal::{AgentState, Progress};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -164,13 +164,14 @@ impl StatusTracker {
                     }
                     // Copilot clears 9;4 late (or never); its bell or a quiet pane ends the turn.
                     None => match agent.progress.filter(|_| named) {
-                        Some(busy) => {
-                            let still = guess_busy(busy, session.saw_bell(), session.idle_for(), timeout);
-                            if busy && !still {
+                        Some(Progress::Busy) => {
+                            let still = guess_busy(true, session.saw_bell(), session.idle_for(), timeout);
+                            if !still {
                                 session.clear_progress();
                             }
                             s.reported = Some(s.reported.unwrap_or(false) || still);
                         }
+                        Some(Progress::Stopped | Progress::Paused) => s.reported = Some(false),
                         None => {
                             let bell = session.saw_bell();
                             s.looks_busy |= guess_busy(tab.busy_child, bell, session.idle_for(), timeout);
