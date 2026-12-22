@@ -124,7 +124,8 @@ UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) 
   English section titles outside the translated cards.
 - `dotmatrix.rs` is a 5×7 circle font (A–Z, digits, `:.,-/%+!?`, space): no font file, no texture.
   `paint` / `measure` take a pitch in points. Use them only when the measured height is at least
-  16 px; shorter copy stays an uppercase UI label. Nothing calls it yet.
+  16 px; shorter copy stays an uppercase UI label. Sidebar and footer morph between snapped
+  grids in column order, splitting or merging surplus dots at the nearest opposite center.
 
 ## Updates and PATH
 

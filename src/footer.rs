@@ -207,9 +207,15 @@ fn paint_shell_status(ui: &Ui, footer_rect: Rect, row: Rect, change: StatusChang
     let from = session_status_label(change.from, lang);
     let e = ui_theme::motion::ease_out_cubic(t);
     let from_x = right - dotmatrix::measure(&from, STATUS_DOT_PX).x;
-    let pos = egui::pos2(ui_theme::motion::lerp(from_x, pos.x, e), pos.y);
     let color = status_color(change.from).lerp_to_gamma(status_color(change.to), e);
-    dotmatrix::paint_morph(ui.painter(), pos, &from, &word, STATUS_WORD_DOT_PX, color, t);
+    dotmatrix::paint_morph(
+        ui.painter(),
+        (egui::pos2(from_x, pos.y), &from),
+        (pos, &word),
+        STATUS_WORD_DOT_PX,
+        color,
+        t,
+    );
     if ui.input(|i| i.focused) {
         ui.ctx().request_repaint();
     }

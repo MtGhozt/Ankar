@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - **Terminal:** Paste a screenshot to insert a temporary PNG path, including `/mnt/...` paths in WSL. Text and copied files still take priority. Startup removes clips older than 24 hours.
+- **Dot matrix:** Individual dots glide, split and merge when switching Sessions/Files or changing footer status. Reduced animations switches words instantly.
 
 ## 0.2.2 — 2026-12-20
 

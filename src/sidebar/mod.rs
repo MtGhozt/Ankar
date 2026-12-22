@@ -229,44 +229,33 @@ fn view_title(lang: crate::i18n::Language, view: SidebarView) -> String {
 /// Dot-matrix title morph. Repaints only while animating.
 fn paint_view_title(ui: &Ui, sidebar: &mut SidebarState, lang: crate::i18n::Language, rect: Rect) {
     let pos = egui::pos2(rect.left() + SHELL_PAD, rect.top() + SHELL_PAD);
-    if sidebar.view == sidebar.title_from {
+    if sidebar.view == sidebar.title_from || ui_theme::motion::reduced_motion() {
+        sidebar.title_from = sidebar.view;
         sidebar.title_fade_at = None;
     } else if sidebar.title_fade_at.is_none() {
         sidebar.title_fade_at = Some(Instant::now());
     }
     let painter = ui.painter();
-    let from_word = view_title(lang, sidebar.title_from);
     let to_word = view_title(lang, sidebar.view);
     if let Some(started) = sidebar.title_fade_at {
         let t = (started.elapsed().as_secs_f32() / TITLE_MORPH.as_secs_f32()).min(1.0);
-        if t >= 1.0 {
-            sidebar.title_from = sidebar.view;
-            sidebar.title_fade_at = None;
-            dotmatrix::paint(painter, pos, &to_word, TITLE_DOT_PX, ui_theme::TEXT);
-        } else {
+        if t < 1.0 {
+            let from_word = view_title(lang, sidebar.title_from);
+            dotmatrix::paint_morph(
+                painter,
+                (pos, &from_word),
+                (pos, &to_word),
+                TITLE_DOT_PX,
+                ui_theme::TEXT,
+                t,
+            );
             ui.ctx().request_repaint();
-            if ui_theme::motion::reduced_motion() {
-                dotmatrix::paint(
-                    painter,
-                    pos,
-                    &from_word,
-                    TITLE_DOT_PX,
-                    ui_theme::TEXT.gamma_multiply(1.0 - t),
-                );
-                dotmatrix::paint(
-                    painter,
-                    pos,
-                    &to_word,
-                    TITLE_DOT_PX,
-                    ui_theme::TEXT.gamma_multiply(t),
-                );
-            } else {
-                dotmatrix::paint_morph(painter, pos, &from_word, &to_word, TITLE_DOT_PX, ui_theme::TEXT, t);
-            }
+            return;
         }
-    } else {
-        dotmatrix::paint(painter, pos, &to_word, TITLE_DOT_PX, ui_theme::TEXT);
+        sidebar.title_from = sidebar.view;
+        sidebar.title_fade_at = None;
     }
+    dotmatrix::paint(painter, pos, &to_word, TITLE_DOT_PX, ui_theme::TEXT);
 }
 
 struct TopSlots {

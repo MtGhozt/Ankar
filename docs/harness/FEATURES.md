@@ -63,7 +63,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 
 ## Sidebar
 
-- Dot-matrix SESSIONS/FILES title with a dot morph (cross-fade under Reduced animations),
+- SESSIONS/FILES title and footer status dots glide, split and merge (snap under Reduced animations).
   Sessions/Files switch, hide/show slide (terminal resizes once at the end). Width 220..420,
   draggable, saved.
 - Sessions: pinned rows, then **Projects** (git root else cwd), expandable (saved), **+** spawns
