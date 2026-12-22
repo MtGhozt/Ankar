@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -97,6 +99,237 @@ const POWERSHELL_CWD_HOOK: &str = "$global:__ankarPrompt=$function:prompt; funct
 
 /// Bash runs this before each prompt. `printf` interprets `\033` in the format string.
 const WSL_CWD_HOOK: &str = r#"printf '\033]9;9;%s\007' "$PWD"; printf '\033]0;%s\007' "$PWD""#;
+
+static CHILD_ENVIRONMENT: OnceLock<HashMap<String, String>> = OnceLock::new();
+const KEPT_ENVIRONMENT: &[&str] = &[
+    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+    "SYSTEMROOT", "COMSPEC", "USERNAME", "COMPUTERNAME", "TERM", "COLORTERM",
+];
+
+pub fn initialize_child_environment() {
+    let registry = std::thread::Builder::new()
+        .name("ankar-shell-env".into())
+        .spawn(read_registry_environment)
+        .ok()
+        .and_then(|worker| worker.join().ok().flatten());
+    let environment = registry.unwrap_or_else(|| {
+        log::warn!(
+            "could not read Windows registry shell environment; using filtered process environment"
+        );
+        fallback_child_environment()
+    });
+    let _ = CHILD_ENVIRONMENT.set(environment);
+}
+
+pub fn child_environment() -> HashMap<String, String> {
+    CHILD_ENVIRONMENT
+        .get()
+        .cloned()
+        .unwrap_or_else(fallback_child_environment)
+}
+
+pub fn environment_value<'a>(
+    environment: &'a HashMap<String, String>,
+    name: &str,
+) -> Option<&'a str> {
+    environment.get(&name.to_ascii_uppercase()).map(String::as_str)
+}
+
+fn case_insensitive_value<'a>(
+    environment: &'a HashMap<String, String>,
+    name: &str,
+) -> Option<&'a str> {
+    environment
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+pub fn build_child_environment(
+    system: &HashMap<String, String>,
+    user: &HashMap<String, String>,
+    inherited: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut environment = normalize_environment(system);
+    for (name, value) in normalize_environment(user) {
+        if name != "PATH" {
+            environment.insert(name, value);
+        }
+    }
+    let path = [
+        case_insensitive_value(system, "PATH"),
+        case_insensitive_value(user, "PATH"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|path| !path.is_empty())
+    .map(str::to_owned)
+    .collect::<Vec<_>>()
+    .join(";");
+    if !path.is_empty() {
+        environment.insert("PATH".into(), path);
+    }
+    let fallback = normalize_environment(inherited);
+    for name in KEPT_ENVIRONMENT {
+        if !environment.contains_key(*name) {
+            if let Some(value) = fallback.get(*name) {
+                environment.insert((*name).into(), value.clone());
+            }
+        }
+    }
+    environment.insert("JUNIE_PROGRAM_STATUS".into(), "on".into());
+    let mut expansion_variables = fallback;
+    expansion_variables.extend(environment.clone());
+    for value in environment.values_mut() {
+        *value = expand_environment_variables(value, &expansion_variables);
+    }
+    environment
+}
+
+fn normalize_environment(environment: &HashMap<String, String>) -> HashMap<String, String> {
+    environment
+        .iter()
+        .filter(|(name, _)| !is_leaked_environment_variable(name))
+        .map(|(name, value)| (name.to_ascii_uppercase(), value.clone()))
+        .collect()
+}
+
+fn is_leaked_environment_variable(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    matches!(
+        name.as_str(),
+        "NO_COLOR" | "FORCE_COLOR" | "CLICOLOR" | "TERM_PROGRAM" | "TERM_PROGRAM_VERSION" | "SHLVL"
+    ) || name.starts_with("VSCODE_")
+        || name.starts_with("CURSOR_")
+}
+
+fn expand_environment_variables(value: &str, environment: &HashMap<String, String>) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        output.push_str(&rest[..start]);
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('%') else {
+            output.push_str(&rest[start..]);
+            return output;
+        };
+        let name = &after_start[..end];
+        if let Some(replacement) = environment.get(&name.to_ascii_uppercase()) {
+            output.push_str(replacement);
+        } else {
+            output.push_str(&rest[start..=start + end + 1]);
+        }
+        rest = &after_start[end + 1..];
+    }
+    output.push_str(rest);
+    output
+}
+
+fn fallback_child_environment() -> HashMap<String, String> {
+    let inherited = std::env::vars().collect();
+    clean_fallback_environment(&inherited)
+}
+
+fn clean_fallback_environment(inherited: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut environment = normalize_environment(inherited);
+    environment.insert("JUNIE_PROGRAM_STATUS".into(), "on".into());
+    environment
+}
+
+#[cfg(windows)]
+fn read_registry_environment() -> Option<HashMap<String, String>> {
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        KEY_READ, REG_EXPAND_SZ, REG_SZ,
+    };
+
+    struct RegistryKey(HKEY);
+    impl Drop for RegistryKey {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { RegCloseKey(self.0) };
+            }
+        }
+    }
+
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn read_key(root: HKEY, path: &str) -> Option<HashMap<String, String>> {
+        let path = wide(path);
+        let mut handle = std::ptr::null_mut();
+        let status = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_READ, &mut handle) };
+        if status != ERROR_SUCCESS || handle.is_null() {
+            return None;
+        }
+        let key = RegistryKey(handle);
+        let mut values = HashMap::new();
+        for index in 0.. {
+            let mut name_capacity = 128u32;
+            let mut data_capacity = 512u32;
+            loop {
+                let mut name = vec![0u16; name_capacity as usize];
+                let mut data = vec![0u8; data_capacity as usize];
+                let mut name_len = name_capacity;
+                let mut data_len = data_capacity;
+                let mut kind = 0u32;
+                let status = unsafe {
+                    RegEnumValueW(
+                        key.0,
+                        index,
+                        name.as_mut_ptr(),
+                        &mut name_len,
+                        std::ptr::null(),
+                        &mut kind,
+                        data.as_mut_ptr(),
+                        &mut data_len,
+                    )
+                };
+                if status == ERROR_NO_MORE_ITEMS {
+                    return Some(values);
+                }
+                if status == ERROR_MORE_DATA {
+                    if name_capacity >= 32_768 || data_capacity >= 65_536 {
+                        return None;
+                    }
+                    name_capacity = name_capacity.saturating_mul(2).max(name_len + 1);
+                    data_capacity = data_capacity.saturating_mul(2).max(data_len + 2);
+                    continue;
+                }
+                if status != ERROR_SUCCESS {
+                    return None;
+                }
+                if kind == REG_SZ || kind == REG_EXPAND_SZ {
+                    let chars = data[..data_len as usize]
+                        .chunks_exact(2)
+                        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                        .take_while(|ch| *ch != 0)
+                        .collect::<Vec<_>>();
+                    let name = String::from_utf16(&name[..name_len as usize]).ok()?;
+                    let value = String::from_utf16(&chars).ok()?;
+                    values.insert(name, value);
+                }
+                break;
+            }
+        }
+        None
+    }
+
+    let system = read_key(
+        HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+    )?;
+    let user = read_key(HKEY_CURRENT_USER, "Environment")?;
+    let inherited = std::env::vars().collect();
+    Some(build_child_environment(&system, &user, &inherited))
+}
+
+#[cfg(not(windows))]
+fn read_registry_environment() -> Option<HashMap<String, String>> {
+    None
+}
 
 pub fn powershell_args() -> Vec<String> {
     vec![
@@ -413,6 +646,83 @@ fn decode_wsl_list(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{default_profile, list_profiles, profile_for_id, ShellKind, ShellProfile};
+    use std::collections::HashMap;
+
+    fn vars(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries.iter().map(|(key, value)| ((*key).into(), (*value).into())).collect()
+    }
+
+    fn value<'a>(env: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+        env.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)).map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn child_environment_merges_system_and_user_path() {
+        let system = vars(&[("Path", "C:\\Windows\\System32"), ("ANSWER", "system")]);
+        let user = vars(&[("PATH", "C:\\Users\\me\\bin"), ("Answer", "user")]);
+        let env = super::build_child_environment(&system, &user, &HashMap::new());
+        assert_eq!(value(&env, "PATH"), Some("C:\\Windows\\System32;C:\\Users\\me\\bin"));
+        assert_eq!(value(&env, "ANSWER"), Some("user"));
+    }
+
+    #[test]
+    fn child_environment_expands_registry_variables() {
+        let system = vars(&[("SystemRoot", "C:\\Windows")]);
+        let user = vars(&[
+            ("USERPROFILE", "C:\\Users\\me"),
+            ("Path", "%SystemRoot%\\Tools;%USERPROFILE%\\bin"),
+        ]);
+        let env = super::build_child_environment(&system, &user, &HashMap::new());
+        assert_eq!(value(&env, "PATH"), Some("C:\\Windows\\Tools;C:\\Users\\me\\bin"));
+    }
+
+    #[test]
+    fn child_environment_expands_process_variables_without_inheriting_them() {
+        let system = vars(&[("Path", "%SystemDrive%\\Tools")]);
+        let inherited = vars(&[("SystemDrive", "D:"), ("EDITOR_PARENT_ONLY", "secret")]);
+        let env = super::build_child_environment(&system, &HashMap::new(), &inherited);
+        assert_eq!(value(&env, "PATH"), Some("D:\\Tools"));
+        assert!(value(&env, "EDITOR_PARENT_ONLY").is_none());
+    }
+
+    #[test]
+    fn child_environment_keeps_junie_program_status_enabled() {
+        let env = super::build_child_environment(
+            &HashMap::new(),
+            &HashMap::new(),
+            &vars(&[("JUNIE_PROGRAM_STATUS", "off")]),
+        );
+        assert_eq!(value(&env, "JUNIE_PROGRAM_STATUS"), Some("on"));
+    }
+
+    #[test]
+    fn child_environment_strips_leaked_parent_terminal_variables() {
+        let inherited = vars(&[
+            ("NO_COLOR", "1"), ("FORCE_COLOR", "1"), ("CLICOLOR", "1"),
+            ("VSCODE_PID", "42"), ("CURSOR_SESSION", "42"), ("TERM_PROGRAM", "parent"),
+            ("TERM_PROGRAM_VERSION", "parent"), ("SHLVL", "4"),
+            ("USERPROFILE", "C:\\Users\\me"), ("TEMP", "C:\\Temp"),
+        ]);
+        let env = super::build_child_environment(&HashMap::new(), &HashMap::new(), &inherited);
+        for name in [
+            "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "VSCODE_PID", "CURSOR_SESSION",
+            "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "SHLVL",
+        ] {
+            assert!(value(&env, name).is_none(), "{name} leaked");
+        }
+        assert_eq!(value(&env, "USERPROFILE"), Some("C:\\Users\\me"));
+        assert_eq!(value(&env, "TEMP"), Some("C:\\Temp"));
+    }
+
+    #[test]
+    fn fallback_environment_keeps_other_process_variables_but_strips_leaks() {
+        let inherited = vars(&[("NO_COLOR", "1"), ("VSCODE_PID", "42"), ("CUSTOM", "kept")]);
+        let env = super::clean_fallback_environment(&inherited);
+        assert_eq!(value(&env, "CUSTOM"), Some("kept"));
+        assert_eq!(value(&env, "JUNIE_PROGRAM_STATUS"), Some("on"));
+        assert!(value(&env, "NO_COLOR").is_none());
+        assert!(value(&env, "VSCODE_PID").is_none());
+    }
 
     #[test]
     fn quote_powershell_literal_escapes_single_quotes() {

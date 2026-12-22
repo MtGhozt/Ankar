@@ -14,7 +14,7 @@ use alacritty_terminal::term::{self, viewport_to_point, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, CursorStyle, NamedColor, Rgb};
 use egui::Context;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -405,9 +405,8 @@ impl TerminalSession {
         cursor_blink: bool,
         accent: &str,
     ) -> anyhow::Result<Self> {
-        // Merged into the inherited environment by alacritty_terminal. TUIs (OpenCode) only
-        // enable truecolor and OSC color queries when TERM is a real xterm-style value.
-        let mut env = HashMap::from([
+        let mut env = crate::shell::child_environment();
+        env.extend([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
             // Dark-background hint (foreground 15, background 0) for apps that cannot query it.
@@ -420,24 +419,24 @@ impl TerminalSession {
         // cmd has no prompt function. PROMPT is expanded by cmd.exe itself; ConPTY just
         // hosts the process, so `$E]9;9;$P` reaches the OSC scanner (and OSC 0 the title).
         if crate::shell::is_cmd_program(program) {
-            let existing = std::env::var("PROMPT").ok();
+            let existing = crate::shell::environment_value(&env, "PROMPT").map(str::to_owned);
             env.insert(
                 "PROMPT".to_owned(),
                 crate::shell::cmd_prompt(existing.as_deref()),
             );
         } else if crate::shell::is_wsl_program(program) {
-            let existing = std::env::var("PROMPT_COMMAND").ok();
+            let existing = crate::shell::environment_value(&env, "PROMPT_COMMAND").map(str::to_owned);
             env.insert(
                 "PROMPT_COMMAND".to_owned(),
                 crate::shell::wsl_prompt_command(existing.as_deref()),
             );
-            let wslenv = std::env::var("WSLENV").ok();
+            let wslenv = crate::shell::environment_value(&env, "WSLENV").map(str::to_owned);
             env.insert(
                 "WSLENV".to_owned(),
                 crate::shell::wslenv_with_prompt(wslenv.as_deref()),
             );
         } else if crate::shell::is_git_bash_program(program) {
-            let existing = std::env::var("PROMPT_COMMAND").ok();
+            let existing = crate::shell::environment_value(&env, "PROMPT_COMMAND").map(str::to_owned);
             env.insert(
                 "PROMPT_COMMAND".to_owned(),
                 crate::shell::wsl_prompt_command(existing.as_deref()),
@@ -447,6 +446,8 @@ impl TerminalSession {
             shell: Some(tty::Shell::new(program.to_string(), args.to_vec())),
             working_directory: cwd.clone(),
             env,
+            #[cfg(windows)]
+            env_clear: true,
             ..tty::Options::default()
         };
 

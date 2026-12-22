@@ -1005,6 +1005,8 @@ fn handle_input(
     let has_paste_event = events
         .iter()
         .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+    let has_copy_event = events.iter().any(|event| matches!(event, egui::Event::Copy));
+    let has_cut_event = events.iter().any(|event| matches!(event, egui::Event::Cut));
     let ctrl_v_handled = !paste_open
         && forward_plain_ctrl_v(ui, session, mode, confirm_multiline, &events);
 
@@ -1062,6 +1064,13 @@ fn handle_input(
                             true,
                             egui::Modifiers::CTRL,
                         ));
+                        session.write(win32_input_bytes(
+                            egui::Key::C,
+                            None,
+                            None,
+                            false,
+                            egui::Modifiers::CTRL,
+                        ));
                     } else {
                         session.write(vec![0x03]);
                     }
@@ -1074,6 +1083,13 @@ fn handle_input(
                         None,
                         None,
                         true,
+                        egui::Modifiers::CTRL,
+                    ));
+                    session.write(win32_input_bytes(
+                        egui::Key::X,
+                        None,
+                        None,
+                        false,
                         egui::Modifiers::CTRL,
                     ));
                 } else {
@@ -1099,6 +1115,14 @@ fn handle_input(
                 {
                     continue;
                 }
+                if win32_input_mode
+                    && modifiers.command
+                    && !modifiers.shift
+                    && ((key == egui::Key::C && has_copy_event)
+                        || (key == egui::Key::X && has_cut_event))
+                {
+                    continue;
+                }
                 if key == egui::Key::Enter && session.suppress_enter() {
                     if !pressed {
                         session.clear_suppress_enter();
@@ -1121,13 +1145,17 @@ fn handle_input(
                     KeyAction::Bytes(_) if win32_input_mode => {
                         if let Some(text) = win32_text[event_index].as_deref() {
                             for (idx, ch) in text.chars().enumerate() {
-                                session.write(win32_input_bytes(
-                                    key,
-                                    physical_key,
-                                    (idx == 0).then_some(ch),
-                                    pressed,
-                                    modifiers,
-                                ));
+                                if idx == 0 {
+                                    session.write(win32_input_bytes(
+                                        key,
+                                        physical_key,
+                                        Some(ch),
+                                        pressed,
+                                        modifiers,
+                                    ));
+                                } else {
+                                    session.write(win32_text_bytes(ch, modifiers));
+                                }
                             }
                         } else {
                             session.write(win32_input_bytes(
@@ -2221,6 +2249,28 @@ mod tests {
         assert!(!paste_needs_confirm(false, &clean), "off: no dialog");
         assert!(paste_needs_confirm(true, &clean), "on: dialog");
         assert!(!paste_needs_confirm(true, "one line"));
+    }
+
+    #[test]
+    fn composed_text_pairs_with_its_committing_key_once() {
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let events = [
+            key(egui::Key::Quote, true),
+            key(egui::Key::Quote, false),
+            key(egui::Key::N, true),
+            egui::Event::Text("ñ".into()),
+            key(egui::Key::N, false),
+        ];
+        let (paired, consumed) = pair_win32_text(&events);
+        assert_eq!(paired[2].as_deref(), Some("ñ"));
+        assert!(consumed[3]);
+        assert_eq!(paired.iter().filter(|text| text.is_some()).count(), 1);
     }
 
     #[test]

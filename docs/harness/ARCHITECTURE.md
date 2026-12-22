@@ -22,6 +22,7 @@ after pinned and other saved tabs are restored.
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
 | `ankar-stats` | `stats::loader` | stats snapshot (`compute` on a background thread) |
 | `ankar-restore` | `AnkarApp::pump_deferred_sessions` | spawns deferred restored panes after the first frame |
+| `ankar-shell-env` | startup before eframe | reads System/User registry environment off the UI event loop; cached for shell spawns |
 | `ankar-update` | `update::UpdateState` | HTTPS GET of the GitHub latest-release API (10 s); a second thread downloads the installer |
 | unnamed | `handoff_conpty_teardown` | ConPTY teardown worker (`conpty_teardown_worker`) |
 | unnamed | `stats::panel` | private-bytes sample (`private_bytes_mb`, console-host count) while the stats pane is open |
@@ -38,8 +39,15 @@ ConPTY bytes -> OscTap::reader (osc.rs scanner: OSC 7501 agent state, OSC 7 / 9;
              -> alacritty Term   OSC 9/777 notices, OSC 12 log, CSI >q XTVERSION, query log)
 Term events  -> event thread -> replies written back to the PTY (logged at debug)
 UI frame     -> TerminalView::show -> session.resize -> session.sync (snapshot) -> paint_grid
+Shell spawn  -> cached clean env -> ConPTY lpEnvironment (does not inherit Ankar's parent env)
 ```
 
+- The raw-byte scanner tracks DECSET 9001 beside OSC state and exposes it through the session
+  snapshot. The focused view pairs `Event::Text` with key-down events so composed characters are
+  encoded once; paste stays on the text-paste path.
+- Child environments merge expanded HKLM/HKCU values (System `PATH` before User `PATH`), restore
+  essential session variables, and exclude parent-terminal markers. The patched PTY env builder
+  passes the complete block rather than merging the parent process back in.
 - OSC titles (`TITLE_MAX` 256) and notice bodies (`NOTICE_MAX` 512) pass through
   `terminal/safe.rs` control-character stripping before the sidebar or inbox.
 - User paste: `safe.rs` prioritizes text and file paths (optional multiline confirm, C0 filtering).

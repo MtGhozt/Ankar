@@ -55,11 +55,35 @@ pub fn win32_input_bytes(
         Key::Num7 => (0x37, 0x08, false),
         Key::Num8 => (0x38, 0x09, false),
         Key::Num9 => (0x39, 0x0a, false),
+        Key::Colon | Key::Semicolon => (0xba, 0x27, false),
+        Key::Comma => (0xbc, 0x33, false),
+        Key::Backslash | Key::Pipe => (0xdc, 0x2b, false),
+        Key::Slash | Key::Questionmark => (0xbf, 0x35, false),
+        Key::OpenBracket | Key::OpenCurlyBracket => (0xdb, 0x1a, false),
+        Key::CloseBracket | Key::CloseCurlyBracket => (0xdd, 0x1b, false),
+        Key::Backtick => (0xc0, 0x29, false),
+        Key::Minus => (0xbd, 0x0c, false),
+        Key::Period => (0xbe, 0x34, false),
+        Key::Plus | Key::Equals => (0xbb, 0x0d, false),
+        Key::Quote => (0xde, 0x28, false),
+        Key::Exclamationmark => (0x31, 0x02, false),
         Key::Backspace => (0x08, 0x0e, false),
         Key::Tab => (0x09, 0x0f, false),
         Key::Enter => (0x0d, 0x1c, false),
         Key::Escape => (0x1b, 0x01, false),
         Key::Space => (0x20, 0x39, false),
+        Key::F1 => (0x70, 0x3b, false),
+        Key::F2 => (0x71, 0x3c, false),
+        Key::F3 => (0x72, 0x3d, false),
+        Key::F4 => (0x73, 0x3e, false),
+        Key::F5 => (0x74, 0x3f, false),
+        Key::F6 => (0x75, 0x40, false),
+        Key::F7 => (0x76, 0x41, false),
+        Key::F8 => (0x77, 0x42, false),
+        Key::F9 => (0x78, 0x43, false),
+        Key::F10 => (0x79, 0x44, false),
+        Key::F11 => (0x7a, 0x57, false),
+        Key::F12 => (0x7b, 0x58, false),
         Key::ArrowLeft => (0x25, 0x4b, true),
         Key::ArrowUp => (0x26, 0x48, true),
         Key::ArrowRight => (0x27, 0x4d, true),
@@ -80,8 +104,7 @@ pub fn win32_input_bytes(
         })
     } else {
         None
-    }
-    .map_or(0, |c| c as u32);
+    };
     let mut control_state = 0;
     if modifiers.alt {
         control_state |= 0x0002;
@@ -95,11 +118,12 @@ pub fn win32_input_bytes(
     if enhanced {
         control_state |= 0x0100;
     }
-    format!(
-        "\x1b[{vk};{scan};{unicode};{};{control_state};1_",
-        u8::from(pressed)
-    )
-    .into_bytes()
+    unicode
+        .map(|ch| ch.encode_utf16(&mut [0; 2]).to_vec())
+        .unwrap_or_else(|| vec![0])
+        .into_iter()
+        .flat_map(|unicode| win32_sequence(vk, scan, unicode, pressed, control_state))
+        .collect()
 }
 
 pub fn win32_text_bytes(unicode: char, modifiers: Modifiers) -> Vec<u8> {
@@ -113,9 +137,23 @@ pub fn win32_text_bytes(unicode: char, modifiers: Modifiers) -> Vec<u8> {
     if modifiers.shift {
         control_state |= 0x0010;
     }
+    unicode
+        .encode_utf16(&mut [0; 2])
+        .iter()
+        .flat_map(|unit| win32_sequence(0, 0, *unit, true, control_state))
+        .collect()
+}
+
+fn win32_sequence(
+    vk: u32,
+    scan: u32,
+    unicode: u16,
+    pressed: bool,
+    control_state: u32,
+) -> Vec<u8> {
     format!(
-        "\x1b[0;0;{};1;{control_state};1_",
-        unicode as u32
+        "\x1b[{vk};{scan};{unicode};{};{control_state};1_",
+        u8::from(pressed)
     )
     .into_bytes()
 }
@@ -348,6 +386,14 @@ mod tests {
         assert_eq!(
             win32_input_bytes(Key::A, None, Some('a'), true, Modifiers::NONE),
             b"\x1b[65;30;97;1;0;1_"
+        );
+        assert_eq!(
+            win32_text_bytes('ñ', Modifiers::NONE),
+            b"\x1b[0;0;241;1;0;1_"
+        );
+        assert_eq!(
+            win32_input_bytes(Key::A, None, None, false, Modifiers::NONE),
+            b"\x1b[65;30;0;0;0;1_"
         );
     }
 }
