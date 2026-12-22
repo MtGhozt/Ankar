@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.2.3 — 2026-12-22
+
 - **Terminal:** Supports Windows `win32-input-mode` (DECSET 9001), including modified keys and composed text.
 - **Shells:** New shells use the merged System/User Windows registry environment, with parent-terminal variables removed.
 - **Terminal:** Paste a screenshot to insert a temporary PNG path, including `/mnt/...` paths in WSL. Text and copied files still take priority. Startup removes clips older than 24 hours.
