@@ -303,8 +303,10 @@ fn read_registry_environment() -> Option<HashMap<String, String>> {
                 }
                 if kind == REG_SZ || kind == REG_EXPAND_SZ {
                     let chars = data[..data_len as usize]
-                        .chunks_exact(2)
-                        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|pair| u16::from_le_bytes(*pair))
                         .take_while(|ch| *ch != 0)
                         .collect::<Vec<_>>();
                     let name = String::from_utf16(&name[..name_len as usize]).ok()?;

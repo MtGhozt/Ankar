@@ -97,7 +97,7 @@ pub fn win32_input_bytes(
         _ => (0, 0, false),
     };
     let unicode = if pressed {
-        unicode.or_else(|| match key {
+        unicode.or(match key {
             Key::Backspace => Some('\x08'),
             Key::Enter => Some('\r'),
             _ => None,
