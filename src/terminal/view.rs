@@ -1,6 +1,6 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
 use super::cursor_blink;
-use super::bindings::{ctrl_v_bytes, map_key, KeyAction};
+use super::bindings::{ctrl_v_bytes, map_key, win32_input_bytes, win32_text_bytes, KeyAction};
 use super::clipboard_image::ClipboardImage;
 use super::links::{self, LinkAt};
 use super::resize::{grid_size_for_rect, DEBOUNCE};
@@ -645,9 +645,9 @@ fn forward_plain_ctrl_v(
     mode: TermMode,
     confirm: bool,
     events: &[egui::Event],
-) {
+) -> bool {
     if !plain_ctrl_v_edge(ui.input(|i| i.modifiers)) {
-        return;
+        return false;
     }
     let claimed = events.iter().any(|event| {
         matches!(
@@ -656,13 +656,19 @@ fn forward_plain_ctrl_v(
         )
     });
     if claimed {
-        return;
+        return false;
     }
     let clip = clipboard_snapshot();
     match safe::paste_action(clip.has_text, &clip.files, clip.has_other) {
-        safe::PasteAction::Text => {}
-        safe::PasteAction::Paths(text) => offer_paste(ui, session, mode, &text, confirm),
-        safe::PasteAction::PassKey => paste_image_or_key(ui, session, mode, None),
+        safe::PasteAction::Text => false,
+        safe::PasteAction::Paths(text) => {
+            offer_paste(ui, session, mode, &text, confirm);
+            true
+        }
+        safe::PasteAction::PassKey => {
+            paste_image_or_key(ui, session, mode, None);
+            true
+        }
     }
 }
 
@@ -927,6 +933,31 @@ fn show_paste_confirm(
     choice
 }
 
+fn pair_win32_text(events: &[egui::Event]) -> (Vec<Option<String>>, Vec<bool>) {
+    let mut key_text = vec![None; events.len()];
+    let mut consumed = vec![false; events.len()];
+    for (index, event) in events.iter().enumerate() {
+        let egui::Event::Key { pressed: true, modifiers, .. } = event else {
+            continue;
+        };
+        if modifiers.ctrl || modifiers.command {
+            continue;
+        }
+        for (text_index, following) in events.iter().enumerate().skip(index + 1) {
+            match following {
+                egui::Event::Key { .. } => break,
+                egui::Event::Text(text) if !consumed[text_index] => {
+                    key_text[index] = Some(text.clone());
+                    consumed[text_index] = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    (key_text, consumed)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_input(
     ui: &Ui,
@@ -945,6 +976,7 @@ fn handle_input(
         .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
     let modifiers = ui.input(|i| i.modifiers);
     let mode = session.snapshot().mode;
+    let win32_input_mode = session.snapshot().win32_input_mode;
     let mouse_reporting =
         config.mouse_reporting && mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
     let link_click = link.is_some() && response.clicked();
@@ -970,11 +1002,18 @@ fn handle_input(
     }
 
     let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
-    if !paste_open {
-        forward_plain_ctrl_v(ui, session, mode, confirm_multiline, &events);
-    }
+    let has_paste_event = events
+        .iter()
+        .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+    let ctrl_v_handled = !paste_open
+        && forward_plain_ctrl_v(ui, session, mode, confirm_multiline, &events);
 
-    for event in events {
+    let (win32_text, consumed_text) = if win32_input_mode {
+        pair_win32_text(&events)
+    } else {
+        (vec![None; events.len()], vec![false; events.len()])
+    };
+    for (event_index, event) in events.into_iter().enumerate() {
         match event {
             egui::Event::Paste(text) => offer_paste(ui, session, mode, &text, confirm_multiline),
             _ if paste_open => {}
@@ -991,10 +1030,17 @@ fn handle_input(
                 }
             }
             egui::Event::Text(text) => {
+                if consumed_text[event_index] {
+                    continue;
+                }
                 if modifiers.ctrl || modifiers.command {
                     continue;
                 }
-                if modifiers.alt {
+                if win32_input_mode {
+                    for ch in text.chars() {
+                        session.write(win32_text_bytes(ch, modifiers));
+                    }
+                } else if modifiers.alt {
                     let mut buf = vec![0x1b];
                     buf.extend(text.as_bytes());
                     session.write(buf);
@@ -1008,20 +1054,49 @@ fn handle_input(
                     ui.ctx().copy_text(text);
                     session.clear_selection();
                 } else {
-                    session.write(vec![0x03]);
+                    if win32_input_mode {
+                        session.write(win32_input_bytes(
+                            egui::Key::C,
+                            None,
+                            None,
+                            true,
+                            egui::Modifiers::CTRL,
+                        ));
+                    } else {
+                        session.write(vec![0x03]);
+                    }
                 }
             }
             egui::Event::Cut => {
-                session.write(vec![0x18]);
+                if win32_input_mode {
+                    session.write(win32_input_bytes(
+                        egui::Key::X,
+                        None,
+                        None,
+                        true,
+                        egui::Modifiers::CTRL,
+                    ));
+                } else {
+                    session.write(vec![0x18]);
+                }
             }
             egui::Event::Key {
                 key,
+                physical_key,
                 pressed,
                 repeat,
                 modifiers,
                 ..
             } => {
                 if paste_open {
+                    continue;
+                }
+                if win32_input_mode
+                    && modifiers.command
+                    && !modifiers.shift
+                    && key == egui::Key::V
+                    && (ctrl_v_handled || has_paste_event)
+                {
                     continue;
                 }
                 if key == egui::Key::Enter && session.suppress_enter() {
@@ -1038,7 +1113,28 @@ fn handle_input(
                 if chords.is_app_chord(modifiers, key, pressed, dump) {
                     continue;
                 }
-                match map_key(key, modifiers, mode, pressed) {
+                let action = map_key(key, modifiers, mode, pressed);
+                let clipboard_chord = modifiers.command
+                    && modifiers.shift
+                    && matches!(key, egui::Key::C | egui::Key::V);
+                match action {
+                    KeyAction::Bytes(_) if win32_input_mode => {
+                        if let Some(text) = win32_text[event_index].as_deref() {
+                            for (idx, ch) in text.chars().enumerate() {
+                                session.write(win32_input_bytes(
+                                    key,
+                                    physical_key,
+                                    (idx == 0).then_some(ch),
+                                    pressed,
+                                    modifiers,
+                                ));
+                            }
+                        } else {
+                            session.write(win32_input_bytes(
+                                key, physical_key, None, pressed, modifiers,
+                            ));
+                        }
+                    }
                     KeyAction::Bytes(bytes) => session.write(bytes),
                     KeyAction::Copy => {
                         let text = session.selected_text();
@@ -1048,6 +1144,21 @@ fn handle_input(
                     }
                     KeyAction::Paste => {
                         apply_user_paste(ui, session, mode, confirm_multiline);
+                    }
+                    KeyAction::None if win32_input_mode && !clipboard_chord => {
+                        let text = win32_text[event_index].as_deref();
+                        if let Some(ch) = text.and_then(|text| text.chars().next()) {
+                            session.write(win32_input_bytes(
+                                key, physical_key, Some(ch), pressed, modifiers,
+                            ));
+                            for ch in text.unwrap().chars().skip(1) {
+                                session.write(win32_text_bytes(ch, modifiers));
+                            }
+                        } else {
+                            session.write(win32_input_bytes(
+                                key, physical_key, None, pressed, modifiers,
+                            ));
+                        }
                     }
                     KeyAction::None => {}
                 }

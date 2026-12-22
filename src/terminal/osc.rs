@@ -6,6 +6,7 @@ use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite};
 use polling::{Event, PollMode, Poller};
 use std::io::{self, Read};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -75,6 +76,7 @@ pub struct OscScanner {
     mode: Mode,
     buf: Vec<u8>,
     overflow: bool,
+    win32_input_mode: bool,
     info: Arc<Mutex<AgentInfo>>,
     /// Same slot the OSC title parser writes: OSC 7 updates it mid-command.
     cwd: Arc<Mutex<Option<PathBuf>>>,
@@ -89,6 +91,7 @@ impl OscScanner {
             mode: Mode::Ground,
             buf: Vec::new(),
             overflow: false,
+            win32_input_mode: false,
             info,
             cwd,
             csi: Vec::new(),
@@ -109,6 +112,10 @@ impl OscScanner {
                     self.csi.clear();
                     Mode::Csi
                 }
+                (Mode::Esc, b'c') => {
+                    self.win32_input_mode = false;
+                    Mode::Ground
+                }
                 (Mode::Csi, 0x20..=0x3f) => {
                     if self.csi.len() < 16 {
                         self.csi.push(b);
@@ -116,6 +123,15 @@ impl OscScanner {
                     Mode::Csi
                 }
                 (Mode::Csi, 0x40..=0x7e) => {
+                    if self.csi == b"?9001" {
+                        match b {
+                            b'h' => self.win32_input_mode = true,
+                            b'l' => self.win32_input_mode = false,
+                            _ => {}
+                        }
+                    } else if self.csi == b"!" && b == b'p' {
+                        self.win32_input_mode = false;
+                    }
                     if csi_is_query(&self.csi, b) {
                         log::debug!("pty query: CSI {}{}", String::from_utf8_lossy(&self.csi), b as char);
                     }
@@ -146,6 +162,10 @@ impl OscScanner {
                 _ => Mode::Ground,
             };
         }
+    }
+
+    pub fn win32_input_mode(&self) -> bool {
+        self.win32_input_mode
     }
 
     fn finish(&mut self) -> Mode {
@@ -369,10 +389,11 @@ impl<P: EventedPty + OnResize> OscTap<P> {
         info: Arc<Mutex<AgentInfo>>,
         cwd: Arc<Mutex<Option<PathBuf>>>,
         reply: Reply,
+        win32_input_mode: Arc<AtomicBool>,
     ) -> Self {
         let pty = Box::into_raw(Box::new(pty));
         let scanner = OscScanner::new(info, cwd).with_reply(reply);
-        Self { pty, reader: TapReader { pty, scanner } }
+        Self { pty, reader: TapReader { pty, scanner, win32_input_mode } }
     }
 
     fn pty(&mut self) -> &mut P {
@@ -391,6 +412,7 @@ impl<P: EventedPty + OnResize> Drop for OscTap<P> {
 pub struct TapReader<P: EventedReadWrite> {
     pty: *mut P,
     scanner: OscScanner,
+    win32_input_mode: Arc<AtomicBool>,
 }
 
 impl<P: EventedReadWrite> Read for TapReader<P> {
@@ -398,6 +420,8 @@ impl<P: EventedReadWrite> Read for TapReader<P> {
         // SAFETY: only called through `OscTap::reader(&mut self)`; see `OscTap::pty`.
         let n = unsafe { &mut *self.pty }.reader().read(buf)?;
         self.scanner.feed(&buf[..n]);
+        self.win32_input_mode
+            .store(self.scanner.win32_input_mode(), Ordering::Relaxed);
         Ok(n)
     }
 }
@@ -461,6 +485,19 @@ mod tests {
         }
         let out = cwd.lock().unwrap().clone();
         out
+    }
+
+    #[test]
+    fn win32_input_mode_tracks_decset_decrst_and_terminal_reset() {
+        let mut scanner =
+            OscScanner::new(Arc::new(Mutex::new(AgentInfo::default())), Arc::new(Mutex::new(None)));
+        scanner.feed(b"\x1b[?9001");
+        scanner.feed(b"h");
+        assert!(scanner.win32_input_mode());
+        scanner.feed(b"\x1b[?9001l");
+        assert!(!scanner.win32_input_mode());
+        scanner.feed(b"\x1b[?9001h\x1bc");
+        assert!(!scanner.win32_input_mode());
     }
 
     #[test]

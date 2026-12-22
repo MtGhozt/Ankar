@@ -224,6 +224,7 @@ pub struct Snapshot {
     pub display_offset: usize,
     pub selection: Option<SelectionRange>,
     pub mode: TermMode,
+    pub win32_input_mode: bool,
     pub size: TerminalSize,
 }
 
@@ -238,6 +239,7 @@ impl Default for Snapshot {
             display_offset: 0,
             selection: None,
             mode: TermMode::empty(),
+            win32_input_mode: false,
             size: TerminalSize::default(),
         }
     }
@@ -360,6 +362,7 @@ pub struct TerminalSession {
     window_size: Arc<Mutex<WindowSize>>,
     /// OSC 52 copy waiting for the UI thread (the clipboard only works inside a frame).
     clipboard: Arc<Mutex<Option<String>>>,
+    win32_input_mode: Arc<AtomicBool>,
     /// Last cell/button reported for motion, so pixels inside one cell stay quiet.
     last_motion: Option<(u16, u16, u8)>,
     /// Process id of the shell (ConPTY child), root of the tree `procs` walks.
@@ -472,6 +475,7 @@ impl TerminalSession {
         // Queries alacritty_terminal ignores are answered from the raw-byte scanner, through
         // the same PtyWrite path as its own replies.
         let reply_sender = event_sender.clone();
+        let win32_input_mode = Arc::new(AtomicBool::new(false));
         let pty = OscTap::new(
             pty,
             agent.clone(),
@@ -479,6 +483,7 @@ impl TerminalSession {
             Box::new(move |text| {
                 let _ = reply_sender.send(Event::PtyWrite(text));
             }),
+            win32_input_mode.clone(),
         );
         let event_proxy = EventProxy(event_sender);
         let term = Term::new(config, &terminal_size, event_proxy.clone());
@@ -668,6 +673,7 @@ impl TerminalSession {
             exit_code: exit_code_state,
             window_size,
             clipboard,
+            win32_input_mode,
             last_motion: None,
             shell_pid,
             child_handle,
@@ -1013,6 +1019,7 @@ impl TerminalSession {
         self.snapshot.display_offset = content.display_offset;
         self.snapshot.selection = selection;
         self.snapshot.mode = content.mode;
+        self.snapshot.win32_input_mode = self.win32_input_mode.load(Ordering::Relaxed);
         self.snapshot.size = self.size;
         &self.snapshot
     }
