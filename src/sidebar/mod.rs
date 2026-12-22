@@ -66,7 +66,7 @@ const TITLE_GAP: f32 = 8.0;
 const SWITCH_ICON_PX: f32 = 13.0;
 const SWITCH_ICON_GAP: f32 = 5.0;
 /// Cross-fade when the title word changes. Repaint only while this is running.
-const TITLE_MORPH: Duration = Duration::from_millis(360);
+const TITLE_MORPH: Duration = Duration::from_millis(550);
 const FILTER_TEXT_GAP: f32 = 6.0;
 /// Inset of the shell controls from the flush column edge.
 const SHELL_PAD: f32 = 10.0;
@@ -229,16 +229,23 @@ fn view_title(lang: crate::i18n::Language, view: SidebarView) -> String {
 /// Dot-matrix title morph. Repaints only while animating.
 fn paint_view_title(ui: &Ui, sidebar: &mut SidebarState, lang: crate::i18n::Language, rect: Rect) {
     let pos = egui::pos2(rect.left() + SHELL_PAD, rect.top() + SHELL_PAD);
-    if sidebar.view == sidebar.title_from || ui_theme::motion::reduced_motion() {
-        sidebar.title_from = sidebar.view;
-        sidebar.title_fade_at = None;
-    } else if sidebar.title_fade_at.is_none() {
-        sidebar.title_fade_at = Some(Instant::now());
+    let morph_t = |at: Option<Instant>| {
+        at.map_or(1.0, |s| (s.elapsed().as_secs_f32() / TITLE_MORPH.as_secs_f32()).min(1.0))
+    };
+    if ui_theme::motion::reduced_motion() {
+        sidebar.set_view_silent(sidebar.view);
+    } else if sidebar.view != sidebar.title_to {
+        let t = morph_t(sidebar.title_fade_at);
+        let (from, to, t) = dotmatrix::retarget(sidebar.title_from, sidebar.title_to, t, sidebar.view);
+        let now = Instant::now();
+        sidebar.title_from = from;
+        sidebar.title_to = to;
+        sidebar.title_fade_at = Some(now.checked_sub(TITLE_MORPH.mul_f32(t)).unwrap_or(now));
     }
     let painter = ui.painter();
     let to_word = view_title(lang, sidebar.view);
-    if let Some(started) = sidebar.title_fade_at {
-        let t = (started.elapsed().as_secs_f32() / TITLE_MORPH.as_secs_f32()).min(1.0);
+    if sidebar.title_fade_at.is_some() {
+        let t = morph_t(sidebar.title_fade_at);
         if t < 1.0 {
             let from_word = view_title(lang, sidebar.title_from);
             dotmatrix::paint_morph(
@@ -399,8 +406,9 @@ pub struct SidebarState {
     pub expanded_projects: Vec<String>,
     /// Dev screenshot: paint hover chrome on the first project row.
     pub shot_hover_project_row: bool,
-    /// Title word currently settled. Differs from [`SidebarView`] only during the fade.
+    /// Title morph `title_from` -> `title_to`; equal (and no start time) once settled.
     title_from: SidebarView,
+    title_to: SidebarView,
     title_fade_at: Option<Instant>,
 }
 
@@ -427,6 +435,7 @@ impl Default for SidebarState {
             expanded_projects: Vec::new(),
             shot_hover_project_row: false,
             title_from: SidebarView::Sessions,
+            title_to: SidebarView::Sessions,
             title_fade_at: None,
         }
     }
@@ -437,6 +446,7 @@ impl SidebarState {
     pub fn set_view_silent(&mut self, view: SidebarView) {
         self.view = view;
         self.title_from = view;
+        self.title_to = view;
         self.title_fade_at = None;
     }
 

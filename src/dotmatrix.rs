@@ -233,7 +233,7 @@ fn glyph_dots(pos: Pos2, text: &str, dot_px: f32, ppp: f32) -> Vec<Pos2> {
 }
 
 fn morph_dots(from: &[Pos2], to: &[Pos2], t: f32, reduced: bool, mut draw: impl FnMut(Pos2, f32)) {
-    let (t, _) = motion::sample_with(t, 1.0, reduced);
+    let t = if reduced { 1.0 } else { motion::ease_in_out_cubic(t) };
     if t == 0.0 || t == 1.0 {
         for &p in if t == 0.0 { from } else { to } {
             draw(p, 1.0);
@@ -263,6 +263,18 @@ fn morph_dots(from: &[Pos2], to: &[Pos2], t: f32, reduced: bool, mut draw: impl 
                 .unwrap_or(end);
             draw(start.lerp(end, progress), progress);
         }
+    }
+}
+
+/// Points a running morph (`from` -> `to` at linear `t`) at `target`. Going back to `from`
+/// mid-flight reverses in place, so the dots turn around instead of jumping.
+pub fn retarget<T: PartialEq + Copy>(from: T, to: T, t: f32, target: T) -> (T, T, f32) {
+    if target == to {
+        (from, to, t)
+    } else if target == from && t < 1.0 {
+        (to, from, 1.0 - t)
+    } else {
+        (to, target, 0.0)
     }
 }
 
@@ -393,17 +405,37 @@ mod tests {
             Pos2::new(16.0, 8.0),
             Pos2::new(32.0, 8.0),
         ];
-        // At half time ease-out cubic has covered 7/8 of each trip.
+        // At half time ease-in-out cubic has covered half of each trip.
         assert_eq!(
             frame(&a, &b, 0.5, false),
             [
-                (Pos2::new(7.0, 7.0), 1.0),
-                (Pos2::new(17.0, 7.0), 0.875),
-                (Pos2::new(31.0, 7.0), 1.0),
+                (Pos2::new(4.0, 4.0), 1.0),
+                (Pos2::new(20.0, 4.0), 0.5),
+                (Pos2::new(28.0, 4.0), 1.0),
             ]
         );
-        assert_eq!(frame(&b, &a, 0.5, false)[1], (Pos2::new(23.0, 1.0), 0.125));
-        assert_eq!(frame(&[], &a, 0.5, false)[0], (Pos2::ZERO, 0.875));
+        assert_eq!(frame(&b, &a, 0.5, false)[1], (Pos2::new(20.0, 4.0), 0.5));
+        assert_eq!(frame(&[], &a, 0.5, false)[0], (Pos2::ZERO, 0.5));
+    }
+
+    #[test]
+    fn rapid_toggle_mid_morph_reverses_without_moving_a_dot() {
+        let (s, f) = ("SESIONES", "ARCHIVOS");
+        assert_eq!(retarget(s, f, 0.3, f), (s, f, 0.3));
+        assert_eq!(retarget(s, f, 0.3, s), (f, s, 0.7));
+        assert_eq!(retarget(s, f, 1.0, s), (f, s, 0.0));
+        assert_eq!(retarget(s, f, 0.3, "X"), (f, "X", 0.0));
+        let a = glyph_dots(Pos2::ZERO, "SESIONES", 3.0, 1.0);
+        let b = glyph_dots(Pos2::ZERO, "FILES", 3.0, 1.0);
+        for t in [0.1, 0.3, 0.5, 0.8] {
+            let (_, _, back) = retarget(0, 1, t, 0);
+            let before = frame(&a, &b, t, false);
+            let after = frame(&b, &a, back, false);
+            assert_eq!(before.len(), after.len());
+            for ((p, r), (q, s)) in before.iter().zip(&after) {
+                assert!(p.distance(*q) < 1e-3 && (r - s).abs() < 1e-4, "t={t}: {p:?} vs {q:?}");
+            }
+        }
     }
 
     #[test]

@@ -19,6 +19,16 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Cubic ease-in-out. Symmetric (`f(1 - t) = 1 - f(t)`), so a reversed morph retraces itself.
+pub fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (2.0 - 2.0 * t).powi(3) * 0.5
+    }
+}
+
 /// Linear 0..1 and whether the span is still in progress.
 pub fn unit(elapsed: f32, duration: f32) -> (f32, bool) {
     if duration <= f32::EPSILON {

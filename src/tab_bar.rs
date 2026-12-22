@@ -65,13 +65,18 @@ fn tab_rename_field(
     just_started: &mut bool,
     color: Color32,
 ) -> TitleField {
+    let font = egui::FontId::proportional(TAB_FONT);
+    let field = rename_field_rect(rect, ui.fonts_mut(|f| f.row_height(&font)));
     let resp = {
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(id)
-                .max_rect(rect)
+                .max_rect(field)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        // TextEdit is at least `interact_size.y` tall, which overflowed the row slot.
+        child.spacing_mut().interact_size.y = field.height();
         // Frameless: the pill is the field, so no dark bubble on the white active pill.
         let visuals = child.visuals_mut();
         visuals.text_cursor.stroke.color = color;
@@ -82,8 +87,8 @@ fn tab_rename_field(
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
-                .desired_width(rect.width())
-                .font(egui::FontId::proportional(TAB_FONT))
+                .desired_width(field.width())
+                .font(font)
                 .text_color(color),
         )
     };
@@ -1188,9 +1193,38 @@ fn rename_pill_width(hug: f32) -> f32 {
     hug.clamp(TAB_RENAME_MIN, TAB_PILL_MAX)
 }
 
+/// One text row centred on the pill, so the caret lines up with the normal title.
+fn rename_field_rect(pill: egui::Rect, row_h: f32) -> egui::Rect {
+    let h = row_h.min(pill.height());
+    egui::Rect::from_x_y_ranges(pill.x_range(), pill.center().y - h * 0.5..=pill.center().y + h * 0.5)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_field_sits_centred_inside_the_pill() {
+        let ctx = egui::Context::default();
+        let pill = egui::Rect::from_min_size(egui::pos2(40.0, 6.0), Vec2::new(160.0, TAB_PILL_H));
+        let id = egui::Id::unique("rename_test");
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 60.0))),
+            ..Default::default()
+        };
+        let mut buf = "Matias".to_string();
+        for _ in 0..2 {
+            let mut started = false;
+            let mut out = ctx.run_ui(raw.clone(), |ui| {
+                tab_rename_field(ui, id, pill, &mut buf, &mut started, Color32::BLACK);
+            });
+            out.textures_delta.clear();
+        }
+        let field = ctx.read_response(id).expect("rename field drawn").rect;
+        assert!(pill.contains_rect(field), "{field:?} pokes out of {pill:?}");
+        assert!((field.center().y - pill.center().y).abs() < 0.5, "{field:?} not centred in {pill:?}");
+        assert!(field.height() < pill.height());
+    }
 
     #[test]
     fn rename_pill_is_roomy_but_capped() {

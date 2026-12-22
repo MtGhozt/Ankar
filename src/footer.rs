@@ -176,7 +176,7 @@ fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label: &str, col
     dotmatrix::paint(painter, pos, label, STATUS_WORD_DOT_PX, color);
 }
 
-const STATUS_MORPH_SECS: f32 = 0.36;
+const STATUS_MORPH_SECS: f32 = 0.55;
 
 fn status_color(status: SessionStatus) -> Color32 {
     if status == SessionStatus::Waiting {
@@ -205,7 +205,7 @@ fn paint_shell_status(ui: &Ui, footer_rect: Rect, row: Rect, change: StatusChang
         return;
     };
     let from = session_status_label(change.from, lang);
-    let e = ui_theme::motion::ease_out_cubic(t);
+    let e = ui_theme::motion::ease_in_out_cubic(t);
     let from_x = right - dotmatrix::measure(&from, STATUS_DOT_PX).x;
     let color = status_color(change.from).lerp_to_gamma(status_color(change.to), e);
     dotmatrix::paint_morph(
@@ -471,8 +471,8 @@ mod tests {
         use SessionStatus::*;
         let ch = |from, to, secs| StatusChange { from, to, secs };
         assert_eq!(status_morph_t(ch(Active, Waiting, 0.0), false), Some(0.0));
-        assert!(status_morph_t(ch(Active, Waiting, 0.18), false).is_some_and(|t| t > 0.4 && t < 0.6));
-        assert_eq!(status_morph_t(ch(Active, Waiting, 0.36), false), None, "settled: no repaint");
+        assert!(status_morph_t(ch(Active, Waiting, 0.275), false).is_some_and(|t| t > 0.4 && t < 0.6));
+        assert_eq!(status_morph_t(ch(Active, Waiting, 0.55), false), None, "settled: no repaint");
         assert_eq!(status_morph_t(ch(Idle, Idle, 0.0), false), None, "startup: nothing to morph");
         assert_eq!(status_morph_t(ch(Active, Waiting, 0.0), true), None, "reduced motion snaps");
         assert_eq!(status_color(Waiting), ui_theme::NEEDS);

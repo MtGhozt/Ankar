@@ -170,3 +170,15 @@ The spawn cwd was translated to `/mnt/c/...` and handed to ConPTY, so `CreatePro
 ("directory name is invalid") and the menu dropped the error. Pass the Windows cwd; `wsl.exe`
 starts in the matching `/mnt` path itself. `win_path_to_wsl` is only for text typed into the shell.
 Test: `wsl_menu_profile_opens_a_tab_with_a_windows_cwd`.
+
+## Tab rename caret pokes out of the active pill
+
+A `TextEdit` is never shorter than `spacing.interact_size.y` (20 px), taller than the tab
+font row, so it overflowed its centred slot. `tab_rename_field` centres a one-row rect on the
+pill and clamps `interact_size.y` to it. Test: `rename_field_sits_centred_inside_the_pill`.
+
+## Dot-matrix title snaps when toggled back mid-morph
+
+Going back to the old word cleared the morph. `dotmatrix::retarget` reverses it in place
+(`t = 1 - t`); `ease_in_out_cubic` is symmetric so no dot moves. Test:
+`rapid_toggle_mid_morph_reverses_without_moving_a_dot`.
