@@ -921,6 +921,8 @@ mod tests {
             pinned: false,
             project_key: key.into(),
             status: SessionStatus::Idle,
+            needs_you: false,
+            blocked_kind: crate::terminal::BlockedKind::Other,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),

@@ -90,8 +90,8 @@ Shell spawn  -> cached clean env -> ConPTY lpEnvironment (does not inherit Ankar
   conhost/OpenConsole); the active plain tab learns which agent runs in it (`detected`).
 - `StatusTracker::tick` per frame builds `Signals` (exited, OSC 7501 report, `guess_busy`,
   Enter since the last change via `last_submit`) and `next_status(prev, signals)` decides:
-  Idle -> Working -> Waiting -> Working…, Finished on exit. Agent work over 30 s that ends
-  goes to the inbox (and may toast); a non-zero exit goes to the inbox.
+  Idle -> Working -> Waiting -> Working…, Finished on exit. Finished and blocked turns both stay
+  `Waiting`; `Tab::needs_you` distinguishes needs-input from done for inbox and localized toasts.
 
 ## Layout and panels (top to bottom, left to right)
 

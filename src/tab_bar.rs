@@ -125,6 +125,7 @@ pub(crate) fn draw_tab_bar(
     let BarRight {
         changes,
         inbox_open,
+        inbox_unread,
         inbox_needs,
         updates,
     } = right;
@@ -567,11 +568,11 @@ pub(crate) fn draw_tab_bar(
             let inbox_resp = bar_tool_icon(ui, paint_inbox_icon, t(config.language, Msg::Notifications));
             clicks.inbox = inbox_resp.clicked();
             clicks.inbox_rect = inbox_resp.rect;
-            if inbox_needs && !inbox_open {
+            if inbox_unread && !inbox_open {
                 ui.painter().circle_filled(
                     inbox_resp.rect.right_top() + egui::vec2(-4.0, 4.0),
                     3.0,
-                    ui_theme::NEEDS,
+                    if inbox_needs { ui_theme::NEEDS } else { ui_theme::TEXT_MUTED },
                 );
             }
             if let Some((galley, open)) = changes_label {
@@ -616,6 +617,7 @@ pub(crate) fn draw_tab_bar(
 pub(crate) struct BarRight<'a> {
     pub(crate) changes: Option<((u32, u32), bool)>,
     pub(crate) inbox_open: bool,
+    pub(crate) inbox_unread: bool,
     pub(crate) inbox_needs: bool,
     pub(crate) updates: &'a mut crate::update::UpdateState,
 }

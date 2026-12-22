@@ -52,6 +52,8 @@ mod tests {
             pinned: false,
             project_key: r"C:\Users\Matias".into(),
             status,
+            needs_you: false,
+            blocked_kind: crate::terminal::BlockedKind::Other,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
@@ -132,6 +134,7 @@ mod tests {
                         BarRight {
                             changes: None,
                             inbox_open: false,
+                            inbox_unread: false,
                             inbox_needs: false,
                             updates: &mut updates,
                         },

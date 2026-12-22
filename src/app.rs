@@ -892,8 +892,13 @@ impl eframe::App for AnkarApp {
             resize_now(&mut self.workspace);
         }
         let focused = ui.input(|i| i.focused);
-        self.status
-            .tick(&mut self.workspace, &self.config, focused, &mut self.inbox);
+        self.status.tick(
+            &mut self.workspace,
+            &self.config,
+            focused,
+            self.config.language,
+            &mut self.inbox,
+        );
         if let Ok(mut store) = self.ankar_stats.lock() {
             store.tick(&self.workspace);
         }
@@ -1046,7 +1051,8 @@ impl eframe::App for AnkarApp {
                     BarRight {
                         changes: changes.map(|c| (c, changes_shown)),
                         inbox_open: self.inbox.is_open(),
-                        inbox_needs: self.inbox.has_items(),
+                        inbox_unread: self.inbox.has_items(),
+                        inbox_needs: self.inbox.has_needs_you(),
                         updates: &mut self.updates,
                     },
                 );

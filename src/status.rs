@@ -1,9 +1,10 @@
 use crate::config::Config;
 use crate::settings_logic::clamp_long_job_threshold;
+use crate::i18n::{self, Key, Language};
 use crate::inbox::{Inbox, Kind};
 use crate::layout::{SessionStatus, Workspace};
 use crate::notify;
-use crate::terminal::{AgentState, Progress};
+use crate::terminal::{AgentState, BlockedKind, Progress};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -58,9 +59,30 @@ fn agent_working(reported: Option<bool>, named: bool, status: SessionStatus) -> 
     }
 }
 
+fn waiting_event(
+    previous: SessionStatus,
+    current: SessionStatus,
+    needs_you: bool,
+    blocked: Option<BlockedKind>,
+) -> Option<(Kind, Option<BlockedKind>)> {
+    if current != SessionStatus::Waiting {
+        return None;
+    }
+    if previous == SessionStatus::Active {
+        return Some(match blocked {
+            Some(kind) => (Kind::NeedsYou, Some(kind)),
+            None => (Kind::Done, None),
+        });
+    }
+    if previous == SessionStatus::Waiting && !needs_you {
+        return blocked.map(|kind| (Kind::NeedsYou, Some(kind)));
+    }
+    None
+}
+
 /// Track when agent work started, so only long jobs toast.
 pub struct StatusTracker {
-    /// When each tab's agent started its current run of work (OSC 7501 `working`).
+    /// When each tab's current or just-finished agent run began (kept through Waiting for upgrades).
     working_since: HashMap<u64, Instant>,
     /// Tabs whose shell has had a foreground child this run. Cleared when that child exits.
     seen_child: HashMap<u64, bool>,
@@ -117,7 +139,14 @@ fn toast_should_fire(notify_only_unfocused: bool, window_focused: bool, tab_acti
 }
 
 impl StatusTracker {
-    pub fn tick(&mut self, workspace: &mut Workspace, config: &Config, window_focused: bool, inbox: &mut Inbox) {
+    pub fn tick(
+        &mut self,
+        workspace: &mut Workspace,
+        config: &Config,
+        window_focused: bool,
+        lang: Language,
+        inbox: &mut Inbox,
+    ) {
         let timeout = Duration::from_secs(config.waiting_timeout_secs.max(1));
         let long_job = Duration::from_secs(clamp_long_job_threshold(config.long_job_threshold_secs).max(1));
         let notify_ok = self.started.elapsed() >= Duration::from_secs(3);
@@ -137,6 +166,7 @@ impl StatusTracker {
             let mut exit_code = None;
             let mut activity = None;
             let mut quiet = Duration::MAX;
+            let mut blocked = None;
 
             for session in tab.sessions.values() {
                 if let Some(a) = session.activity() {
@@ -158,6 +188,9 @@ impl StatusTracker {
                 match agent.state {
                     // ...but a Working that went silent for 5 min is stale (agent crashed or quit).
                     Some(state) => {
+                        if state == AgentState::Blocked && blocked.is_none() {
+                            blocked = Some(agent.blocked.unwrap_or_default());
+                        }
                         let working = state == AgentState::Working
                             && agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE);
                         s.reported = Some(s.reported.unwrap_or(false) || working);
@@ -171,7 +204,11 @@ impl StatusTracker {
                             }
                             s.reported = Some(s.reported.unwrap_or(false) || still);
                         }
-                        Some(Progress::Stopped | Progress::Paused) => s.reported = Some(false),
+                        Some(Progress::Stopped) => s.reported = Some(false),
+                        Some(Progress::Paused) => {
+                            s.reported = Some(false);
+                            blocked.get_or_insert(BlockedKind::Other);
+                        }
                         None => {
                             let bell = session.saw_bell();
                             s.looks_busy |= guess_busy(tab.busy_child, bell, session.idle_for(), timeout);
@@ -191,16 +228,26 @@ impl StatusTracker {
             }
 
             let new_status = next_status(tab.status, s);
-            // Agent working → waiting: inbox always; Windows toast per settings/focus.
-            if agent_working(s.reported, named, new_status) {
-                self.working_since.entry(tab.id).or_insert_with(Instant::now);
-            } else if let Some(since) = self.working_since.remove(&tab.id) {
-                let waiting = new_status == SessionStatus::Waiting;
+            let working = agent_working(s.reported, named, new_status);
+            if working {
+                if tab.status != SessionStatus::Active {
+                    self.working_since.insert(tab.id, Instant::now());
+                } else {
+                    self.working_since.entry(tab.id).or_insert_with(Instant::now);
+                }
+            } else if new_status != SessionStatus::Waiting {
+                self.working_since.remove(&tab.id);
+            }
+
+            if let Some((kind, needs)) = waiting_event(tab.status, new_status, tab.needs_you, blocked) {
+                tab.needs_you = needs.is_some();
+                tab.blocked_kind = needs.unwrap_or_default();
+                let since = self.working_since.get(&tab.id).copied().unwrap_or_else(Instant::now);
                 // A guessed turn ends only after `timeout` of silence; that silence is not work.
                 let worked = since.elapsed().saturating_sub(quiet);
                 let tab_active = active_id == Some(tab.id);
                 let (push_inbox, push_toast) = agent_finish_notify(FinishNotify {
-                    waiting,
+                    waiting: true,
                     notify_ok,
                     real_turn: worked >= MIN_TURN,
                     long_enough: worked >= long_job,
@@ -212,17 +259,32 @@ impl StatusTracker {
                     notify_only_unfocused: config.notify_only_unfocused,
                 });
                 if push_inbox {
-                    inbox.push(
-                        Kind::Done,
-                        tab.id,
-                        &tab.session_name,
-                        format!("{} finished working", tab.session_name),
-                    );
+                    if let Some(blocked_kind) = needs {
+                        let (_, body) = notify::toast_text(
+                            &tab.session_name,
+                            SessionStatus::Waiting,
+                            Some(blocked_kind),
+                            lang,
+                        )
+                        .expect("needs-you waiting state has localized text");
+                        inbox.push(kind, tab.id, &tab.session_name, body);
+                    } else {
+                        inbox.push(
+                            kind,
+                            tab.id,
+                            &tab.session_name,
+                            i18n::fill(lang, Key::FinishedWorking, "{name}", &tab.session_name),
+                        );
+                    }
                 }
                 if push_toast {
                     toasted = true;
-                    notify::session_status_changed(&tab.session_name, new_status, window_focused);
+                    notify::session_status_changed(&tab.session_name, new_status, needs, lang);
                 }
+            }
+            if new_status != SessionStatus::Waiting {
+                tab.needs_you = false;
+                tab.blocked_kind = BlockedKind::Other;
             }
             if notify_ok && new_status == SessionStatus::Finished && tab.status != SessionStatus::Finished {
                 if let Some(code) = tab.exit_code.filter(|&c| c != 0) {
@@ -269,6 +331,8 @@ fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
     let launcher = tab.command.is_some();
     tab.detected = None;
     tab.activity = None;
+    tab.needs_you = false;
+    tab.blocked_kind = BlockedKind::Other;
     if launcher {
         let label = shell_label(tab.program.as_deref());
         tab.command = None;
@@ -403,6 +467,31 @@ mod tests {
         assert_eq!(next_status(Active, idle), Waiting);
         assert_eq!(next_status(Waiting, working), Active);
         assert_eq!(next_status(Active, Signals { exited: true, ..working }), Finished);
+    }
+
+    #[test]
+    fn blocked_and_finished_waiting_edges_emit_distinct_events_and_allow_one_upgrade() {
+        let blocked_waiting = Signals { reported: Some(false), ..Signals::default() };
+        assert_eq!(next_status(Active, blocked_waiting), Waiting);
+        assert_eq!(
+            waiting_event(Active, Waiting, false, Some(BlockedKind::Permission)),
+            Some((Kind::NeedsYou, Some(BlockedKind::Permission)))
+        );
+        assert_eq!(
+            waiting_event(Active, Waiting, false, None),
+            Some((Kind::Done, None))
+        );
+        assert_eq!(
+            waiting_event(Waiting, Waiting, false, Some(BlockedKind::Question)),
+            Some((Kind::NeedsYou, Some(BlockedKind::Question))),
+            "a delayed blocked report upgrades an already-waiting tab"
+        );
+        assert_eq!(
+            waiting_event(Waiting, Waiting, true, Some(BlockedKind::Question)),
+            None,
+            "the same waiting period posts needs-you once"
+        );
+        assert_eq!(waiting_event(Waiting, Active, true, None), None);
     }
 
     #[test]

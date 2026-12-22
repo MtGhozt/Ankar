@@ -1,4 +1,6 @@
+use crate::i18n::{self, Key, Language};
 use crate::layout::SessionStatus;
+use crate::terminal::BlockedKind;
 use notify_rust::Notification;
 
 /// Shared with `installer/ankar.nsi` (AppUserModelId registry key) and the startup call below.
@@ -68,24 +70,47 @@ pub fn flash_taskbar(flash: Flash) {
     let _ = flash;
 }
 
-pub fn session_status_changed(session_name: &str, status: SessionStatus, _window_focused: bool) {
+pub(crate) fn toast_text(
+    session_name: &str,
+    status: SessionStatus,
+    needs: Option<BlockedKind>,
+    lang: Language,
+) -> Option<(String, String)> {
+    let (summary, body) = match (status, needs) {
+        (SessionStatus::Waiting, Some(kind)) => (
+            Key::NeedsYou,
+            match kind {
+                BlockedKind::Permission => Key::NeedsApproval,
+                BlockedKind::Question => Key::HasQuestion,
+                BlockedKind::Auth => Key::NeedsAuthentication,
+                BlockedKind::Other => Key::NeedsInput,
+            },
+        ),
+        (SessionStatus::Waiting, None) => (Key::Done, Key::FinishedWorking),
+        (SessionStatus::Finished, _) => (Key::Exited, Key::SessionExited),
+        (SessionStatus::Idle | SessionStatus::Active, _) => return None,
+    };
+    Some((
+        i18n::t(lang, summary).to_uppercase(),
+        i18n::fill(lang, body, "{name}", session_name),
+    ))
+}
+
+pub fn session_status_changed(
+    session_name: &str,
+    status: SessionStatus,
+    needs: Option<BlockedKind>,
+    lang: Language,
+) {
     // Focus / active-tab gating lives in `status::agent_finish_notify` before this is called.
-    let (summary, body) = match status {
-        SessionStatus::Waiting => (
-            "WAITING",
-            format!("{session_name} finished working"),
-        ),
-        SessionStatus::Finished => (
-            "EXITED",
-            format!("{session_name} has exited"),
-        ),
-        SessionStatus::Idle | SessionStatus::Active => return,
+    let Some((summary, body)) = toast_text(session_name, status, needs, lang) else {
+        return;
     };
     // WinRT toasts can block for a while; never show them from the UI thread.
     std::thread::spawn(move || {
         let show = |app_id: Option<&str>| {
             let mut n = Notification::new();
-            n.summary(summary).body(&body).appname("Ankar").timeout(5000);
+            n.summary(&summary).body(&body).appname("Ankar").timeout(5000);
             #[cfg(windows)]
             if let Some(id) = app_id {
                 n.app_id(id);
@@ -104,7 +129,50 @@ pub fn session_status_changed(session_name: &str, status: SessionStatus, _window
 
 #[cfg(test)]
 mod tests {
-    use super::{flash_decision, flash_taskbar, Flash};
+    use super::{flash_decision, flash_taskbar, toast_text, Flash};
+    use crate::i18n::Language;
+    use crate::layout::SessionStatus;
+    use crate::terminal::BlockedKind;
+
+    #[test]
+    fn needs_you_toast_text_is_localized_by_blocked_kind() {
+        for (kind, en, es) in [
+            (BlockedKind::Permission, "Copilot needs approval", "Copilot pide permiso"),
+            (BlockedKind::Question, "Copilot has a question", "Copilot tiene una pregunta"),
+            (BlockedKind::Auth, "Copilot needs authentication", "Copilot requiere autenticación"),
+            (BlockedKind::Other, "Copilot needs your input", "Copilot espera tu respuesta"),
+        ] {
+            assert_eq!(
+                toast_text("Copilot", SessionStatus::Waiting, Some(kind), Language::En),
+                Some(("NEEDS YOU".into(), en.into()))
+            );
+            assert_eq!(
+                toast_text("Copilot", SessionStatus::Waiting, Some(kind), Language::Es),
+                Some(("TE NECESITA".into(), es.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn finished_and_exited_toast_text_is_localized() {
+        assert_eq!(
+            toast_text("Copilot", SessionStatus::Waiting, None, Language::En),
+            Some(("DONE".into(), "Copilot finished working".into()))
+        );
+        assert_eq!(
+            toast_text("Copilot", SessionStatus::Waiting, None, Language::Es),
+            Some(("LISTO".into(), "Copilot terminó".into()))
+        );
+        assert_eq!(
+            toast_text("Copilot", SessionStatus::Finished, None, Language::En),
+            Some(("EXITED".into(), "Copilot has exited".into()))
+        );
+        assert_eq!(
+            toast_text("Copilot", SessionStatus::Finished, None, Language::Es),
+            Some(("SALIÓ".into(), "Copilot salió".into()))
+        );
+        assert_eq!(toast_text("Copilot", SessionStatus::Active, None, Language::En), None);
+    }
 
     #[test]
     fn taskbar_flashes_for_unfocused_toasts_and_stops_on_focus() {

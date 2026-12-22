@@ -1,5 +1,5 @@
 use crate::shell::ShellProfile;
-use crate::terminal::TerminalSession;
+use crate::terminal::{BlockedKind, TerminalSession};
 use egui::Context;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,6 +52,8 @@ pub struct Tab {
     pub pinned: bool,
     pub project_key: String,
     pub status: SessionStatus,
+    pub needs_you: bool,
+    pub blocked_kind: BlockedKind,
     /// Last non-cwd OSC title (agent activity line).
     pub activity: Option<String>,
     pub exit_code: Option<i32>,
@@ -100,6 +102,10 @@ pub struct StatusChange {
 }
 
 impl Tab {
+    pub fn needs_you_now(&self) -> bool {
+        self.status == SessionStatus::Waiting && self.needs_you
+    }
+
     /// Records `prev_status` and the change time only when the status really changes.
     pub fn set_status(&mut self, status: SessionStatus) {
         if self.status != status {
@@ -364,6 +370,8 @@ impl Workspace {
             pinned: false,
             project_key,
             status: SessionStatus::Idle,
+            needs_you: false,
+            blocked_kind: BlockedKind::Other,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
@@ -438,6 +446,8 @@ impl Workspace {
             pinned: false,
             project_key,
             status: SessionStatus::Idle,
+            needs_you: false,
+            blocked_kind: BlockedKind::Other,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
@@ -947,6 +957,18 @@ pub(crate) mod tests {
         assert!(c.secs < 1.0);
     }
 
+    #[test]
+    fn needs_you_is_scoped_to_waiting_tabs() {
+        let mut ws = bare(&[("a", false)]);
+        let tab = &mut ws.tabs[0];
+        tab.needs_you = true;
+        assert!(!tab.needs_you_now());
+        tab.set_status(SessionStatus::Waiting);
+        assert!(tab.needs_you_now());
+        tab.set_status(SessionStatus::Active);
+        assert!(!tab.needs_you_now());
+    }
+
     pub(crate) fn bare(specs: &[(&str, bool)]) -> Workspace {
         let tabs = specs
             .iter()
@@ -967,6 +989,8 @@ pub(crate) mod tests {
                 pinned: *pinned,
                 project_key: (*name).into(),
                 status: SessionStatus::Idle,
+                needs_you: false,
+                blocked_kind: BlockedKind::Other,
                 activity: None,
                 exit_code: None,
                 status_changed_at: Instant::now(),

@@ -15,8 +15,16 @@ const LINE_GAP: f32 = 3.0;
 
 fn state_label(kind: Kind, lang: Language) -> &'static str {
     match kind {
-        Kind::Done => i18n::t(lang, I18nKey::Waiting),
+        Kind::NeedsYou => i18n::t(lang, I18nKey::NeedsYou),
+        Kind::Done => i18n::t(lang, I18nKey::Done),
         Kind::Error => i18n::t(lang, I18nKey::Exited),
+    }
+}
+
+fn kind_color(kind: Kind) -> egui::Color32 {
+    match kind {
+        Kind::NeedsYou => ui_theme::NEEDS,
+        Kind::Done | Kind::Error => ui_theme::TEXT_MUTED,
     }
 }
 
@@ -40,6 +48,7 @@ fn relative_inbox_time(d: Duration) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    NeedsYou,
     Done,
     Error,
 }
@@ -84,9 +93,13 @@ impl Inbox {
         self.open
     }
 
-    /// Unread notifications — drives the tab-bar red dot.
+    /// Unread notifications — drives the tab-bar badge dot.
     pub fn has_items(&self) -> bool {
         self.items.iter().any(|i| !i.read)
+    }
+
+    pub fn has_needs_you(&self) -> bool {
+        self.items.iter().any(|i| !i.read && i.kind == Kind::NeedsYou)
     }
 
     /// Newest first; only `active_tab`'s when the filter says so.
@@ -196,10 +209,7 @@ fn row(ui: &mut egui::Ui, item: &Item, lang: Language, now: Instant) -> egui::Re
     if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
     }
-    let dot = match item.kind {
-        Kind::Done => ui_theme::NEEDS,
-        Kind::Error => ui_theme::TEXT_MUTED,
-    };
+    let dot = kind_color(item.kind);
     let line1_y = rect.top() + PAD_Y;
     p.circle_filled(Pos2::new(rect.left() + 10.0, line1_y + state_h * 0.5), 3.0, dot);
     let text_x = rect.left() + 22.0;
@@ -219,6 +229,30 @@ fn row(ui: &mut egui::Ui, item: &Item, lang: Language, now: Instant) -> egui::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn done_notifications_are_labelled_done_not_waiting() {
+        assert_eq!(state_label(Kind::Done, Language::En), "Done");
+        assert_eq!(state_label(Kind::Done, Language::Es), "Listo");
+        assert_eq!(state_label(Kind::NeedsYou, Language::En), "Needs you");
+        assert_eq!(state_label(Kind::NeedsYou, Language::Es), "Te necesita");
+        assert_eq!(kind_color(Kind::NeedsYou), ui_theme::NEEDS);
+        assert_eq!(kind_color(Kind::Done), ui_theme::TEXT_MUTED);
+        assert_eq!(kind_color(Kind::Error), ui_theme::TEXT_MUTED);
+    }
+
+    #[test]
+    fn only_unread_needs_you_items_set_the_red_inbox_badge() {
+        let mut inbox = Inbox::default();
+        inbox.push(Kind::Done, 1, "tab", "done".into());
+        assert!(inbox.has_items());
+        assert!(!inbox.has_needs_you());
+        inbox.push(Kind::NeedsYou, 1, "tab", "needs you".into());
+        assert!(inbox.has_needs_you());
+        inbox.mark_read(1, "needs you");
+        assert!(!inbox.has_needs_you());
+        assert!(inbox.has_items(), "unread done items keep the neutral badge");
+    }
 
     #[test]
     fn newest_first_capped_at_100_and_filtered_by_tab() {
