@@ -16,6 +16,58 @@ pub fn register_app_id() {
     }
 }
 
+#[cfg(windows)]
+static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Remembers the main window for taskbar flashing.
+#[cfg(windows)]
+pub fn set_window(window: &winit::window::Window) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) {
+        HWND.store(h.hwnd.get(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Flash {
+    Start,
+    Stop,
+}
+
+/// Flash only for a toast while unfocused; stop once the window is focused again.
+pub fn flash_decision(flashing: bool, focused: bool, toast_fired: bool) -> Option<Flash> {
+    if focused {
+        flashing.then_some(Flash::Stop)
+    } else {
+        toast_fired.then_some(Flash::Start)
+    }
+}
+
+/// No-op without a window (headless tests, before startup).
+pub fn flash_taskbar(flash: Flash) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FlashWindowEx, FLASHWINFO, FLASHW_ALL, FLASHW_STOP, FLASHW_TIMERNOFG,
+        };
+        let hwnd = HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if hwnd == 0 {
+            return;
+        }
+        let info = FLASHWINFO {
+            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+            hwnd: hwnd as windows_sys::Win32::Foundation::HWND,
+            dwFlags: if flash == Flash::Start { FLASHW_ALL | FLASHW_TIMERNOFG } else { FLASHW_STOP },
+            uCount: 3,
+            dwTimeout: 0,
+        };
+        // SAFETY: `info` is a fully initialised FLASHWINFO for the main window.
+        unsafe { FlashWindowEx(&info) };
+    }
+    #[cfg(not(windows))]
+    let _ = flash;
+}
+
 pub fn session_status_changed(session_name: &str, status: SessionStatus, _window_focused: bool) {
     // Focus / active-tab gating lives in `status::agent_finish_notify` before this is called.
     let (summary, body) = match status {
@@ -52,6 +104,18 @@ pub fn session_status_changed(session_name: &str, status: SessionStatus, _window
 
 #[cfg(test)]
 mod tests {
+    use super::{flash_decision, flash_taskbar, Flash};
+
+    #[test]
+    fn taskbar_flashes_for_unfocused_toasts_and_stops_on_focus() {
+        assert_eq!(flash_decision(false, false, true), Some(Flash::Start));
+        assert_eq!(flash_decision(false, false, false), None);
+        assert_eq!(flash_decision(false, true, true), None, "focused: the user is already here");
+        assert_eq!(flash_decision(true, true, false), Some(Flash::Stop));
+        assert_eq!(flash_decision(true, false, false), None, "keep flashing while away");
+        flash_taskbar(Flash::Start);
+    }
+
     #[test]
     fn aumid_is_wired_everywhere() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

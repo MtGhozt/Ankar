@@ -181,6 +181,7 @@ impl AnkarApp {
         #[cfg(windows)]
         if let Some(window) = cc.winit_window() {
             crate::win_effect::apply(window, &config);
+            crate::notify::set_window(window);
         }
         log::info!(
             "fonts: terminal {} px, UI {}/{} px, pixels_per_point {}",

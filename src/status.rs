@@ -66,6 +66,8 @@ pub struct StatusTracker {
     seen_child: HashMap<u64, bool>,
     /// Ignore toasts while the window is still settling (focus flashes, PATH probes).
     started: Instant,
+    /// The taskbar button is flashing for an unfocused toast.
+    flashing: bool,
 }
 
 impl Default for StatusTracker {
@@ -74,6 +76,7 @@ impl Default for StatusTracker {
             working_since: HashMap::new(),
             seen_child: HashMap::new(),
             started: Instant::now(),
+            flashing: false,
         }
     }
 }
@@ -119,6 +122,7 @@ impl StatusTracker {
         let long_job = Duration::from_secs(clamp_long_job_threshold(config.long_job_threshold_secs).max(1));
         let notify_ok = self.started.elapsed() >= Duration::from_secs(3);
         let active_id = workspace.tabs.get(workspace.active_tab).map(|t| t.id);
+        let mut toasted = false;
         for tab in &mut workspace.tabs {
             let shell_alive = tab.sessions.values().any(|s| !s.is_exited());
             let named = tab.detected.is_some() || tab.command.is_some();
@@ -215,6 +219,7 @@ impl StatusTracker {
                     );
                 }
                 if push_toast {
+                    toasted = true;
                     notify::session_status_changed(&tab.session_name, new_status, window_focused);
                 }
             }
@@ -228,6 +233,10 @@ impl StatusTracker {
             } else {
                 tab.set_status(new_status);
             }
+        }
+        if let Some(flash) = notify::flash_decision(self.flashing, window_focused, toasted) {
+            self.flashing = flash == notify::Flash::Start;
+            notify::flash_taskbar(flash);
         }
     }
 }
