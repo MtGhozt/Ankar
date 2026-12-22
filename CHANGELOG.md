@@ -4,6 +4,8 @@
 
 - **Terminal:** Paste a screenshot to insert a temporary PNG path, including `/mnt/...` paths in WSL. Text and copied files still take priority. Startup removes clips older than 24 hours.
 - **Dot matrix:** Individual dots glide, split and merge when switching Sessions/Files or changing footer status. Reduced animations switches words instantly.
+- **Shells:** Clicking WSL in the new-tab menu or command palette opens a WSL tab again (it silently failed to start).
+- **Tab bar:** Inline rename widens the tab and edits the name in place, without the dark box that clipped the first letters.
 
 ## 0.2.2 — 2026-12-20
 
