@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::dotmatrix;
 use crate::i18n::{fill, t, Key, Language};
-use crate::layout::{SessionStatus, Workspace};
+use crate::layout::Workspace;
 use crate::logos::LogoAtlas;
 use crate::sidebar::SidebarState;
 use crate::sysinfo::Snapshot;
@@ -252,7 +252,7 @@ fn project_group_key(project_key: &str) -> String {
 struct ProjAgg {
     repo_path: Option<String>,
     sessions: usize,
-    waiting: bool,
+    needs_you: bool,
     newest: Instant,
 }
 
@@ -310,12 +310,12 @@ fn home_sections(
         let e = by_name.entry(name).or_insert(ProjAgg {
             repo_path: None,
             sessions: 0,
-            waiting: false,
+            needs_you: false,
             newest: tab.status_changed_at,
         });
         e.sessions += 1;
-        if tab.status == SessionStatus::Waiting {
-            e.waiting = true;
+        if tab.needs_you_now() {
+            e.needs_you = true;
         }
         if tab.status_changed_at > e.newest {
             e.newest = tab.status_changed_at;
@@ -344,7 +344,7 @@ fn home_sections(
                 now.saturating_duration_since(tab.status_changed_at),
                 lang,
             ),
-            needs: tab.status == SessionStatus::Waiting,
+            needs: tab.needs_you_now(),
             tab_id: Some(tab.id),
             group,
         });
@@ -357,11 +357,9 @@ fn home_sections(
             t.pinned && project_group_key(&t.project_key) == *name
         }).count();
         let sessions = sessions + pinned_here;
-        let waiting = agg.is_some_and(|a| a.waiting)
+        let needs_you = agg.is_some_and(|a| a.needs_you)
             || workspace.tabs.iter().any(|t| {
-                t.pinned
-                    && t.status == SessionStatus::Waiting
-                    && project_group_key(&t.project_key) == *name
+                t.pinned && t.needs_you_now() && project_group_key(&t.project_key) == *name
             });
         let age = workspace
             .tabs
@@ -380,7 +378,7 @@ fn home_sections(
         pinned.push(ProjectCard {
             name: name.clone(),
             subline: card_subtitle(branch_of(repo.as_deref()).as_deref(), sessions, age, lang),
-            needs: waiting,
+            needs: needs_you,
             tab_id: None,
             group: name.clone(),
         });
@@ -798,6 +796,7 @@ fn launch(ui: &Ui, workspace: &mut Workspace, bytes: Option<Vec<u8>>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::SessionStatus;
 
     fn snap(battery: Option<&str>) -> Snapshot {
         let s = |t: &str| t.to_string();
@@ -902,6 +901,33 @@ mod tests {
         ws.tabs.push(bare_tab("Other", r"C:\code\Other"));
         let (_, recent) = home_sections(&ws, &Config::default(), now);
         assert_eq!(recent.len(), 2);
+    }
+
+    #[test]
+    fn pinned_project_card_is_red_only_for_needs_you_tabs() {
+        let now = Instant::now();
+        let mut tab = bare_tab("Matias", r"C:\Users\Matias");
+        tab.status = SessionStatus::Waiting;
+        let mut ws = Workspace {
+            tabs: vec![tab],
+            active_tab: 0,
+            showing_home: true,
+            next_id: 3,
+            profiles: Vec::new(),
+            pending_profiles: None,
+            term_spawn: crate::config::TermSpawnOpts::from(&Config::default()),
+            dirty: false,
+            skip_save_until_dirty: true,
+            last_autosave: now,
+            new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+        };
+        let mut config = Config::default();
+        config.pinned_projects.push("Matias".into());
+        let (pinned, _) = home_sections(&ws, &config, now);
+        assert!(!pinned[0].needs, "a finished Waiting tab is neutral");
+        ws.tabs[0].needs_you = true;
+        let (pinned, _) = home_sections(&ws, &config, now);
+        assert!(pinned[0].needs);
     }
 
     fn bare_tab(name: &str, key: &str) -> crate::layout::Tab {

@@ -26,7 +26,6 @@ behaviour in `FEATURES.md`).
 - Window pops were not reproduced. Minimized or tiny frames never resize the terminals; a DPI
   change applies the new grid at once. If pops remain, the log says when.
 - Discard all keeps untracked files (`git reset --hard`); revert deletes one untracked file.
-- Inbox lists agent-done and non-zero exits only; agents have no "needs input" report.
 - Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
 - RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); 3-tab idle is 91.1 MB

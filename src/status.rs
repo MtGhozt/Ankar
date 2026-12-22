@@ -59,6 +59,19 @@ fn agent_working(reported: Option<bool>, named: bool, status: SessionStatus) -> 
     }
 }
 
+fn blocked_kind(
+    state: Option<AgentState>,
+    kind: Option<BlockedKind>,
+    progress: Option<Progress>,
+    named: bool,
+) -> Option<BlockedKind> {
+    match state {
+        Some(AgentState::Blocked) => Some(kind.unwrap_or_default()),
+        None if named && progress == Some(Progress::Paused) => Some(BlockedKind::Other),
+        _ => None,
+    }
+}
+
 fn waiting_event(
     previous: SessionStatus,
     current: SessionStatus,
@@ -103,7 +116,7 @@ impl Default for StatusTracker {
     }
 }
 
-/// Inputs for a working→waiting notification decision.
+/// Inputs for a waiting-edge or delayed needs-you notification decision.
 #[derive(Clone, Copy)]
 pub(crate) struct FinishNotify {
     pub waiting: bool,
@@ -119,7 +132,7 @@ pub(crate) struct FinishNotify {
     pub notify_only_unfocused: bool,
 }
 
-/// Whether a working→waiting edge should record an inbox row and/or a Windows toast.
+/// Whether a waiting edge or needs-you upgrade should record an inbox row and/or a Windows toast.
 /// Either toggle is enough: "agent waiting" for every real turn, "long job" for long ones.
 pub(crate) fn agent_finish_notify(n: FinishNotify) -> (bool, bool) {
     let wanted = n.notify_agent_waiting || (n.notify_long_job_finished && n.long_enough);
@@ -185,12 +198,12 @@ impl StatusTracker {
                 quiet = quiet.min(session.idle_for());
                 s.submitted |= session.last_submit().is_some_and(|t| t > tab.status_changed_at);
                 let agent = session.agent();
+                if blocked.is_none() {
+                    blocked = blocked_kind(agent.state, agent.blocked, agent.progress, named);
+                }
                 match agent.state {
                     // ...but a Working that went silent for 5 min is stale (agent crashed or quit).
                     Some(state) => {
-                        if state == AgentState::Blocked && blocked.is_none() {
-                            blocked = Some(agent.blocked.unwrap_or_default());
-                        }
                         let working = state == AgentState::Working
                             && agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE);
                         s.reported = Some(s.reported.unwrap_or(false) || working);
@@ -205,10 +218,7 @@ impl StatusTracker {
                             s.reported = Some(s.reported.unwrap_or(false) || still);
                         }
                         Some(Progress::Stopped) => s.reported = Some(false),
-                        Some(Progress::Paused) => {
-                            s.reported = Some(false);
-                            blocked.get_or_insert(BlockedKind::Other);
-                        }
+                        Some(Progress::Paused) => s.reported = Some(false),
                         None => {
                             let bell = session.saw_bell();
                             s.looks_busy |= guess_busy(tab.busy_child, bell, session.idle_for(), timeout);
@@ -492,6 +502,22 @@ mod tests {
             "the same waiting period posts needs-you once"
         );
         assert_eq!(waiting_event(Waiting, Active, true, None), None);
+    }
+
+    #[test]
+    fn paused_progress_needs_an_agent_tab_and_7501_kind_wins() {
+        assert_eq!(blocked_kind(None, None, Some(Progress::Paused), true), Some(BlockedKind::Other));
+        assert_eq!(blocked_kind(None, None, Some(Progress::Paused), false), None);
+        assert_eq!(blocked_kind(None, None, Some(Progress::Stopped), true), None);
+        assert_eq!(
+            blocked_kind(
+                Some(AgentState::Blocked),
+                Some(BlockedKind::Question),
+                Some(Progress::Busy),
+                true,
+            ),
+            Some(BlockedKind::Question)
+        );
     }
 
     #[test]

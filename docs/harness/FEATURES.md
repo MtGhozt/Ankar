@@ -52,13 +52,14 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   parent row, folders only, Enter navigates, **Open here** / Ctrl+Enter starts a session.
 - Plain shells take the name and icon of the agent running inside (process snapshot).
 - Status: Idle → Working (OSC 7501, OSC 9;4 in agent tabs, or output after Enter) → Waiting
-  (work stops, a bell, or `waiting_timeout_secs`) → Finished. Junie reports via
-  `JUNIE_PROGRAM_STATUS=on`. Agent turns of 1 s+ post "finished working" to the inbox; the
-  Windows toast follows the notification settings; a toast while unfocused also flashes the
-  taskbar button (stops on focus).
+  (work stops, a bell, or `waiting_timeout_secs`) → Finished. A per-tab needs-you flag keeps
+  blocked/paused agents distinct without changing `Waiting`. Junie reports via
+  `JUNIE_PROGRAM_STATUS=on`; agent turns of 1 s+ post localized NeedsYou or Done inbox items and
+  toasts follow notification settings; an unfocused toast flashes the taskbar until focus returns.
 - Exited pane: dimmed, "Process exited (code N) - Enter to restart".
-- Inbox (bell icon): agent done and non-zero exits, newest first, All tabs / This tab, click
-  jumps to the tab and marks read; 100 max, memory only. Toasts use the AUMID `MtGhozt.Ankar`.
+- Inbox (bell icon): needs-you, done and non-zero exits, newest first, All tabs / This tab, click
+  jumps to the tab and marks read; 100 max, memory only. Needs-you dots are red, done/error dots
+  neutral. Toasts use the AUMID `MtGhozt.Ankar`.
 - Idle cost: no redraw timer while unfocused; git refreshes on work-tree/`.git` changes (60 s
   fallback while focused). Cursor blinks while focused (`cursor_blink`), steady after 10 s idle.
 - Restore from `sessions.json` (autosave every 30 s when dirty); window rect from `window.json`

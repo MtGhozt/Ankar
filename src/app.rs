@@ -1256,6 +1256,7 @@ impl eframe::App for AnkarApp {
                         })
                     });
                     let shell_status = self.workspace.active_tab().map(|t| t.status_change(std::time::Instant::now()));
+                    let shell_needs_you = self.workspace.active_tab().is_some_and(|t| t.needs_you_now());
                     match self.footer.draw(
                         ui,
                         rect,
@@ -1264,6 +1265,7 @@ impl eframe::App for AnkarApp {
                         &self.git,
                         self.config.language,
                         shell_status,
+                        shell_needs_you,
                     ) {
                         Some(FooterAction::Cd(dir)) if accept_cd => {
                             let here = self.workspace.active_tab().map(|t| (t.id, t.focused_pane, t.cwd.clone()));

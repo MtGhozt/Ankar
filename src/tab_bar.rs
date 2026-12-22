@@ -352,6 +352,7 @@ pub(crate) fn draw_tab_bar(
                     egui::pos2(icon_cx, rect.center().y),
                     16.0,
                     tab.status,
+                    tab.needs_you_now(),
                 );
                 let title_x = rect.left() + TAB_PAD_X + 16.0 + 4.0;
                 let edit_rect = egui::Rect::from_min_max(
@@ -390,6 +391,7 @@ pub(crate) fn draw_tab_bar(
                     egui::pos2(icon_center_x, rect.center().y),
                     16.0,
                     tab.status,
+                    tab.needs_you_now(),
                 );
                 let title_x = icon_center_x + 8.0 + 4.0;
                 let title_color_use = if selected { title_color } else { muted_title };
@@ -720,6 +722,7 @@ fn paint_tab_icon(
     center: egui::Pos2,
     size: f32,
     status: SessionStatus,
+    needs_you: bool,
 ) {
     if let Some(tex) = logo {
         let img = egui::Rect::from_center_size(center, Vec2::splat(size));
@@ -743,7 +746,7 @@ fn paint_tab_icon(
             color,
         );
     }
-    // Small status badge on the icon (Done green / Waiting amber / Working spinner).
+    // Small status badge on the icon (needs-you red / done muted / Working spinner).
     let badge = egui::pos2(center.x + size * 0.35, center.y - size * 0.35);
     match status {
         SessionStatus::Idle => {}
@@ -752,7 +755,7 @@ fn paint_tab_icon(
                 .circle_filled(badge, 3.0, ui_theme::STATUS_DOT_OK);
         }
         SessionStatus::Waiting => {
-            ui.painter().circle_filled(badge, 3.0, ui_theme::WAITING);
+            ui.painter().circle_filled(badge, 3.0, waiting_badge_color(needs_you));
         }
         SessionStatus::Active => {
             let time = ui.input(|i| i.time) as f32;
@@ -774,6 +777,10 @@ fn paint_tab_icon(
             }
         }
     }
+}
+
+fn waiting_badge_color(needs_you: bool) -> Color32 {
+    if needs_you { ui_theme::WAITING } else { ui_theme::TEXT_MUTED }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1204,6 +1211,12 @@ fn rename_field_rect(pill: egui::Rect, row_h: f32) -> egui::Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_tab_badge_is_red_only_when_it_needs_you() {
+        assert_eq!(waiting_badge_color(true), ui_theme::WAITING);
+        assert_eq!(waiting_badge_color(false), ui_theme::TEXT_MUTED);
+    }
 
     #[test]
     fn rename_field_sits_centred_inside_the_pill() {

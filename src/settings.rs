@@ -934,8 +934,8 @@ fn shortcut_row(
     let title_y = if sub { rect.top() + 6.0 } else { rect.center().y - title_g.size().y * 0.5 };
     ui.painter().galley(egui::pos2(rect.left(), title_y), title_g, TEXT);
     if sub {
-        let sub_g = ui.painter().layout_no_wrap(subtitle.to_string(), egui::TextStyle::Small.resolve(ui.style()), ui_theme::NEEDS);
-        ui.painter().galley(egui::pos2(rect.left(), rect.top() + 26.0), sub_g, ui_theme::NEEDS);
+        let sub_g = ui.painter().layout_no_wrap(subtitle.to_string(), egui::TextStyle::Small.resolve(ui.style()), ui_theme::TEXT_MUTED);
+        ui.painter().galley(egui::pos2(rect.left(), rect.top() + 26.0), sub_g, ui_theme::TEXT_MUTED);
     }
     let mut click = RowClick::None;
     let mut slot = ui.new_child(

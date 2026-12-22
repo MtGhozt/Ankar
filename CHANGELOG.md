@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **Agents:** Copilot CLI, OpenCode and Junie blocked on permission, a question or authentication
+  now show red "Needs you" with a specific EN/ES toast. Finished turns show neutral "Done";
+  Junie's OSC `9;4;4` approval pause is treated as needs-you.
+
 ## 0.2.3 — 2026-12-22
 
 - **Terminal:** Supports Windows `win32-input-mode` (DECSET 9001), including modified keys and composed text.

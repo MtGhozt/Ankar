@@ -761,12 +761,13 @@ pub fn draw(
         .iter()
         .filter(|t| t.status == SessionStatus::Idle)
         .count();
+    let waiting_needs_you = workspace.tabs.iter().any(|t| t.needs_you_now());
 
     let filter_rows = draw_filter_bar(
         ui,
         &mut sidebar.filter,
         n_all,
-        n_waiting,
+        (n_waiting, waiting_needs_you),
         n_working,
         n_idle,
         config.language,
@@ -1418,11 +1419,12 @@ fn draw_filter_bar(
     ui: &mut Ui,
     filter: &mut SessionFilter,
     n_all: usize,
-    n_waiting: usize,
+    waiting: (usize, bool),
     n_working: usize,
     n_idle: usize,
     lang: crate::i18n::Language,
 ) -> usize {
+    let (n_waiting, waiting_needs_you) = waiting;
     let specs = [
         (SessionFilter::All, t(lang, Key::All), n_all),
         (SessionFilter::Waiting, t(lang, Key::Waiting), n_waiting),
@@ -1501,6 +1503,7 @@ fn draw_filter_bar(
             &font,
             color,
             &text_w,
+            waiting_needs_you,
         );
         ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
     }
@@ -1519,6 +1522,7 @@ fn paint_filter_segment(
     font: &FontId,
     color: Color32,
     text_w: &impl Fn(&str) -> f32,
+    waiting_needs_you: bool,
 ) {
     let mark = filter_mark_span(kind);
     let gap_after_mark = if mark > 0.0 { FILTER_TEXT_GAP } else { 0.0 };
@@ -1528,7 +1532,7 @@ fn paint_filter_segment(
     let total = mark + gap_after_mark + name_w + if show_labels { FILTER_TEXT_GAP } else { 0.0 } + num_w;
     let mut x = (seg.center().x - total * 0.5).max(seg.left() + 2.0);
     if mark > 0.0 {
-        paint_filter_mark(ui, egui::pos2(x + mark * 0.5, seg.center().y), kind);
+        paint_filter_mark(ui, egui::pos2(x + mark * 0.5, seg.center().y), kind, waiting_needs_you);
         x += mark + gap_after_mark;
     }
     if show_labels && name_w > 0.0 {
@@ -1652,7 +1656,8 @@ fn row_subtitle(tab: &crate::layout::Tab, lang: crate::i18n::Language, now: Inst
     let detail = detail.unwrap_or_else(|| match tab.status {
         SessionStatus::Active => t(lang, Key::Working).to_lowercase(),
         SessionStatus::Idle => t(lang, Key::Idle).to_lowercase(),
-        SessionStatus::Waiting => t(lang, Key::Waiting).to_lowercase(),
+        SessionStatus::Waiting if tab.needs_you_now() => t(lang, Key::NeedsYou).to_lowercase(),
+        SessionStatus::Waiting => t(lang, Key::Done).to_lowercase(),
         SessionStatus::Finished => {
             if let Some(code) = tab.exit_code.filter(|&c| c != 0) {
                 i18n::fill(lang, Key::ExitedCode, "{code}", &code.to_string()).to_lowercase()
@@ -1691,10 +1696,10 @@ fn relative_time(d: Duration) -> String {
     }
 }
 
-fn paint_filter_mark(ui: &Ui, center: egui::Pos2, kind: SessionFilter) {
+fn paint_filter_mark(ui: &Ui, center: egui::Pos2, kind: SessionFilter, waiting_needs_you: bool) {
     match kind {
-        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting),
-        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active),
+        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting, waiting_needs_you),
+        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active, false),
         SessionFilter::All | SessionFilter::Idle => {}
     }
 }
@@ -1713,12 +1718,16 @@ fn paint_plus(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     );
 }
 
-fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus) {
+fn waiting_dot_color(needs_you: bool) -> Color32 {
+    if needs_you { ui_theme::FILTER_WAITING_DOT } else { ui_theme::TEXT_MUTED }
+}
+
+fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus, needs_you: bool) {
     let painter = ui.painter();
     match status {
         SessionStatus::Active => paint_working_dots(painter, center),
         SessionStatus::Waiting => {
-            painter.circle_filled(center, 3.5, ui_theme::FILTER_WAITING_DOT);
+            painter.circle_filled(center, 3.5, waiting_dot_color(needs_you));
         }
         SessionStatus::Idle => {
             painter.circle_filled(center, 3.5, ui_theme::TEXT_FAINT);
@@ -1733,7 +1742,11 @@ const STATUS_DOT_SECS: f32 = 0.18;
 
 /// Working's three dots pulled into one (or split back out) as `(dx, radius, colour)`.
 /// `None` when there is no Working edge to animate or the motion has finished.
-fn status_dots(change: crate::layout::StatusChange, reduced: bool) -> Option<[(f32, f32, Color32); 3]> {
+fn status_dots(
+    change: crate::layout::StatusChange,
+    needs_you: bool,
+    reduced: bool,
+) -> Option<[(f32, f32, Color32); 3]> {
     use SessionStatus::{Active, Waiting};
     let (e, running) = ui_theme::motion::sample_with(change.secs, STATUS_DOT_SECS, reduced);
     if !running {
@@ -1744,7 +1757,7 @@ fn status_dots(change: crate::layout::StatusChange, reduced: bool) -> Option<[(f
         (from, Active) if from != Active => (from, 1.0 - e),
         _ => return None,
     };
-    let target = if single == Waiting { ui_theme::FILTER_WAITING_DOT } else { ui_theme::TEXT_FAINT };
+    let target = if single == Waiting { waiting_dot_color(needs_you) } else { ui_theme::TEXT_FAINT };
     let spread = 4.5 * (1.0 - merge);
     let r = ui_theme::motion::lerp(1.5, 3.5, merge);
     let c = ui_theme::TEXT.lerp_to_gamma(target, merge);
@@ -1752,9 +1765,9 @@ fn status_dots(change: crate::layout::StatusChange, reduced: bool) -> Option<[(f
 }
 
 /// Row status glyph, morphing for `STATUS_DOT_SECS` after a Working edge.
-fn paint_status_change(ui: &Ui, center: egui::Pos2, change: crate::layout::StatusChange) {
-    let Some(dots) = status_dots(change, ui_theme::motion::reduced_motion()) else {
-        paint_session_status(ui, center, change.to);
+fn paint_status_change(ui: &Ui, center: egui::Pos2, change: crate::layout::StatusChange, needs_you: bool) {
+    let Some(dots) = status_dots(change, needs_you, ui_theme::motion::reduced_motion()) else {
+        paint_session_status(ui, center, change.to, needs_you);
         return;
     };
     for (dx, r, c) in dots {
@@ -1813,15 +1826,29 @@ mod tests {
         use crate::layout::StatusChange;
         use SessionStatus::*;
         let ch = |from, to, secs| StatusChange { from, to, secs };
-        let start = status_dots(ch(Active, Waiting, 0.0), false).unwrap();
+        let start = status_dots(ch(Active, Waiting, 0.0), true, false).unwrap();
         assert_eq!((start[0].0, start[0].1, start[0].2), (-4.5, 1.5, ui_theme::TEXT));
-        let end = status_dots(ch(Active, Waiting, 0.179), false).unwrap();
+        let end = status_dots(ch(Active, Waiting, 0.179), true, false).unwrap();
         assert!(end[2].0 < 0.1 && end[2].1 > 3.4, "outer dots pulled in and grown");
-        let split = status_dots(ch(Idle, Active, 0.0), false).unwrap();
+        let split = status_dots(ch(Idle, Active, 0.0), false, false).unwrap();
         assert_eq!((split[2].0, split[2].1, split[2].2), (0.0, 3.5, ui_theme::TEXT_FAINT));
-        assert!(status_dots(ch(Active, Waiting, 0.18), false).is_none(), "settled: static glyph, no repaint");
-        assert!(status_dots(ch(Waiting, Idle, 0.0), false).is_none(), "no Working edge");
-        assert!(status_dots(ch(Active, Waiting, 0.0), true).is_none(), "reduced motion snaps");
+        assert!(status_dots(ch(Active, Waiting, 0.18), true, false).is_none(), "settled: static glyph, no repaint");
+        assert!(status_dots(ch(Waiting, Idle, 0.0), false, false).is_none(), "no Working edge");
+        assert!(status_dots(ch(Active, Waiting, 0.0), true, true).is_none(), "reduced motion snaps");
+    }
+
+    #[test]
+    fn waiting_rows_distinguish_needs_you_from_done_in_both_languages() {
+        assert_eq!(waiting_dot_color(true), ui_theme::FILTER_WAITING_DOT);
+        assert_eq!(waiting_dot_color(false), ui_theme::TEXT_MUTED);
+        let mut tab = sample_tab(1, "agent");
+        tab.status = SessionStatus::Waiting;
+        tab.needs_you = true;
+        assert!(row_subtitle(&tab, crate::i18n::Language::En, Instant::now()).ends_with("needs you"));
+        assert!(row_subtitle(&tab, crate::i18n::Language::Es, Instant::now()).ends_with("te necesita"));
+        tab.needs_you = false;
+        assert!(row_subtitle(&tab, crate::i18n::Language::En, Instant::now()).ends_with("done"));
+        assert!(row_subtitle(&tab, crate::i18n::Language::Es, Instant::now()).ends_with("listo"));
     }
 
     #[test]

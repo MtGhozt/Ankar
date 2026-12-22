@@ -604,6 +604,7 @@ mod tests {
             b"\x1b]7501;state=blocked;kind=input;app=junie\x1b\\",
         ]);
         assert_eq!(blocked.state, Some(AgentState::Blocked));
+        assert_eq!(blocked.blocked, Some(BlockedKind::Other), "Junie's kind=input is generic input");
         for end in ["done", "error"] {
             let seq = format!("\x1b]7501;state=working;app=junie\x1b\\\x1b]7501;state={end};app=junie\x1b\\");
             assert_eq!(scan(&[seq.as_bytes()]).state, Some(AgentState::Idle), "{end}");

@@ -85,6 +85,7 @@ impl ShellFooter {
         watch: &GitWatch,
         lang: Language,
         session_status: Option<StatusChange>,
+        needs_you: bool,
     ) -> Option<FooterAction> {
         let block_bottom = rect.bottom() - FOOTER_BOTTOM_MARGIN;
         let block_top = block_bottom - FOOTER_BLOCK_H;
@@ -155,17 +156,18 @@ impl ShellFooter {
             }
         }
         if let Some(status) = session_status {
-            paint_shell_status(ui, rect, row, status, lang);
+            paint_shell_status(ui, rect, row, status, needs_you, lang);
         }
         action
     }
 }
 
 /// Uppercase dot-matrix label for a tab status (WORKING / WAITING / IDLE / EXITED).
-pub(crate) fn session_status_label(status: SessionStatus, lang: Language) -> String {
+pub(crate) fn session_status_label(status: SessionStatus, needs_you: bool, lang: Language) -> String {
     let key = match status {
         SessionStatus::Active => I18nKey::Working,
-        SessionStatus::Waiting => I18nKey::Waiting,
+        SessionStatus::Waiting if needs_you => I18nKey::NeedsYou,
+        SessionStatus::Waiting => I18nKey::Done,
         SessionStatus::Idle => I18nKey::Idle,
         SessionStatus::Finished => I18nKey::Exited,
     };
@@ -178,8 +180,8 @@ fn paint_status_label(painter: &egui::Painter, pos: egui::Pos2, label: &str, col
 
 const STATUS_MORPH_SECS: f32 = 0.55;
 
-fn status_color(status: SessionStatus) -> Color32 {
-    if status == SessionStatus::Waiting {
+fn status_color(status: SessionStatus, needs_you: bool) -> Color32 {
+    if status == SessionStatus::Waiting && needs_you {
         ui_theme::NEEDS
     } else {
         ui_theme::TEXT
@@ -195,19 +197,26 @@ fn status_morph_t(change: StatusChange, reduced: bool) -> Option<f32> {
     running.then(|| ui_theme::motion::unit(change.secs, STATUS_MORPH_SECS).0)
 }
 
-fn paint_shell_status(ui: &Ui, footer_rect: Rect, row: Rect, change: StatusChange, lang: Language) {
-    let word = session_status_label(change.to, lang);
+fn paint_shell_status(
+    ui: &Ui,
+    footer_rect: Rect,
+    row: Rect,
+    change: StatusChange,
+    needs_you: bool,
+    lang: Language,
+) {
+    let word = session_status_label(change.to, needs_you, lang);
     let size = dotmatrix::measure(&word, STATUS_DOT_PX);
     let right = footer_rect.right() - FOOTER_EDGE_INSET;
     let pos = egui::pos2(right - size.x, row.center().y - size.y * 0.5);
     let Some(t) = status_morph_t(change, ui_theme::motion::reduced_motion()) else {
-        paint_status_label(ui.painter(), pos, &word, status_color(change.to));
+        paint_status_label(ui.painter(), pos, &word, status_color(change.to, needs_you));
         return;
     };
-    let from = session_status_label(change.from, lang);
+    let from = session_status_label(change.from, needs_you, lang);
     let e = ui_theme::motion::ease_in_out_cubic(t);
     let from_x = right - dotmatrix::measure(&from, STATUS_DOT_PX).x;
-    let color = status_color(change.from).lerp_to_gamma(status_color(change.to), e);
+    let color = status_color(change.from, needs_you).lerp_to_gamma(status_color(change.to, needs_you), e);
     dotmatrix::paint_morph(
         ui.painter(),
         (egui::pos2(from_x, pos.y), &from),
@@ -475,8 +484,13 @@ mod tests {
         assert_eq!(status_morph_t(ch(Active, Waiting, 0.55), false), None, "settled: no repaint");
         assert_eq!(status_morph_t(ch(Idle, Idle, 0.0), false), None, "startup: nothing to morph");
         assert_eq!(status_morph_t(ch(Active, Waiting, 0.0), true), None, "reduced motion snaps");
-        assert_eq!(status_color(Waiting), ui_theme::NEEDS);
-        assert_eq!(status_color(Finished), ui_theme::TEXT);
+        assert_eq!(status_color(Waiting, true), ui_theme::NEEDS);
+        assert_eq!(status_color(Waiting, false), ui_theme::TEXT);
+        assert_eq!(status_color(Finished, true), ui_theme::TEXT);
+        assert_eq!(session_status_label(Waiting, true, Language::En), "NEEDS YOU");
+        assert_eq!(session_status_label(Waiting, false, Language::En), "DONE");
+        assert_eq!(session_status_label(Waiting, true, Language::Es), "TE NECESITA");
+        assert_eq!(session_status_label(Waiting, false, Language::Es), "LISTO");
     }
 
     #[test]
