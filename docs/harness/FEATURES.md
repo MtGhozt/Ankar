@@ -16,7 +16,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Clipboard: OSC 52 writes on (1 MB cap), reads refused; Ctrl+Shift+C/V. Multiline paste asks
   only when `confirm_multiline_paste` is on (default off). Paste drops C0 controls except tab and
   newlines; bracketed paste honoured. No text on the clipboard: Explorer files paste as (quoted)
-  paths, drag-and-drop onto a pane too (with a drop overlay); images send Ctrl+V to the program.
+  paths, drag-and-drop onto a pane too (with a drop overlay). Image-only paste inserts a temporary
+  PNG path (`/mnt/...` in WSL); startup clears `%TEMP%\ankar-clipboard` clips older than 24 hours.
 - Scrollback search (Ctrl+Shift+F): case toggle, count, Enter / Shift+Enter.
 - Ctrl held: `http(s)` URLs and existing local paths (with `:line[:col]`, quoted paths with
   spaces) are links with a tooltip. Ctrl+Click opens URLs in the browser and files in the

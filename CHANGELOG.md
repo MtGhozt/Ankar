@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Terminal:** Paste a screenshot to insert a temporary PNG path, including `/mnt/...` paths in WSL. Text and copied files still take priority. Startup removes clips older than 24 hours.
+
 ## 0.2.2 — 2026-12-20
 
 - **Agents:** Junie and GitHub Copilot CLI show as "Junie" / "Copilot" and post "finished working" (inbox, toast) like OpenCode. Copilot's working state comes from its OSC 9;4 progress; Junie's from its own OSC 7501 state reports.

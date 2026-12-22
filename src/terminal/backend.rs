@@ -14,7 +14,7 @@ use alacritty_terminal::term::{self, viewport_to_point, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, CursorStyle, NamedColor, Rgb};
 use egui::Context;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -340,6 +340,8 @@ pub struct TerminalSession {
     /// the app has redrawn (`resize::hold_frame`).
     applied_at: Option<Instant>,
     notifier: Notifier,
+    // Keep subsequent typing (especially Enter) behind the PNG it belongs to.
+    pending_pastes: VecDeque<(mpsc::Receiver<Vec<u8>>, Vec<u8>)>,
     snapshot: Snapshot,
     exited: Arc<AtomicBool>,
     last_output: Arc<Mutex<Instant>>,
@@ -653,6 +655,7 @@ impl TerminalSession {
             apply_now: false,
             applied_at: None,
             notifier,
+            pending_pastes: VecDeque::new(),
             snapshot: Snapshot::default(),
             exited,
             last_output,
@@ -840,8 +843,43 @@ impl TerminalSession {
         self.exit_code.lock().ok().and_then(|g| *g)
     }
 
+    pub(super) fn queue_image_paste(
+        &mut self,
+        ctx: Context,
+        encode: impl FnOnce(&str) -> Vec<u8> + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let program = self.program.clone();
+        self.pending_pastes.push_back((rx, Vec::new()));
+        std::thread::spawn(move || {
+            let _ = tx.send(encode(&program));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn flush_image_pastes(&mut self) {
+        while let Some((rx, _)) = self.pending_pastes.front() {
+            let mut paste = match rx.try_recv() {
+                Ok(bytes) => bytes,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => Vec::new(),
+            };
+            let (_, typed) = self.pending_pastes.pop_front().unwrap();
+            paste.extend(typed);
+            self.write_now(paste);
+        }
+    }
+
     pub fn write(&mut self, bytes: impl Into<Vec<u8>>) {
         let bytes = bytes.into();
+        if let Some((_, typed)) = self.pending_pastes.back_mut() {
+            typed.extend(bytes);
+        } else {
+            self.write_now(bytes);
+        }
+    }
+
+    fn write_now(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
         }

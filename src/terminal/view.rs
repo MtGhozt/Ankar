@@ -1,6 +1,7 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
 use super::cursor_blink;
 use super::bindings::{ctrl_v_bytes, map_key, KeyAction};
+use super::clipboard_image::ClipboardImage;
 use super::links::{self, LinkAt};
 use super::resize::{grid_size_for_rect, DEBOUNCE};
 use super::safe;
@@ -57,6 +58,7 @@ impl TerminalView {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
         let ppp = ui.ctx().pixels_per_point();
+        session.flush_image_pastes();
         if let Some(text) = session.take_clipboard() {
             if config.osc52_write {
                 ui.ctx().copy_text(text);
@@ -610,8 +612,29 @@ fn apply_user_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, conf
                 .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
         safe::PasteAction::Paths(text) => offer_paste(ui, session, mode, &text, confirm),
-        safe::PasteAction::PassKey => session.write(ctrl_v_bytes(mode)),
+        safe::PasteAction::PassKey => paste_image_or_key(ui, session, mode, None),
     }
+}
+
+fn paste_image_or_key(
+    ui: &Ui,
+    session: &mut TerminalSession,
+    mode: TermMode,
+    image: Option<ClipboardImage>,
+) {
+    #[cfg(windows)]
+    let image = image.or_else(super::clipboard_image::read_dib);
+    let Some(image) = image else {
+        session.write(ctrl_v_bytes(mode));
+        return;
+    };
+    session.queue_image_paste(ui.ctx().clone(), move |program| match image.save(program) {
+        Ok(path) => paste_bytes(mode, &safe::sanitize_paste(&path)),
+        Err(err) => {
+            log::warn!("clipboard image paste failed: {err}");
+            ctrl_v_bytes(mode)
+        }
+    });
 }
 
 /// Ctrl+V with no egui paste event: files, or a format egui does not turn into text or an image.
@@ -639,7 +662,7 @@ fn forward_plain_ctrl_v(
     match safe::paste_action(clip.has_text, &clip.files, clip.has_other) {
         safe::PasteAction::Text => {}
         safe::PasteAction::Paths(text) => offer_paste(ui, session, mode, &text, confirm),
-        safe::PasteAction::PassKey => session.write(ctrl_v_bytes(mode)),
+        safe::PasteAction::PassKey => paste_image_or_key(ui, session, mode, None),
     }
 }
 
@@ -745,14 +768,17 @@ fn windows_clipboard_snapshot() -> ClipboardSnap {
 }
 
 fn commit_paste(session: &mut TerminalSession, mode: TermMode, text: &str) {
+    session.write(paste_bytes(mode, text));
+}
+
+fn paste_bytes(mode: TermMode, text: &str) -> Vec<u8> {
     if mode.contains(TermMode::BRACKETED_PASTE) {
         let mut buf = b"\x1b[200~".to_vec();
         buf.extend(text.as_bytes());
         buf.extend_from_slice(b"\x1b[201~");
-        session.write(buf);
+        buf
     } else {
-        let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-        session.write(normalized.into_bytes());
+        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
     }
 }
 
@@ -952,14 +978,16 @@ fn handle_input(
         match event {
             egui::Event::Paste(text) => offer_paste(ui, session, mode, &text, confirm_multiline),
             _ if paste_open => {}
-            egui::Event::PasteImage(_) => {
+            egui::Event::PasteImage(image) => {
                 let clip = clipboard_snapshot();
-                match safe::paste_action(false, &clip.files, true) {
+                match safe::paste_action(clip.has_text, &clip.files, true) {
                     safe::PasteAction::Paths(text) => {
                         offer_paste(ui, session, mode, &text, confirm_multiline);
                     }
-                    safe::PasteAction::PassKey => session.write(ctrl_v_bytes(mode)),
-                    safe::PasteAction::Text => {}
+                    safe::PasteAction::PassKey => {
+                        paste_image_or_key(ui, session, mode, Some(ClipboardImage::Pixels(image)));
+                    }
+                    safe::PasteAction::Text => ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste),
                 }
             }
             egui::Event::Text(text) => {

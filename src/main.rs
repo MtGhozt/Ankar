@@ -554,6 +554,7 @@ fn main() -> anyhow::Result<()> {
         ),
     };
 
+    std::thread::spawn(terminal::clipboard_image::cleanup);
     if let Err(err) = config::migrate_legacy_dir() {
         eprintln!("legacy config migration failed: {err}");
     }

@@ -2,6 +2,7 @@ mod backend;
 mod cursor_blink;
 mod bindings;
 mod box_drawing;
+pub(crate) mod clipboard_image;
 mod links;
 mod osc;
 mod resize;
