@@ -128,6 +128,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   **Open in Ankar**. `/S` silent; `/S /RELAUNCH` restarts Ankar after an update. Uninstall keeps
   `%APPDATA%\ankar`.
 - Optional GitHub update check, **Update & Restart** (SHA-256 verified).
+- Portable: `portable.txt` beside `ankar.exe` keeps state in `data\` there; no auto-check or
+  Update & Restart. Releases ship `Ankar-Portable-<ver>.zip`.
 
 ## Diagnostics
 
