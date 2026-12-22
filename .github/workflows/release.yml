@@ -92,16 +92,29 @@ jobs:
             throw "Installer was not written to dist\Ankar-Setup-$env:VERSION.exe"
           }
 
+      # portable.txt beside ankar.exe keeps config and sessions in .\data and turns off self-update.
+      - name: Build portable ZIP
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $stage = Join-Path $PWD "dist\portable"
+          New-Item -ItemType Directory -Force -Path "$stage\x64" | Out-Null
+          Copy-Item -LiteralPath "target\release\ankar.exe", "target\release\conpty.dll", "assets\ankar.ico" -Destination $stage
+          Copy-Item -LiteralPath "target\release\x64\OpenConsole.exe" -Destination "$stage\x64"
+          [System.IO.File]::WriteAllBytes("$stage\portable.txt", [byte[]]@())
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\Ankar-Portable-$env:VERSION.zip" -Force
+
       - name: SHA256SUMS
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $exeName = "Ankar-Setup-$env:VERSION.exe"
-          $exePath = Join-Path $PWD "dist\$exeName"
-          $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLower()
-          $line = "$hash  $exeName"
-          [System.IO.File]::WriteAllText("$PWD\dist\SHA256SUMS.txt", "$line`n", [System.Text.UTF8Encoding]::new($false))
+          $lines = foreach ($name in "Ankar-Setup-$env:VERSION.exe", "Ankar-Portable-$env:VERSION.zip") {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $PWD "dist\$name") -Algorithm SHA256).Hash.ToLower()
+            "$hash  $name"
+          }
+          [System.IO.File]::WriteAllText("$PWD\dist\SHA256SUMS.txt", (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
 
       - name: Release notes
         shell: bash
@@ -136,5 +149,6 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/Ankar-Setup-${{ steps.ver.outputs.version }}.exe
+            dist/Ankar-Portable-${{ steps.ver.outputs.version }}.zip
             dist/SHA256SUMS.txt
           body_path: release_body.md

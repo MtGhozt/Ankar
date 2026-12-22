@@ -119,7 +119,7 @@ impl UpdateState {
             return;
         }
         self.auto_done = true;
-        if check_on_startup && check_is_due(self.disk.last_check_unix, now_unix()) {
+        if startup_check_wanted(check_on_startup, crate::config::is_portable(), self.disk.last_check_unix, now_unix()) {
             self.spawn(ctx);
         }
     }
@@ -387,6 +387,9 @@ impl UpdateState {
     }
 
     fn visible_version(&self) -> Option<&str> {
+        if crate::config::is_portable() {
+            return None;
+        }
         match &self.phase {
             Phase::Available(offer) if self.disk.dismissed.as_deref() != Some(offer.version.as_str()) => {
                 Some(offer.version.as_str())
@@ -588,6 +591,10 @@ pub(crate) fn now_unix() -> i64 {
         .ok()
         .and_then(|d| i64::try_from(d.as_secs()).ok())
         .unwrap_or(0)
+}
+
+fn startup_check_wanted(toggle: bool, portable: bool, last_unix: Option<i64>, now_unix: i64) -> bool {
+    toggle && !portable && check_is_due(last_unix, now_unix)
 }
 
 pub(crate) fn check_is_due(last_unix: Option<i64>, now_unix: i64) -> bool {
@@ -1526,6 +1533,9 @@ mod tests {
         assert!(check_is_due(Some(t - CHECK_INTERVAL_SECS), t));
         assert!(check_is_due(Some(t - CHECK_INTERVAL_SECS - 5), t));
         assert!(!check_is_due(Some(t + 60), t));
+        assert!(startup_check_wanted(true, false, None, t));
+        assert!(!startup_check_wanted(true, true, None, t), "portable never auto-checks");
+        assert!(!startup_check_wanted(false, false, None, t));
     }
 
     #[test]

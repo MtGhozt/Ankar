@@ -21,12 +21,31 @@ pub fn app_data_folder_name() -> &'static str {
     app_data_folder_name_for_cfg(cfg!(debug_assertions))
 }
 
+/// `portable.txt` beside the exe keeps all state in `data\` next to it.
+pub fn portable_data_dir_for(exe: &std::path::Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    dir.join("portable.txt").is_file().then(|| dir.join("data"))
+}
+
+pub fn portable_data_dir() -> Option<&'static PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| portable_data_dir_for(&std::env::current_exe().ok()?)).as_ref()
+}
+
+/// Portable copies never auto-check or self-install; the installer would go elsewhere.
+pub fn is_portable() -> bool {
+    portable_data_dir().is_some()
+}
+
 /// Copies config.toml and sessions.json from %APPDATA%\nacar to %APPDATA%\ankar
 /// the first time. Never overwrites files that already exist in the new folder
 /// and never deletes the old folder.
 pub fn migrate_legacy_dir() -> anyhow::Result<()> {
     #[cfg(not(debug_assertions))]
     {
+        if is_portable() {
+            return Ok(());
+        }
         let Some(base) = dirs::config_dir() else {
             return Ok(());
         };
@@ -664,6 +683,9 @@ impl Config {
                 return Ok(PathBuf::from(dir));
             }
         }
+        if let Some(dir) = portable_data_dir() {
+            return Ok(dir.clone());
+        }
         let base = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("no config dir"))?;
         Ok(base.join(app_data_folder_name()))
     }
@@ -896,6 +918,18 @@ mod tests {
     fn app_data_folder_name_is_ankar_dev_in_debug_release_uses_production_name() {
         assert_eq!(app_data_folder_name_for_cfg(true), "Ankar-dev");
         assert_eq!(app_data_folder_name_for_cfg(false), APP_NAME);
+    }
+
+    #[test]
+    fn portable_marker_moves_data_beside_the_exe() {
+        let dir = std::env::temp_dir().join(format!("ankar-portable-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("ankar.exe");
+        assert_eq!(portable_data_dir_for(&exe), None, "installed copy uses %APPDATA%");
+        fs::write(dir.join("portable.txt"), "").unwrap();
+        assert_eq!(portable_data_dir_for(&exe), Some(dir.join("data")));
+        assert!(!is_portable(), "the test runner has no marker, so updates stay on");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -50,7 +50,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Status: Idle → Working (OSC 7501, OSC 9;4 in agent tabs, or output after Enter) → Waiting
   (work stops, a bell, or `waiting_timeout_secs`) → Finished. Junie reports via
   `JUNIE_PROGRAM_STATUS=on`. Agent turns of 1 s+ post "finished working" to the inbox; the
-  Windows toast follows the notification settings.
+  Windows toast follows the notification settings; a toast while unfocused also flashes the
+  taskbar button (stops on focus).
 - Exited pane: dimmed, "Process exited (code N) - Enter to restart".
 - Inbox (bell icon): agent done and non-zero exits, newest first, All tabs / This tab, click
   jumps to the tab and marks read; 100 max, memory only. Toasts use the AUMID `MtGhozt.Ankar`.
