@@ -373,32 +373,6 @@ fn read_git_for_windows_install_path() -> Option<PathBuf> {
     }
 }
 
-fn translate_cwd_for_wsl(cwd: Option<PathBuf>) -> Option<PathBuf> {
-    cwd.map(|p| {
-        win_path_to_wsl(&p.to_string_lossy())
-            .map(PathBuf::from)
-            .unwrap_or(p)
-    })
-}
-
-/// Working directory passed to ConPTY when opening a tab for this profile.
-pub fn spawn_cwd(profile: &ShellProfile, cwd: Option<PathBuf>) -> Option<PathBuf> {
-    if matches!(profile.kind, ShellKind::Wsl { .. }) {
-        translate_cwd_for_wsl(cwd)
-    } else {
-        cwd
-    }
-}
-
-/// Same as [`spawn_cwd`] when only the executable name is known (session restore).
-pub fn spawn_cwd_for_program(program: &str, cwd: Option<PathBuf>) -> Option<PathBuf> {
-    if is_wsl_program(program) {
-        translate_cwd_for_wsl(cwd)
-    } else {
-        cwd
-    }
-}
-
 /// `wsl -l -q` returns UTF-16LE on Windows.
 pub fn list_wsl_distros() -> Vec<String> {
     let mut cmd = Command::new("wsl.exe");

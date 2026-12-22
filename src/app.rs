@@ -426,14 +426,12 @@ impl AnkarApp {
                         job.pane_id,
                         job.program
                     );
-                    let spawn_cwd =
-                        crate::shell::spawn_cwd_for_program(&job.program, job.cwd);
                     match crate::terminal::TerminalSession::spawn(
                         job.pane_id,
                         ctx.clone(),
                         &job.program,
                         &job.args,
-                        spawn_cwd,
+                        job.cwd,
                         term_spawn.scrollback_lines,
                         term_spawn.cursor_shape,
                         term_spawn.cursor_blink,

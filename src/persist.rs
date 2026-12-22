@@ -429,7 +429,7 @@ fn spawn_panes(
     term_spawn: &crate::config::TermSpawnOpts,
 ) {
     for pane in panes {
-        let cwd = shell::spawn_cwd_for_program(&pane.program, pane.cwd.clone());
+        let cwd = pane.cwd.clone();
         match TerminalSession::spawn(
             pane.pane_id,
             ctx.clone(),

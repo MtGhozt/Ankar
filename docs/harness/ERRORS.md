@@ -163,3 +163,10 @@ Look at `status::agent_working`, `agent_finish_notify`, `osc::parse_progress`.
 `selected` kept its old index when the query narrowed the list, so `flat.get(selected)` was
 `None`. `CommandPalette::navigate` clamps it to the filtered length every frame
 (`palette::tests`).
+
+## Clicking WSL in a menu opens nothing
+
+The spawn cwd was translated to `/mnt/c/...` and handed to ConPTY, so `CreateProcess` failed
+("directory name is invalid") and the menu dropped the error. Pass the Windows cwd; `wsl.exe`
+starts in the matching `/mnt` path itself. `win_path_to_wsl` is only for text typed into the shell.
+Test: `wsl_menu_profile_opens_a_tab_with_a_windows_cwd`.

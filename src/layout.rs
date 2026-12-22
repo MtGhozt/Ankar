@@ -335,7 +335,6 @@ impl Workspace {
         cwd: Option<PathBuf>,
     ) -> anyhow::Result<u64> {
         let cwd = cwd.or_else(dirs::home_dir);
-        let spawn_cwd = crate::shell::spawn_cwd(profile, cwd.clone());
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
         let session = self.spawn_session(
@@ -343,7 +342,7 @@ impl Workspace {
             ctx.clone(),
             &profile.program,
             &profile.args,
-            spawn_cwd,
+            cwd.clone(),
         )?;
         let mut sessions = HashMap::new();
         sessions.insert(pane_id, session);
@@ -652,14 +651,13 @@ impl Workspace {
             (tab.profile_id.clone(), tab.cwd.clone(), tab.focused_pane)
         };
         let profile = self.profile_by_id(&profile_id);
-        let spawn_cwd = crate::shell::spawn_cwd(&profile, cwd.clone());
         let new_id = self.alloc_id();
         let session = self.spawn_session(
             new_id,
             ctx.clone(),
             &profile.program,
             &profile.args,
-            spawn_cwd,
+            cwd,
         )?;
 
         let tab = self
@@ -991,6 +989,24 @@ pub(crate) mod tests {
             last_autosave: Instant::now(),
             new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
         }
+    }
+
+    #[test]
+    fn wsl_menu_profile_opens_a_tab_with_a_windows_cwd() {
+        let mut ws = bare(&[]);
+        ws.profiles = crate::shell::list_profiles();
+        ws.profiles.push(crate::shell::ShellProfile::wsl(Some("Ubuntu".into())));
+        let mut profile = ws.profile_by_id("wsl:Ubuntu");
+        assert_eq!(profile.program, "wsl.exe");
+        assert_eq!(profile.args, ["-d", "Ubuntu"]);
+        // ConPTY takes the Windows cwd as is; a `/mnt/c/...` path made CreateProcess fail.
+        profile.program = r"C:\Windows\System32\cmd.exe".into();
+        profile.args = vec!["/c".into(), "exit".into()];
+        let cwd = std::env::temp_dir();
+        let opened = ws.open_tab(&egui::Context::default(), &profile, Some(cwd.clone()));
+        assert!(opened.is_ok(), "{opened:?}");
+        assert_eq!(ws.tabs[0].profile_id, "wsl:Ubuntu");
+        assert_eq!(ws.tabs[0].cwd, Some(cwd));
     }
 
     fn names(ws: &Workspace) -> Vec<&str> {
