@@ -66,7 +66,7 @@ const TITLE_GAP: f32 = 8.0;
 const SWITCH_ICON_PX: f32 = 13.0;
 const SWITCH_ICON_GAP: f32 = 5.0;
 /// Cross-fade when the title word changes. Repaint only while this is running.
-const TITLE_MORPH: Duration = Duration::from_millis(250);
+const TITLE_MORPH: Duration = Duration::from_millis(360);
 const FILTER_TEXT_GAP: f32 = 6.0;
 /// Inset of the shell controls from the flush column edge.
 const SHELL_PAD: f32 = 10.0;

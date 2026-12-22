@@ -25,6 +25,7 @@ const TAB_PAD_X: f32 = 14.0;
 const TAB_PILL_CHROME: f32 = TAB_PAD_X * 2.0 + 16.0 + 4.0;
 const TAB_PILL_MIN: f32 = 96.0;
 const TAB_PILL_MAX: f32 = 220.0;
+const TAB_RENAME_MIN: f32 = 172.0;
 const BAR_ICON_STROKE: f32 = 1.5;
 const BAR_ICON_HIT: f32 = 22.0;
 /// Right-hand pane slot id while Agent usage is open on Home (not a tab id).
@@ -62,6 +63,7 @@ fn tab_rename_field(
     rect: egui::Rect,
     buf: &mut String,
     just_started: &mut bool,
+    color: Color32,
 ) -> TitleField {
     let resp = {
         let mut child = ui.new_child(
@@ -70,11 +72,19 @@ fn tab_rename_field(
                 .max_rect(rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
+        // Frameless: the pill is the field, so no dark bubble on the white active pill.
+        let visuals = child.visuals_mut();
+        visuals.text_cursor.stroke.color = color;
+        visuals.selection.bg_fill = color.gamma_multiply(0.25);
+        visuals.selection.stroke.color = color;
         child.add(
             egui::TextEdit::singleline(buf)
                 .id(id)
+                .frame(egui::Frame::NONE)
+                .margin(egui::Margin::ZERO)
                 .desired_width(rect.width())
-                .font(egui::TextStyle::Body),
+                .font(egui::FontId::proportional(TAB_FONT))
+                .text_color(color),
         )
     };
     if *just_started {
@@ -196,7 +206,13 @@ pub(crate) fn draw_tab_bar(
         let pill_ws: Vec<f32> = workspace
             .tabs
             .iter()
-            .map(|tab| session_pill_width(ui, tab.bar_title()))
+            .map(|tab| {
+                if bar_edit.id == Some(tab.id) {
+                    rename_pill_width(session_pill_width(ui, &bar_edit.buf))
+                } else {
+                    session_pill_width(ui, tab.bar_title())
+                }
+            })
             .collect();
         let plus_w = 26.0;
         let inner_w = home_w + pill_ws.iter().sum::<f32>() + plus_w;
@@ -306,7 +322,7 @@ pub(crate) fn draw_tab_bar(
 
             // X only on hover (pinned never). Don't reserve the slot while idle — that made
             // short titles like "Matias" ellipsize inside a min-width pill.
-            let show_close = tab_hovered && !tab.pinned;
+            let show_close = tab_hovered && !tab.pinned && !editing;
             let close_rect = egui::Rect::from_center_size(
                 egui::pos2(rect.right() - TAB_PAD_X, rect.center().y),
                 Vec2::splat(18.0),
@@ -333,8 +349,8 @@ pub(crate) fn draw_tab_bar(
                 );
                 let title_x = rect.left() + TAB_PAD_X + 16.0 + 4.0;
                 let edit_rect = egui::Rect::from_min_max(
-                    egui::pos2(title_x, rect.top() + 4.0),
-                    egui::pos2(title_right, rect.bottom() - 4.0),
+                    egui::pos2(title_x, rect.top()),
+                    egui::pos2(title_right, rect.bottom()),
                 );
                 match tab_rename_field(
                     ui,
@@ -342,6 +358,7 @@ pub(crate) fn draw_tab_bar(
                     edit_rect,
                     &mut bar_edit.buf,
                     &mut bar_edit.just_started,
+                    title_color,
                 ) {
                     TitleField::Commit => {
                         commit = Some((tab.id, bar_edit.buf.clone()));
@@ -1166,9 +1183,21 @@ fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
     (TAB_PILL_CHROME + galley.size().x).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
 }
 
+/// Pill width while renaming: roomy enough that the field never scrolls the first letters away.
+fn rename_pill_width(hug: f32) -> f32 {
+    hug.clamp(TAB_RENAME_MIN, TAB_PILL_MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_pill_is_roomy_but_capped() {
+        assert_eq!(rename_pill_width(TAB_PILL_MIN), TAB_RENAME_MIN);
+        assert_eq!(rename_pill_width(200.0), 200.0);
+        assert_eq!(rename_pill_width(400.0), TAB_PILL_MAX);
+    }
 
     #[test]
     fn active_pill_snaps_first_then_slides_and_settles() {
