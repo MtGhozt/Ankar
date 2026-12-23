@@ -251,7 +251,7 @@ fn parse_progress(rest: &[u8]) -> Option<Progress> {
 }
 
 /// `file://<host>/<percent-encoded-path>` → local path. Remote hosts are ignored.
-fn parse_osc7(payload: &str) -> Option<PathBuf> {
+pub(crate) fn parse_osc7(payload: &str) -> Option<PathBuf> {
     let rest = payload.strip_prefix("file://")?;
     let slash = rest.find('/')?;
     let (host, path) = (&rest[..slash], &rest[slash..]);

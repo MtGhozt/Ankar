@@ -231,7 +231,7 @@ impl TerminalView {
             config.cursor_blink,
             hits,
             active,
-            hover.as_ref().map(|link| (link.row, link.start, link.end)),
+            hover.as_ref().map(|link| link.spans.as_slice()),
             active_hints,
         );
         if hints_open {
@@ -355,20 +355,21 @@ fn to_content_local(pos: Pos2, content: Rect) -> Vec2 {
 
 struct HoverLink {
     row: u16,
-    start: u16,
-    end: u16,
+    spans: Vec<(u16, u16, u16)>,
     kind: HoverKind,
+}
+
+impl HoverLink {
+    fn covers(&self, col: u16, row: u16) -> bool {
+        self.spans
+            .iter()
+            .any(|&(link_row, start, end)| row == link_row && col >= start && col < end)
+    }
 }
 
 enum HoverKind {
     Url(String),
     File { path: PathBuf, line: Option<u32> },
-}
-
-impl HoverLink {
-    fn covers(&self, col: u16, row: u16) -> bool {
-        row == self.row && col >= self.start && col < self.end
-    }
 }
 
 /// Ctrl held, pointer on one link. Reads that row only; `is_file` runs for that candidate.
@@ -382,6 +383,36 @@ fn hover_link(ui: &Ui, response: &egui::Response, session: &TerminalSession, con
     }
     let local = to_content_local(pos, content);
     let (col, row) = session.cell_at(local.x, local.y);
+    let snapshot = session.snapshot();
+    if let Some(span) = links::osc8_span_at(&snapshot.osc8_links, row, col) {
+        let kind = match links::parse_osc8_target(&span.uri)? {
+            links::Osc8Target::Url(url) => HoverKind::Url(url),
+            links::Osc8Target::File { path, line } => {
+                let raw = path.to_string_lossy();
+                if !safe::local_file_allowed(&raw) {
+                    return None;
+                }
+                let full = existing_file(session.cwd().as_deref(), &raw)?;
+                if !safe::openable_local_file(&full) {
+                    return None;
+                }
+                HoverKind::File {
+                    path: full,
+                    line,
+                }
+            }
+        };
+        return Some(HoverLink {
+            row: span.row,
+            spans: snapshot
+                .osc8_links
+                .iter()
+                .filter(|s| s.id == span.id && s.uri == span.uri)
+                .map(|s| (s.row, s.start_col, s.end_col))
+                .collect(),
+            kind,
+        });
+    }
     let text = session.viewport_row(row);
     let cwd = session.cwd();
     let hit = links::link_at(&text, col as usize)?;
@@ -413,8 +444,7 @@ fn hover_link(ui: &Ui, response: &egui::Response, session: &TerminalSession, con
     };
     Some(HoverLink {
         row,
-        start,
-        end,
+        spans: vec![(row, start, end)],
         kind,
     })
 }
@@ -447,12 +477,20 @@ fn cached_is_file(path: &Path) -> bool {
 }
 
 fn link_tip(link: &HoverLink) -> String {
-    match &link.kind {
+    let text = match &link.kind {
         HoverKind::Url(url) => url.clone(),
         HoverKind::File { path, line } => match line {
             Some(n) => format!("{}:{n}", path.display()),
             None => path.display().to_string(),
         },
+    };
+    const MAX_TIP_CHARS: usize = 256;
+    if text.chars().count() > MAX_TIP_CHARS {
+        let mut short: String = text.chars().take(MAX_TIP_CHARS - 1).collect();
+        short.push('…');
+        short
+    } else {
+        text
     }
 }
 
@@ -1891,7 +1929,7 @@ fn paint_grid(
     cursor_blink: bool,
     hits: &[Vec<GridHit>],
     active_hit: usize,
-    link: Option<(u16, u16, u16)>,
+    link: Option<&[(u16, u16, u16)]>,
     hints: Option<&HintState>,
 ) {
     let colors = session.colors.clone();
@@ -2040,16 +2078,18 @@ fn paint_grid(
         );
     }
 
-    if let Some((row, start, end)) = link {
-        if (0..grid.size.num_lines).contains(&row) && end > start {
-            let (y, _) = row_span(row as i32);
-            let x = ui_theme::term_col_x(origin.x, start, ppp);
-            let x1 = ui_theme::term_col_x(origin.x, end, ppp);
-            let y2 = y + cell_h - 1.0;
-            shapes.push(Shape::LineSegment {
-                points: [Pos2::new(x, y2), Pos2::new(x1, y2)],
-                stroke: Stroke::new(ui_theme::STROKE, ui_theme::TEXT),
-            });
+    if let Some(spans) = link {
+        for &(row, start, end) in spans {
+            if (0..grid.size.num_lines).contains(&row) && end > start {
+                let (y, _) = row_span(row as i32);
+                let x = ui_theme::term_col_x(origin.x, start, ppp);
+                let x1 = ui_theme::term_col_x(origin.x, end, ppp);
+                let y2 = y + cell_h - 1.0;
+                shapes.push(Shape::LineSegment {
+                    points: [Pos2::new(x, y2), Pos2::new(x1, y2)],
+                    stroke: Stroke::new(ui_theme::STROKE, ui_theme::TEXT_MUTED),
+                });
+            }
         }
     }
 

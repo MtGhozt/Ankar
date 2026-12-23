@@ -3,6 +3,22 @@
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Osc8Span {
+    pub row: u16,
+    pub start_col: u16,
+    pub end_col: u16,
+    pub group: u32,
+    pub id: String,
+    pub uri: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Osc8Target {
+    Url(String),
+    File { path: PathBuf, line: Option<u32> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UrlHit {
     pub start: usize,
     pub end: usize,
@@ -14,6 +30,44 @@ pub(crate) struct FileHit {
     pub path: String,
     pub line: Option<u32>,
     pub col: Option<u32>,
+}
+
+pub(crate) fn osc8_span_at(spans: &[Osc8Span], row: u16, col: u16) -> Option<&Osc8Span> {
+    spans
+        .iter()
+        .find(|span| span.row == row && col >= span.start_col && col < span.end_col)
+}
+
+pub(crate) fn parse_osc8_target(uri: &str) -> Option<Osc8Target> {
+    if uri.chars().count() > 2048 || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    if (uri.starts_with("http://") || uri.starts_with("https://"))
+        && super::safe::browser_url_allowed(uri)
+    {
+        return Some(Osc8Target::Url(uri.to_owned()));
+    }
+    let (file_uri, line) = split_file_uri_line(uri);
+    let path = super::osc::parse_osc7(file_uri)?;
+    let path_text = path.to_string_lossy();
+    if path_text.chars().any(char::is_control) || !super::safe::local_file_allowed(&path_text) {
+        return None;
+    }
+    Some(Osc8Target::File { path, line })
+}
+
+fn split_file_uri_line(uri: &str) -> (&str, Option<u32>) {
+    if let Some((base, suffix)) = uri.rsplit_once("#L") {
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return (base, suffix.parse().ok());
+        }
+    }
+    if let Some((base, suffix)) = uri.rsplit_once(':') {
+        if uri.starts_with("file://") && !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return (base, suffix.parse().ok());
+        }
+    }
+    (uri, None)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -602,5 +656,45 @@ mod tests {
             deceptive_url_host("https://user:pass@example.com/x").as_deref(),
             Some("example.com")
         );
+    }
+
+    #[test]
+    fn osc8_targets_accept_safe_urls_and_local_files_only() {
+        assert_eq!(
+            parse_osc8_target("https://example.com"),
+            Some(Osc8Target::Url("https://example.com".into()))
+        );
+        assert_eq!(
+            parse_osc8_target("file:///C:/a%20b.txt#L7"),
+            Some(Osc8Target::File {
+                path: PathBuf::from("C:/a b.txt"),
+                line: Some(7),
+            })
+        );
+        for uri in [
+            "file://server/C:/x",
+            "javascript:alert(1)",
+            "mailto:x@y",
+            "https://example.com/\u{1b}",
+            "https://example.com/a b",
+        ] {
+            assert_eq!(parse_osc8_target(uri), None, "{uri:?}");
+        }
+        assert_eq!(parse_osc8_target(&format!("https://x/{}", "a".repeat(2048))), None);
+    }
+
+    #[test]
+    fn osc8_cell_target_takes_priority_over_the_visible_url() {
+        let visible = "https://visible.example";
+        let span = Osc8Span {
+            row: 0,
+            start_col: 0,
+            end_col: visible.len() as u16,
+            group: 0,
+            id: "link-1".into(),
+            uri: "https://real.example/target".into(),
+        };
+        assert_eq!(extract_urls(visible)[0].url, visible);
+        assert_eq!(osc8_span_at(&[span], 0, 4).unwrap().uri, "https://real.example/target");
     }
 }

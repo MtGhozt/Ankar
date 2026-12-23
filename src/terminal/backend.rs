@@ -2,13 +2,14 @@ use super::osc::{AgentInfo, OscTap};
 use super::search::{find_matches, GridHit, SearchScan, REGEX_MATCH_CAP};
 use super::resize::{grid_size, hold_frame, ResizeDebouncer};
 use super::theme::{indexed_256, TermColors};
+use super::links::Osc8Span;
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Flags, Hyperlink};
 use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{self, viewport_to_point, Term, TermMode};
@@ -215,6 +216,7 @@ pub struct VisibleCell {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub cells: Vec<VisibleCell>,
+    pub osc8_links: Vec<Osc8Span>,
     pub cursor: Point,
     /// DECSCUSR shape; `Hidden` when DECTCEM is off.
     pub cursor_shape: CursorShape,
@@ -233,6 +235,7 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             cells: Vec::new(),
+            osc8_links: Vec::new(),
             cursor: Point::new(Line(0), Column(0)),
             cursor_shape: CursorShape::Hidden,
             cursor_blinking: true,
@@ -243,6 +246,86 @@ impl Default for Snapshot {
             win32_input_mode: false,
             size: TerminalSize::default(),
         }
+    }
+}
+
+fn collect_osc8_spans<T: EventListener>(term: &Term<T>, out: &mut Vec<Osc8Span>) {
+    let grid = term.grid();
+    let offset = grid.display_offset();
+    if grid.columns() == 0 {
+        return;
+    }
+    let mut next_group = 0u32;
+    let mut previous_link: Option<(String, String, u32)> = None;
+    let mut previous_wrapped = false;
+    for row in 0..grid.screen_lines() {
+        let point = viewport_to_point(offset, Point::new(row, Column(0)));
+        let line = &grid[point.line];
+        let continuation = if previous_wrapped {
+            previous_link.as_ref().and_then(|(id, uri, group)| {
+                line[Column(0)]
+                    .hyperlink()
+                    .filter(|link| link.id() == id && link.uri() == uri)
+                    .map(|_| *group)
+            })
+        } else {
+            None
+        };
+        let mut start = None;
+        let mut active: Option<Hyperlink> = None;
+        let mut active_group = None;
+        for col in 0..grid.columns() {
+            let next = line[Column(col)].hyperlink();
+            let same = active
+                .as_ref()
+                .zip(next.as_ref())
+                .is_some_and(|(a, b)| a.id() == b.id() && a.uri() == b.uri());
+            if active.is_some() && !same {
+                let link = active.take().unwrap();
+                out.push(Osc8Span {
+                    row: row as u16,
+                    start_col: start.take().unwrap() as u16,
+                    end_col: col as u16,
+                    group: active_group.take().unwrap(),
+                    id: link.id().to_owned(),
+                    uri: link.uri().to_owned(),
+                });
+            }
+            if active.is_none() {
+                if let Some(link) = next {
+                    start = Some(col);
+                    active_group = Some(if col == 0 {
+                        continuation.unwrap_or_else(|| {
+                            let group = next_group;
+                            next_group = next_group.wrapping_add(1);
+                            group
+                        })
+                    } else {
+                        let group = next_group;
+                        next_group = next_group.wrapping_add(1);
+                        group
+                    });
+                    active = Some(link);
+                }
+            }
+        }
+        if let Some(link) = active {
+            out.push(Osc8Span {
+                row: row as u16,
+                start_col: start.unwrap() as u16,
+                end_col: grid.columns() as u16,
+                group: active_group.unwrap(),
+                id: link.id().to_owned(),
+                uri: link.uri().to_owned(),
+            });
+        }
+        let last = &line[Column(grid.columns() - 1)];
+        previous_wrapped = last.flags.contains(Flags::WRAPLINE);
+        previous_link = last.hyperlink().and_then(|link| {
+            out.last()
+                .filter(|span| span.row == row as u16 && span.end_col == grid.columns() as u16)
+                .map(|span| (link.id().to_owned(), link.uri().to_owned(), span.group))
+        });
     }
 }
 
@@ -779,6 +862,8 @@ impl TerminalSession {
     pub fn release_snapshot(&mut self) {
         self.snapshot.cells.clear();
         self.snapshot.cells.shrink_to(0);
+        self.snapshot.osc8_links.clear();
+        self.snapshot.osc8_links.shrink_to(0);
         self.cap_hidden_scrollback();
     }
 
@@ -1009,6 +1094,7 @@ impl TerminalSession {
         let content = term.renderable_content();
         let capacity = (self.size.num_cols as usize).saturating_mul(self.size.num_lines as usize);
         self.snapshot.cells.clear();
+        self.snapshot.osc8_links.clear();
         if self.snapshot.cells.capacity() < capacity {
             self.snapshot
                 .cells
@@ -1016,6 +1102,7 @@ impl TerminalSession {
         }
 
         let selection = content.selection;
+        collect_osc8_spans(&term, &mut self.snapshot.osc8_links);
         for indexed in content.display_iter {
             let flags = indexed.flags;
             if flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -1769,6 +1856,37 @@ mod tests {
             bg,
             flags: Flags::empty(),
         }
+    }
+
+    #[test]
+    fn osc8_spans_continue_across_wrapped_rows_and_split_by_link_identity() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(10, CursorShape::Block, true),
+            &TermSize::new(5, 3),
+            EventProxy(tx),
+        );
+        let mut parser: Processor = Processor::new();
+        parser.advance(
+            &mut term,
+            b"\x1b]8;id=one;https://a\x07abcdef\x1b]8;;\x07\
+              \x1b]8;id=two;https://a\x07g\x1b]8;;\x07\
+              \x1b]8;id=one;https://b\x07h\x1b]8;;\x07",
+        );
+
+        let mut spans = Vec::new();
+        collect_osc8_spans(&term, &mut spans);
+        assert_eq!(
+            spans,
+            vec![
+                Osc8Span { row: 0, start_col: 0, end_col: 5, group: 0, id: "one".into(), uri: "https://a".into() },
+                Osc8Span { row: 1, start_col: 0, end_col: 1, group: 0, id: "one".into(), uri: "https://a".into() },
+                Osc8Span { row: 1, start_col: 1, end_col: 2, group: 1, id: "two".into(), uri: "https://a".into() },
+                Osc8Span { row: 1, start_col: 2, end_col: 3, group: 2, id: "one".into(), uri: "https://b".into() },
+            ]
+        );
     }
 
     #[test]
