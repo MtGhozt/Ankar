@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Terminal:** Hint shortcuts run after egui's input lock is released, preventing Ctrl+Shift+Space UI freezes.
 - **Terminal:** Ctrl+Shift+Space labels visible URLs, paths (`path:line[:col]`), git hashes and
   IPv4s; type a label to copy, Shift+label to open. Scrollback search has a regex toggle (`.*`);
   literal stays the default.

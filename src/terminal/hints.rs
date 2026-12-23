@@ -776,6 +776,37 @@ mod tests {
     }
 
     #[test]
+    fn plain_hint_label_copies_and_shifted_uppercase_opens() {
+        let now = Instant::now();
+        let rows = [("https://example.com", false)];
+        let mut state = HintState::open(1, &rows, 0, (80, 24), now);
+        let mut input = egui::InputState::default();
+        input.events = vec![egui::Event::Text("a".into())];
+
+        let (target, open) = capture_input(&mut state, &mut input, false, false).unwrap();
+        assert!(!open);
+        assert_eq!(resolve_action(&target, open, None), HintOutcome::Copy("https://example.com".into()));
+
+        let mut state = HintState::open(1, &rows, 0, (80, 24), now);
+        input.events = vec![
+            egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: Some(egui::Key::A),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Event::Text("A".into()),
+        ];
+        let (target, open) = capture_input(&mut state, &mut input, false, false).unwrap();
+        assert!(open);
+        assert_eq!(
+            resolve_action(&target, open, None),
+            HintOutcome::OpenUrl("https://example.com".into())
+        );
+    }
+
+    #[test]
     fn prefix_narrows_labels_and_shift_opens_existing_targets_or_copies_missing_files() {
         let now = Instant::now();
         let mut rows: Vec<(String, bool)> =

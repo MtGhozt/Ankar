@@ -219,3 +219,7 @@ Logon-time variables (ProgramData, ProgramFiles*, SystemDrive, PATHEXT, PROCESSO
 in those keys and were dropped by `env_clear`, breaking `cc-rs` (`cl.exe` not found) inside Ankar;
 they are now in `KEPT_ENVIRONMENT`, and the inherited USERNAME beats the system key's `SYSTEM`.
 Test: `child_environment_keeps_windows_logon_variables_and_inherited_username`.
+
+## Ctrl+Shift+Space freezes the UI
+
+`handle_shortcuts` re-entered egui Context under `ui.input_mut`; collect shortcuts under the lock, then dispatch only after it is released.

@@ -2232,105 +2232,116 @@ fn handle_shortcuts(
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
     let mut pinned = false;
+    let mut actions = Vec::new();
     ui.input_mut(|i| {
+        // Nothing inside this closure may call back into Context.
         // G is free unless ANKAR_CELLDUMP=1. Only then, so the chord still reaches the program.
         if std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1") && consume_chord(i, cs, Key::G) {
             write_cell_dump(workspace);
         }
-        while let Some((action, key)) = map.poll(i) {
-            if action != Action::HintMode && hints.is_some() {
-                *hints = None;
-                *hints_active_this_frame = true;
-            }
-            match action {
-                Action::NewSession => {
-                    log::debug!("new session");
-                    let profile = workspace.profile_by_id(&default_shell);
-                    workspace.new_session(&ctx, &profile, config);
-                }
-                Action::CloseTab => workspace.close_shortcut(),
-                Action::CommandPalette => {
-                    palette.open = !palette.open;
-                    if palette.open {
-                        palette.focus_search = true;
-                        palette.selected = 0;
-                    } else {
-                        palette.query.clear();
-                    }
-                }
-                Action::Settings => settings.toggle(),
-                Action::ToggleSidebar => sidebar.show = !sidebar.show,
-                Action::ScrollbackSearch => search.toggle(),
-                Action::HintMode => {
-                    *hints_active_this_frame = true;
-                    if hints.is_some() {
-                        *hints = None;
-                    } else if let Some(next) = try_open_hints(
-                        &ctx,
-                        workspace,
-                        palette.open,
-                        settings.open,
-                        other_pane_focused,
-                        search,
-                    ) {
-                        *hints = Some(next);
-                        *hints_opened_this_frame = true;
-                    }
-                }
-                Action::FilesSidebar => {
-                    sidebar.view = SidebarView::Files;
-                    sidebar.show = true;
-                }
-                Action::FocusSessionSearch => {
-                    sidebar.show = true;
-                    sidebar.view = SidebarView::Sessions;
-                    sidebar.search_focus = true;
-                }
-                Action::PinActive => {
-                    workspace.toggle_pin_active(&mut config.pinned_sessions);
-                    pinned = true;
-                }
-                Action::NewTabMenu => *show_menu = !*show_menu,
-                Action::SaveWorkspace => {
-                    if let Err(e) = persist::save_workspace(
-                        workspace,
-                        &sidebar.archived,
-                        &sidebar.expanded_projects,
-                    ) {
-                        log::warn!("manual save failed: {e}");
-                    } else {
-                        workspace.dirty = false;
-                        workspace.skip_save_until_dirty = false;
-                        workspace.last_autosave = std::time::Instant::now();
-                    }
-                }
-                Action::SplitRight => {
-                    let _ = workspace.split_focused(&ctx, SplitDir::Vertical);
-                }
-                Action::SplitDown => {
-                    let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
-                }
-                Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
-                Action::AgentStats => stats.toggle(),
-                Action::NextTab => step_tab(workspace, 1, behavior, tab_prev, tab_seen),
-                Action::PrevTab => step_tab(workspace, -1, behavior, tab_prev, tab_seen),
-                Action::NextPane => workspace.focus_next_pane(),
-                Action::PrevPane => workspace.focus_prev_pane(),
-                Action::JumpTab => {
-                    if let Some(n) = shortcuts::digit(key) {
-                        let idx = (n as usize) - 1;
-                        if idx < workspace.tabs.len() {
-                            focus_tab(workspace, idx, tab_prev, tab_seen);
-                        }
-                    }
-                }
-                Action::JumpWaitingAgent => {
-                    jump_waiting_agent(workspace, tab_prev, tab_seen);
-                }
-                Action::ZoomIn | Action::ZoomOut | Action::ResetZoom | Action::OpenLink => {}
-            }
-        }
+        actions.extend(std::iter::from_fn(|| map.poll(i)));
     });
+    let mut hint_requested = false;
+    for (action, key) in actions {
+        if action != Action::HintMode && (hints.is_some() || hint_requested) {
+            *hints = None;
+            *hints_active_this_frame = true;
+            hint_requested = false;
+        }
+        match action {
+            Action::NewSession => {
+                log::debug!("new session");
+                let profile = workspace.profile_by_id(&default_shell);
+                workspace.new_session(&ctx, &profile, config);
+            }
+            Action::CloseTab => workspace.close_shortcut(),
+            Action::CommandPalette => {
+                palette.open = !palette.open;
+                if palette.open {
+                    palette.focus_search = true;
+                    palette.selected = 0;
+                } else {
+                    palette.query.clear();
+                }
+            }
+            Action::Settings => settings.toggle(),
+            Action::ToggleSidebar => sidebar.show = !sidebar.show,
+            Action::ScrollbackSearch => search.toggle(),
+            Action::HintMode => {
+                *hints_active_this_frame = true;
+                if hints.is_some() {
+                    *hints = None;
+                    hint_requested = false;
+                } else {
+                    hint_requested = !hint_requested;
+                }
+            }
+            Action::FilesSidebar => {
+                sidebar.view = SidebarView::Files;
+                sidebar.show = true;
+            }
+            Action::FocusSessionSearch => {
+                sidebar.show = true;
+                sidebar.view = SidebarView::Sessions;
+                sidebar.search_focus = true;
+            }
+            Action::PinActive => {
+                workspace.toggle_pin_active(&mut config.pinned_sessions);
+                pinned = true;
+            }
+            Action::NewTabMenu => *show_menu = !*show_menu,
+            Action::SaveWorkspace => {
+                if let Err(e) = persist::save_workspace(
+                    workspace,
+                    &sidebar.archived,
+                    &sidebar.expanded_projects,
+                ) {
+                    log::warn!("manual save failed: {e}");
+                } else {
+                    workspace.dirty = false;
+                    workspace.skip_save_until_dirty = false;
+                    workspace.last_autosave = std::time::Instant::now();
+                }
+            }
+            Action::SplitRight => {
+                let _ = workspace.split_focused(&ctx, SplitDir::Vertical);
+            }
+            Action::SplitDown => {
+                let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
+            }
+            Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
+            Action::AgentStats => stats.toggle(),
+            Action::NextTab => step_tab(workspace, 1, behavior, tab_prev, tab_seen),
+            Action::PrevTab => step_tab(workspace, -1, behavior, tab_prev, tab_seen),
+            Action::NextPane => workspace.focus_next_pane(),
+            Action::PrevPane => workspace.focus_prev_pane(),
+            Action::JumpTab => {
+                if let Some(n) = shortcuts::digit(key) {
+                    let idx = (n as usize) - 1;
+                    if idx < workspace.tabs.len() {
+                        focus_tab(workspace, idx, tab_prev, tab_seen);
+                    }
+                }
+            }
+            Action::JumpWaitingAgent => {
+                jump_waiting_agent(workspace, tab_prev, tab_seen);
+            }
+            Action::ZoomIn | Action::ZoomOut | Action::ResetZoom | Action::OpenLink => {}
+        }
+    }
+    if hint_requested {
+        if let Some(next) = try_open_hints(
+            &ctx,
+            workspace,
+            palette.open,
+            settings.open,
+            other_pane_focused,
+            search,
+        ) {
+            *hints = Some(next);
+            *hints_opened_this_frame = true;
+        }
+    }
     pinned
 }
 
@@ -2565,6 +2576,111 @@ mod tests {
             assert!(hints_state.is_none(), "running an app chord closes open hints");
             assert_eq!(ws.tabs.len(), 1, "a session was opened");
             assert_eq!(left_over, 0, "the key event never reaches the terminal");
+        }
+    }
+
+    #[test]
+    fn ctrl_shift_space_opens_hints_and_consumes_the_chord_with_search_open_or_closed() {
+        for search_open in [false, true] {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                let result = (|| {
+                    let ctx = Context::default();
+                    let mut profile = crate::shell::ShellProfile::cmd();
+                    profile.args = vec!["/K".into(), "echo https://example.com".into()];
+                    let mut ws = crate::layout::tests::bare(&[]);
+                    ws.profiles.push(profile.clone());
+                    ws.open_tab(&ctx, &profile, None).map_err(|e| e.to_string())?;
+
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    loop {
+                        let tab = ws.active_tab().ok_or("missing active tab")?;
+                        let session = tab.sessions.get(&tab.focused_pane).ok_or("missing focused session")?;
+                        if session.viewport_rows().iter().any(|(row, _)| row.contains("https://example.com")) {
+                            break;
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            return Err("URL did not reach the live session viewport".to_owned());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+
+                    let modifiers = Modifiers { ctrl: true, shift: true, command: true, ..Default::default() };
+                    let raw = egui::RawInput {
+                        events: vec![
+                            egui::Event::Key {
+                                key: Key::Space,
+                                physical_key: Some(Key::Space),
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                            },
+                            egui::Event::Text(" ".into()),
+                        ],
+                        ..Default::default()
+                    };
+                    let mut menu = false;
+                    let mut sidebar = SidebarState::default();
+                    let mut palette = CommandPalette::default();
+                    let mut settings = SettingsModal::default();
+                    let mut stats = StatsPanel::new(Arc::new(Mutex::new(AnkarStatsStore::default())));
+                    let mut search = TermSearch::default();
+                    if search_open {
+                        search.toggle();
+                    }
+                    let mut hints_state = None;
+                    let mut hints_opened = false;
+                    let mut hints_active = false;
+                    let mut cfg = crate::config::Config::default();
+                    let mut tab_prev = None;
+                    let mut tab_seen = 0usize;
+                    let mut opened = false;
+                    let mut left_over = usize::MAX;
+                    discard(ctx.run_ui(raw, |ui| {
+                        let _ = handle_shortcuts(
+                            ui,
+                            &mut ws,
+                            &mut menu,
+                            &mut sidebar,
+                            &mut palette,
+                            &mut settings,
+                            &mut stats,
+                            &mut search,
+                            &mut hints_state,
+                            &mut hints_opened,
+                            &mut hints_active,
+                            false,
+                            &mut cfg,
+                            &mut tab_prev,
+                            &mut tab_seen,
+                        );
+                        if hints_state.is_some() || hints_active {
+                            let _ = ui.input_mut(|i| {
+                                hints::capture_input(
+                                    &mut hints_state,
+                                    i,
+                                    hints_opened,
+                                    hints_active,
+                                )
+                            });
+                        }
+                        opened = hints_state.is_some();
+                        left_over = ui.input(|i| i.events.len());
+                    }));
+                    if !opened {
+                        return Err("hint mode did not open".to_owned());
+                    }
+                    if left_over != 0 {
+                        return Err(format!("{left_over} input events reached the terminal"));
+                    }
+                    Ok(())
+                })();
+                let _ = tx.send(result);
+            });
+
+            rx.recv_timeout(std::time::Duration::from_secs(7))
+                .expect("handle_shortcuts deadlocked on the egui Context lock")
+                .unwrap();
         }
     }
 
