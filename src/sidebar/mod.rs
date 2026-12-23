@@ -2079,6 +2079,8 @@ mod tests {
             status: SessionStatus::Idle,
             needs_you: false,
             blocked_kind: crate::terminal::BlockedKind::Other,
+            unseen: false,
+            last_turn: None,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),

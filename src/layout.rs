@@ -3,7 +3,7 @@ use crate::terminal::{BlockedKind, TerminalSession};
 use egui::Context;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitDir {
@@ -54,6 +54,8 @@ pub struct Tab {
     pub status: SessionStatus,
     pub needs_you: bool,
     pub blocked_kind: BlockedKind,
+    pub unseen: bool,
+    pub last_turn: Option<Duration>,
     /// Last non-cwd OSC title (agent activity line).
     pub activity: Option<String>,
     pub exit_code: Option<i32>,
@@ -372,6 +374,8 @@ impl Workspace {
             status: SessionStatus::Idle,
             needs_you: false,
             blocked_kind: BlockedKind::Other,
+            unseen: false,
+            last_turn: None,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
@@ -448,6 +452,8 @@ impl Workspace {
             status: SessionStatus::Idle,
             needs_you: false,
             blocked_kind: BlockedKind::Other,
+            unseen: false,
+            last_turn: None,
             activity: None,
             exit_code: None,
             status_changed_at: Instant::now(),
@@ -991,6 +997,8 @@ pub(crate) mod tests {
                 status: SessionStatus::Idle,
                 needs_you: false,
                 blocked_kind: BlockedKind::Other,
+                unseen: false,
+                last_turn: None,
                 activity: None,
                 exit_code: None,
                 status_changed_at: Instant::now(),

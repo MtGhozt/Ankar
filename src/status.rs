@@ -14,6 +14,58 @@ pub(crate) const AGENT_STALE: Duration = Duration::from_secs(5 * 60);
 /// Shorter "work" is an empty Enter redrawing the prompt; it posts nothing.
 const MIN_TURN: Duration = Duration::from_secs(1);
 
+pub(crate) fn format_turn_duration(duration: Duration) -> Option<String> {
+    let seconds = duration.as_secs();
+    if seconds == 0 {
+        return None;
+    }
+    if seconds >= 3600 {
+        Some(format!("{}h {:02}m", seconds / 3600, (seconds / 60) % 60))
+    } else if seconds >= 60 {
+        let minutes = seconds / 60;
+        let remainder = seconds % 60;
+        Some(if remainder == 0 {
+            format!("{minutes}m")
+        } else {
+            format!("{minutes}m {remainder}s")
+        })
+    } else {
+        Some(format!("{seconds}s"))
+    }
+}
+
+fn record_turn_end(
+    tab: &mut crate::layout::Tab,
+    worked: Duration,
+    window_focused: bool,
+    tab_active: bool,
+    showing_home: bool,
+) {
+    if worked >= MIN_TURN {
+        if tab.status != SessionStatus::Waiting {
+            tab.last_turn = Some(worked);
+        }
+        tab.unseen = !(window_focused && tab_active && !showing_home);
+    }
+}
+
+fn clear_turn_markers(tab: &mut crate::layout::Tab, status: SessionStatus) {
+    if status != SessionStatus::Waiting {
+        tab.unseen = false;
+    }
+    if status == SessionStatus::Idle {
+        tab.last_turn = None;
+    }
+}
+
+fn clear_active_unseen(workspace: &mut Workspace, window_focused: bool) {
+    if window_focused && !workspace.showing_home {
+        if let Some(tab) = workspace.tabs.get_mut(workspace.active_tab) {
+            tab.unseen = false;
+        }
+    }
+}
+
 /// A session without OSC 7501 reports looks busy only while its shell runs a child that is still
 /// printing; a shell at its prompt is idle however recently it redrew.
 fn guess_busy(has_child: bool, bell: bool, idle: Duration, timeout: Duration) -> bool {
@@ -242,6 +294,7 @@ impl StatusTracker {
             if working {
                 if tab.status != SessionStatus::Active {
                     self.working_since.insert(tab.id, Instant::now());
+                    tab.last_turn = None;
                 } else {
                     self.working_since.entry(tab.id).or_insert_with(Instant::now);
                 }
@@ -256,6 +309,13 @@ impl StatusTracker {
                 // A guessed turn ends only after `timeout` of silence; that silence is not work.
                 let worked = since.elapsed().saturating_sub(quiet);
                 let tab_active = active_id == Some(tab.id);
+                record_turn_end(
+                    tab,
+                    worked,
+                    window_focused,
+                    tab_active,
+                    workspace.showing_home,
+                );
                 let (push_inbox, push_toast) = agent_finish_notify(FinishNotify {
                     waiting: true,
                     notify_ok,
@@ -292,6 +352,7 @@ impl StatusTracker {
                     notify::session_status_changed(&tab.session_name, new_status, needs, lang);
                 }
             }
+            clear_turn_markers(tab, new_status);
             if new_status != SessionStatus::Waiting {
                 tab.needs_you = false;
                 tab.blocked_kind = BlockedKind::Other;
@@ -307,6 +368,7 @@ impl StatusTracker {
                 tab.set_status(new_status);
             }
         }
+        clear_active_unseen(workspace, window_focused);
         if let Some(flash) = notify::flash_decision(self.flashing, window_focused, toasted) {
             self.flashing = flash == notify::Flash::Start;
             notify::flash_taskbar(flash);
@@ -343,6 +405,8 @@ fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
     tab.activity = None;
     tab.needs_you = false;
     tab.blocked_kind = BlockedKind::Other;
+    tab.unseen = false;
+    tab.last_turn = None;
     if launcher {
         let label = shell_label(tab.program.as_deref());
         tab.command = None;
@@ -527,5 +591,75 @@ mod tests {
         assert!(!agent_working(None, false, Active), "cargo build in a plain shell");
         assert!(agent_working(Some(true), true, Idle), "OpenCode / Copilot report wins");
         assert!(!agent_working(Some(false), true, Active));
+    }
+
+    fn tab() -> crate::layout::Tab {
+        crate::layout::tests::bare(&[("agent", false)]).tabs.remove(0)
+    }
+
+    #[test]
+    fn turn_end_marks_unseen_only_when_not_visible() {
+        let worked = Duration::from_secs(12);
+        let mut inactive = tab();
+        record_turn_end(&mut inactive, worked, true, false, false);
+        assert!(inactive.unseen);
+        assert_eq!(inactive.last_turn, Some(worked));
+
+        let mut unfocused = tab();
+        record_turn_end(&mut unfocused, worked, false, true, false);
+        assert!(unfocused.unseen, "active tab is unseen while the window is unfocused");
+
+        let mut visible = tab();
+        record_turn_end(&mut visible, worked, true, true, false);
+        assert!(!visible.unseen, "focused active tab is already seen");
+    }
+
+    #[test]
+    fn unseen_clears_when_the_active_tab_is_visible() {
+        let mut workspace = crate::layout::tests::bare(&[("agent", false)]);
+        workspace.tabs[0].unseen = true;
+        clear_active_unseen(&mut workspace, true);
+        assert!(!workspace.tabs[0].unseen);
+    }
+
+    #[test]
+    fn leaving_waiting_clears_unseen_and_idle_clears_last_turn() {
+        let mut tab = tab();
+        tab.set_status(Waiting);
+        tab.unseen = true;
+        tab.last_turn = Some(Duration::from_secs(12));
+        clear_turn_markers(&mut tab, Active);
+        assert!(!tab.unseen);
+        assert_eq!(tab.last_turn, Some(Duration::from_secs(12)));
+        clear_turn_markers(&mut tab, Idle);
+        assert_eq!(tab.last_turn, None);
+    }
+
+    #[test]
+    fn short_turn_does_not_set_unseen_or_duration() {
+        let mut tab = tab();
+        record_turn_end(&mut tab, MIN_TURN - Duration::from_nanos(1), true, false, false);
+        assert!(!tab.unseen);
+        assert_eq!(tab.last_turn, None);
+    }
+
+    #[test]
+    fn late_needs_you_upgrade_preserves_the_waiting_turn_duration() {
+        let mut tab = tab();
+        tab.set_status(Waiting);
+        tab.last_turn = Some(Duration::from_secs(12));
+        record_turn_end(&mut tab, Duration::from_secs(13), false, true, false);
+        assert_eq!(tab.last_turn, Some(Duration::from_secs(12)));
+        assert!(tab.unseen);
+    }
+
+    #[test]
+    fn formats_turn_durations_for_sidebar_and_inbox() {
+        assert_eq!(format_turn_duration(Duration::ZERO), None);
+        assert_eq!(format_turn_duration(Duration::from_millis(999)), None);
+        assert_eq!(format_turn_duration(Duration::from_secs(12)).as_deref(), Some("12s"));
+        assert_eq!(format_turn_duration(Duration::from_secs(240)).as_deref(), Some("4m"));
+        assert_eq!(format_turn_duration(Duration::from_secs(252)).as_deref(), Some("4m 12s"));
+        assert_eq!(format_turn_duration(Duration::from_secs(3900)).as_deref(), Some("1h 05m"));
     }
 }
