@@ -363,6 +363,8 @@ pub struct TerminalSession {
     /// OSC 52 copy waiting for the UI thread (the clipboard only works inside a frame).
     clipboard: Arc<Mutex<Option<String>>>,
     win32_input_mode: Arc<AtomicBool>,
+    /// Win32 key presses sent to this pane, so stray releases stay out of the PTY.
+    pressed_keys: std::collections::HashSet<egui::Key>,
     /// Last cell/button reported for motion, so pixels inside one cell stay quiet.
     last_motion: Option<(u16, u16, u8)>,
     /// Process id of the shell (ConPTY child), root of the tree `procs` walks.
@@ -675,6 +677,7 @@ impl TerminalSession {
             window_size,
             clipboard,
             win32_input_mode,
+            pressed_keys: Default::default(),
             last_motion: None,
             shell_pid,
             child_handle,
@@ -884,6 +887,24 @@ impl TerminalSession {
         } else {
             self.write_now(bytes);
         }
+    }
+
+    /// A win32 key record. Releases keep the selection, scroll position and idle time.
+    pub fn write_key(&mut self, key: egui::Key, pressed: bool, bytes: Vec<u8>) {
+        if !super::bindings::admit_win32_key(&mut self.pressed_keys, key, pressed, &bytes) {
+            return;
+        }
+        if pressed {
+            self.write(bytes);
+        } else if let Some((_, typed)) = self.pending_pastes.back_mut() {
+            typed.extend(bytes);
+        } else {
+            self.notifier.notify(bytes);
+        }
+    }
+
+    pub fn clear_pressed_keys(&mut self) {
+        self.pressed_keys.clear();
     }
 
     fn write_now(&mut self, bytes: Vec<u8>) {

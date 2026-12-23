@@ -120,6 +120,10 @@ pub fn win32_input_bytes(
     } else {
         None
     };
+    // ConPTY reads a VK=0 record as a NUL keypress (PSReadLine draws `^@`).
+    if vk == 0 {
+        return unicode.map_or_else(Vec::new, |ch| win32_text_bytes(ch, modifiers));
+    }
     let mut control_state = 0;
     if modifiers.alt {
         control_state |= 0x0002;
@@ -157,6 +161,38 @@ pub fn win32_text_bytes(unicode: char, modifiers: Modifiers) -> Vec<u8> {
         .iter()
         .flat_map(|unit| win32_sequence(0, 0, *unit, true, control_state))
         .collect()
+}
+
+pub fn is_modifier_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
+
+/// Tracks win32 key presses sent to one pane; a release is sent only after its own press.
+pub fn admit_win32_key(
+    pressed_keys: &mut std::collections::HashSet<Key>,
+    key: Key,
+    pressed: bool,
+    bytes: &[u8],
+) -> bool {
+    if pressed {
+        if bytes.is_empty() {
+            return false;
+        }
+        pressed_keys.insert(key);
+        true
+    } else {
+        pressed_keys.remove(&key) && !bytes.is_empty()
+    }
 }
 
 fn win32_sequence(
@@ -437,5 +473,41 @@ mod tests {
             map_key(Key::Tab, Modifiers::ALT, TermMode::empty(), true),
             KeyAction::None
         ));
+    }
+
+    #[test]
+    fn win32_bare_modifiers_send_nothing_but_unmapped_text_survives() {
+        for (key, modifiers) in [
+            (Key::ControlLeft, Modifiers::CTRL),
+            (Key::ControlRight, Modifiers::CTRL),
+            (Key::AltLeft, Modifiers::ALT),
+            (Key::ShiftLeft, Modifiers::SHIFT),
+            (Key::SuperLeft, Modifiers::NONE),
+        ] {
+            assert!(is_modifier_key(key));
+            for pressed in [true, false] {
+                assert!(
+                    win32_input_bytes(key, Some(key), None, pressed, modifiers).is_empty(),
+                    "{key:?} pressed={pressed}"
+                );
+            }
+        }
+        assert_eq!(
+            win32_input_bytes(Key::F20, None, Some('ñ'), true, Modifiers::NONE),
+            win32_text_bytes('ñ', Modifiers::NONE)
+        );
+    }
+
+    #[test]
+    fn win32_release_is_sent_only_after_its_press() {
+        let mut keys = std::collections::HashSet::new();
+        let a_down = win32_input_bytes(Key::A, None, Some('a'), true, Modifiers::NONE);
+        let a_up = win32_input_bytes(Key::A, None, None, false, Modifiers::NONE);
+        assert!(!admit_win32_key(&mut keys, Key::A, false, &a_up), "orphan release");
+        assert!(admit_win32_key(&mut keys, Key::A, true, &a_down));
+        assert!(admit_win32_key(&mut keys, Key::A, false, &a_up));
+        assert!(!admit_win32_key(&mut keys, Key::A, false, &a_up), "release sent twice");
+        assert!(!admit_win32_key(&mut keys, Key::ControlLeft, true, &[]));
+        assert!(!admit_win32_key(&mut keys, Key::ControlLeft, false, &[]));
     }
 }

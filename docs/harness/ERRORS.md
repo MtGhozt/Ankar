@@ -189,15 +189,18 @@ The key event carried `UnicodeChar = 0` for these presses, so console TUIs saw n
 character. `terminal::bindings::win32_input_bytes` now fills the standard Unicode value on key
 down and keeps key-up at zero. Tests: `win32_input_mode_encodes_escape_tab_and_ctrl_unicode`.
 
-## Ctrl+C leaked after copying; Alt+Tab could reach the PTY
+## Ctrl+C leaked after copying; Alt+Tab could reach the PTY; bare Ctrl/Alt broke input
 
-The terminal view skipped clipboard key events only in win32 mode, and a copy/cut key release
-could still reach that mode. Alt+Tab matched the generic Tab binding, while Windows `WM_SYSCHAR`
-is passed through winit as printable text. The view now gives clipboard events priority in both
-modes, ignores Alt+Tab across focus changes, and forwards Alt text only with a matching character
-key; Ctrl+Alt text remains available for AltGr. Trace raw Alt events with `ANKAR_LOG=trace`.
-Tests: `copy_cut_key_events_are_skipped_in_both_terminal_modes`,
-`alt_tab_key_event_is_recognized_for_suppression`, `altgr_text_pairs_with_its_win32_key_event`.
+The terminal view skipped clipboard key events only in win32 mode. Alt+Tab matched the generic
+Tab binding, while Windows `WM_SYSCHAR` is passed through winit as printable text. Later, bare
+Ctrl cleared the selection and bare Alt typed `@`: ConPTY turns win32-input-mode on in plain
+shells, and unmapped keys (all modifiers) went out as a VK=0 record that `write_now` treated as
+input and PSReadLine read as NUL (`^@`). Now unmapped keys write nothing (or plain text),
+modifiers never pair with text, and `TerminalSession::write_key` sends a release only after its
+own press (cleared on focus loss) without touching selection or scroll.
+Tests: `win32_bare_modifiers_send_nothing_but_unmapped_text_survives`,
+`win32_release_is_sent_only_after_its_press`,
+`bare_ctrl_keeps_selection_and_ctrl_c_copies_without_sending`, `modifier_keys_never_pair_with_text`.
 
 ## New CLI missing from shells opened by an existing Ankar process
 

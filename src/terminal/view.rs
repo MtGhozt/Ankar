@@ -1,6 +1,8 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
 use super::cursor_blink;
-use super::bindings::{ctrl_v_bytes, map_key, win32_input_bytes, win32_text_bytes, KeyAction};
+use super::bindings::{
+    ctrl_v_bytes, is_modifier_key, map_key, win32_input_bytes, win32_text_bytes, KeyAction,
+};
 use super::clipboard_image::ClipboardImage;
 use super::links::{self, LinkAt};
 use super::resize::{grid_size_for_rect, DEBOUNCE};
@@ -937,10 +939,19 @@ fn pair_win32_text(events: &[egui::Event]) -> (Vec<Option<String>>, Vec<bool>) {
     let mut key_text = vec![None; events.len()];
     let mut consumed = vec![false; events.len()];
     for (index, event) in events.iter().enumerate() {
-        let egui::Event::Key { pressed: true, modifiers, .. } = event else {
+        let egui::Event::Key {
+            key,
+            physical_key,
+            pressed: true,
+            modifiers,
+            ..
+        } = event
+        else {
             continue;
         };
-        if (modifiers.ctrl || modifiers.command) && !modifiers.alt {
+        if is_modifier_event(*key, *physical_key)
+            || ((modifiers.ctrl || modifiers.command) && !modifiers.alt)
+        {
             continue;
         }
         for (text_index, following) in events.iter().enumerate().skip(index + 1) {
@@ -958,19 +969,44 @@ fn pair_win32_text(events: &[egui::Event]) -> (Vec<Option<String>>, Vec<bool>) {
     (key_text, consumed)
 }
 
+fn is_modifier_event(key: egui::Key, physical_key: Option<egui::Key>) -> bool {
+    is_modifier_key(key) || physical_key.is_some_and(is_modifier_key)
+}
+
 fn should_skip_copy_cut_key(
     key: egui::Key,
     modifiers: egui::Modifiers,
-    pressed: bool,
     has_copy_event: bool,
     has_cut_event: bool,
-    win32_input_mode: bool,
-    release_pending: bool,
 ) -> bool {
-    (modifiers.command
+    modifiers.command
         && !modifiers.shift
-        && ((key == egui::Key::C && has_copy_event) || (key == egui::Key::X && has_cut_event)))
-        || (win32_input_mode && !pressed && release_pending)
+        && ((key == egui::Key::C && has_copy_event) || (key == egui::Key::X && has_cut_event))
+}
+
+/// Ctrl+`key` as the PTY expects it: one press and its release in win32 mode.
+fn ctrl_key_bytes(key: egui::Key, legacy: u8, win32_input_mode: bool) -> Vec<u8> {
+    if !win32_input_mode {
+        return vec![legacy];
+    }
+    let mut bytes = win32_input_bytes(key, None, None, true, egui::Modifiers::CTRL);
+    bytes.extend(win32_input_bytes(key, None, None, false, egui::Modifiers::CTRL));
+    bytes
+}
+
+fn win32_key_record(
+    key: egui::Key,
+    physical_key: Option<egui::Key>,
+    text: Option<&str>,
+    pressed: bool,
+    modifiers: egui::Modifiers,
+) -> Vec<u8> {
+    let mut chars = text.into_iter().flat_map(str::chars);
+    let mut bytes = win32_input_bytes(key, physical_key, chars.next(), pressed, modifiers);
+    for ch in chars {
+        bytes.extend(win32_text_bytes(ch, modifiers));
+    }
+    bytes
 }
 
 fn is_alt_tab_key(key: egui::Key, modifiers: egui::Modifiers) -> bool {
@@ -982,6 +1018,9 @@ fn alt_text_has_character_key(events: &[egui::Event], text_index: usize) -> bool
         .iter()
         .rev()
         .find_map(|event| match event {
+            egui::Event::Key {
+                key, physical_key, ..
+            } if is_modifier_event(*key, *physical_key) => None,
             egui::Event::Key {
                 key,
                 pressed,
@@ -1009,22 +1048,6 @@ fn text_event_modifiers(
             _ => None,
         })
         .unwrap_or(fallback)
-}
-
-fn copy_cut_release_store(session_id: u64, key: egui::Key) -> egui::Id {
-    egui::Id::new(("terminal_copy_cut_release", session_id, key))
-}
-
-fn alt_tab_release_store(session_id: u64) -> egui::Id {
-    egui::Id::new(("terminal_alt_tab_release", session_id))
-}
-
-fn clear_input_release_flags(ctx: &egui::Context, session_id: u64) {
-    ctx.data_mut(|d| {
-        d.remove::<bool>(alt_tab_release_store(session_id));
-        d.remove::<bool>(copy_cut_release_store(session_id, egui::Key::C));
-        d.remove::<bool>(copy_cut_release_store(session_id, egui::Key::X));
-    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1067,20 +1090,15 @@ fn handle_input(
     }
 
     let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
-    let alt_tab_release_id = alt_tab_release_store(session.id());
     let focus_restored = events
         .iter()
         .any(|event| matches!(event, egui::Event::WindowFocused(true)));
-    if focus_restored && !keyboard_focus {
-        clear_input_release_flags(ui.ctx(), session.id());
-        return;
+    if !keyboard_focus || !ui.input(|i| i.focused) || focus_restored {
+        session.clear_pressed_keys();
     }
     if !keyboard_focus || !ui.input(|i| i.focused) {
         return;
     }
-    let mut alt_tab_release_pending = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(alt_tab_release_id).unwrap_or(false));
     let alt_tab_in_frame = events.iter().any(|event| {
         matches!(
             event,
@@ -1137,7 +1155,6 @@ fn handle_input(
                 }
                 let (text_modifiers, alt_character_key) = text_metadata[event_index];
                 if focus_restored
-                    || alt_tab_release_pending
                     || alt_tab_in_frame
                     || (text_modifiers.alt && !text_modifiers.ctrl && !alt_character_key)
                 {
@@ -1159,60 +1176,16 @@ fn handle_input(
                 }
             }
             egui::Event::Copy => {
-                if win32_input_mode {
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(copy_cut_release_store(session.id(), egui::Key::C), true)
-                    });
-                }
                 let text = session.selected_text();
                 if !text.is_empty() {
                     ui.ctx().copy_text(text);
                     session.clear_selection();
                 } else {
-                    if win32_input_mode {
-                        session.write(win32_input_bytes(
-                            egui::Key::C,
-                            None,
-                            None,
-                            true,
-                            egui::Modifiers::CTRL,
-                        ));
-                        session.write(win32_input_bytes(
-                            egui::Key::C,
-                            None,
-                            None,
-                            false,
-                            egui::Modifiers::CTRL,
-                        ));
-                    } else {
-                        session.write(vec![0x03]);
-                    }
+                    session.write(ctrl_key_bytes(egui::Key::C, 0x03, win32_input_mode));
                 }
             }
             egui::Event::Cut => {
-                if win32_input_mode {
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(copy_cut_release_store(session.id(), egui::Key::X), true)
-                    });
-                }
-                if win32_input_mode {
-                    session.write(win32_input_bytes(
-                        egui::Key::X,
-                        None,
-                        None,
-                        true,
-                        egui::Modifiers::CTRL,
-                    ));
-                    session.write(win32_input_bytes(
-                        egui::Key::X,
-                        None,
-                        None,
-                        false,
-                        egui::Modifiers::CTRL,
-                    ));
-                } else {
-                    session.write(vec![0x18]);
-                }
+                session.write(ctrl_key_bytes(egui::Key::X, 0x18, win32_input_mode));
             }
             egui::Event::Key {
                 key,
@@ -1233,50 +1206,9 @@ fn handle_input(
                 {
                     continue;
                 }
-                let release_id = copy_cut_release_store(session.id(), key);
-                let release_pending = !pressed
-                    && ui
-                        .ctx()
-                        .data(|d| d.get_temp::<bool>(release_id).unwrap_or(false));
-                let skip_copy_cut = should_skip_copy_cut_key(
-                    key,
-                    modifiers,
-                    pressed,
-                    has_copy_event,
-                    has_cut_event,
-                    win32_input_mode,
-                    release_pending,
-                );
-                if win32_input_mode && (key == egui::Key::C || key == egui::Key::X) {
-                    if pressed && skip_copy_cut {
-                        ui.ctx().data_mut(|d| d.insert_temp(release_id, true));
-                    } else if !pressed {
-                        ui.ctx().data_mut(|d| d.remove::<bool>(release_id));
-                    }
-                }
-                if skip_copy_cut {
-                    continue;
-                }
-                if key == egui::Key::Tab && !pressed && focus_restored {
-                    continue;
-                }
-                if is_alt_tab_key(key, modifiers) {
-                    if pressed {
-                        ui.ctx()
-                            .data_mut(|d| d.insert_temp(alt_tab_release_id, true));
-                        alt_tab_release_pending = true;
-                    } else {
-                        ui.ctx().data_mut(|d| d.remove::<bool>(alt_tab_release_id));
-                        alt_tab_release_pending = false;
-                    }
-                    continue;
-                }
-                if key == egui::Key::Tab && pressed && alt_tab_release_pending {
-                    ui.ctx().data_mut(|d| d.remove::<bool>(alt_tab_release_id));
-                    alt_tab_release_pending = false;
-                } else if key == egui::Key::Tab && !pressed && alt_tab_release_pending {
-                    ui.ctx().data_mut(|d| d.remove::<bool>(alt_tab_release_id));
-                    alt_tab_release_pending = false;
+                if should_skip_copy_cut_key(key, modifiers, has_copy_event, has_cut_event)
+                    || is_alt_tab_key(key, modifiers)
+                {
                     continue;
                 }
                 if key == egui::Key::Enter && session.suppress_enter() {
@@ -1293,31 +1225,14 @@ fn handle_input(
                 if chords.is_app_chord(modifiers, key, pressed, dump) {
                     continue;
                 }
-                let action = map_key(key, modifiers, mode, pressed);
-                let clipboard_chord = modifiers.command
-                    && modifiers.shift
-                    && matches!(key, egui::Key::C | egui::Key::V);
-                match action {
-                    KeyAction::Bytes(_) if win32_input_mode => {
-                        if let Some(text) = win32_text[event_index].as_deref() {
-                            for (idx, ch) in text.chars().enumerate() {
-                                if idx == 0 {
-                                    session.write(win32_input_bytes(
-                                        key,
-                                        physical_key,
-                                        Some(ch),
-                                        pressed,
-                                        modifiers,
-                                    ));
-                                } else {
-                                    session.write(win32_text_bytes(ch, modifiers));
-                                }
-                            }
-                        } else {
-                            session.write(win32_input_bytes(
-                                key, physical_key, None, pressed, modifiers,
-                            ));
-                        }
+                match map_key(key, modifiers, mode, pressed) {
+                    KeyAction::Bytes(_) | KeyAction::None if win32_input_mode => {
+                        let text = win32_text[event_index].as_deref();
+                        session.write_key(
+                            physical_key.unwrap_or(key),
+                            pressed,
+                            win32_key_record(key, physical_key, text, pressed, modifiers),
+                        );
                     }
                     KeyAction::Bytes(bytes) => session.write(bytes),
                     KeyAction::Copy => {
@@ -1328,21 +1243,6 @@ fn handle_input(
                     }
                     KeyAction::Paste => {
                         apply_user_paste(ui, session, mode, confirm_multiline);
-                    }
-                    KeyAction::None if win32_input_mode && !clipboard_chord => {
-                        let text = win32_text[event_index].as_deref();
-                        if let Some(ch) = text.and_then(|text| text.chars().next()) {
-                            session.write(win32_input_bytes(
-                                key, physical_key, Some(ch), pressed, modifiers,
-                            ));
-                            for ch in text.unwrap().chars().skip(1) {
-                                session.write(win32_text_bytes(ch, modifiers));
-                            }
-                        } else {
-                            session.write(win32_input_bytes(
-                                key, physical_key, None, pressed, modifiers,
-                            ));
-                        }
                     }
                     KeyAction::None => {}
                 }
@@ -1357,9 +1257,6 @@ fn handle_input(
             }
             _ => {}
         }
-    }
-    if focus_restored {
-        clear_input_release_flags(ui.ctx(), session.id());
     }
 }
 
@@ -2380,6 +2277,7 @@ fn paint_row_underlines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal::bindings::admit_win32_key;
     use crate::ui_theme::{CELL_H, CELL_W};
     use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor, Rgb};
     use crate::terminal::backend::Snapshot;
@@ -2462,44 +2360,69 @@ mod tests {
             command: true,
             ..Default::default()
         };
-        for win32_input_mode in [false, true] {
-            assert!(should_skip_copy_cut_key(
-                egui::Key::C,
-                modifiers,
-                true,
-                true,
-                false,
-                win32_input_mode,
-                false,
-            ));
-            assert!(should_skip_copy_cut_key(
-                egui::Key::X,
-                modifiers,
-                true,
-                false,
-                true,
-                win32_input_mode,
-                false,
-            ));
-        }
-        assert!(should_skip_copy_cut_key(
-            egui::Key::C,
-            egui::Modifiers::NONE,
-            false,
-            false,
-            false,
+        assert!(should_skip_copy_cut_key(egui::Key::C, modifiers, true, false));
+        assert!(should_skip_copy_cut_key(egui::Key::X, modifiers, false, true));
+        assert!(!should_skip_copy_cut_key(egui::Key::C, modifiers, false, false));
+    }
+
+    #[test]
+    fn bare_ctrl_keeps_selection_and_ctrl_c_copies_without_sending() {
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let mut sent = std::collections::HashSet::new();
+        // Bare Ctrl: no bytes, so `write_now` never runs and the selection survives.
+        let ctrl_down = win32_key_record(
+            egui::Key::ControlLeft,
+            Some(egui::Key::ControlLeft),
+            None,
             true,
-            true,
-        ));
-        assert!(!should_skip_copy_cut_key(
-            egui::Key::C,
-            egui::Modifiers::NONE,
-            false,
-            false,
-            false,
-            false,
-            true,
-        ));
+            ctrl,
+        );
+        assert!(ctrl_down.is_empty());
+        assert!(!admit_win32_key(&mut sent, egui::Key::ControlLeft, true, &ctrl_down));
+        // Ctrl+C with a selection: the key press is skipped, the Copy event copies.
+        assert!(should_skip_copy_cut_key(egui::Key::C, ctrl, true, false));
+        let c_up = win32_key_record(egui::Key::C, Some(egui::Key::C), None, false, ctrl);
+        assert!(!admit_win32_key(&mut sent, egui::Key::C, false, &c_up));
+        assert!(!admit_win32_key(&mut sent, egui::Key::ControlLeft, false, &[]));
+    }
+
+    #[test]
+    fn ctrl_c_without_selection_sends_one_press() {
+        assert_eq!(ctrl_key_bytes(egui::Key::C, 0x03, false), vec![0x03]);
+        let text = String::from_utf8(ctrl_key_bytes(egui::Key::C, 0x03, true)).unwrap();
+        assert_eq!(text, "\x1b[67;46;3;1;8;1_\x1b[67;46;0;0;8;1_");
+    }
+
+    #[test]
+    fn win32_key_record_keeps_text_and_release() {
+        let none = egui::Modifiers::NONE;
+        let n = win32_key_record(egui::Key::N, Some(egui::Key::N), Some("ñ"), true, none);
+        assert_eq!(n, b"\x1b[78;49;241;1;0;1_");
+        let a_up = win32_key_record(egui::Key::A, Some(egui::Key::A), None, false, none);
+        assert_eq!(a_up, b"\x1b[65;30;0;0;0;1_");
+    }
+
+    #[test]
+    fn modifier_keys_never_pair_with_text() {
+        let event = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let events = [
+            event(egui::Key::AltLeft, egui::Modifiers::ALT),
+            egui::Event::Text("@".into()),
+        ];
+        let (paired, consumed) = pair_win32_text(&events);
+        assert!(paired[0].is_none());
+        assert!(!consumed[1]);
+        assert!(!alt_text_has_character_key(&events, 1));
     }
 
     #[test]
