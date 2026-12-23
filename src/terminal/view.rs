@@ -184,6 +184,7 @@ impl TerminalView {
 
         // Pointer reporting must work while hovering, even if another widget owns
         // the keyboard. Keys stay gated on this pane being active and focused.
+        session.sync();
         let hover = if hints_open {
             None
         } else {
@@ -1919,7 +1920,7 @@ fn paint_grid(
     ui: &Ui,
     response: &egui::Response,
     painter: &egui::Painter,
-    session: &mut TerminalSession,
+    session: &TerminalSession,
     font_id: &FontId,
     metrics: CellMetrics,
     content_area: Rect,
@@ -1938,7 +1939,7 @@ fn paint_grid(
         .elapsed()
         .as_millis()
         .min(u64::MAX as u128) as u64;
-    let grid = session.sync();
+    let grid = session.snapshot();
     let blink = cursor_blink::cursor_blink_frame(
         cursor_blink,
         grid.cursor_blinking,
@@ -2743,6 +2744,31 @@ mod tests {
             bg: TermColor::Named(NamedColor::Background),
             flags: Flags::empty(),
         }
+    }
+
+    #[test]
+    fn osc8_tooltip_truncates_long_targets_with_an_ellipsis() {
+        let link = HoverLink {
+            row: 0,
+            spans: vec![(0, 0, 1)],
+            kind: HoverKind::Url(format!("https://{}", "x".repeat(300))),
+        };
+        let tip = link_tip(&link);
+        assert_eq!(tip.chars().count(), 256);
+        assert!(tip.ends_with('…'));
+    }
+
+    #[test]
+    fn file_link_tooltip_shows_the_resolved_path_and_line() {
+        let link = HoverLink {
+            row: 0,
+            spans: vec![(0, 0, 1)],
+            kind: HoverKind::File {
+                path: PathBuf::from(r"C:\local\a b.txt"),
+                line: Some(7),
+            },
+        };
+        assert_eq!(link_tip(&link), r"C:\local\a b.txt:7");
     }
 
     #[test]

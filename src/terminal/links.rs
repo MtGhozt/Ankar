@@ -671,6 +671,13 @@ mod tests {
                 line: Some(7),
             })
         );
+        assert_eq!(
+            parse_osc8_target("file:///C:/a%20b.txt:9"),
+            Some(Osc8Target::File {
+                path: PathBuf::from("C:/a b.txt"),
+                line: Some(9),
+            })
+        );
         for uri in [
             "file://server/C:/x",
             "javascript:alert(1)",

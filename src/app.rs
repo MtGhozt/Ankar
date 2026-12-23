@@ -749,6 +749,16 @@ impl AnkarApp {
                 }
                 ctx.request_repaint();
             }
+            PaletteAction::OpenScrollbackViewer => {
+                let lang = self.config.language;
+                if let Some(tab) = self.workspace.active_tab() {
+                    if let Some(session) = tab.sessions.get(&tab.focused_pane) {
+                        let title = format!("{} - {}", t(lang, Msg::ScrollbackTitle), tab.bar_title());
+                        let text = session.scrollback_text();
+                        self.files.open_text_in_pane(ctx, title, text);
+                    }
+                }
+            }
             PaletteAction::RestoreArchived(i) => {
                 if i < self.sidebar.archived.len() {
                     let arch = self.sidebar.archived.remove(i);

@@ -57,9 +57,11 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
   queues later input behind the path. Other formats fall back to `ctrl_v_bytes` in `bindings.rs`.
   OSC 52 writes are capped (`OSC52_MAX`); clipboard reads from the program are refused.
 - Ctrl+Click links & hints: `terminal/links.rs` finds URLs and paths (quoted, `:line[:col]`);
-  `terminal/hints.rs` adds IPv4s and git hashes and labels the visible viewport (`Ctrl+Shift+Space`).
-  `safe.rs` allows only `http(s)` URLs and local disk paths; schemes, UNC, and controls are rejected.
-- `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
+  visible OSC 8 spans are kept separately in `Snapshot`; `terminal/hints.rs` adds IPv4s and git
+  hashes and labels the viewport (`Ctrl+Shift+Space`). OSC 8 targets allow only HTTP(S) and local
+  files through the existing safe-link routes.
+- `sync` copies visible, non-default cells and visible OSC 8 spans into `Snapshot`; hidden tabs
+  drop both.
 - Scrollback search (`terminal/search.rs`) scans the session's grid in place (literal or
   alacritty `RegexSearch`) and keeps match positions only, scrolling with `scroll_display`.
 - Cell metrics: `ui_theme::cell_size_px` = glyph advance x
@@ -111,6 +113,8 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
 - `changes::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
 - Right pane slot (`app::RightPane`): viewer, changes, stats (`stats/`), or settings; the pane
   that opened last closes the others.
+- The viewer can hold a capped, read-only scrollback snapshot in memory; it is never written to a
+  temporary file and is dropped when the pane closes.
 - Startup lists built-in shells only; WSL distros arrive from a thread (`Workspace::poll_profiles`).
 - Overlays: palette, inbox panel, zoom toast, colour check, 1 px window outline.
 - Headless: `layout_guard.rs` panel/galley checks for sidebar (flush column rect, 220/280/340),

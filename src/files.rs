@@ -113,6 +113,7 @@ pub struct FileViewer {
     synced_tab_id: Option<u64>,
     files_panel_visible: bool,
     pub open_file: Option<PathBuf>,
+    document_title: Option<String>,
     content: FileContent,
     /// Bumped on every load so results for a file the user already left are dropped.
     generation: u64,
@@ -218,6 +219,7 @@ impl FileViewer {
         self.load_rx = Some(rx);
         self.content = FileContent::Loading;
         self.open_file = Some(path.clone());
+        self.document_title = None;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let content = match read_file_capped(&path) {
@@ -393,6 +395,31 @@ impl FileViewer {
         self.open_path(ctx, path);
     }
 
+    pub fn open_text_in_pane(&mut self, ctx: &egui::Context, title: String, text: String) {
+        if !self.pane_open {
+            self.pane_ratio = 0.5;
+        }
+        self.pane_open = true;
+        self.just_opened = true;
+        self.cancel_load();
+        self.open_file = None;
+        self.document_title = Some(title);
+        self.highlight_line = None;
+        self.highlight_deadline = 0.0;
+        self.content = FileContent::Loading;
+        self.jump_line = Some(u32::MAX);
+        let generation = self.generation;
+        let (tx, rx) = mpsc::channel();
+        self.load_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let content = FileContent::Ready(plain_scrollback_content(&text));
+            if tx.send(LoadResult { generation, content }).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
     /// The read-only viewer pane: header (path, ⋮ menu, X) over line-numbered, highlighted text.
     pub fn draw_pane(&mut self, ui: &mut Ui, rect: Rect) -> PaneAction {
         self.poll_load();
@@ -401,7 +428,10 @@ impl FileViewer {
                 self.open_path(ui.ctx(), path);
             }
         }
-        let Some(path) = self.open_file.clone() else {
+        let path = self.open_file.clone();
+        let Some(title) = self.document_title.clone().or_else(|| {
+            path.as_ref().map(|path| path.display().to_string())
+        }) else {
             return PaneAction::Close;
         };
         let mut action = PaneAction::None;
@@ -431,7 +461,7 @@ impl FileViewer {
         painter.text(
             egui::pos2(header.left() + 10.0, header.center().y),
             egui::Align2::LEFT_CENTER,
-            ellipsize_start(&path.display().to_string(), ((menu.left() - header.left() - 20.0) / 6.5) as usize),
+            ellipsize_start(&title, ((menu.left() - header.left() - 20.0) / 6.5) as usize),
             FontId::proportional(ui_theme::SIZE_UI),
             ui_theme::TEXT_MUTED,
         );
@@ -455,13 +485,15 @@ impl FileViewer {
             if ui_theme::menu_row(ui, Some(Icon::Square), label, None, ui_theme::TEXT).clicked() {
                 self.maximized = !self.maximized;
             }
-            if ui_theme::menu_row(ui, Some(Icon::Copy), "Copy file path", None, ui_theme::TEXT).clicked() {
-                ui.ctx().copy_text(path.display().to_string());
-            }
-            if ui_theme::menu_row(ui, Some(Icon::Folder), "Reveal in Explorer", None, ui_theme::TEXT)
-                .clicked()
-            {
-                reveal_in_explorer(&path, false);
+            if let Some(path) = path.as_ref() {
+                if ui_theme::menu_row(ui, Some(Icon::Copy), "Copy file path", None, ui_theme::TEXT).clicked() {
+                    ui.ctx().copy_text(path.display().to_string());
+                }
+                if ui_theme::menu_row(ui, Some(Icon::Folder), "Reveal in Explorer", None, ui_theme::TEXT)
+                    .clicked()
+                {
+                    reveal_in_explorer(path, false);
+                }
             }
         });
 
@@ -496,7 +528,7 @@ impl FileViewer {
                 // show_rows pitches by row_h + item_spacing.y. Zero the gap so jump_offset's row_h is the real pitch.
                 child.spacing_mut().item_spacing.y = 0.0;
                 let view_h = child.available_height();
-                let scroll_salt = egui::IdSalt::new(("file_content", &path));
+                let scroll_salt = egui::IdSalt::new(("file_content", &title));
                 let scroll_id = child.make_persistent_id(scroll_salt);
                 let mut scroll_y = egui::scroll_area::State::load(child.ctx(), scroll_id)
                     .map(|s| s.clamped_offset().y)
@@ -584,6 +616,7 @@ impl FileViewer {
         self.maximized = false;
         self.pane_focused = false;
         self.open_file = None;
+        self.document_title = None;
         self.jump_line = None;
         self.highlight_line = None;
         self.highlight_deadline = 0.0;
@@ -1021,11 +1054,60 @@ fn highlight_lines(path: &Path, text: &str, truncated: bool) -> HighlightedText 
         lines.push(Arc::new(job));
     }
     if truncated {
-        let mut job = LayoutJob::default();
-        job.append("… truncated …", 0.0, format(ui_theme::TEXT_MUTED));
-        lines.push(Arc::new(job));
+        lines.push(Arc::new(truncation_line()));
     }
     HighlightedText { lines, max_cols }
+}
+
+fn cap_scrollback_text(text: &str) -> (String, bool) {
+    let mut truncated = text.len() > MAX_FILE_BYTES as usize;
+    let mut start = text.len().saturating_sub(MAX_FILE_BYTES as usize);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let tail = &text[start..];
+    let lines: Vec<_> = tail.lines().collect();
+    let first = lines.len().saturating_sub(MAX_FILE_LINES);
+    truncated |= first > 0;
+    (lines[first..].join("\n"), truncated)
+}
+
+fn plain_scrollback_content(text: &str) -> HighlightedText {
+    let (tail, truncated) = cap_scrollback_text(text);
+    let font = FontId::monospace(CONTENT_FONT_SIZE);
+    let format = TextFormat {
+        font_id: font,
+        color: ui_theme::TEXT,
+        ..Default::default()
+    };
+    let mut lines = Vec::new();
+    let mut max_cols = 0;
+    for line in tail.lines() {
+        let mut job = LayoutJob::default();
+        job.append(if line.is_empty() { " " } else { line }, 0.0, format.clone());
+        max_cols = max_cols.max(line.chars().count());
+        lines.push(Arc::new(job));
+    }
+    if truncated {
+        let marker = truncation_line();
+        max_cols = max_cols.max(marker.text.chars().count());
+        lines.insert(0, Arc::new(marker));
+    }
+    HighlightedText { lines, max_cols }
+}
+
+fn truncation_line() -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(
+        "… truncated …",
+        0.0,
+        TextFormat {
+            font_id: FontId::monospace(CONTENT_FONT_SIZE),
+            color: ui_theme::TEXT_MUTED,
+            ..Default::default()
+        },
+    );
+    job
 }
 
 fn syn_color(style: SynStyle) -> Color32 {
@@ -1044,6 +1126,57 @@ fn jump_offset(row: usize, row_h: f32, view_h: f32, total_rows: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrollback_caps_to_newest_lines_with_the_truncation_marker_first() {
+        let source = (0..MAX_FILE_LINES + 2)
+            .map(|line| format!("line{line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = plain_scrollback_content(&source);
+        assert_eq!(text.lines.len(), MAX_FILE_LINES + 1);
+        assert_eq!(text.lines[0].text, "… truncated …");
+        assert_eq!(text.lines[1].text, "line2");
+        assert_eq!(text.lines.last().unwrap().text, "line5001");
+    }
+
+    #[test]
+    fn scrollback_byte_limit_keeps_the_newest_text() {
+        let source = format!("old\n{}\nnew", "x".repeat(MAX_FILE_BYTES as usize));
+        let (tail, truncated) = cap_scrollback_text(&source);
+        assert!(truncated);
+        assert!(tail.len() <= MAX_FILE_BYTES as usize);
+        assert!(tail.ends_with("new"));
+    }
+
+    #[test]
+    fn closing_scrollback_viewer_drops_its_in_memory_content() {
+        let mut viewer = FileViewer::default();
+        viewer.open_text_in_pane(
+            &egui::Context::default(),
+            "Scrollback - Terminal".into(),
+            "secret output".into(),
+        );
+        assert!(viewer.open_file.is_none());
+        assert_eq!(viewer.document_title.as_deref(), Some("Scrollback - Terminal"));
+        viewer.close_pane();
+        assert!(matches!(viewer.content, FileContent::Empty));
+        assert!(viewer.document_title.is_none());
+    }
+
+    #[test]
+    fn opening_a_file_replaces_the_scrollback_document() {
+        let mut viewer = FileViewer::default();
+        viewer.open_text_in_pane(
+            &egui::Context::default(),
+            "Scrollback - Terminal".into(),
+            "snapshot".into(),
+        );
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        viewer.open_in_pane(&egui::Context::default(), path.clone(), None);
+        assert_eq!(viewer.open_file.as_ref(), Some(&path));
+        assert!(viewer.document_title.is_none());
+    }
 
     #[test]
     fn the_viewer_takes_the_right_half_and_can_fill_the_area() {

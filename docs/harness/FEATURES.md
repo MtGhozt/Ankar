@@ -28,11 +28,11 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   off) toggles, count, Enter / Shift+Enter.
 - Hint mode (Ctrl+Shift+Space, palette): high-contrast labels for visible URLs, paths
   (`path:line[:col]`, quoted paths with spaces), git hashes and IPv4s; skips numeric tokens and
-  ambiguous relative word pairs; label copies, Shift+label opens (missing file copies).
+  ambiguous relative word pairs; OSC 8 links use their URI; label copies, Shift+label opens.
 - Ctrl held: `http(s)` URLs and existing local paths (with `:line[:col]`, quoted paths with
-  spaces) are links with a tooltip. Ctrl+Click opens URLs in the browser and files in the
-  viewer. Deceptive hosts (punycode, non-ASCII, IP, `user@`) ask once; other schemes, UNC paths
-  and control characters are rejected.
+  spaces) are links with a tooltip. OSC 8 HTTP(S) and local file links use their real target;
+  Ctrl+Click opens URLs in the browser and files in the viewer. Deceptive hosts (punycode,
+  non-ASCII, IP, `user@`) ask once; other schemes, UNC paths and control characters are rejected.
 - Zoom: Ctrl+= / - / 0 and Ctrl+wheel, 8..32 px, toast, saved to `font_size`.
 - Resize: grid and PTY together, 80 ms debounce on shrink, grow applies at once; minimized or
   tiny frames never resize; DPI change applies at once.
@@ -97,6 +97,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Takes keyboard focus on click; Esc closes; arrows / Page keys scroll.
 - Reads and syntect off the UI thread; 256 KB / 5000 lines cap; `file:line` lands a third down
   with a fading highlight. Syntax set dropped after colouring.
+- Ctrl+K can open the focused pane's scrollback as a read-only, plain-text snapshot held only in
+  viewer memory; newest 256 KB / 5000 lines are kept, and closing frees the snapshot.
 
 ## Shell footer
 
@@ -125,8 +127,9 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   Windows, 25 rebindable chords (`[shortcuts]`, rebound chords never reach the PTY), Reset all
   keeps pins/archive/launchers. English / Español. Checklist in `docs/settings.md`.
 - Command palette (Ctrl+Shift+K; Ctrl+K too): tabs, profiles, launchers, actions (including
-  "Jump to next waiting agent"), archived, "Open log folder", "Debug: check colors". Chords are
-  consumed before the PTY. Ctrl+Shift+U also jumps to the next agent that needs you.
+  "Jump to next waiting agent", "Open scrollback in viewer"), archived, "Open log folder",
+  "Debug: check colors". Chords are consumed before the PTY. Ctrl+Shift+U also jumps to the next
+  agent that needs you.
 - Stats (Ctrl+Shift+I): read-only local usage in the right pane. Range Today/7/30/90/All,
   KPIs, tokens by day, 7×24 heatmap, MODELS, BY AGENT (click filters the page), loading
   placeholders, 1/2/4 columns by width. Ankar agent time counts launcher tabs only.

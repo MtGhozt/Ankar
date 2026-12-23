@@ -77,6 +77,59 @@ pub(crate) fn term_last_text_lines<T: EventListener>(term: &Term<T>, max: usize)
     lines
 }
 
+fn scrollback_text_from_term<T: EventListener>(term: &Term<T>) -> String {
+    let grid = term.grid();
+    let columns = grid.columns();
+    if columns == 0 {
+        return String::new();
+    }
+    let alt_screen = term.mode().contains(TermMode::ALT_SCREEN);
+    let top = if alt_screen {
+        0
+    } else {
+        -(grid.total_lines().saturating_sub(grid.screen_lines()) as i32)
+    };
+    let mut text = String::new();
+    let mut logical = String::new();
+    let mut has_line = false;
+    let mut last_nonempty_end = 0;
+    for row_idx in top..grid.screen_lines() as i32 {
+        let row = &grid[Line(row_idx)];
+        for col in 0..columns {
+            let cell = &row[Column(col)];
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                logical.push(cell.c);
+            }
+        }
+        if !row[Column(columns - 1)].flags.contains(Flags::WRAPLINE) {
+            append_scrollback_line(&mut text, &mut logical, &mut has_line, &mut last_nonempty_end);
+        }
+    }
+    if !logical.is_empty() {
+        append_scrollback_line(&mut text, &mut logical, &mut has_line, &mut last_nonempty_end);
+    }
+    text.truncate(last_nonempty_end);
+    text
+}
+
+fn append_scrollback_line(
+    text: &mut String,
+    line: &mut String,
+    has_line: &mut bool,
+    last_nonempty_end: &mut usize,
+) {
+    line.truncate(line.trim_end_matches(' ').len());
+    if *has_line {
+        text.push('\n');
+    }
+    text.push_str(line);
+    *has_line = true;
+    if !line.is_empty() {
+        *last_nonempty_end = text.len();
+    }
+    line.clear();
+}
+
 pub(crate) fn child_exit_log_message(
     id: u64,
     title: &str,
@@ -1171,6 +1224,10 @@ impl TerminalSession {
         term.selection_to_string().unwrap_or_default()
     }
 
+    pub fn scrollback_text(&self) -> String {
+        scrollback_text_from_term(&self.term.lock())
+    }
+
     /// One viewport row, one char per column. Wide-char spacers are spaces so a column is a char index.
     pub(crate) fn viewport_row(&self, row: u16) -> String {
         if self.size.num_lines == 0 || row >= self.size.num_lines {
@@ -1887,6 +1944,40 @@ mod tests {
                 Osc8Span { row: 1, start_col: 2, end_col: 3, group: 2, id: "one".into(), uri: "https://b".into() },
             ]
         );
+    }
+
+    #[test]
+    fn scrollback_export_joins_wrapped_rows_and_preserves_leading_indentation() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(20, CursorShape::Block, true),
+            &TermSize::new(8, 5),
+            EventProxy(tx),
+        );
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"   lead  \r\n\r\nabcdefghij\r\n  tail   \r\n");
+        assert_eq!(
+            scrollback_text_from_term(&term),
+            "   lead\n\nabcdefghij\n  tail"
+        );
+    }
+
+    #[test]
+    fn scrollback_export_uses_only_visible_alt_screen_rows() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(20, CursorShape::Block, true),
+            &TermSize::new(8, 3),
+            EventProxy(tx),
+        );
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"primary-1\r\nprimary-2\r\nprimary-3\r\n\x1b[?1049h\x1b[HALT");
+        assert!(term.mode().contains(TermMode::ALT_SCREEN));
+        assert_eq!(scrollback_text_from_term(&term), "ALT");
     }
 
     #[test]

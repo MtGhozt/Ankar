@@ -21,6 +21,7 @@ pub enum PaletteAction {
     TogglePaneZoom,
     JumpWaitingAgent,
     HintMode,
+    OpenScrollbackViewer,
 }
 
 struct PaletteItem {
@@ -256,6 +257,12 @@ fn build_groups(
             action: PaletteAction::HintMode,
         },
         PaletteItem {
+            label: t(lang, Key::OpenScrollbackViewer).into(),
+            icon: None,
+            shortcut: String::new(),
+            action: PaletteAction::OpenScrollbackViewer,
+        },
+        PaletteItem {
             label: t(lang, Key::ToggleSidebar).into(),
             icon: Some(Icon::PanelLeft),
             shortcut: "Ctrl+Shift+B".into(),
@@ -435,5 +442,22 @@ mod tests {
             .unwrap();
         assert_eq!(hint.label, "Hint mode");
         assert_eq!(hint.shortcut, "Ctrl+Shift+Space");
+    }
+
+    #[test]
+    fn actions_include_open_scrollback_in_english_and_spanish() {
+        let workspace = crate::layout::tests::bare(&[("terminal", false)]);
+        for (lang, label) in [
+            (Language::En, "Open scrollback in viewer"),
+            (Language::Es, "Abrir historial en el visor"),
+        ] {
+            let groups = build_groups(&workspace, &Config::default(), &[], "", lang);
+            let action = groups
+                .iter()
+                .flat_map(|group| &group.items)
+                .find(|item| matches!(item.action, PaletteAction::OpenScrollbackViewer))
+                .unwrap();
+            assert_eq!(action.label, label);
+        }
     }
 }

@@ -29,6 +29,8 @@ As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
   `update::version_is_newer`, `update::parse_latest`, `update::check_is_due`,
   `update::sums_line_hash`, `update::parse_download_url`, `update::hash_matches`,
   `search::find_matches/wrap_step`).
+- Backend tests feed ANSI/OSC bytes through alacritty `Term` for hyperlink spans and scrollback;
+  viewer tests cover in-memory tail limits, and palette tests verify EN/ES action labels.
 - Panels that are hard to click headlessly (changes pane, inbox): render a few frames with
   `run_ui` and fake state so egui's debug asserts (id clashes, layout) still run.
 - Chrome layout (`layout_guard.rs`): one headless frame per sidebar width (**220 / 280 / 340**) and
