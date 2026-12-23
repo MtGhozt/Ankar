@@ -3,6 +3,7 @@ mod cursor_blink;
 mod bindings;
 mod box_drawing;
 pub(crate) mod clipboard_image;
+pub(crate) mod hints;
 mod links;
 mod osc;
 mod resize;

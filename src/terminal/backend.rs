@@ -1107,6 +1107,37 @@ impl TerminalSession {
         out
     }
 
+    /// Visible viewport rows as `(text, wrapped)`, never scrollback.
+    /// `text` has one char per column (wide-char spacers as spaces).
+    #[allow(dead_code)]
+    pub(crate) fn viewport_rows(&self) -> Vec<(String, bool)> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let lines = grid.screen_lines();
+        let cols = grid.columns();
+        if lines == 0 || cols == 0 {
+            return Vec::new();
+        }
+        let offset = grid.display_offset();
+        let mut rows = Vec::with_capacity(lines);
+        for row in 0..lines {
+            let point = viewport_to_point(offset, Point::new(row, Column(0)));
+            let line = &grid[point.line];
+            let mut text = String::with_capacity(cols);
+            for col in 0..cols {
+                let cell = &line[Column(col)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    text.push(' ');
+                } else {
+                    text.push(cell.c);
+                }
+            }
+            let wrapped = line[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            rows.push((text, wrapped));
+        }
+        rows
+    }
+
     /// Cell under local pixel coords (0-based). Used for mouse reporting.
     pub fn cell_at(&self, x: f32, y: f32) -> (u16, u16) {
         let col = ((x / self.size.cell_width).floor() as i32)
