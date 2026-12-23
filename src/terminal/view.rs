@@ -1663,16 +1663,16 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
         paint_search_icon(&painter, icon.center(), ui_theme::Icon::Search, ui_theme::TEXT_MUTED);
     }
     if let Some(counter) = layout.counter {
-        search_counter(ui, counter, &search.counter(lang));
+        search_counter(&painter, counter, &search.counter(lang));
     }
-    if search_button(ui, layout.close, "close", false)
+    if search_button(ui, &painter, layout.close, "close", false)
         .on_hover_text(t(lang, Key::Close))
         .clicked()
     {
         cmd = SearchCmd::Close;
     }
     paint_search_icon(&painter, layout.close.center(), ui_theme::Icon::X, ui_theme::TEXT_MUTED);
-    if search_button(ui, layout.next, "next", false)
+    if search_button(ui, &painter, layout.next, "next", false)
         .on_hover_text(t(lang, Key::NextMatch))
         .clicked()
     {
@@ -1680,7 +1680,7 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
         refocus = true;
     }
     paint_search_chevron(&painter, layout.next.center(), false);
-    if search_button(ui, layout.previous, "previous", false)
+    if search_button(ui, &painter, layout.previous, "previous", false)
         .on_hover_text(t(lang, Key::PrevMatch))
         .clicked()
     {
@@ -1693,7 +1693,7 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
             Pos2::new(layout.divider.center().x, layout.divider.center().y + 6.0)],
         Stroke::new(1.0, ui_theme::CHIP_BORDER),
     );
-    if search_button(ui, layout.regex, "regex", search.use_regex())
+    if search_button(ui, &painter, layout.regex, "regex", search.use_regex())
         .on_hover_text(t(lang, Key::UseRegex))
         .clicked()
     {
@@ -1707,7 +1707,7 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
         FontId::new(11.0, egui::FontFamily::Proportional),
         if search.use_regex() { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
     );
-    if search_button(ui, layout.case, "case", search.case_sensitive())
+    if search_button(ui, &painter, layout.case, "case", search.case_sensitive())
         .on_hover_text(t(lang, Key::MatchCase))
         .clicked()
     {
@@ -1776,14 +1776,23 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
     cmd
 }
 
-fn search_button(ui: &Ui, rect: Rect, id: &str, on: bool) -> egui::Response {
+fn search_button(
+    ui: &Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    id: &str,
+    on: bool,
+) -> egui::Response {
     let resp = ui.interact(rect, ui.make_persistent_id(("ankar_term_search_button", id)), Sense::click());
     if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), Color32::from_rgb(0x18, 0x18, 0x18));
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(ui_theme::RADIUS_ROW),
+            Color32::from_rgb(0x18, 0x18, 0x18),
+        );
     }
     if on {
-        ui.painter().rect_stroke(
+        painter.rect_stroke(
             rect,
             CornerRadius::same(ui_theme::RADIUS_ROW),
             Stroke::new(1.0, ui_theme::CHIP_BORDER),
@@ -1821,11 +1830,14 @@ fn paint_search_chevron(painter: &egui::Painter, center: Pos2, up: bool) {
     painter.line_segment([points[1], points[2]], Stroke::new(1.5, ui_theme::TEXT_MUTED));
 }
 
-fn search_counter(ui: &Ui, rect: Rect, text: &str) {
+fn search_counter(painter: &egui::Painter, rect: Rect, text: &str) {
     let font = FontId::new(11.0, egui::FontFamily::Proportional);
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ui_theme::TEXT_MUTED);
-    let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, ui_theme::TEXT_MUTED);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, ui_theme::TEXT_MUTED);
+    let pos = egui::pos2(
+        rect.center().x - galley.size().x / 2.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    painter.galley(pos, galley, ui_theme::TEXT_MUTED);
 }
 
 fn paint_search_hits(
