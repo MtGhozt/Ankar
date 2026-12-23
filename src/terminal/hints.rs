@@ -141,7 +141,9 @@ fn extract_paths(line: &str, chars: &[char]) -> Vec<Candidate> {
                 col = u.end.max(col + 1);
             }
             Some(LinkAt::File { start, end, file })
-                if safe::local_file_allowed(&file.path) && end > start =>
+                if safe::local_file_allowed(&file.path)
+                    && !hint_path_needs_explicit_context(&file.path, file.line)
+                    && end > start =>
             {
                 out.push(Candidate {
                     start,
@@ -156,6 +158,21 @@ fn extract_paths(line: &str, chars: &[char]) -> Vec<Candidate> {
         }
     }
     out
+}
+
+fn hint_path_needs_explicit_context(path: &str, line: Option<u32>) -> bool {
+    if line.is_some()
+        || Path::new(path).is_absolute()
+        || path.starts_with('/')
+        || path.starts_with("./")
+        || path.starts_with("../")
+        || path.starts_with("~/")
+        || path.as_bytes().get(1) == Some(&b':')
+    {
+        return false;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    !name.rsplit_once('.').is_some_and(|(_, ext)| !ext.is_empty())
 }
 
 fn next_token_probe(chars: &[char], col: usize) -> usize {
@@ -635,6 +652,45 @@ mod tests {
             HintKind::File { path: r"C:\My Project\notes file.md".into(), line: Some(7) }
         );
         assert_eq!(hits[1].text, r"C:\My Project\notes file.md:7");
+    }
+
+    #[test]
+    fn paths_without_extensions_are_skipped_but_explicit_paths_and_other_targets_remain() {
+        let hits = find_hints(&[
+            (
+                "4.1 2.9s 16.6 v4.1 tok/s core/date file.rs a.7z 2024.md src/Makefile",
+                false,
+            ),
+            (
+                "docs/Makefile:12 ./Makefile ../Makefile ~/Makefile C:\\Makefile /etc/Makefile",
+                false,
+            ),
+            (
+                "IPv4 192.168.1.1 commit 4b6d216 https://example.com src/app.rs:42",
+                false,
+            ),
+        ]);
+        let texts: Vec<_> = hits.iter().map(|hit| hit.text.as_str()).collect();
+        for ignored in ["4.1", "2.9s", "16.6", "v4.1", "tok/s", "core/date", "src/Makefile"] {
+            assert!(!texts.contains(&ignored), "{ignored} was treated as a hint");
+        }
+        for retained in [
+            "file.rs",
+            "a.7z",
+            "2024.md",
+            "docs/Makefile:12",
+            "./Makefile",
+            "../Makefile",
+            "~/Makefile",
+            "C:\\Makefile",
+            "/etc/Makefile",
+            "192.168.1.1",
+            "4b6d216",
+            "https://example.com",
+            "src/app.rs:42",
+        ] {
+            assert!(texts.contains(&retained), "{retained} was not hinted: {texts:?}");
+        }
     }
 
     #[test]

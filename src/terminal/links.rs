@@ -288,6 +288,11 @@ fn looks_like_bare_file(path: &str) -> bool {
     if ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return false;
     }
+    if ext.bytes().all(|b| b.is_ascii_digit())
+        || stem.bytes().all(|b| b.is_ascii_digit()) && ext.as_bytes()[0].is_ascii_digit()
+    {
+        return false;
+    }
     if stem.is_empty() {
         return path.len() > 1;
     }
@@ -477,6 +482,18 @@ mod tests {
         );
         assert!(parse_file_token("v1.2.3:4").is_none());
         assert!(parse_file_token("not_a_path").is_none());
+    }
+
+    #[test]
+    fn numeric_extensions_are_not_bare_file_links() {
+        for token in ["4.1", "v4.1", "16.6", "2.9s"] {
+            assert_eq!(parse_file_token(token), None, "{token}");
+            assert_eq!(link_at(token, 0), None, "{token}");
+        }
+        for token in ["file.rs", "a.7z", "2024.md"] {
+            assert!(parse_file_token(token).is_some(), "{token}");
+            assert!(matches!(link_at(token, 0), Some(LinkAt::File { .. })), "{token}");
+        }
     }
 
     #[test]
