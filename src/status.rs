@@ -337,13 +337,14 @@ impl StatusTracker {
                             lang,
                         )
                         .expect("needs-you waiting state has localized text");
-                        inbox.push(kind, tab.id, &tab.session_name, body);
+                        inbox.push_turn(kind, tab.id, &tab.session_name, body, tab.last_turn);
                     } else {
-                        inbox.push(
+                        inbox.push_turn(
                             kind,
                             tab.id,
                             &tab.session_name,
                             i18n::fill(lang, Key::FinishedWorking, "{name}", &tab.session_name),
+                            tab.last_turn,
                         );
                     }
                 }

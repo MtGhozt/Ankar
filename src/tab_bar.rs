@@ -322,6 +322,8 @@ pub(crate) fn draw_tab_bar(
             };
             let muted_title = if selected {
                 ui_theme::TAB_ACTIVE_FG
+            } else if tab.unseen {
+                ui_theme::TEXT
             } else {
                 ui_theme::TEXT_MUTED
             };
@@ -353,6 +355,7 @@ pub(crate) fn draw_tab_bar(
                     16.0,
                     tab.status,
                     tab.needs_you_now(),
+                    tab.unseen,
                 );
                 let title_x = rect.left() + TAB_PAD_X + 16.0 + 4.0;
                 let edit_rect = egui::Rect::from_min_max(
@@ -392,6 +395,7 @@ pub(crate) fn draw_tab_bar(
                     16.0,
                     tab.status,
                     tab.needs_you_now(),
+                    tab.unseen,
                 );
                 let title_x = icon_center_x + 8.0 + 4.0;
                 let title_color_use = if selected { title_color } else { muted_title };
@@ -723,6 +727,7 @@ fn paint_tab_icon(
     size: f32,
     status: SessionStatus,
     needs_you: bool,
+    unseen: bool,
 ) {
     if let Some(tex) = logo {
         let img = egui::Rect::from_center_size(center, Vec2::splat(size));
@@ -755,7 +760,8 @@ fn paint_tab_icon(
                 .circle_filled(badge, 3.0, ui_theme::STATUS_DOT_OK);
         }
         SessionStatus::Waiting => {
-            ui.painter().circle_filled(badge, 3.0, waiting_badge_color(needs_you));
+            ui.painter()
+                .circle_filled(badge, 3.0, waiting_badge_color(needs_you, unseen));
         }
         SessionStatus::Active => {
             let time = ui.input(|i| i.time) as f32;
@@ -779,8 +785,14 @@ fn paint_tab_icon(
     }
 }
 
-fn waiting_badge_color(needs_you: bool) -> Color32 {
-    if needs_you { ui_theme::WAITING } else { ui_theme::TEXT_MUTED }
+fn waiting_badge_color(needs_you: bool, unseen: bool) -> Color32 {
+    if needs_you {
+        ui_theme::WAITING
+    } else if unseen {
+        ui_theme::TEXT
+    } else {
+        ui_theme::TEXT_MUTED
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1214,8 +1226,10 @@ mod tests {
 
     #[test]
     fn waiting_tab_badge_is_red_only_when_it_needs_you() {
-        assert_eq!(waiting_badge_color(true), ui_theme::WAITING);
-        assert_eq!(waiting_badge_color(false), ui_theme::TEXT_MUTED);
+        assert_eq!(waiting_badge_color(true, false), ui_theme::WAITING);
+        assert_eq!(waiting_badge_color(true, true), ui_theme::WAITING);
+        assert_eq!(waiting_badge_color(false, false), ui_theme::TEXT_MUTED);
+        assert_eq!(waiting_badge_color(false, true), ui_theme::TEXT);
     }
 
     #[test]

@@ -598,7 +598,13 @@ pub(super) fn draw_session_row(
     let age_d = now.saturating_duration_since(tab.status_changed_at);
     sidebar.min_age = Some(sidebar.min_age.map_or(age_d, |m| m.min(age_d)));
     let sub = row_subtitle(tab, config.language, now);
-    let age = relative_time(now.saturating_duration_since(tab.status_changed_at));
+    let age = if tab.status == SessionStatus::Waiting {
+        tab.last_turn
+            .and_then(crate::status::format_turn_duration)
+            .unwrap_or_else(|| relative_time(now.saturating_duration_since(tab.status_changed_at)))
+    } else {
+        relative_time(now.saturating_duration_since(tab.status_changed_at))
+    };
 
     let full = ui.available_rect_before_wrap();
     // Stable id: auto ids shift when a row above adds a hover widget, so the
@@ -701,7 +707,7 @@ pub(super) fn draw_session_row(
                 );
             }
         }
-        let title_color = if selected {
+        let title_color = if selected || tab.unseen {
             ui_theme::TEXT
         } else {
             ui_theme::TEXT_MUTED
@@ -709,7 +715,13 @@ pub(super) fn draw_session_row(
 
         if tree_row {
             if !row_hovered && config.show_status_glyphs {
-                paint_status_change(ui, status_center, tab.status_change(now), tab.needs_you_now());
+                paint_status_change(
+                    ui,
+                    status_center,
+                    tab.status_change(now),
+                    tab.needs_you_now(),
+                    tab.unseen,
+                );
             }
         } else if let Some(tex) = logo_tex.as_ref() {
             painter.image(
@@ -728,7 +740,13 @@ pub(super) fn draw_session_row(
             );
         }
         if !tree_row && !row_hovered && config.show_status_glyphs {
-            paint_status_change(ui, l.status_center, tab.status_change(now), tab.needs_you_now());
+            paint_status_change(
+                ui,
+                l.status_center,
+                tab.status_change(now),
+                tab.needs_you_now(),
+                tab.unseen,
+            );
         }
 
         if sidebar.rename_idx != Some(idx) {

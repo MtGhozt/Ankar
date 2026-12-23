@@ -59,6 +59,7 @@ pub struct Item {
     pub tab_id: u64,
     pub tab_name: String,
     pub text: String,
+    pub turn: Option<Duration>,
     /// When it was pushed (for relative age).
     pub at: Instant,
     pub read: bool,
@@ -74,11 +75,23 @@ pub struct Inbox {
 
 impl Inbox {
     pub fn push(&mut self, kind: Kind, tab_id: u64, tab_name: &str, text: String) {
+        self.push_turn(kind, tab_id, tab_name, text, None);
+    }
+
+    pub fn push_turn(
+        &mut self,
+        kind: Kind,
+        tab_id: u64,
+        tab_name: &str,
+        text: String,
+        turn: Option<Duration>,
+    ) {
         self.items.push_front(Item {
             kind,
             tab_id,
             tab_name: tab_name.to_owned(),
             text,
+            turn,
             at: Instant::now(),
             read: false,
         });
@@ -196,7 +209,9 @@ fn row(ui: &mut egui::Ui, item: &Item, lang: Language, now: Instant) -> egui::Re
     let font_body = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
     let state_galley = ui.fonts_mut(|f| f.layout_no_wrap(state.to_owned(), font_sm.clone(), ui_theme::TEXT_MUTED));
     let msg_galley = ui.fonts_mut(|f| f.layout_no_wrap(item.text.clone(), font_body, ui_theme::TEXT));
-    let name_galley = ui.fonts_mut(|f| f.layout_no_wrap(item.tab_name.clone(), font_sm.clone(), ui_theme::TEXT_FAINT));
+    let name_galley = ui.fonts_mut(|f| {
+        f.layout_no_wrap(turn_line_text(item), font_sm.clone(), ui_theme::TEXT_FAINT)
+    });
     let age_galley = ui.fonts_mut(|f| f.layout_no_wrap(age, font_sm, ui_theme::TEXT_FAINT));
     let state_h = state_galley.size().y;
     let msg_h = msg_galley.size().y;
@@ -226,6 +241,13 @@ fn row(ui: &mut egui::Ui, item: &Item, lang: Language, now: Instant) -> egui::Re
     resp.on_hover_text("Go to tab")
 }
 
+fn turn_line_text(item: &Item) -> String {
+    match item.turn.and_then(crate::status::format_turn_duration) {
+        Some(turn) => format!("{} · {turn}", item.tab_name),
+        None => item.tab_name.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +261,24 @@ mod tests {
         assert_eq!(kind_color(Kind::NeedsYou), ui_theme::NEEDS);
         assert_eq!(kind_color(Kind::Done), ui_theme::TEXT_MUTED);
         assert_eq!(kind_color(Kind::Error), ui_theme::TEXT_MUTED);
+    }
+
+    #[test]
+    fn inbox_tab_line_includes_a_turn_duration_when_available() {
+        let item = |turn| Item {
+            kind: Kind::Done,
+            tab_id: 1,
+            tab_name: "agent".into(),
+            text: "done".into(),
+            at: Instant::now(),
+            read: false,
+            turn,
+        };
+        assert_eq!(turn_line_text(&item(None)), "agent");
+        assert_eq!(
+            turn_line_text(&item(Some(Duration::from_secs(252)))),
+            "agent · 4m 12s"
+        );
     }
 
     #[test]

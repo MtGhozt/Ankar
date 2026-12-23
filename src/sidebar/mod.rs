@@ -1666,7 +1666,13 @@ fn row_subtitle(tab: &crate::layout::Tab, lang: crate::i18n::Language, now: Inst
             }
         }
     });
-    format!("{age} · {detail}")
+    let duration = (tab.status == SessionStatus::Waiting)
+        .then(|| tab.last_turn.and_then(crate::status::format_turn_duration))
+        .flatten();
+    match duration {
+        Some(duration) => format!("{age} · {detail} · {duration}"),
+        None => format!("{age} · {detail}"),
+    }
 }
 
 fn activity_line(tab: &crate::layout::Tab) -> Option<&str> {
@@ -1698,8 +1704,8 @@ fn relative_time(d: Duration) -> String {
 
 fn paint_filter_mark(ui: &Ui, center: egui::Pos2, kind: SessionFilter, waiting_needs_you: bool) {
     match kind {
-        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting, waiting_needs_you),
-        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active, false),
+        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting, waiting_needs_you, false),
+        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active, false, false),
         SessionFilter::All | SessionFilter::Idle => {}
     }
 }
@@ -1718,16 +1724,28 @@ fn paint_plus(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     );
 }
 
-fn waiting_dot_color(needs_you: bool) -> Color32 {
-    if needs_you { ui_theme::FILTER_WAITING_DOT } else { ui_theme::TEXT_MUTED }
+fn waiting_dot_color(needs_you: bool, unseen: bool) -> Color32 {
+    if needs_you {
+        ui_theme::FILTER_WAITING_DOT
+    } else if unseen {
+        ui_theme::TEXT
+    } else {
+        ui_theme::TEXT_MUTED
+    }
 }
 
-fn paint_session_status(ui: &Ui, center: egui::Pos2, status: SessionStatus, needs_you: bool) {
+fn paint_session_status(
+    ui: &Ui,
+    center: egui::Pos2,
+    status: SessionStatus,
+    needs_you: bool,
+    unseen: bool,
+) {
     let painter = ui.painter();
     match status {
         SessionStatus::Active => paint_working_dots(painter, center),
         SessionStatus::Waiting => {
-            painter.circle_filled(center, 3.5, waiting_dot_color(needs_you));
+            painter.circle_filled(center, 3.5, waiting_dot_color(needs_you, unseen));
         }
         SessionStatus::Idle => {
             painter.circle_filled(center, 3.5, ui_theme::TEXT_FAINT);
@@ -1745,6 +1763,7 @@ const STATUS_DOT_SECS: f32 = 0.18;
 fn status_dots(
     change: crate::layout::StatusChange,
     needs_you: bool,
+    unseen: bool,
     reduced: bool,
 ) -> Option<[(f32, f32, Color32); 3]> {
     use SessionStatus::{Active, Waiting};
@@ -1757,7 +1776,11 @@ fn status_dots(
         (from, Active) if from != Active => (from, 1.0 - e),
         _ => return None,
     };
-    let target = if single == Waiting { waiting_dot_color(needs_you) } else { ui_theme::TEXT_FAINT };
+    let target = if single == Waiting {
+        waiting_dot_color(needs_you, unseen)
+    } else {
+        ui_theme::TEXT_FAINT
+    };
     let spread = 4.5 * (1.0 - merge);
     let r = ui_theme::motion::lerp(1.5, 3.5, merge);
     let c = ui_theme::TEXT.lerp_to_gamma(target, merge);
@@ -1765,9 +1788,15 @@ fn status_dots(
 }
 
 /// Row status glyph, morphing for `STATUS_DOT_SECS` after a Working edge.
-fn paint_status_change(ui: &Ui, center: egui::Pos2, change: crate::layout::StatusChange, needs_you: bool) {
-    let Some(dots) = status_dots(change, needs_you, ui_theme::motion::reduced_motion()) else {
-        paint_session_status(ui, center, change.to, needs_you);
+fn paint_status_change(
+    ui: &Ui,
+    center: egui::Pos2,
+    change: crate::layout::StatusChange,
+    needs_you: bool,
+    unseen: bool,
+) {
+    let Some(dots) = status_dots(change, needs_you, unseen, ui_theme::motion::reduced_motion()) else {
+        paint_session_status(ui, center, change.to, needs_you, unseen);
         return;
     };
     for (dx, r, c) in dots {
@@ -1826,29 +1855,46 @@ mod tests {
         use crate::layout::StatusChange;
         use SessionStatus::*;
         let ch = |from, to, secs| StatusChange { from, to, secs };
-        let start = status_dots(ch(Active, Waiting, 0.0), true, false).unwrap();
+        let start = status_dots(ch(Active, Waiting, 0.0), true, false, false).unwrap();
         assert_eq!((start[0].0, start[0].1, start[0].2), (-4.5, 1.5, ui_theme::TEXT));
-        let end = status_dots(ch(Active, Waiting, 0.179), true, false).unwrap();
+        let end = status_dots(ch(Active, Waiting, 0.179), true, false, false).unwrap();
         assert!(end[2].0 < 0.1 && end[2].1 > 3.4, "outer dots pulled in and grown");
-        let split = status_dots(ch(Idle, Active, 0.0), false, false).unwrap();
+        let split = status_dots(ch(Idle, Active, 0.0), false, false, false).unwrap();
         assert_eq!((split[2].0, split[2].1, split[2].2), (0.0, 3.5, ui_theme::TEXT_FAINT));
-        assert!(status_dots(ch(Active, Waiting, 0.18), true, false).is_none(), "settled: static glyph, no repaint");
-        assert!(status_dots(ch(Waiting, Idle, 0.0), false, false).is_none(), "no Working edge");
-        assert!(status_dots(ch(Active, Waiting, 0.0), true, true).is_none(), "reduced motion snaps");
+        assert!(status_dots(ch(Active, Waiting, 0.18), true, false, false).is_none(), "settled: static glyph, no repaint");
+        assert!(status_dots(ch(Waiting, Idle, 0.0), false, false, false).is_none(), "no Working edge");
+        assert!(status_dots(ch(Active, Waiting, 0.0), true, false, true).is_none(), "reduced motion snaps");
     }
 
     #[test]
     fn waiting_rows_distinguish_needs_you_from_done_in_both_languages() {
-        assert_eq!(waiting_dot_color(true), ui_theme::FILTER_WAITING_DOT);
-        assert_eq!(waiting_dot_color(false), ui_theme::TEXT_MUTED);
+        assert_eq!(waiting_dot_color(true, false), ui_theme::FILTER_WAITING_DOT);
+        assert_eq!(waiting_dot_color(true, true), ui_theme::FILTER_WAITING_DOT);
+        assert_eq!(waiting_dot_color(false, false), ui_theme::TEXT_MUTED);
+        assert_eq!(waiting_dot_color(false, true), ui_theme::TEXT);
         let mut tab = sample_tab(1, "agent");
         tab.status = SessionStatus::Waiting;
+        let now = Instant::now();
+        tab.status_changed_at = now - Duration::from_secs(120);
         tab.needs_you = true;
-        assert!(row_subtitle(&tab, crate::i18n::Language::En, Instant::now()).ends_with("needs you"));
-        assert!(row_subtitle(&tab, crate::i18n::Language::Es, Instant::now()).ends_with("te necesita"));
+        assert_eq!(row_subtitle(&tab, crate::i18n::Language::En, now), "2m · needs you");
+        assert_eq!(row_subtitle(&tab, crate::i18n::Language::Es, now), "2m · te necesita");
+        tab.last_turn = Some(Duration::from_secs(80));
+        assert_eq!(
+            row_subtitle(&tab, crate::i18n::Language::En, now),
+            "2m · needs you · 1m 20s"
+        );
+        assert_eq!(
+            row_subtitle(&tab, crate::i18n::Language::Es, now),
+            "2m · te necesita · 1m 20s"
+        );
         tab.needs_you = false;
-        assert!(row_subtitle(&tab, crate::i18n::Language::En, Instant::now()).ends_with("done"));
-        assert!(row_subtitle(&tab, crate::i18n::Language::Es, Instant::now()).ends_with("listo"));
+        tab.last_turn = None;
+        assert_eq!(row_subtitle(&tab, crate::i18n::Language::En, now), "2m · done");
+        assert_eq!(row_subtitle(&tab, crate::i18n::Language::Es, now), "2m · listo");
+        tab.last_turn = Some(Duration::from_secs(252));
+        assert_eq!(row_subtitle(&tab, crate::i18n::Language::En, now), "2m · done · 4m 12s");
+        assert_eq!(row_subtitle(&tab, crate::i18n::Language::Es, now), "2m · listo · 4m 12s");
     }
 
     #[test]
