@@ -46,8 +46,9 @@ Enter to restart".
 
 ## TUI rows taller than the text; first-row pills twice as tall
 
-Cell height is Hack's OS/2 typo box (not hhea), galley shifted so glyph top = row top. Vertical
-padding stays terminal background; only side padding copies the edge cell.
+Cell height is Hack's OS/2 typo box (not hhea), galley shifted so glyph top = row top. Row 0 is
+flush with the pane top; nothing above or below the grid gets cell colours, only side padding
+copies the edge cell.
 Tests: `hack_cell_uses_the_typo_box…`, `edge_cell_background_covers_padding_and_remainder`.
 
 ## Stats or viewer rows taller than expected

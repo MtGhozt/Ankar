@@ -17,7 +17,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   characters are preserved, with raw Alt events available at trace level.
 - Windows shells read expanded System + User registry environment values on each spawn, while
   filtering leaked parent-terminal markers and preserving essential session variables.
-- Top padding is plain background; side padding copies the edge cell.
+- Row 0 is flush with the pane top (no top padding); side padding copies the edge cell.
 - SGR and X10 mouse: clicks, drag, motion, wheel, modifiers.
 - Clipboard: OSC 52 writes on (1 MB cap), reads refused; Ctrl+Shift+C/V. Multiline paste asks
   only when `confirm_multiline_paste` is on (default off). Paste drops C0 controls except tab and

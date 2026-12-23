@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Terminal:** the grid starts flush with the top of its pane again; first-row pills (Copilot
+  CLI, OpenCode) stay one cell tall.
 - **Agents:** Copilot CLI, OpenCode and Junie blocked on permission, a question or authentication
   now show red "Needs you" with a specific EN/ES toast. Finished turns show neutral "Done";
   Junie's OSC `9;4;4` approval pause is treated as needs-you.
