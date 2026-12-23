@@ -442,7 +442,8 @@ pub enum CtrlTabBehavior {
 
 /// 1: the 13 px font default of earlier builds becomes 12 px.
 /// 2: appearance fields (default sidebar width, accents default white for new installs).
-const CONFIG_VERSION: u32 = 2;
+/// 3: the default Antigravity launcher runs `agy` instead of `antigravity`.
+const CONFIG_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Launcher {
@@ -597,7 +598,7 @@ fn default_launchers() -> Vec<Launcher> {
         },
         Launcher {
             name: "antigravity".into(),
-            command: "antigravity".into(),
+            command: "agy".into(),
             args: vec![],
             icon: "bot".into(),
             color: "#5AA0F2".into(),
@@ -781,6 +782,16 @@ impl Config {
             } else {
                 default_default_sidebar_width()
             });
+        }
+        if from < 3 {
+            for l in &mut self.launchers {
+                if l.name.eq_ignore_ascii_case("antigravity")
+                    && l.command == "antigravity"
+                    && l.args.is_empty()
+                {
+                    l.command = "agy".into();
+                }
+            }
         }
         self.config_version = CONFIG_VERSION;
         true
@@ -1043,5 +1054,32 @@ mod tests {
         assert_eq!(junie.command, "junie");
         assert_eq!(junie.logo_key(), "junie");
         assert!(crate::logos::embedded_logo(junie.logo_key()).is_some());
+    }
+
+    #[test]
+    fn antigravity_launcher_moves_to_agy_once_and_keeps_custom_commands() {
+        let launcher = |name: &str, command: &str, args: &[&str]| Launcher {
+            name: name.into(),
+            command: command.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            enabled: false,
+            ..Config::default().launchers[0].clone()
+        };
+        let mut old = Config {
+            config_version: 2,
+            launchers: vec![
+                launcher("Antigravity", "antigravity", &[]),
+                launcher("antigravity", "antigravity", &["--fast"]),
+                launcher("antigravity", "my-agy.cmd", &[]),
+            ],
+            ..Config::default()
+        };
+        assert!(old.migrate());
+        let cmds: Vec<_> = old.launchers.iter().map(|l| l.command.as_str()).collect();
+        assert_eq!(cmds, ["agy", "antigravity", "my-agy.cmd"]);
+        assert!(!old.launchers[0].enabled, "enabled is the user's choice");
+        old.launchers[0].command = "antigravity".into();
+        assert!(!old.migrate(), "only once");
+        assert_eq!(old.launchers[0].command, "antigravity");
     }
 }

@@ -165,6 +165,9 @@ fn canonical_tool(raw: &str) -> Tool {
     if let Some(t) = TOOLS.iter().find(|t| t.id == key || t.aliases.iter().any(|a| *a == key)) {
         return Tool { id: t.id, name: t.name, aliases: t.aliases };
     }
+    if key.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "agy") {
+        return canonical_tool("antigravity");
+    }
     if let Some(t) = TOOLS.iter().find(|t| key.contains(t.id)) {
         return Tool { id: t.id, name: t.name, aliases: t.aliases };
     }

@@ -477,6 +477,9 @@ mod tests {
         assert_eq!(bucket.len(), 2);
         assert_eq!(super::super::canonical_tool("build").name, "OpenCode");
         assert_eq!(super::super::canonical_tool("matias").name, "Shell");
+        let agy = "powershell -NoLogo -Command & 'agy'";
+        assert_eq!(super::super::canonical_tool(agy).name, "Antigravity");
+        assert_eq!(super::super::canonical_tool("cd stagy; ls").name, "Shell");
 
         let row = |source, name, busy, tasks, tokens| AgentRow {
             source,

@@ -21,6 +21,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("junie", "Junie"),
     ("grok", "grok"),
     ("antigravity", "antigravity"),
+    ("agy", "antigravity"),
 ];
 
 pub struct ProcEntry {
@@ -580,6 +581,12 @@ mod tests {
         assert_eq!(agent_under(20, &procs), Some("Copilot"));
         assert_eq!(agent_under(22, &procs), Some("Copilot"), "npm shim: node.exe -> copilot.exe");
         assert_eq!(agent_under(30, &procs), None, "a plain node script is not an agent");
+    }
+
+    #[test]
+    fn agy_under_a_shell_is_antigravity() {
+        let procs = [p(10, 1, "pwsh.exe"), p(11, 10, "agy.exe")];
+        assert_eq!(agent_under(10, &procs), Some("antigravity"));
     }
 
     #[test]

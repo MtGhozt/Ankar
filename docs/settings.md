@@ -55,7 +55,7 @@ The pane is one scrolling column (right split), not the mockup's left nav. Two c
 
 | Item | Today | Config | New home | Note |
 |---|---|---|---|---|
-| Launchers | Not on the pane. Eight defaults: opencode, cursor-agent, claude, codex, grok, antigravity, copilot (`gh` + `copilot`), junie. | `launchers` | Sessions & Sidebar → Launchers shown | |
+| Launchers | Not on the pane. Eight defaults: opencode, cursor-agent, claude, codex, grok, antigravity (`agy`), copilot (`gh` + `copilot`), junie. | `launchers` | Sessions & Sidebar → Launchers shown | |
 | Launcher name | | `launchers[].name` | same | |
 | Launcher command | | `launchers[].command` | same | |
 | Launcher args | | `launchers[].args` | same | |

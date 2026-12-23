@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Launchers:** Antigravity runs and is detected as `agy` (its real CLI command); saved configs
+  with the old `antigravity` command move to `agy` once.
 - **Terminal:** the grid starts flush with the top of its pane again; first-row pills (Copilot
   CLI, OpenCode) stay one cell tall.
 - **Agents:** Copilot CLI, OpenCode and Junie blocked on permission, a question or authentication
