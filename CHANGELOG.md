@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Terminal:** Hint mode ignores numeric/version-like tokens and bare relative word pairs; labels use contrasting text/background colours.
+- **Terminal:** Search bar controls align with the query in a compact 28 px layout; `--open-menu term-search` captures it with regex enabled.
 - **Terminal:** Hint shortcuts run after egui's input lock is released, preventing Ctrl+Shift+Space UI freezes.
 - **Terminal:** Ctrl+Shift+Space labels visible URLs, paths (`path:line[:col]`), git hashes and
   IPv4s; type a label to copy, Shift+label to open. Scrollback search has a regex toggle (`.*`);

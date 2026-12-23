@@ -130,6 +130,7 @@ pub enum ShotOpenMenu {
     Language,
     Stats,
     Inbox,
+    TermSearch,
 }
 
 impl ShotOpenMenu {
@@ -141,6 +142,7 @@ impl ShotOpenMenu {
             "language" => Some(Self::Language),
             "stats" => Some(Self::Stats),
             "inbox" => Some(Self::Inbox),
+            "term-search" => Some(Self::TermSearch),
             _ => None,
         }
     }
@@ -280,7 +282,7 @@ impl AnkarApp {
                     workspace.showing_home = false;
                     shot_open_inbox = true;
                 }
-                None => {}
+                None | Some(ShotOpenMenu::TermSearch) => {}
             }
             if job.scroll_y > 0.0 {
                 settings.shot_scroll_y = job.scroll_y;
@@ -337,6 +339,12 @@ impl AnkarApp {
             );
             inbox.toggle();
         }
+        let mut term_search = TermSearch::default();
+        if shot.as_ref().is_some_and(|job| job.open_menu == Some(ShotOpenMenu::TermSearch)) {
+            term_search.toggle();
+            *term_search.query_mut() = "err".into();
+            term_search.toggle_regex();
+        }
         let mut sidebar_expanded_projects = expanded_projects;
         if shot_sidebar_projects_expanded {
             let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -383,7 +391,7 @@ impl AnkarApp {
             zoom_toast: None,
             font_save_due: None,
             config_toast,
-            term_search: TermSearch::default(),
+            term_search,
             hints: None,
             pane_tab: None,
             last_pane_layout: (false, false),

@@ -17,6 +17,7 @@ ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--si
   - `language` — Settings → Appearance UI language select list.
   - `stats` — usage panel open on the **Today** range (Home).
   - `inbox` — notifications popup with one demo “finished working” row (terminal page).
+  - `term-search` — terminal search bar open with query `err` and regex enabled.
 - `--sidebar-projects expanded|collapsed` expands or collapses project groups for the capture.
 - `--sidebar-view sessions|files` forces the sidebar column title/switch (default sessions).
 - `--demo-tabs N` opens `N` shell tabs (default 1). Used for tab-strip and RAM baselines. Does not restore or save `sessions.json`.

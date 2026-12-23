@@ -1521,12 +1521,84 @@ fn search_edit_id() -> egui::Id {
     egui::Id::unique("ankar_term_search")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SearchCmd {
     None,
     Next,
     Prev,
     Close,
+}
+
+struct SearchBarLayout {
+    rect: Rect,
+    icon: Option<Rect>,
+    query: Rect,
+    counter: Option<Rect>,
+    case: Rect,
+    regex: Rect,
+    divider: Rect,
+    previous: Rect,
+    next: Rect,
+    close: Rect,
+}
+
+fn search_bar_layout(pane: Rect) -> SearchBarLayout {
+    const BUTTON: f32 = 22.0;
+    const DIVIDER: f32 = 4.0;
+    const ICON: f32 = 16.0;
+    const COUNTER: f32 = 80.0;
+    const MIN_QUERY: f32 = 80.0;
+
+    let width = (pane.width() - 12.0).clamp(0.0, 380.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(pane.right() - width - 6.0, pane.top() + 6.0),
+        Vec2::new(width, 28.0),
+    );
+    let left = rect.left() + 10.0;
+    let available = (rect.right() - 4.0 - left).max(0.0);
+    let button_size = if available < BUTTON * 5.0 + DIVIDER {
+        ((available - DIVIDER) / 5.0).clamp(16.0, BUTTON)
+    } else {
+        BUTTON
+    };
+    let controls = button_size * 5.0 + DIVIDER;
+    let show_icon = available >= controls + MIN_QUERY + COUNTER + ICON;
+    let show_counter = available >= controls + MIN_QUERY + COUNTER + if show_icon { ICON } else { 0.0 };
+    let mut x = left;
+    let slot = |x: f32, w: f32, h: f32| {
+        Rect::from_min_size(Pos2::new(x, rect.center().y - h / 2.0), Vec2::new(w, h))
+    };
+
+    let icon = show_icon.then(|| {
+        let r = slot(x, ICON, BUTTON);
+        x += ICON;
+        r
+    });
+    let query_width = (available
+        - controls
+        - if show_icon { ICON } else { 0.0 }
+        - if show_counter { COUNTER } else { 0.0 })
+        .max(0.0);
+    let query = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(query_width, rect.height()));
+    x += query_width;
+    let counter = show_counter.then(|| {
+        let r = slot(x, COUNTER, BUTTON);
+        x += COUNTER;
+        r
+    });
+    let case = slot(x, button_size, button_size);
+    x += button_size;
+    let regex = slot(x, button_size, button_size);
+    x += button_size;
+    let divider = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(DIVIDER, rect.height()));
+    x += DIVIDER;
+    let previous = slot(x, button_size, button_size);
+    x += button_size;
+    let next = slot(x, button_size, button_size);
+    x += button_size;
+    let close = slot(x, button_size, button_size);
+
+    SearchBarLayout { rect, icon, query, counter, case, regex, divider, previous, next, close }
 }
 
 fn refresh_search(search: &mut TermSearch, session: &TerminalSession) -> bool {
@@ -1570,78 +1642,123 @@ fn apply_search_cmd(
 
 /// Chip-styled bar at the pane's top-right. Returns the key or button the user hit.
 fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Language) -> SearchCmd {
-    let w = (pane.width() - 12.0).clamp(0.0, 340.0);
-    if w < 80.0 {
+    let layout = search_bar_layout(pane);
+    if layout.rect.width() < 80.0 {
         let _ = search.take_focus_request();
         return SearchCmd::None;
     }
-    let rect = Rect::from_min_size(
-        Pos2::new(pane.right() - w - 6.0, pane.top() + 6.0),
-        Vec2::new(w, 26.0),
-    );
     let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("ankar_search_bar"));
     let painter = ui.ctx().layer_painter(layer);
-    painter.rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_INPUT), ui_theme::BG);
+    painter.rect_filled(layout.rect, CornerRadius::same(ui_theme::RADIUS_INPUT), ui_theme::BG);
     painter.rect_stroke(
-        rect,
+        layout.rect,
         CornerRadius::same(ui_theme::RADIUS_INPUT),
         Stroke::new(1.0, ui_theme::CHIP_BORDER),
         egui::StrokeKind::Inside,
     );
 
-    let inner = rect.shrink(4.0);
-    let mut bar = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(inner)
-            .layout(egui::Layout::right_to_left(egui::Align::Center))
-            .layer_id(layer),
-    );
     let mut cmd = SearchCmd::None;
     let mut refocus = false;
-    if search_button(&mut bar, "×", false).on_hover_text(t(lang, Key::Close)).clicked() {
+    if let Some(icon) = layout.icon {
+        paint_search_icon(&painter, icon.center(), ui_theme::Icon::Search, ui_theme::TEXT_MUTED);
+    }
+    if let Some(counter) = layout.counter {
+        search_counter(ui, counter, &search.counter(lang));
+    }
+    if search_button(ui, layout.close, "close", false)
+        .on_hover_text(t(lang, Key::Close))
+        .clicked()
+    {
         cmd = SearchCmd::Close;
     }
-    if search_button(&mut bar, "↓", false).on_hover_text(t(lang, Key::NextMatch)).clicked() {
+    paint_search_icon(&painter, layout.close.center(), ui_theme::Icon::X, ui_theme::TEXT_MUTED);
+    if search_button(ui, layout.next, "next", false)
+        .on_hover_text(t(lang, Key::NextMatch))
+        .clicked()
+    {
         cmd = SearchCmd::Next;
         refocus = true;
     }
-    if search_button(&mut bar, "↑", false).on_hover_text(t(lang, Key::PrevMatch)).clicked() {
+    paint_search_chevron(&painter, layout.next.center(), false);
+    if search_button(ui, layout.previous, "previous", false)
+        .on_hover_text(t(lang, Key::PrevMatch))
+        .clicked()
+    {
         cmd = SearchCmd::Prev;
         refocus = true;
     }
-    search_counter(&mut bar, &search.counter(lang));
-    if search_button(&mut bar, ".*", search.use_regex())
+    paint_search_chevron(&painter, layout.previous.center(), true);
+    painter.line_segment(
+        [Pos2::new(layout.divider.center().x, layout.divider.center().y - 6.0),
+            Pos2::new(layout.divider.center().x, layout.divider.center().y + 6.0)],
+        Stroke::new(1.0, ui_theme::CHIP_BORDER),
+    );
+    if search_button(ui, layout.regex, "regex", search.use_regex())
         .on_hover_text(t(lang, Key::UseRegex))
         .clicked()
     {
         search.toggle_regex();
         refocus = true;
     }
-    if search_button(&mut bar, "Aa", search.case_sensitive())
+    painter.text(
+        layout.regex.center(),
+        Align2::CENTER_CENTER,
+        ".*",
+        FontId::new(11.0, egui::FontFamily::Proportional),
+        if search.use_regex() { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
+    );
+    if search_button(ui, layout.case, "case", search.case_sensitive())
         .on_hover_text(t(lang, Key::MatchCase))
         .clicked()
     {
         search.toggle_case();
         refocus = true;
     }
+    painter.text(
+        layout.case.center(),
+        Align2::CENTER_CENTER,
+        "Aa",
+        FontId::new(11.0, egui::FontFamily::Proportional),
+        if search.case_sensitive() { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
+    );
 
-    let enter = bar.input(|i| i.key_pressed(egui::Key::Enter));
-    let shift = bar.input(|i| i.modifiers.shift);
-    let esc = bar.input(|i| i.key_pressed(egui::Key::Escape));
-    let edit_w = bar.available_width();
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let shift = ui.input(|i| {
+        i.modifiers.shift
+            || i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.shift
+                )
+            })
+    });
+    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut edit_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(layout.query)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .layer_id(layer),
+    );
+    edit_ui.set_clip_rect(layout.query.intersect(ui.clip_rect()));
     let edit = egui::TextEdit::singleline(search.query_mut())
         .id(search_edit_id())
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
-        .desired_width(edit_w)
+        .desired_width(layout.query.width())
         .hint_text(
             egui::RichText::new(t(lang, Key::Find))
-                .size(11.0)
+                .size(12.0)
                 .color(ui_theme::TEXT_MUTED),
         )
-        .font(FontId::new(11.0, egui::FontFamily::Proportional))
-        .text_color(ui_theme::TEXT);
-    let resp = bar.add(edit);
+        .font(FontId::new(12.0, egui::FontFamily::Proportional))
+        .text_color(ui_theme::TEXT)
+        .align(egui::Align2::LEFT_CENTER);
+    let resp = edit_ui.add(edit);
     let grab = search.take_focus_request();
     if grab {
         resp.request_focus();
@@ -1659,30 +1776,55 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
     cmd
 }
 
-fn search_button(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(20.0, ui.available_height().max(16.0)), Sense::click());
+fn search_button(ui: &Ui, rect: Rect, id: &str, on: bool) -> egui::Response {
+    let resp = ui.interact(rect, ui.make_persistent_id(("ankar_term_search_button", id)), Sense::click());
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::SURFACE_SEL);
+            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), Color32::from_rgb(0x18, 0x18, 0x18));
     }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::new(11.0, egui::FontFamily::Proportional),
-        if on { ui_theme::TEXT } else { ui_theme::TEXT_MUTED },
-    );
+    if on {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(ui_theme::RADIUS_ROW),
+            Stroke::new(1.0, ui_theme::CHIP_BORDER),
+            egui::StrokeKind::Inside,
+        );
+    }
     resp
 }
 
-fn search_counter(ui: &mut Ui, text: &str) {
+fn paint_search_icon(painter: &egui::Painter, center: Pos2, icon: ui_theme::Icon, color: Color32) {
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        icon.codepoint().to_string(),
+        FontId::new(14.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
+        color,
+    );
+}
+
+fn paint_search_chevron(painter: &egui::Painter, center: Pos2, up: bool) {
+    let points = if up {
+        [
+            Pos2::new(center.x - 4.0, center.y + 2.0),
+            Pos2::new(center.x, center.y - 2.0),
+            Pos2::new(center.x + 4.0, center.y + 2.0),
+        ]
+    } else {
+        [
+            Pos2::new(center.x - 4.0, center.y - 2.0),
+            Pos2::new(center.x, center.y + 2.0),
+            Pos2::new(center.x + 4.0, center.y - 2.0),
+        ]
+    };
+    painter.line_segment([points[0], points[1]], Stroke::new(1.5, ui_theme::TEXT_MUTED));
+    painter.line_segment([points[1], points[2]], Stroke::new(1.5, ui_theme::TEXT_MUTED));
+}
+
+fn search_counter(ui: &Ui, rect: Rect, text: &str) {
     let font = FontId::new(11.0, egui::FontFamily::Proportional);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ui_theme::TEXT_MUTED);
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(galley.size().x + 8.0, ui.available_height().max(16.0)),
-        Sense::hover(),
-    );
-    let pos = egui::pos2(rect.left() + 4.0, rect.center().y - galley.size().y / 2.0);
+    let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(pos, galley, ui_theme::TEXT_MUTED);
 }
 
@@ -1972,7 +2114,7 @@ fn paint_hints(
         }
 
         let badge = Rect::from_min_max(Pos2::new(bx0, y0), Pos2::new(bx1, y1));
-        shapes.push(Shape::rect_filled(badge, CornerRadius::ZERO, ui_theme::BG));
+        shapes.push(Shape::rect_filled(badge, CornerRadius::ZERO, ui_theme::TEXT));
         shapes.push(Shape::rect_stroke(
             badge,
             CornerRadius::ZERO,
@@ -1990,7 +2132,7 @@ fn paint_hints(
                 0.0,
                 TextFormat {
                     font_id: font_id.clone(),
-                    color: ui_theme::TEXT_MUTED,
+                    color: ui_theme::BG,
                     valign: egui::Align::TOP,
                     ..Default::default()
                 },
@@ -2002,7 +2144,7 @@ fn paint_hints(
                 0.0,
                 TextFormat {
                     font_id: font_id.clone(),
-                    color: ui_theme::TEXT,
+                    color: ui_theme::BG,
                     valign: egui::Align::TOP,
                     ..Default::default()
                 },
@@ -2016,7 +2158,7 @@ fn paint_hints(
             .unwrap_or(face.ascent);
         let top = y0
             + ui_theme::glyph_top_offset(row_h, face.ascent, face.descent, galley_baseline, ppp);
-        shapes.push(Shape::galley(Pos2::new(text_x, top), galley, ui_theme::TEXT));
+        shapes.push(Shape::galley(Pos2::new(text_x, top), galley, ui_theme::BG));
     }
 }
 
@@ -2548,6 +2690,110 @@ mod tests {
             }),
             bg: TermColor::Named(NamedColor::Background),
             flags: Flags::empty(),
+        }
+    }
+
+    #[test]
+    fn search_bar_geometry_is_centered_and_fits_narrow_panes() {
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0));
+        let wide = search_bar_layout(pane);
+        for rect in [
+            wide.query,
+            wide.counter.unwrap(),
+            wide.case,
+            wide.regex,
+            wide.previous,
+            wide.next,
+            wide.close,
+        ] {
+            assert!((rect.center().y - wide.rect.center().y).abs() <= 1.0);
+        }
+        assert_eq!(wide.case.size(), Vec2::splat(22.0));
+        let intermediate = search_bar_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 300.0)));
+        assert!(intermediate.icon.is_none());
+        assert!(intermediate.counter.is_some());
+        let narrow = search_bar_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(120.0, 300.0)));
+        assert!(narrow.icon.is_none() && narrow.counter.is_none());
+        assert!(narrow.case.width() < 22.0);
+        assert_eq!(narrow.case.width(), narrow.case.height());
+
+        for width in [120.0, 240.0, 800.0] {
+            let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 300.0));
+            let layout = search_bar_layout(pane);
+            let mut items = vec![layout.query, layout.case, layout.regex, layout.previous, layout.next, layout.close];
+            items.extend(layout.icon);
+            items.extend(layout.counter);
+            items.push(layout.divider);
+            assert!(layout.rect.left() >= pane.left() && layout.rect.right() <= pane.right());
+            for (i, rect) in items.iter().enumerate() {
+                assert!(rect.left() >= layout.rect.left() && rect.right() <= layout.rect.right());
+                for other in &items[i + 1..] {
+                    let overlap = rect.intersect(*other);
+                    assert!(
+                        overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                        "overlap at pane width {width}: {rect:?} / {other:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn search_bar_keeps_escape_enter_and_shift_enter_commands() {
+        for (key, shift, expected) in [
+            (egui::Key::Escape, false, SearchCmd::Close),
+            (egui::Key::Enter, false, SearchCmd::Next),
+            (egui::Key::Enter, true, SearchCmd::Prev),
+        ] {
+            let ctx = egui::Context::default();
+            ui_theme::apply(&ctx);
+            let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0));
+            let mut search = TermSearch::default();
+            search.toggle();
+            let raw = egui::RawInput {
+                screen_rect: Some(pane),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = paint_search_bar(ui, pane, &mut search, Language::En);
+            });
+            out.textures_delta.clear();
+            let raw = egui::RawInput {
+                screen_rect: Some(pane),
+                events: if shift {
+                    vec![
+                        egui::Event::Key {
+                            key: egui::Key::ShiftLeft,
+                            physical_key: Some(egui::Key::ShiftLeft),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                        egui::Event::Key {
+                            key,
+                            physical_key: Some(key),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::SHIFT,
+                        },
+                    ]
+                } else {
+                    vec![egui::Event::Key {
+                        key,
+                        physical_key: Some(key),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }]
+                },
+                ..Default::default()
+            };
+            let mut cmd = SearchCmd::None;
+            let mut out = ctx.run_ui(raw, |ui| {
+                cmd = paint_search_bar(ui, pane, &mut search, Language::En);
+            });
+            out.textures_delta.clear();
+            assert_eq!(cmd, expected, "key {key:?} with shift={shift}");
         }
     }
 
