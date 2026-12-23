@@ -11,10 +11,12 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - TERM=xterm-256color, COLORTERM=truecolor, COLORFGBG=15;0, TERM_PROGRAM=Ankar + version.
 - Replies: OSC 4/10/11/12, DA1/DA2, XTVERSION, text-area size (all logged at debug). Cursor from
   DECSCUSR, OSC 12/112, DECTCEM. Box/block/braille drawn as snapped geometry; bold never dims.
-- Windows `win32-input-mode` (DECSET 9001) encodes key presses and releases; composed text and paste
-  are forwarded once without duplicating character events.
-- Windows shells use expanded System + User registry environment values, while filtering leaked
-  parent-terminal markers and preserving essential session variables.
+- Windows `win32-input-mode` (DECSET 9001) encodes key presses and releases, including Escape,
+  Tab, and Ctrl Unicode values; composed text and paste are forwarded once without duplicates.
+- Copy/cut chords are sent once; Alt+Tab and focus-transition input stay out of the PTY. AltGr
+  characters are preserved, with raw Alt events available at trace level.
+- Windows shells read expanded System + User registry environment values on each spawn, while
+  filtering leaked parent-terminal markers and preserving essential session variables.
 - Top padding is plain background; side padding copies the edge cell.
 - SGR and X10 mouse: clicks, drag, motion, wheel, modifiers.
 - Clipboard: OSC 52 writes on (1 MB cap), reads refused; Ctrl+Shift+C/V. Multiline paste asks

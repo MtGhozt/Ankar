@@ -198,3 +198,9 @@ modes, ignores Alt+Tab across focus changes, and forwards Alt text only with a m
 key; Ctrl+Alt text remains available for AltGr. Trace raw Alt events with `ANKAR_LOG=trace`.
 Tests: `copy_cut_key_events_are_skipped_in_both_terminal_modes`,
 `alt_tab_key_event_is_recognized_for_suppression`, `altgr_text_pairs_with_its_win32_key_event`.
+
+## New CLI missing from shells opened by an existing Ankar process
+
+The child environment was snapshotted once at startup. `shell::child_environment` now reads and
+merges the System/User registry values for each spawn, falling back to the filtered process
+environment if registry access fails. Test: `child_environment_reads_updated_user_path_on_each_spawn`.

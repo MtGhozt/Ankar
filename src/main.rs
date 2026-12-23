@@ -569,7 +569,6 @@ fn main() -> anyhow::Result<()> {
             log::warn!("no log file ({err}); logging to stderr only");
         }
     }
-    shell::initialize_child_environment();
     update::cleanup_stale_downloads();
     procs::arm_child_job();
     if let Ok(path) = config::Config::config_path() {

@@ -5,6 +5,9 @@
 - **Agents:** Copilot CLI, OpenCode and Junie blocked on permission, a question or authentication
   now show red "Needs you" with a specific EN/ES toast. Finished turns show neutral "Done";
   Junie's OSC `9;4;4` approval pause is treated as needs-you.
+- **Terminal:** Ctrl+C no longer sends `^C` after copying; Escape, Tab, and Ctrl keys work in
+  Win32 input-mode TUIs. Alt+Tab is kept out of the PTY, with raw Alt-event trace logging.
+- **Shells:** New tabs read the current System/User Windows registry environment, including PATH.
 
 ## 0.2.3 — 2026-12-22
 

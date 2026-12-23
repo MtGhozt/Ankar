@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -100,32 +99,24 @@ const POWERSHELL_CWD_HOOK: &str = "$global:__ankarPrompt=$function:prompt; funct
 /// Bash runs this before each prompt. `printf` interprets `\033` in the format string.
 const WSL_CWD_HOOK: &str = r#"printf '\033]9;9;%s\007' "$PWD"; printf '\033]0;%s\007' "$PWD""#;
 
-static CHILD_ENVIRONMENT: OnceLock<HashMap<String, String>> = OnceLock::new();
 const KEPT_ENVIRONMENT: &[&str] = &[
     "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
     "SYSTEMROOT", "COMSPEC", "USERNAME", "COMPUTERNAME", "TERM", "COLORTERM",
 ];
 
-pub fn initialize_child_environment() {
-    let registry = std::thread::Builder::new()
-        .name("ankar-shell-env".into())
-        .spawn(read_registry_environment)
-        .ok()
-        .and_then(|worker| worker.join().ok().flatten());
-    let environment = registry.unwrap_or_else(|| {
+fn child_environment_from_registry(
+    read_registry: impl FnOnce() -> Option<HashMap<String, String>>,
+) -> HashMap<String, String> {
+    read_registry().unwrap_or_else(|| {
         log::warn!(
             "could not read Windows registry shell environment; using filtered process environment"
         );
         fallback_child_environment()
-    });
-    let _ = CHILD_ENVIRONMENT.set(environment);
+    })
 }
 
 pub fn child_environment() -> HashMap<String, String> {
-    CHILD_ENVIRONMENT
-        .get()
-        .cloned()
-        .unwrap_or_else(fallback_child_environment)
+    child_environment_from_registry(read_registry_environment)
 }
 
 pub fn environment_value<'a>(
@@ -665,6 +656,37 @@ mod tests {
         let env = super::build_child_environment(&system, &user, &HashMap::new());
         assert_eq!(value(&env, "PATH"), Some("C:\\Windows\\System32;C:\\Users\\me\\bin"));
         assert_eq!(value(&env, "ANSWER"), Some("user"));
+    }
+
+    #[test]
+    fn child_environment_reads_updated_user_path_on_each_spawn() {
+        let system = vars(&[("Path", "C:\\Windows\\System32")]);
+        let inherited = HashMap::new();
+        let mut user_path = String::from("C:\\Users\\me\\old-bin");
+        let first = super::child_environment_from_registry(|| {
+            Some(super::build_child_environment(
+                &system,
+                &vars(&[("Path", user_path.as_str())]),
+                &inherited,
+            ))
+        });
+        assert_eq!(
+            value(&first, "PATH"),
+            Some("C:\\Windows\\System32;C:\\Users\\me\\old-bin")
+        );
+
+        user_path = String::from("C:\\Users\\me\\agy\\bin");
+        let second = super::child_environment_from_registry(|| {
+            Some(super::build_child_environment(
+                &system,
+                &vars(&[("Path", user_path.as_str())]),
+                &inherited,
+            ))
+        });
+        assert_eq!(
+            value(&second, "PATH"),
+            Some("C:\\Windows\\System32;C:\\Users\\me\\agy\\bin")
+        );
     }
 
     #[test]

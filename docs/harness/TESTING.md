@@ -43,7 +43,7 @@ As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
 - Terminal behaviour: drive `alacritty_terminal` directly with `ansi::Processor` on a `Term`
   and an mpsc event proxy; assert on the events and replies (see backend.rs tests).
 - Private-mode/key encoding tests live in `terminal/osc.rs` and `terminal/bindings.rs`; registry
-  environment merge, expansion, and filtering are pure tests in `shell.rs`.
+  environment merge, expansion, filtering, and per-spawn PATH refresh are pure tests in `shell.rs`.
 - Painting: build shapes with the same helpers `paint_grid` uses and assert on rects and
   colours (see view.rs tests); compare in device pixels.
 - File system: create a unique dir under `std::env::temp_dir()` (include the process id) and
