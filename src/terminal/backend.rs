@@ -1,14 +1,15 @@
 use super::osc::{AgentInfo, OscTap};
-use super::search::{find_matches, GridHit};
+use super::search::{find_matches, GridHit, SearchScan, REGEX_MATCH_CAP};
 use super::resize::{grid_size, hold_frame, ResizeDebouncer};
 use super::theme::{indexed_256, TermColors};
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{self, viewport_to_point, Term, TermMode};
 use alacritty_terminal::tty;
@@ -1224,37 +1225,183 @@ impl TerminalSession {
     }
 
     /// Match positions in the grid already held by this session. The line strings
-    /// exist only for the scan and are dropped before returning.
-    pub fn search_matches(&self, query: &str, case_sensitive: bool) -> Vec<Vec<GridHit>> {
+    /// exist only for literal scans and are dropped before returning.
+    pub(crate) fn search_scan(
+        &self,
+        query: &str,
+        case_sensitive: bool,
+        use_regex: bool,
+    ) -> SearchScan {
         if query.is_empty() {
-            return Vec::new();
+            return SearchScan::default();
         }
         let term = self.term.lock();
-        let grid = term.grid();
-        let top = grid.topmost_line().0;
-        let bottom = grid.bottommost_line().0;
-        let mut owned = Vec::with_capacity((bottom - top + 1).max(0) as usize);
-        for line in top..=bottom {
-            owned.push(row_text(grid, line));
-        }
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        find_matches(&refs, query, case_sensitive)
-            .into_iter()
-            .map(|spans| {
-                spans
-                    .into_iter()
-                    .map(|span| {
-                        let line = top + span.line as i32;
-                        GridHit {
-                            line,
-                            start_col: col_of_char(grid, line, span.start),
-                            end_col: col_of_char(grid, line, span.end),
-                        }
-                    })
-                    .collect()
-            })
-            .collect()
+        scan_term(&term, query, case_sensitive, use_regex)
     }
+}
+
+fn scan_term<T>(
+    term: &Term<T>,
+    query: &str,
+    case_sensitive: bool,
+    use_regex: bool,
+) -> SearchScan {
+    if query.is_empty() {
+        return SearchScan::default();
+    }
+    if use_regex {
+        return scan_term_regex(term, query, case_sensitive);
+    }
+    let grid = term.grid();
+    let top = grid.topmost_line().0;
+    let bottom = grid.bottommost_line().0;
+    let mut owned = Vec::with_capacity((bottom - top + 1).max(0) as usize);
+    for line in top..=bottom {
+        owned.push(row_text(grid, line));
+    }
+    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let matches = find_matches(&refs, query, case_sensitive)
+        .into_iter()
+        .map(|spans| {
+            spans
+                .into_iter()
+                .map(|span| {
+                    let line = top + span.line as i32;
+                    GridHit {
+                        line,
+                        start_col: col_of_char(grid, line, span.start),
+                        end_col: col_of_char(grid, line, span.end),
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    SearchScan {
+        matches,
+        invalid: false,
+        capped: false,
+    }
+}
+
+fn scan_term_regex<T>(term: &Term<T>, query: &str, case_sensitive: bool) -> SearchScan {
+    // `m` keeps the unanchored prefix DFA alive on `^...` across lines; `i`/`-i` overrides smart-case.
+    let pattern = if case_sensitive {
+        format!("(?m-i){query}")
+    } else {
+        format!("(?mi){query}")
+    };
+    let Ok(mut regex) = RegexSearch::new(&pattern) else {
+        return SearchScan {
+            matches: Vec::new(),
+            invalid: true,
+            capped: false,
+        };
+    };
+    let grid = term.grid();
+    let cols = grid.columns();
+    let top = grid.topmost_line();
+    let bottom = grid.bottommost_line();
+    if cols == 0 || top > bottom {
+        return SearchScan::default();
+    }
+
+    let mut origin = Point::new(top, Column(0));
+    let mut prev_end: Option<Point> = None;
+    let mut matches = Vec::new();
+    let mut capped = false;
+
+    while let Some(m) = term.search_next(&mut regex, origin, Direction::Right, Side::Left, None) {
+        let start = *m.start();
+        let end = *m.end();
+        if end < start || start.line < top {
+            break;
+        }
+        if let Some(prev) = prev_end {
+            if start <= prev {
+                break;
+            }
+        }
+
+        let mut end_col_inc = end.column.0;
+        if end_col_inc + 1 < cols && grid[end].flags.contains(Flags::WIDE_CHAR) {
+            end_col_inc += 1;
+        }
+        let effective_end = Point::new(end.line, Column(end_col_inc));
+
+        let spans = match_to_grid_hits(grid, start, effective_end);
+        if !spans.is_empty() {
+            matches.push(spans);
+            if matches.len() >= REGEX_MATCH_CAP {
+                capped = true;
+                break;
+            }
+        }
+
+        prev_end = Some(effective_end);
+        if end_col_inc + 1 < cols {
+            origin = Point::new(effective_end.line, Column(end_col_inc + 1));
+        } else if effective_end.line < bottom {
+            origin = Point::new(effective_end.line + 1, Column(0));
+        } else {
+            break;
+        }
+    }
+
+    SearchScan {
+        matches,
+        invalid: false,
+        capped,
+    }
+}
+
+fn match_to_grid_hits(
+    grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>,
+    start: Point,
+    end: Point,
+) -> Vec<GridHit> {
+    let cols = grid.columns() as u16;
+    if cols == 0 || end < start {
+        return Vec::new();
+    }
+    if start.line == end.line {
+        let start_col = start.column.0 as u16;
+        let end_col = (end.column.0 as u16).saturating_add(1).min(cols);
+        return if end_col > start_col {
+            vec![GridHit {
+                line: start.line.0,
+                start_col,
+                end_col,
+            }]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut out = Vec::with_capacity((end.line.0 - start.line.0 + 1) as usize);
+    for line in start.line.0..=end.line.0 {
+        let start_col = if line == start.line.0 {
+            start.column.0 as u16
+        } else {
+            0
+        };
+        let end_col = if line == end.line.0 {
+            (end.column.0 as u16).saturating_add(1).min(cols)
+        } else if grid[Line(line)][Column(cols as usize - 1)]
+            .flags
+            .contains(Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            cols.saturating_sub(1)
+        } else {
+            cols
+        };
+        if end_col > start_col {
+            out.push(GridHit {
+                line,
+                start_col,
+                end_col,
+            });
+        }
+    }
+    out
 }
 
 fn row_text(grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>, line: i32) -> String {
@@ -1981,5 +2128,104 @@ mod tests {
             vec![0x1b, b'[', b'M', 32 + 7, 32 + 1, 32 + 1],
             "release is button 3 plus modifiers"
         );
+    }
+
+    #[test]
+    fn regex_search_covers_case_flags_invalid_empty_wraps_anchors_and_5000_cap() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let make = |cols: usize, lines: usize, scrollback: usize, text: &[u8]| {
+            let (tx, _rx) = mpsc::channel();
+            let mut term = Term::new(
+                term_config(scrollback, CursorShape::Block, true),
+                &TermSize::new(cols, lines),
+                EventProxy(tx),
+            );
+            let mut parser: Processor = Processor::new();
+            parser.advance(&mut term, text);
+            term
+        };
+
+        // err(or)? + case override winning over smart-case + wide char spacer inclusion.
+        let term = make(40, 6, 100, "err and error\r\nFoo and foo\r\n漢\r\n".as_bytes());
+        let errs = scan_term(&term, "err(or)?", false, true);
+        assert!(!errs.invalid && !errs.capped);
+        assert_eq!(
+            errs.matches,
+            vec![
+                vec![GridHit { line: 0, start_col: 0, end_col: 3 }],
+                vec![GridHit { line: 0, start_col: 8, end_col: 13 }],
+            ]
+        );
+
+        // Leading (?i) overrides uppercase smart-case when Aa is off; (?-i) overrides lowercase when Aa is on.
+        let ci_upper = scan_term(&term, "Foo", false, true);
+        assert_eq!(ci_upper.matches.len(), 2, "Aa off matches both Foo and foo even with uppercase query");
+        let cs_lower = scan_term(&term, "foo", true, true);
+        assert_eq!(
+            cs_lower.matches,
+            vec![vec![GridHit { line: 1, start_col: 8, end_col: 11 }]],
+            "Aa on matches only typed lowercase"
+        );
+
+        // Wide character includes its spacer column (end_col = 2).
+        let wide = scan_term(&term, "漢", false, true);
+        assert_eq!(wide.matches, vec![vec![GridHit { line: 2, start_col: 0, end_col: 2 }]]);
+
+        // Invalid patterns (syntax error and unsupported look-around) return invalid with no panic.
+        for bad in ["(", "(?=foo)"] {
+            let res = scan_term(&term, bad, false, true);
+            assert!(res.invalid, "{bad} must be marked invalid");
+            assert!(res.matches.is_empty());
+        }
+
+        // Empty matches (x*, ^, $) are skipped; non-empty x* still matches runs of x.
+        let no_x = make(20, 3, 10, b"abc\r\ndef");
+        for empty_pat in ["x*", "^", "$"] {
+            let res = scan_term(&no_x, empty_pat, false, true);
+            assert!(!res.invalid);
+            assert!(res.matches.is_empty(), "{empty_pat} must not yield empty matches");
+        }
+        let with_x = make(20, 2, 10, b"axx b");
+        assert_eq!(
+            scan_term(&with_x, "x*", false, true).matches,
+            vec![vec![GridHit { line: 0, start_col: 1, end_col: 3 }]]
+        );
+
+        // Soft wrap vs hard line start (^), and literal search unchanged.
+        // 10 columns: "hello_worl" + soft-wrapped "d_end" on line 1, then hard "\r\nhello_2" on line 2.
+        let wrapped = make(10, 4, 10, b"hello_world_end\r\nhello_2");
+        let cross = scan_term(&wrapped, "world", false, true);
+        assert_eq!(
+            cross.matches,
+            vec![vec![
+                GridHit { line: 0, start_col: 6, end_col: 10 },
+                GridHit { line: 1, start_col: 0, end_col: 1 },
+            ]]
+        );
+        let anchored = scan_term(&wrapped, "^hello", false, true);
+        assert_eq!(
+            anchored.matches,
+            vec![
+                vec![GridHit { line: 0, start_col: 0, end_col: 5 }],
+                vec![GridHit { line: 2, start_col: 0, end_col: 5 }],
+            ],
+            "^ matches at hard line starts, not soft-wrapped continuations"
+        );
+        let not_at_soft_wrap = scan_term(&wrapped, "^d_end", false, true);
+        assert!(not_at_soft_wrap.matches.is_empty());
+        let literal = scan_term(&wrapped, "world", false, false);
+        assert_eq!(literal.matches, cross.matches, "literal search unchanged");
+
+        // 5000 match cap.
+        let mut many = Vec::new();
+        for _ in 0..60 {
+            many.extend_from_slice(&[b'a'; 100]);
+            many.extend_from_slice(b"\r\n");
+        }
+        let big = make(100, 24, 200, &many);
+        let capped = scan_term(&big, "a", false, true);
+        assert!(capped.capped);
+        assert_eq!(capped.matches.len(), REGEX_MATCH_CAP);
     }
 }

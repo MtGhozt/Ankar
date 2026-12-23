@@ -3,6 +3,17 @@
 
 use std::time::Instant;
 
+use crate::i18n::{t, Key, Language};
+
+pub(crate) const REGEX_MATCH_CAP: usize = 5000;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchScan {
+    pub matches: Vec<Vec<GridHit>>,
+    pub invalid: bool,
+    pub capped: bool,
+}
+
 /// One piece of a match on a single row. `start`/`end` are char indexes in that row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Span {
@@ -95,10 +106,14 @@ pub(crate) struct TermSearch {
     open: bool,
     query: String,
     case_sensitive: bool,
+    use_regex: bool,
+    invalid: bool,
+    capped: bool,
     active: usize,
     matches: Vec<Vec<GridHit>>,
     scanned_query: String,
     scanned_case: bool,
+    scanned_regex: bool,
     scanned_output: Option<Instant>,
     pane: Option<u64>,
     want_focus: bool,
@@ -118,10 +133,14 @@ impl TermSearch {
         self.open = false;
         self.query.clear();
         self.case_sensitive = false;
+        self.use_regex = false;
+        self.invalid = false;
+        self.capped = false;
         self.active = 0;
         self.matches.clear();
         self.scanned_query.clear();
         self.scanned_case = false;
+        self.scanned_regex = false;
         self.scanned_output = None;
         self.pane = None;
         self.want_focus = false;
@@ -158,9 +177,21 @@ impl TermSearch {
         self.case_sensitive = !self.case_sensitive;
     }
 
-    pub(crate) fn counter(&self) -> String {
-        if self.matches.is_empty() {
+    pub(crate) fn use_regex(&self) -> bool {
+        self.use_regex
+    }
+
+    pub(crate) fn toggle_regex(&mut self) {
+        self.use_regex = !self.use_regex;
+    }
+
+    pub(crate) fn counter(&self, lang: Language) -> String {
+        if self.invalid {
+            t(lang, Key::InvalidPattern).to_string()
+        } else if self.matches.is_empty() {
             "0 matches".to_string()
+        } else if self.capped {
+            format!("{} / {}+", self.active + 1, REGEX_MATCH_CAP)
         } else {
             format!("{} / {}", self.active + 1, self.matches.len())
         }
@@ -187,21 +218,27 @@ impl TermSearch {
     pub(crate) fn needs_rescan(&self, pane: u64, output: Instant) -> bool {
         self.query != self.scanned_query
             || self.case_sensitive != self.scanned_case
+            || self.use_regex != self.scanned_regex
             || self.pane != Some(pane)
             || self.scanned_output != Some(output)
     }
 
-    /// Stores a fresh scan. Returns true when the query, case, or pane changed
+    /// Stores a fresh scan. Returns true when the query, case, regex toggle, or pane changed
     /// (the active hit was reset to the first match).
-    pub(crate) fn store(&mut self, pane: u64, output: Instant, matches: Vec<Vec<GridHit>>) -> bool {
-        let query_changed = self.query != self.scanned_query || self.case_sensitive != self.scanned_case;
+    pub(crate) fn store(&mut self, pane: u64, output: Instant, scan: SearchScan) -> bool {
+        let query_changed = self.query != self.scanned_query
+            || self.case_sensitive != self.scanned_case
+            || self.use_regex != self.scanned_regex;
         let pane_changed = self.pane != Some(pane);
-        self.matches = matches;
+        self.matches = scan.matches;
+        self.invalid = scan.invalid;
+        self.capped = scan.capped;
         if query_changed || pane_changed || self.active >= self.matches.len() {
             self.active = 0;
         }
         self.scanned_query.clone_from(&self.query);
         self.scanned_case = self.case_sensitive;
+        self.scanned_regex = self.use_regex;
         self.scanned_output = Some(output);
         self.pane = Some(pane);
         query_changed || pane_changed
@@ -244,5 +281,45 @@ mod tests {
         assert_eq!(wrap_step(4, 1, true), Some(2));
         assert_eq!(wrap_step(4, 2, false), Some(1));
         assert_eq!(wrap_step(1, 0, true), Some(0));
+    }
+
+    #[test]
+    fn regex_toggle_triggers_rescan_formats_invalid_and_cap_and_close_resets() {
+        let now = Instant::now();
+        let mut s = TermSearch::default();
+        s.toggle();
+        assert!(!s.use_regex(), "literal is the default");
+        *s.query_mut() = "err(or)?".into();
+        assert!(s.needs_rescan(1, now));
+        assert!(s.store(1, now, SearchScan::default()));
+        assert!(!s.needs_rescan(1, now));
+
+        s.toggle_regex();
+        assert!(s.use_regex());
+        assert!(s.needs_rescan(1, now), "toggling regex triggers rescan");
+
+        let hit = vec![GridHit { line: 0, start_col: 0, end_col: 1 }];
+        assert!(s.store(
+            1,
+            now,
+            SearchScan {
+                matches: vec![hit; REGEX_MATCH_CAP],
+                invalid: false,
+                capped: true,
+            },
+        ));
+        assert_eq!(s.counter(Language::En), "1 / 5000+");
+        s.step(true);
+        assert_eq!(s.counter(Language::En), "2 / 5000+");
+
+        *s.query_mut() = "(".into();
+        s.store(1, now, SearchScan { matches: Vec::new(), invalid: true, capped: false });
+        assert!(s.hits().is_empty());
+        assert_eq!(s.counter(Language::En), "Invalid");
+        assert_eq!(s.counter(Language::Es), "No válido");
+
+        s.close();
+        assert!(!s.use_regex(), "closing resets regex to off");
+        assert_eq!(s.counter(Language::En), "0 matches");
     }
 }

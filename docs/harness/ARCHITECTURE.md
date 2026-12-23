@@ -56,12 +56,12 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
   `terminal/clipboard_image.rs` saves egui pixels or Win32 DIBs to PNG on a worker; the session
   queues later input behind the path. Other formats fall back to `ctrl_v_bytes` in `bindings.rs`.
   OSC 52 writes are capped (`OSC52_MAX`); clipboard reads from the program are refused.
-- Ctrl+Click links: `terminal/links.rs` finds targets (quoted paths, bare `:line[:col]`, URL tail
-  trim with balanced parens/brackets); `safe.rs` / `browser_url_allowed` allow only `http`/`https`
-  URLs and existing local paths. Other schemes, UNC, and controls in the target are rejected.
+- Ctrl+Click links & hints: `terminal/links.rs` finds URLs and paths (quoted, `:line[:col]`);
+  `terminal/hints.rs` adds IPv4s and git hashes and labels the visible viewport (`Ctrl+Shift+Space`).
+  `safe.rs` allows only `http(s)` URLs and local disk paths; schemes, UNC, and controls are rejected.
 - `sync` copies only the visible, non-default cells into `Snapshot`; hidden tabs drop theirs.
-- Scrollback search (`terminal/search.rs`) scans the session's grid in place and keeps
-  match positions only. It scrolls with `scroll_display`, not a second resize path.
+- Scrollback search (`terminal/search.rs`) scans the session's grid in place (literal or
+  alacritty `RegexSearch`) and keeps match positions only, scrolling with `scroll_display`.
 - Cell metrics: `ui_theme::cell_size_px` = glyph advance x
   `round(ascent + descent)` (line gap is not part of the cell); `glyph_top_offset` puts the
   face ascent on the row top (`ascent - baseline_from_galley_top`); `centered_glyph_top_offset`

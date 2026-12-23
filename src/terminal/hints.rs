@@ -140,19 +140,17 @@ fn extract_paths(line: &str, chars: &[char]) -> Vec<Candidate> {
             Some(LinkAt::Url(u)) => {
                 col = u.end.max(col + 1);
             }
-            Some(LinkAt::File { start, end, file }) => {
-                if safe::local_file_allowed(&file.path) && end > start {
-                    out.push(Candidate {
-                        start,
-                        end,
-                        kind: HintKind::File { path: file.path, line: file.line },
-                    });
-                    col = if start > col { end + 1 } else { end.max(col + 1) };
-                } else {
-                    col = next_token_probe(chars, col);
-                }
+            Some(LinkAt::File { start, end, file })
+                if safe::local_file_allowed(&file.path) && end > start =>
+            {
+                out.push(Candidate {
+                    start,
+                    end,
+                    kind: HintKind::File { path: file.path, line: file.line },
+                });
+                col = if start > col { end + 1 } else { end.max(col + 1) };
             }
-            None => {
+            Some(LinkAt::File { .. }) | None => {
                 col = next_token_probe(chars, col);
             }
         }

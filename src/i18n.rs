@@ -137,6 +137,8 @@ pub enum Key {
     NextMatch,
     PrevMatch,
     MatchCase,
+    UseRegex,
+    InvalidPattern,
     Find,
     NoHomeFolder,
     Parent,
@@ -473,6 +475,8 @@ const ALL: &[Key] = &[
     Key::NextMatch,
     Key::PrevMatch,
     Key::MatchCase,
+    Key::UseRegex,
+    Key::InvalidPattern,
     Key::Find,
     Key::NoHomeFolder,
     Key::Parent,
@@ -868,6 +872,8 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::NextMatch => ("Next match", "Coincidencia siguiente"),
         Key::PrevMatch => ("Previous match", "Coincidencia anterior"),
         Key::MatchCase => ("Match case", "Distinguir mayúsculas"),
+        Key::UseRegex => ("Use regular expression", "Usar expresión regular"),
+        Key::InvalidPattern => ("Invalid", "No válido"),
         Key::Find => ("Find", "Buscar"),
         Key::NoHomeFolder => ("No home folder.", "No hay carpeta de inicio."),
         Key::Parent => ("Parent", "Carpeta superior"),
@@ -1217,5 +1223,9 @@ mod tests {
         assert_eq!(t(Language::Es, Key::JumpWaitingAgent), "Ir al próximo agente en espera");
         assert_eq!(t(Language::En, Key::HintMode), "Hint mode");
         assert_eq!(t(Language::Es, Key::HintMode), "Modo de pistas");
+        assert_eq!(t(Language::En, Key::UseRegex), "Use regular expression");
+        assert_eq!(t(Language::Es, Key::UseRegex), "Usar expresión regular");
+        assert_eq!(t(Language::En, Key::InvalidPattern), "Invalid");
+        assert_eq!(t(Language::Es, Key::InvalidPattern), "No válido");
     }
 }

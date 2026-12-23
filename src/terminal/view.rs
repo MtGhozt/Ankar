@@ -91,7 +91,7 @@ impl TerminalView {
         focused: bool,
         font_size: f32,
         mut search: Option<&mut TermSearch>,
-        mut hints: Option<&mut Option<HintState>>,
+        hints: Option<&mut Option<HintState>>,
         hints_block_keys: bool,
         open_file: &mut Option<(PathBuf, Option<u32>)>,
         lang: Language,
@@ -235,7 +235,7 @@ impl TerminalView {
             active_hints,
         );
         if hints_open {
-            if let Some(slot) = hints.as_deref_mut() {
+            if let Some(slot) = hints {
                 handle_hints_pointer(ui, &response, session, content, slot, open_file, ppp);
             }
         }
@@ -1535,8 +1535,8 @@ fn refresh_search(search: &mut TermSearch, session: &TerminalSession) -> bool {
     if !search.needs_rescan(pane, output) {
         return false;
     }
-    let matches = session.search_matches(search.query(), search.case_sensitive());
-    search.store(pane, output, matches)
+    let scan = session.search_scan(search.query(), search.case_sensitive(), search.use_regex());
+    search.store(pane, output, scan)
 }
 
 fn apply_search_cmd(
@@ -1609,7 +1609,14 @@ fn paint_search_bar(ui: &mut Ui, pane: Rect, search: &mut TermSearch, lang: Lang
         cmd = SearchCmd::Prev;
         refocus = true;
     }
-    search_counter(&mut bar, &search.counter());
+    search_counter(&mut bar, &search.counter(lang));
+    if search_button(&mut bar, ".*", search.use_regex())
+        .on_hover_text(t(lang, Key::UseRegex))
+        .clicked()
+    {
+        search.toggle_regex();
+        refocus = true;
+    }
     if search_button(&mut bar, "Aa", search.case_sensitive())
         .on_hover_text(t(lang, Key::MatchCase))
         .clicked()
@@ -1715,7 +1722,6 @@ fn paint_search_hits(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn paint_grid(
     ui: &Ui,
@@ -2014,13 +2020,13 @@ fn paint_hints(
     }
 }
 
-fn hint_target_at_pos<'a>(
-    state: &'a HintState,
+fn hint_target_at_pos(
+    state: &HintState,
     pane_rect: Rect,
     content: Rect,
     ppp: f32,
     pos: Pos2,
-) -> Option<&'a HintTarget> {
+) -> Option<&HintTarget> {
     let origin = content.min;
     for target in state.visible_targets() {
         let Some(&first) = target.spans.first() else {

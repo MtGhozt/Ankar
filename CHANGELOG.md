@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Terminal:** Ctrl+Shift+Space labels visible URLs, paths (`path:line[:col]`), git hashes and
+  IPv4s; type a label to copy, Shift+label to open. Scrollback search has a regex toggle (`.*`);
+  literal stays the default.
 - **Launchers:** Antigravity runs and is detected as `agy` (its real CLI command); saved configs
   with the old `antigravity` command move to `agy` once.
 - **Terminal:** the grid starts flush with the top of its pane again; first-row pills (Copilot
