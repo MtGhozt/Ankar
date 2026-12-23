@@ -106,6 +106,14 @@ cargo test
 
 All three green. `cargo test` runs in debug, where egui's debug asserts fire.
 
+## Screenshots and running Ankar
+
+- After a UI change, build release, then run `target\release\ankar.exe --screenshot target\shots\<name>.png --page terminal`; it opens a real window, saves the PNG, then exits. Options: `docs/harness/screenshots.md`.
+- View the PNG; if you cannot inspect images, report "not verified by eye".
+- Capture cannot press keys or click; cover those paths with headless egui tests and list Matias's manual check.
+- Matias may run you inside `C:\Programacion\Ankar-estable\ankar.exe`. Never kill Ankar by name (`taskkill /IM ankar.exe`, `Stop-Process -Name ankar`) or run `scripts\dev-install.cmd`; it would kill your own terminal. Stop only a process you started, by PID.
+- If release build fails because `target\release\ankar.exe` is in use, ask Matias to close that window.
+
 ## TDD loop
 
 1. Bug: first write a test that fails for the reported reason; run it and watch it fail.
