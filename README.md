@@ -105,6 +105,7 @@ On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\
 | `Ctrl+,` | Settings & shortcuts (title-bar gear) |
 | `Ctrl+Shift+B` | Toggle sessions sidebar |
 | `Ctrl+Shift+F` | Search scrollback in the focused pane |
+| `Ctrl+Shift+Space` | Keyboard hint mode (type label to copy, `Shift`+label to open) |
 | `Ctrl+Shift+O` | Show Files sidebar |
 | `Ctrl+Shift+Z` | Toggle pane zoom (focused split fills tab) |
 | `Ctrl+Shift+U` | Jump to the next waiting agent |

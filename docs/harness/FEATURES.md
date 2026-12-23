@@ -25,6 +25,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   paths, drag-and-drop onto a pane too (with a drop overlay). Image-only paste inserts a temporary
   PNG path (`/mnt/...` in WSL); startup clears `%TEMP%\ankar-clipboard` clips older than 24 hours.
 - Scrollback search (Ctrl+Shift+F): case toggle, count, Enter / Shift+Enter.
+- Hint mode (Ctrl+Shift+Space, palette): labels visible URLs, paths (`path:line[:col]`, quoted
+  paths with spaces), git hashes and IPv4s; label copies, Shift+label opens (missing file copies).
 - Ctrl held: `http(s)` URLs and existing local paths (with `:line[:col]`, quoted paths with
   spaces) are links with a tooltip. Ctrl+Click opens URLs in the browser and files in the
   viewer. Deceptive hosts (punycode, non-ASCII, IP, `user@`) ask once; other schemes, UNC paths

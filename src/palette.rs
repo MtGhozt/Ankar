@@ -20,6 +20,7 @@ pub enum PaletteAction {
     RestoreArchived(usize),
     TogglePaneZoom,
     JumpWaitingAgent,
+    HintMode,
 }
 
 struct PaletteItem {
@@ -249,6 +250,12 @@ fn build_groups(
             action: PaletteAction::JumpWaitingAgent,
         },
         PaletteItem {
+            label: t(lang, Key::HintMode).into(),
+            icon: None,
+            shortcut: "Ctrl+Shift+Space".into(),
+            action: PaletteAction::HintMode,
+        },
+        PaletteItem {
             label: t(lang, Key::ToggleSidebar).into(),
             icon: Some(Icon::PanelLeft),
             shortcut: "Ctrl+Shift+B".into(),
@@ -421,5 +428,12 @@ mod tests {
             .unwrap();
         assert_eq!(item.label, "Jump to next waiting agent");
         assert_eq!(item.shortcut, "Ctrl+Shift+U");
+        let hint = groups
+            .iter()
+            .flat_map(|group| &group.items)
+            .find(|item| matches!(item.action, PaletteAction::HintMode))
+            .unwrap();
+        assert_eq!(hint.label, "Hint mode");
+        assert_eq!(hint.shortcut, "Ctrl+Shift+Space");
     }
 }

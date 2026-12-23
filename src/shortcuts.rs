@@ -20,6 +20,7 @@ pub enum Action {
     TogglePaneZoom,
     CommandPalette,
     ScrollbackSearch,
+    HintMode,
     FilesSidebar,
     ToggleSidebar,
     FocusSessionSearch,
@@ -63,6 +64,7 @@ impl Action {
             Action::TogglePaneZoom => "toggle_pane_zoom",
             Action::CommandPalette => "command_palette",
             Action::ScrollbackSearch => "scrollback_search",
+            Action::HintMode => "hint_mode",
             Action::FilesSidebar => "files_sidebar",
             Action::ToggleSidebar => "toggle_sidebar",
             Action::FocusSessionSearch => "focus_session_search",
@@ -145,6 +147,7 @@ const DEFS: &[Def] = &[
     Def { action: Action::Settings, group: Group::Views, label: StrKey::Settings, kind: Kind::Keys, defaults: &["Ctrl+,"], shown: &["Ctrl+,"] },
     Def { action: Action::CommandPalette, group: Group::Nav, label: StrKey::CommandPalette, kind: Kind::Keys, defaults: &["Ctrl+K", "Ctrl+Shift+K"], shown: &["Ctrl+K", "Ctrl+Shift+K"] },
     Def { action: Action::ScrollbackSearch, group: Group::Nav, label: StrKey::ScrollbackSearch, kind: Kind::Keys, defaults: &["Ctrl+Shift+F"], shown: &["Ctrl+Shift+F"] },
+    Def { action: Action::HintMode, group: Group::Nav, label: StrKey::HintMode, kind: Kind::Keys, defaults: &["Ctrl+Shift+Space"], shown: &["Ctrl+Shift+Space"] },
     Def { action: Action::FilesSidebar, group: Group::Nav, label: StrKey::FilesSidebar, kind: Kind::Keys, defaults: &["Ctrl+Shift+O"], shown: &["Ctrl+Shift+O"] },
     Def { action: Action::ToggleSidebar, group: Group::Nav, label: StrKey::ToggleSidebar, kind: Kind::Keys, defaults: &["Ctrl+Shift+B"], shown: &["Ctrl+Shift+B"] },
     Def { action: Action::FocusSessionSearch, group: Group::Nav, label: StrKey::FocusSessionSearch, kind: Kind::Keys, defaults: &["Ctrl+Shift+L"], shown: &["Ctrl+Shift+L"] },
@@ -561,6 +564,8 @@ mod tests {
         assert_eq!(poll_once(&map, cs, Key::T, true), (None, true), "new tab repeat");
         assert_eq!(poll_once(&map, cs, Key::W, true), (None, true), "close tab repeat");
         assert_eq!(poll_once(&map, cs, Key::U, true), (None, true), "jump waiting agent repeat");
+        assert_eq!(poll_once(&map, cs, Key::Space, true), (None, true), "hint mode repeat");
+        assert_eq!(poll_once(&map, cs, Key::Space, false).0, Some(Action::HintMode));
         assert_eq!(poll_once(&map, cs, Key::T, false).0, Some(Action::NewSession));
         let ctrl = mods(true, false, false);
         assert_eq!(poll_once(&map, ctrl, Key::Tab, true), (Some(Action::NextTab), true));
@@ -568,7 +573,7 @@ mod tests {
 
     #[test]
     fn chord_parse_format_round_trip() {
-        for s in ["Ctrl+Shift+T", "Ctrl+Shift+U", "Ctrl+Tab", "Ctrl+Shift+Tab", "Alt+Right", "Alt+Down", "Ctrl+,", "Ctrl+=", "Ctrl+-", "Ctrl+0", "Ctrl+K", "Ctrl+Plus", "Shift+Ctrl+T"] {
+        for s in ["Ctrl+Shift+T", "Ctrl+Shift+U", "Ctrl+Shift+Space", "Ctrl+Tab", "Ctrl+Shift+Tab", "Alt+Right", "Alt+Down", "Ctrl+,", "Ctrl+=", "Ctrl+-", "Ctrl+0", "Ctrl+K", "Ctrl+Plus", "Shift+Ctrl+T"] {
             let c = parse_chord(s).unwrap_or_else(|| panic!("parse {s}"));
             let back = format_chord(&c);
             assert_eq!(parse_chord(&back), Some(c), "{s} -> {back}");
@@ -592,6 +597,10 @@ mod tests {
         assert_eq!(map.conflict(Action::JumpWaitingAgent, jump), None);
         assert!(map.is_app_chord(mods(true, true, false), Key::U, true, false));
         assert_eq!(press(&map, mods(true, true, false), Key::U), Some(Action::JumpWaitingAgent));
+        let hints = parse_chord("Ctrl+Shift+Space").unwrap();
+        assert_eq!(map.conflict(Action::HintMode, hints), None);
+        assert!(map.is_app_chord(mods(true, true, false), Key::Space, true, false));
+        assert_eq!(press(&map, mods(true, true, false), Key::Space), Some(Action::HintMode));
     }
 
     #[test]

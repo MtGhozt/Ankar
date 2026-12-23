@@ -112,6 +112,7 @@ pub enum Key {
     JumpWaitingAgent,
     CommandPalette,
     ScrollbackSearch,
+    HintMode,
     FilesSidebar,
     OpenLink,
     ToggleSidebar,
@@ -447,6 +448,7 @@ const ALL: &[Key] = &[
     Key::JumpWaitingAgent,
     Key::CommandPalette,
     Key::ScrollbackSearch,
+    Key::HintMode,
     Key::FilesSidebar,
     Key::OpenLink,
     Key::ToggleSidebar,
@@ -838,6 +840,7 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::JumpWaitingAgent => ("Jump to next waiting agent", "Ir al próximo agente en espera"),
         Key::CommandPalette => ("Command palette", "Paleta de comandos"),
         Key::ScrollbackSearch => ("Scrollback search", "Buscar en el historial"),
+        Key::HintMode => ("Hint mode", "Modo de pistas"),
         Key::FilesSidebar => ("Files sidebar", "Barra de archivos"),
         Key::OpenLink => ("Open link or file:line", "Abrir enlace o archivo:línea"),
         Key::ToggleSidebar => ("Toggle sidebar", "Alternar barra lateral"),
@@ -1212,5 +1215,7 @@ mod tests {
         assert!(seen.iter().all(|hit| *hit));
         assert_eq!(t(Language::En, Key::JumpWaitingAgent), "Jump to next waiting agent");
         assert_eq!(t(Language::Es, Key::JumpWaitingAgent), "Ir al próximo agente en espera");
+        assert_eq!(t(Language::En, Key::HintMode), "Hint mode");
+        assert_eq!(t(Language::Es, Key::HintMode), "Modo de pistas");
     }
 }

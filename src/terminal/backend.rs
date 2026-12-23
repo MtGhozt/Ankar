@@ -1109,7 +1109,6 @@ impl TerminalSession {
 
     /// Visible viewport rows as `(text, wrapped)`, never scrollback.
     /// `text` has one char per column (wide-char spacers as spaces).
-    #[allow(dead_code)]
     pub(crate) fn viewport_rows(&self) -> Vec<(String, bool)> {
         let term = self.term.lock();
         let grid = term.grid();
@@ -1136,6 +1135,10 @@ impl TerminalSession {
             rows.push((text, wrapped));
         }
         rows
+    }
+
+    pub(crate) fn display_offset(&self) -> usize {
+        self.term.lock().grid().display_offset()
     }
 
     /// Cell under local pixel coords (0-based). Used for mouse reporting.

@@ -17,7 +17,7 @@ use crate::persist;
 use crate::sidebar::{self, SidebarState, SidebarView};
 use crate::stats::{AnkarStatsStore, StatsPanel};
 use crate::status::StatusTracker;
-use crate::terminal::TermSearch;
+use crate::terminal::{hints, HintState, TermSearch, TerminalView};
 use crate::tab_bar::{
     drag_resize_edge, draw_tab_bar, paint_window_outline, window_edge_resize, BarRight,
     HOME_PANE_TAB, TAB_BAR_H,
@@ -71,6 +71,8 @@ pub struct AnkarApp {
     config_toast: Option<(String, std::time::Instant)>,
     /// Scrollback search for the focused pane (Ctrl+Shift+F).
     term_search: TermSearch,
+    /// Keyboard hint mode for the focused pane (Ctrl+Shift+Space). `None` when closed.
+    hints: Option<HintState>,
     /// Tab the file viewer pane was opened in; it shows only there.
     pane_tab: Option<u64>,
     /// (pane shown, maximized) last frame: opening/closing it is a discrete layout jump.
@@ -382,6 +384,7 @@ impl AnkarApp {
             font_save_due: None,
             config_toast,
             term_search: TermSearch::default(),
+            hints: None,
             pane_tab: None,
             last_pane_layout: (false, false),
             last_footer_shown: false,
@@ -718,6 +721,26 @@ impl AnkarApp {
                     &mut self.tab_seen,
                 );
             }
+            PaletteAction::HintMode => {
+                ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+                if self.hints.is_some() {
+                    self.hints = None;
+                } else {
+                    self.hints = try_open_hints(
+                        ctx,
+                        &self.workspace,
+                        self.palette.open,
+                        self.settings.open,
+                        self.files.pane_focused || self.stats.focused,
+                        &mut self.term_search,
+                    );
+                }
+                ctx.request_repaint();
+            }
             PaletteAction::RestoreArchived(i) => {
                 if i < self.sidebar.archived.len() {
                     let arch = self.sidebar.archived.remove(i);
@@ -741,6 +764,26 @@ impl AnkarApp {
                     }
                     self.workspace.mark_dirty();
                 }
+            }
+        }
+    }
+
+    fn apply_hint_target(&mut self, ctx: &Context, target: &hints::HintTarget, open: bool) {
+        let Some(tab) = self.workspace.active_tab() else {
+            return;
+        };
+        let Some(session) = tab.sessions.get(&tab.focused_pane) else {
+            return;
+        };
+        let session_id = session.id();
+        let cwd = footer::footer_cwd(session.cwd().as_deref(), session.launch_cwd()).to_path_buf();
+        match hints::resolve_action(target, open, Some(&cwd)) {
+            hints::HintOutcome::Copy(text) => ctx.copy_text(text),
+            hints::HintOutcome::OpenUrl(url) => {
+                TerminalView::open_external_url(ctx, session_id, &url);
+            }
+            hints::HintOutcome::OpenFile { path, line } => {
+                self.files.open_in_pane(ctx, path, line);
             }
         }
     }
@@ -985,6 +1028,7 @@ impl eframe::App for AnkarApp {
                 zoom_request(i, self.config.font_size, &map)
             }) {
                 self.config.font_size = size;
+                self.hints = None;
                 self.zoom_toast = Some((size, std::time::Instant::now()));
                 resize_now(&mut self.workspace);
                 self.schedule_font_save(ui.ctx());
@@ -1007,6 +1051,9 @@ impl eframe::App for AnkarApp {
         self.files
             .sync_viewer_font(self.config.viewer_font_size, self.config.font_size);
 
+        let mut hints_opened_this_frame = false;
+        let mut hints_active_this_frame = self.hints.is_some();
+        let non_term_pane_focused = self.files.pane_focused || self.stats.focused;
         if handle_shortcuts(
             ui,
             &mut self.workspace,
@@ -1016,12 +1063,63 @@ impl eframe::App for AnkarApp {
             &mut self.settings,
             &mut self.stats,
             &mut self.term_search,
+            &mut self.hints,
+            &mut hints_opened_this_frame,
+            &mut hints_active_this_frame,
+            non_term_pane_focused,
             &mut self.config,
             &mut self.tab_prev,
             &mut self.tab_seen,
         ) && !self.config_load_failed
         {
             let _ = self.config.save();
+        }
+
+        if self.hints.is_some() {
+            let keep = ui.input(|i| i.focused)
+                && !self.workspace.showing_home
+                && !self.palette.open
+                && !self.settings.open
+                && !self.files.pane_focused
+                && !self.stats.focused
+                && self
+                    .workspace
+                    .active_tab()
+                    .and_then(|tab| {
+                        let session = tab.sessions.get(&tab.focused_pane)?;
+                        let state = self.hints.as_mut()?;
+                        if session.id() != state.pane_id
+                            || session.is_exited()
+                            || TerminalView::has_modal(ui.ctx(), session.id())
+                        {
+                            return None;
+                        }
+                        state
+                            .sync_viewport(
+                                session.display_offset(),
+                                session.grid(),
+                                session.last_output_at(),
+                                || session.viewport_rows(),
+                            )
+                            .then_some(())
+                    })
+                    .is_some();
+            if !keep {
+                self.hints = None;
+            }
+        }
+        if self.hints.is_some() || hints_active_this_frame {
+            let completed = ui.input_mut(|i| {
+                hints::capture_input(
+                    &mut self.hints,
+                    i,
+                    hints_opened_this_frame,
+                    hints_active_this_frame,
+                )
+            });
+            if let Some((target, open)) = completed {
+                self.apply_hint_target(ui.ctx(), &target, open);
+            }
         }
 
         let (shown_cwd, accept_cd) = self.shown_cwd();
@@ -1388,6 +1486,8 @@ impl eframe::App for AnkarApp {
                             self.config.dim_inactive_panes,
                             self.config.focus_pane_on_hover,
                             &mut self.term_search,
+                            &mut self.hints,
+                            hints_active_this_frame,
                             &mut open_file,
                             ui_lang,
                             &mut self.config,
@@ -1399,6 +1499,12 @@ impl eframe::App for AnkarApp {
                             self.workspace.mark_dirty();
                         }
                     }
+                }
+                if self.hints.is_some()
+                    && !hints_opened_this_frame
+                    && ui.input(|i| i.pointer.any_click())
+                {
+                    self.hints = None;
                 }
                 if !pane {
                     return;
@@ -2068,6 +2174,36 @@ fn write_cell_dump(workspace: &mut Workspace) {
     }
 }
 
+fn try_open_hints(
+    ctx: &Context,
+    workspace: &Workspace,
+    palette_open: bool,
+    settings_open: bool,
+    other_pane_focused: bool,
+    search: &mut TermSearch,
+) -> Option<HintState> {
+    if workspace.showing_home || palette_open || settings_open || other_pane_focused {
+        return None;
+    }
+    let tab = workspace.active_tab()?;
+    let session = tab.sessions.get(&tab.focused_pane)?;
+    if session.is_exited() || TerminalView::has_modal(ctx, session.id()) {
+        return None;
+    }
+    let state = HintState::open(
+        session.id(),
+        &session.viewport_rows(),
+        session.display_offset(),
+        session.grid(),
+        session.last_output_at(),
+    )?;
+    if search.is_open() {
+        search.close();
+        TerminalView::surrender_search_focus(ctx);
+    }
+    Some(state)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_shortcuts(
     ui: &egui::Ui,
@@ -2078,6 +2214,10 @@ fn handle_shortcuts(
     settings: &mut SettingsModal,
     stats: &mut StatsPanel,
     search: &mut TermSearch,
+    hints: &mut Option<HintState>,
+    hints_opened_this_frame: &mut bool,
+    hints_active_this_frame: &mut bool,
+    other_pane_focused: bool,
     config: &mut crate::config::Config,
     tab_prev: &mut Option<usize>,
     tab_seen: &mut usize,
@@ -2098,6 +2238,10 @@ fn handle_shortcuts(
             write_cell_dump(workspace);
         }
         while let Some((action, key)) = map.poll(i) {
+            if action != Action::HintMode && hints.is_some() {
+                *hints = None;
+                *hints_active_this_frame = true;
+            }
             match action {
                 Action::NewSession => {
                     log::debug!("new session");
@@ -2117,6 +2261,22 @@ fn handle_shortcuts(
                 Action::Settings => settings.toggle(),
                 Action::ToggleSidebar => sidebar.show = !sidebar.show,
                 Action::ScrollbackSearch => search.toggle(),
+                Action::HintMode => {
+                    *hints_active_this_frame = true;
+                    if hints.is_some() {
+                        *hints = None;
+                    } else if let Some(next) = try_open_hints(
+                        &ctx,
+                        workspace,
+                        palette.open,
+                        settings.open,
+                        other_pane_focused,
+                        search,
+                    ) {
+                        *hints = Some(next);
+                        *hints_opened_this_frame = true;
+                    }
+                }
                 Action::FilesSidebar => {
                     sidebar.view = SidebarView::Files;
                     sidebar.show = true;
@@ -2367,6 +2527,16 @@ mod tests {
             let mut settings = SettingsModal::default();
             let mut stats = StatsPanel::new(Arc::new(Mutex::new(AnkarStatsStore::default())));
             let mut search = TermSearch::default();
+            let mut hints_state = HintState::open(
+                99,
+                &[("https://example.com", false)],
+                0,
+                (80, 24),
+                std::time::Instant::now(),
+            );
+            assert!(hints_state.is_some());
+            let mut hints_opened = false;
+            let mut hints_active = true;
             let mut left_over = usize::MAX;
             let mut cfg = crate::config::Config::default();
             let mut tab_prev = None;
@@ -2382,12 +2552,17 @@ mod tests {
                     &mut settings,
                     &mut stats,
                     &mut search,
+                    &mut hints_state,
+                    &mut hints_opened,
+                    &mut hints_active,
+                    false,
                     &mut cfg,
                     &mut tab_prev,
                     &mut tab_seen,
                 );
                 left_over = ui.input(|i| i.events.len());
             }));
+            assert!(hints_state.is_none(), "running an app chord closes open hints");
             assert_eq!(ws.tabs.len(), 1, "a session was opened");
             assert_eq!(left_over, 0, "the key event never reaches the terminal");
         }

@@ -1,11 +1,16 @@
-#![allow(dead_code)]
-//! Keyboard hint target detection and labelling over the visible viewport.
-//! Pure grid-text scan: no disk access and no UI dependencies.
+//! Keyboard hint target detection, labelling, and input state over the visible viewport.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use super::{
+    bindings,
     links::{self, LinkAt},
     safe,
 };
+use crate::ui_theme;
 
 const ALPHABET: &[u8; 26] = b"asdfghjklqwertyuiopzxcvbnm";
 const MAX_HINTS: usize = ALPHABET.len() * ALPHABET.len();
@@ -312,6 +317,295 @@ fn make_labels(count: usize) -> Vec<String> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct HintState {
+    pub pane_id: u64,
+    pub targets: Vec<HintTarget>,
+    pub prefix: String,
+    pub display_offset: usize,
+    pub grid: (u16, u16),
+    pub last_output_at: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HintOutcome {
+    Copy(String),
+    OpenUrl(String),
+    OpenFile { path: PathBuf, line: Option<u32> },
+}
+
+enum HintFeed {
+    Keep,
+    Close,
+    Complete { target: HintTarget, open: bool },
+}
+
+impl HintState {
+    pub(crate) fn open<S: AsRef<str>>(
+        pane_id: u64,
+        rows: &[(S, bool)],
+        display_offset: usize,
+        grid: (u16, u16),
+        last_output_at: Instant,
+    ) -> Option<Self> {
+        let targets = find_hints(rows);
+        if targets.is_empty() {
+            return None;
+        }
+        Some(Self {
+            pane_id,
+            targets,
+            prefix: String::new(),
+            display_offset,
+            grid,
+            last_output_at,
+        })
+    }
+
+    pub(crate) fn visible_targets(&self) -> impl Iterator<Item = &HintTarget> {
+        let prefix = self.prefix.as_str();
+        self.targets.iter().filter(move |t| t.label.starts_with(prefix))
+    }
+
+    /// Re-validates open hints against scroll, resize, and new PTY output.
+    /// Returns `false` when hints must close.
+    pub(crate) fn sync_viewport<S: AsRef<str>>(
+        &mut self,
+        display_offset: usize,
+        grid: (u16, u16),
+        last_output_at: Instant,
+        rows_fn: impl FnOnce() -> Vec<(S, bool)>,
+    ) -> bool {
+        if display_offset != self.display_offset || grid != self.grid {
+            return false;
+        }
+        if last_output_at != self.last_output_at {
+            self.last_output_at = last_output_at;
+            let fresh = find_hints(&rows_fn());
+            let intact = self.targets.iter().all(|old| {
+                fresh
+                    .iter()
+                    .any(|n| n.kind == old.kind && n.text == old.text && n.spans == old.spans)
+            });
+            if !intact {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn feed_events(&mut self, events: &[egui::Event], frame_modifiers: egui::Modifiers) -> HintFeed {
+        let has_plain_text = events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Text(s) if !s.is_empty()));
+        let shift_in_frame = frame_modifiers.shift
+            || events.iter().any(|e| {
+                matches!(e, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.shift)
+            });
+
+        for event in events {
+            match event {
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => {
+                    return HintFeed::Close;
+                }
+                egui::Event::Key { key: egui::Key::Backspace, pressed: true, modifiers, .. }
+                    if !modifiers.ctrl && !modifiers.command && !modifiers.alt =>
+                {
+                    self.prefix.pop();
+                }
+                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                    if bindings::is_modifier_key(*key) {
+                        continue;
+                    }
+                    if is_non_text_key(*key) {
+                        return HintFeed::Close;
+                    }
+                    if has_plain_text && !modifiers.ctrl && !modifiers.command && !modifiers.alt {
+                        continue;
+                    }
+                    return HintFeed::Close;
+                }
+                egui::Event::Key { pressed: false, .. } => {}
+                egui::Event::Text(text) => {
+                    for ch in text.chars() {
+                        if !ch.is_ascii_alphabetic() {
+                            return HintFeed::Close;
+                        }
+                        let mut next = self.prefix.clone();
+                        next.push(ch.to_ascii_lowercase());
+                        if let Some(target) = self.targets.iter().find(|t| t.label == next) {
+                            return HintFeed::Complete { target: target.clone(), open: shift_in_frame };
+                        }
+                        if self.targets.iter().any(|t| t.label.starts_with(&next)) {
+                            self.prefix = next;
+                        } else {
+                            return HintFeed::Close;
+                        }
+                    }
+                }
+                egui::Event::Paste(_)
+                | egui::Event::PasteImage(_)
+                | egui::Event::Copy
+                | egui::Event::Cut
+                | egui::Event::Ime(_) => return HintFeed::Close,
+                _ => {}
+            }
+        }
+        HintFeed::Keep
+    }
+}
+
+fn is_non_text_key(key: egui::Key) -> bool {
+    matches!(
+        key,
+        egui::Key::Tab
+            | egui::Key::Enter
+            | egui::Key::Delete
+            | egui::Key::Insert
+            | egui::Key::Home
+            | egui::Key::End
+            | egui::Key::PageUp
+            | egui::Key::PageDown
+            | egui::Key::ArrowLeft
+            | egui::Key::ArrowRight
+            | egui::Key::ArrowUp
+            | egui::Key::ArrowDown
+            | egui::Key::Copy
+            | egui::Key::Cut
+            | egui::Key::Paste
+            | egui::Key::F1
+            | egui::Key::F2
+            | egui::Key::F3
+            | egui::Key::F4
+            | egui::Key::F5
+            | egui::Key::F6
+            | egui::Key::F7
+            | egui::Key::F8
+            | egui::Key::F9
+            | egui::Key::F10
+            | egui::Key::F11
+            | egui::Key::F12
+    )
+}
+
+fn is_terminal_key_or_clip_event(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key { .. }
+            | egui::Event::Text(_)
+            | egui::Event::Ime(_)
+            | egui::Event::Paste(_)
+            | egui::Event::PasteImage(_)
+            | egui::Event::Copy
+            | egui::Event::Cut
+    )
+}
+
+/// Removes terminal key/text/clipboard events from `input` while hints are active (or closing).
+/// Returns `Some((target, open))` when typing completed a hint label.
+pub(crate) fn capture_input(
+    state: &mut Option<HintState>,
+    input: &mut egui::InputState,
+    opened_this_frame: bool,
+    swallow_when_closed: bool,
+) -> Option<(HintTarget, bool)> {
+    if state.is_none() {
+        if swallow_when_closed {
+            input.events.retain(|e| !is_terminal_key_or_clip_event(e));
+        }
+        return None;
+    }
+
+    let mut wheel = false;
+    let mut captured = Vec::new();
+    input.events.retain(|e| {
+        if matches!(e, egui::Event::MouseWheel { .. }) {
+            wheel = true;
+            return false;
+        }
+        if is_terminal_key_or_clip_event(e) {
+            captured.push(e.clone());
+            return false;
+        }
+        true
+    });
+    if wheel {
+        input.smooth_scroll_delta = egui::Vec2::ZERO;
+        *state = None;
+        return None;
+    }
+    if opened_this_frame {
+        return None;
+    }
+    let feed = state
+        .as_mut()
+        .expect("checked Some")
+        .feed_events(&captured, input.modifiers);
+    match feed {
+        HintFeed::Keep => None,
+        HintFeed::Close => {
+            *state = None;
+            None
+        }
+        HintFeed::Complete { target, open } => {
+            *state = None;
+            Some((target, open))
+        }
+    }
+}
+
+/// Decides whether a selected hint copies text, opens a URL, or opens a local file in the viewer.
+pub(crate) fn resolve_action(target: &HintTarget, open: bool, cwd: Option<&Path>) -> HintOutcome {
+    if !open {
+        return HintOutcome::Copy(target.text.clone());
+    }
+    match &target.kind {
+        HintKind::Url => {
+            if safe::browser_url_allowed(&target.text) {
+                HintOutcome::OpenUrl(target.text.clone())
+            } else {
+                HintOutcome::Copy(target.text.clone())
+            }
+        }
+        HintKind::File { path, line } => {
+            let raw_path = Path::new(path);
+            if !raw_path.is_absolute() && cwd.is_none() {
+                return HintOutcome::Copy(target.text.clone());
+            }
+            let full = links::resolve_local_path(cwd, path);
+            if safe::openable_local_file(&full) && full.is_file() {
+                HintOutcome::OpenFile { path: full, line: *line }
+            } else {
+                HintOutcome::Copy(target.text.clone())
+            }
+        }
+        HintKind::Ip | HintKind::Hash => HintOutcome::Copy(target.text.clone()),
+    }
+}
+
+/// Badge horizontal `(min_x, max_x, text_x)`, shifted left when wider than the right edge.
+pub(crate) fn badge_x_span(
+    origin_x: f32,
+    start_col: u16,
+    label_cells: u16,
+    pane_min_x: f32,
+    content_max_x: f32,
+    ppp: f32,
+) -> (f32, f32, f32) {
+    let pad = 2.0;
+    let raw_x0 = ui_theme::term_col_x(origin_x, start_col, ppp);
+    let raw_x1 = ui_theme::term_col_x(origin_x, start_col.saturating_add(label_cells), ppp);
+    let w = (raw_x1 - raw_x0) + pad * 2.0;
+    let mut x0 = raw_x0 - pad;
+    if x0 + w > content_max_x {
+        x0 -= (x0 + w) - content_max_x;
+    }
+    x0 = ui_theme::snap(x0.max(pane_min_x), ppp);
+    let x1 = ui_theme::snap((x0 + w).min(content_max_x.max(x0)), ppp);
+    let text_x = ui_theme::snap(x0 + pad, ppp);
+    (x0, x1, text_x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,5 +714,149 @@ mod tests {
         assert_eq!(h27[1].label, "as");
         assert_eq!(h27[26].label, "sa");
         assert!(h27.iter().all(|h| h.label.len() == 2));
+    }
+
+    fn key_ev(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn captured_frames_leave_no_events_for_terminal_and_keep_release_safe() {
+        let now = Instant::now();
+        let rows = [("https://example.com and commit 4b6d216", false)];
+
+        // Opening frame swallows any Text from Ctrl+Shift+Space, and the release frame stays open.
+        let mut state = HintState::open(1, &rows, 0, (80, 24), now);
+        let mut input = egui::InputState::default();
+        input.events = vec![egui::Event::Text(" ".into())];
+        assert_eq!(capture_input(&mut state, &mut input, true, false), None);
+        assert!(state.is_some());
+        assert!(input.events.is_empty());
+
+        input.events = vec![
+            key_ev(egui::Key::Space, false, egui::Modifiers::NONE),
+            key_ev(egui::Key::ShiftLeft, false, egui::Modifiers::NONE),
+            key_ev(egui::Key::ControlLeft, false, egui::Modifiers::NONE),
+        ];
+        assert_eq!(capture_input(&mut state, &mut input, false, false), None);
+        assert!(state.is_some(), "opening chord release keeps hints open");
+        assert!(input.events.is_empty());
+
+        // Letter press + Text + release completes once and leaves zero events.
+        input.events = vec![
+            key_ev(egui::Key::A, true, egui::Modifiers::NONE),
+            egui::Event::Text("a".into()),
+            key_ev(egui::Key::A, false, egui::Modifiers::NONE),
+        ];
+        let done = capture_input(&mut state, &mut input, false, false);
+        assert_eq!(done.as_ref().map(|(t, open)| (t.text.as_str(), *open)), Some(("https://example.com", false)));
+        assert!(state.is_none());
+        assert!(input.events.is_empty());
+
+        // Esc press + release closes with no action and leaves zero events.
+        let mut state = HintState::open(1, &rows, 0, (80, 24), now);
+        input.events = vec![
+            key_ev(egui::Key::Escape, true, egui::Modifiers::NONE),
+            key_ev(egui::Key::Escape, false, egui::Modifiers::NONE),
+        ];
+        assert_eq!(capture_input(&mut state, &mut input, false, false), None);
+        assert!(state.is_none());
+        assert!(input.events.is_empty());
+
+        // Paste closes with no action and leaves zero events.
+        let mut state = HintState::open(1, &rows, 0, (80, 24), now);
+        input.events = vec![egui::Event::Paste("rm -rf /".into())];
+        assert_eq!(capture_input(&mut state, &mut input, false, false), None);
+        assert!(state.is_none());
+        assert!(input.events.is_empty());
+    }
+
+    #[test]
+    fn prefix_narrows_labels_and_shift_opens_existing_targets_or_copies_missing_files() {
+        let now = Instant::now();
+        let mut rows: Vec<(String, bool)> =
+            (0..27).map(|i| (format!("10.0.0.{i}"), false)).collect();
+        rows[0] = ("src/main.rs:12:4".into(), false);
+        rows[1] = ("https://example.com".into(), false);
+        rows[2] = ("src/missing_hint_file.rs:9".into(), false);
+
+        let mut state = HintState::open(1, &rows, 0, (80, 30), now);
+        let mut input = egui::InputState::default();
+        input.events = vec![
+            key_ev(egui::Key::A, true, egui::Modifiers::NONE),
+            egui::Event::Text("a".into()),
+        ];
+        assert_eq!(capture_input(&mut state, &mut input, false, false), None);
+        assert_eq!(state.as_ref().unwrap().visible_targets().count(), 26);
+
+        // Backspace restores all 27 targets.
+        input.events = vec![key_ev(egui::Key::Backspace, true, egui::Modifiers::NONE)];
+        assert_eq!(capture_input(&mut state, &mut input, false, false), None);
+        assert_eq!(state.as_ref().unwrap().visible_targets().count(), 27);
+
+        // Plain "aa" copies visible text as shown (including :12:4).
+        input.events = vec![
+            key_ev(egui::Key::A, true, egui::Modifiers::NONE),
+            egui::Event::Text("aa".into()),
+        ];
+        let (t0, open0) = capture_input(&mut state, &mut input, false, false).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(!open0);
+        assert_eq!(resolve_action(&t0, open0, Some(root)), HintOutcome::Copy("src/main.rs:12:4".into()));
+
+        // Shift + "aa" opens existing file at line 12; Shift + "as" opens URL; missing file copies.
+        assert_eq!(
+            resolve_action(&t0, true, Some(root)),
+            HintOutcome::OpenFile { path: root.join("src/main.rs"), line: Some(12) }
+        );
+        let all = find_hints(&rows);
+        assert_eq!(
+            resolve_action(&all[1], true, Some(root)),
+            HintOutcome::OpenUrl("https://example.com".into())
+        );
+        assert_eq!(
+            resolve_action(&all[2], true, Some(root)),
+            HintOutcome::Copy("src/missing_hint_file.rs:9".into())
+        );
+    }
+
+    #[test]
+    fn spinner_output_keeps_hints_while_target_change_scroll_or_resize_closes() {
+        let t0 = Instant::now();
+        let initial = [
+            ("* thinking...", false),
+            ("see https://example.com and src/main.rs:5", false),
+        ];
+        let mut s = HintState::open(7, &initial, 0, (80, 24), t0).unwrap();
+        s.prefix = "a".into();
+
+        // Spinner update on row 0 leaves targets intact (even if a new hash appears elsewhere).
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        let spinner = [
+            ("+ thinking... commit 4b6d216", false),
+            ("see https://example.com and src/main.rs:5", false),
+        ];
+        assert!(s.sync_viewport(0, (80, 24), t1, || spinner.to_vec()));
+        assert_eq!(s.targets.len(), 2, "new targets ignored while open");
+        assert_eq!(s.prefix, "a");
+
+        // Scroll or resize closes.
+        assert!(!s.clone().sync_viewport(3, (80, 24), t1, || spinner.to_vec()));
+        assert!(!s.clone().sync_viewport(0, (100, 24), t1, || spinner.to_vec()));
+
+        // Output that moves or edits a labelled target closes.
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        let moved = [
+            ("pushed down", false),
+            ("more", false),
+            ("see https://example.com and src/main.rs:5", false),
+        ];
+        assert!(!s.sync_viewport(0, (80, 24), t2, || moved.to_vec()));
     }
 }

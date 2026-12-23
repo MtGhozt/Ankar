@@ -4,6 +4,7 @@ use super::bindings::{
     ctrl_v_bytes, is_modifier_key, map_key, win32_input_bytes, win32_text_bytes, KeyAction,
 };
 use super::clipboard_image::ClipboardImage;
+use super::hints::{self, HintOutcome, HintState, HintTarget};
 use super::links::{self, LinkAt};
 use super::resize::{grid_size_for_rect, DEBOUNCE};
 use super::safe;
@@ -32,6 +33,43 @@ const FONT_FAMILY: egui::FontFamily = egui::FontFamily::Monospace;
 pub struct TerminalView;
 
 impl TerminalView {
+    pub(crate) fn has_modal(ctx: &egui::Context, session_id: u64) -> bool {
+        ctx.data(|d| {
+            d.get_temp::<PendingPaste>(paste_store(session_id)).is_some()
+                || d.get_temp::<PendingExternalUrl>(external_url_store(session_id))
+                    .is_some()
+        })
+    }
+
+    pub(crate) fn surrender_search_focus(ctx: &egui::Context) {
+        let id = search_edit_id();
+        ctx.memory_mut(|m| {
+            if m.has_focus(id) {
+                m.surrender_focus(id);
+            }
+        });
+    }
+
+    pub(crate) fn open_external_url(ctx: &egui::Context, session_id: u64, url: &str) {
+        if !safe::browser_url_allowed(url) {
+            return;
+        }
+        if let Some(host) = links::deceptive_url_host(url) {
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    external_url_store(session_id),
+                    PendingExternalUrl {
+                        url: url.to_string(),
+                        host,
+                        focus_pending: true,
+                    },
+                );
+            });
+        } else {
+            open_url_in_browser(url);
+        }
+    }
+
     /// Explorer drag-and-drop onto a pane (same path quoting as clipboard file paste).
     pub(crate) fn paste_file_paths(
         ui: &Ui,
@@ -53,6 +91,8 @@ impl TerminalView {
         focused: bool,
         font_size: f32,
         mut search: Option<&mut TermSearch>,
+        mut hints: Option<&mut Option<HintState>>,
+        hints_block_keys: bool,
         open_file: &mut Option<(PathBuf, Option<u32>)>,
         lang: Language,
         config: &mut crate::config::Config,
@@ -85,6 +125,9 @@ impl TerminalView {
         }
 
         let search_open = search.as_ref().is_some_and(|s| s.is_open());
+        let hints_open = hints
+            .as_ref()
+            .is_some_and(|h| h.as_ref().is_some_and(|s| s.pane_id == session.id()));
         let paste_open = ui
             .ctx()
             .data(|d| d.get_temp::<PendingPaste>(paste_store(session.id())).is_some());
@@ -95,6 +138,8 @@ impl TerminalView {
         // Opening the bar (or the field already owning keys) must not feed this frame to the PTY.
         let block_keys = paste_open
             || external_url_open
+            || hints_open
+            || hints_block_keys
             || (search_open
                 && (search.as_ref().is_some_and(|s| s.focus_pending())
                     || ui.memory(|m| m.has_focus(search_edit_id()))));
@@ -139,20 +184,25 @@ impl TerminalView {
 
         // Pointer reporting must work while hovering, even if another widget owns
         // the keyboard. Keys stay gated on this pane being active and focused.
-        let hover = hover_link(ui, &response, session, content);
+        let hover = if hints_open {
+            None
+        } else {
+            hover_link(ui, &response, session, content)
+        };
         handle_input(
             ui,
             &response,
             session,
             font_size,
             focused && response.has_focus() && !block_keys,
+            hints_open,
             content,
             hover.as_ref(),
             config,
         );
         finish_paste_confirm(ui, session, lang, config);
         finish_external_url_confirm(ui, session, lang);
-        if response.clicked() {
+        if !hints_open && response.clicked() {
             if let Some(link) = &hover {
                 activate_link(ui.ctx(), session.id(), link, open_file);
             }
@@ -163,6 +213,10 @@ impl TerminalView {
         };
         let window_focused = ui.input(|i| i.focused);
         let pane_active = focused && response.has_focus() && window_focused;
+        let active_hints = hints
+            .as_deref()
+            .and_then(|h| h.as_ref())
+            .filter(|s| s.pane_id == session.id());
         paint_grid(
             ui,
             &response,
@@ -178,7 +232,13 @@ impl TerminalView {
             hits,
             active,
             hover.as_ref().map(|link| (link.row, link.start, link.end)),
+            active_hints,
         );
+        if hints_open {
+            if let Some(slot) = hints.as_deref_mut() {
+                handle_hints_pointer(ui, &response, session, content, slot, open_file, ppp);
+            }
+        }
         let snap = session.snapshot();
         let idle_ms = session
             .cursor_activity_at()
@@ -451,23 +511,7 @@ fn activate_link(
 ) {
     match &link.kind {
         HoverKind::Url(url) => {
-            if !safe::browser_url_allowed(url) {
-                return;
-            }
-            if let Some(host) = links::deceptive_url_host(url) {
-                ctx.data_mut(|d| {
-                    d.insert_temp(
-                        external_url_store(session_id),
-                        PendingExternalUrl {
-                            url: url.clone(),
-                            host,
-                            focus_pending: true,
-                        },
-                    );
-                });
-            } else {
-                open_url_in_browser(url);
-            }
+            TerminalView::open_external_url(ctx, session_id, url);
         }
         HoverKind::File { path, line } => {
             if safe::openable_local_file(path) && path.is_file() {
@@ -1057,6 +1101,7 @@ fn handle_input(
     session: &mut TerminalSession,
     font_size: f32,
     keyboard_focus: bool,
+    block_pointer: bool,
     content: Rect,
     link: Option<&HoverLink>,
     config: &crate::config::Config,
@@ -1073,8 +1118,8 @@ fn handle_input(
         config.mouse_reporting && mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
     let link_click = link.is_some() && response.clicked();
 
-    // Pointer always when this pane is the interaction target, unless paste confirm is up.
-    if !paste_open {
+    // Pointer always when this pane is the interaction target, unless paste confirm or hints are up.
+    if !paste_open && !block_pointer {
         if mouse_reporting {
             handle_mouse_report(ui, response, session, content, link);
         } else if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
@@ -1671,6 +1716,7 @@ fn paint_search_hits(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn paint_grid(
     ui: &Ui,
     response: &egui::Response,
@@ -1686,6 +1732,7 @@ fn paint_grid(
     hits: &[Vec<GridHit>],
     active_hit: usize,
     link: Option<(u16, u16, u16)>,
+    hints: Option<&HintState>,
 ) {
     let colors = session.colors.clone();
     let idle_ms = session
@@ -1846,7 +1893,207 @@ fn paint_grid(
         }
     }
 
+    if let Some(state) = hints {
+        paint_hints(
+            ui,
+            &mut shapes,
+            response.rect,
+            content_area,
+            font_id,
+            cell_h,
+            grid.size.num_lines,
+            state,
+            ppp,
+        );
+    }
+
     painter.extend(shapes);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_hints(
+    ui: &Ui,
+    shapes: &mut Vec<Shape>,
+    pane_rect: Rect,
+    content: Rect,
+    font_id: &FontId,
+    cell_h: f32,
+    num_lines: u16,
+    state: &HintState,
+    ppp: f32,
+) {
+    let origin = content.min;
+    let face = ui_theme::font_line_metrics();
+    for target in state.visible_targets() {
+        let Some(&first) = target.spans.first() else {
+            continue;
+        };
+        if first.row >= num_lines {
+            continue;
+        }
+        let label_cells = target.label.len() as u16;
+        let (bx0, bx1, text_x) = hints::badge_x_span(
+            origin.x,
+            first.start_col,
+            label_cells,
+            pane_rect.min.x,
+            content.max.x,
+            ppp,
+        );
+        let y0 = ui_theme::term_row_top(origin.y, first.row as i32, ppp);
+        let y1 = ui_theme::term_row_top(origin.y, first.row as i32 + 1, ppp);
+        let row_h = y1 - y0;
+
+        for (idx, span) in target.spans.iter().enumerate() {
+            if span.row >= num_lines {
+                continue;
+            }
+            let sy = ui_theme::term_row_top(origin.y, span.row as i32, ppp);
+            let ux0 = if idx == 0 {
+                ui_theme::term_col_x(origin.x, span.start_col.saturating_add(label_cells), ppp)
+                    .max(bx1)
+            } else {
+                ui_theme::term_col_x(origin.x, span.start_col, ppp)
+            };
+            let ux1 = ui_theme::term_col_x(origin.x, span.end_col, ppp);
+            if ux1 > ux0 {
+                let uy = sy + cell_h - 1.0;
+                shapes.push(Shape::LineSegment {
+                    points: [Pos2::new(ux0, uy), Pos2::new(ux1, uy)],
+                    stroke: Stroke::new(ui_theme::STROKE, ui_theme::TEXT_MUTED),
+                });
+            }
+        }
+
+        let badge = Rect::from_min_max(Pos2::new(bx0, y0), Pos2::new(bx1, y1));
+        shapes.push(Shape::rect_filled(badge, CornerRadius::ZERO, ui_theme::BG));
+        shapes.push(Shape::rect_stroke(
+            badge,
+            CornerRadius::ZERO,
+            Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+            egui::StrokeKind::Inside,
+        ));
+
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        job.wrap.break_anywhere = false;
+        let pre = state.prefix.len().min(target.label.len());
+        if pre > 0 {
+            job.append(
+                &target.label[..pre],
+                0.0,
+                TextFormat {
+                    font_id: font_id.clone(),
+                    color: ui_theme::TEXT_MUTED,
+                    valign: egui::Align::TOP,
+                    ..Default::default()
+                },
+            );
+        }
+        if pre < target.label.len() {
+            job.append(
+                &target.label[pre..],
+                0.0,
+                TextFormat {
+                    font_id: font_id.clone(),
+                    color: ui_theme::TEXT,
+                    valign: egui::Align::TOP,
+                    ..Default::default()
+                },
+            );
+        }
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let galley_baseline = galley
+            .rows
+            .first()
+            .and_then(|row| row.glyphs.first().map(|g| row.pos.y + g.pos.y))
+            .unwrap_or(face.ascent);
+        let top = y0
+            + ui_theme::glyph_top_offset(row_h, face.ascent, face.descent, galley_baseline, ppp);
+        shapes.push(Shape::galley(Pos2::new(text_x, top), galley, ui_theme::TEXT));
+    }
+}
+
+fn hint_target_at_pos<'a>(
+    state: &'a HintState,
+    pane_rect: Rect,
+    content: Rect,
+    ppp: f32,
+    pos: Pos2,
+) -> Option<&'a HintTarget> {
+    let origin = content.min;
+    for target in state.visible_targets() {
+        let Some(&first) = target.spans.first() else {
+            continue;
+        };
+        let (bx0, bx1, _) = hints::badge_x_span(
+            origin.x,
+            first.start_col,
+            target.label.len() as u16,
+            pane_rect.min.x,
+            content.max.x,
+            ppp,
+        );
+        let by0 = ui_theme::term_row_top(origin.y, first.row as i32, ppp);
+        let by1 = ui_theme::term_row_top(origin.y, first.row as i32 + 1, ppp);
+        if Rect::from_min_max(Pos2::new(bx0, by0), Pos2::new(bx1, by1)).contains(pos) {
+            return Some(target);
+        }
+        for span in &target.spans {
+            let sx0 = ui_theme::term_col_x(origin.x, span.start_col, ppp);
+            let sx1 = ui_theme::term_col_x(origin.x, span.end_col, ppp);
+            let sy0 = ui_theme::term_row_top(origin.y, span.row as i32, ppp);
+            let sy1 = ui_theme::term_row_top(origin.y, span.row as i32 + 1, ppp);
+            if Rect::from_min_max(Pos2::new(sx0, sy0), Pos2::new(sx1, sy1)).contains(pos) {
+                return Some(target);
+            }
+        }
+    }
+    None
+}
+
+fn handle_hints_pointer(
+    ui: &Ui,
+    response: &egui::Response,
+    session: &TerminalSession,
+    content: Rect,
+    slot: &mut Option<HintState>,
+    open_file: &mut Option<(PathBuf, Option<u32>)>,
+    ppp: f32,
+) {
+    let Some(state) = slot.as_ref() else {
+        return;
+    };
+    if response.hovered() {
+        if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
+            if hint_target_at_pos(state, response.rect, content, ppp, pos).is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+    }
+    if response.clicked() {
+        let hit = response
+            .interact_pointer_pos()
+            .and_then(|pos| hint_target_at_pos(state, response.rect, content, ppp, pos))
+            .cloned();
+        if let Some(target) = hit {
+            let open = ui.input(|i| i.modifiers.shift);
+            let session_cwd = session.cwd();
+            let cwd = crate::footer::footer_cwd(session_cwd.as_deref(), session.launch_cwd());
+            match hints::resolve_action(&target, open, Some(cwd)) {
+                HintOutcome::Copy(text) => ui.ctx().copy_text(text),
+                HintOutcome::OpenUrl(url) => {
+                    TerminalView::open_external_url(ui.ctx(), session.id(), &url);
+                }
+                HintOutcome::OpenFile { path, line } => {
+                    *open_file = Some((path, line));
+                }
+            }
+        }
+        *slot = None;
+    } else if response.secondary_clicked() || response.middle_clicked() {
+        *slot = None;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

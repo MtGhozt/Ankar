@@ -93,6 +93,7 @@ Reference only. Rows are not clickable. One chord chip per row (the whole chord 
 | Navigation & search | Command palette | Ctrl+K | Navigation (one row; also Ctrl+Shift+K) |
 | Navigation & search | Command palette | Ctrl+Shift+K | Same action, second row today. **KEEP** both chords. |
 | Navigation & search | Scrollback search | Ctrl+Shift+F | Navigation |
+| Navigation & search | Hint mode | Ctrl+Shift+Space | Navigation |
 | Navigation & search | Files sidebar | Ctrl+Shift+O | Navigation |
 | Navigation & search | Open link | Ctrl+Click | Navigation (mouse, not rebindable) |
 | Navigation & search | Toggle sidebar | Ctrl+Shift+B | Navigation |
