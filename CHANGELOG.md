@@ -7,7 +7,13 @@
   Junie's OSC `9;4;4` approval pause is treated as needs-you.
 - **Terminal:** Ctrl+C no longer sends `^C` after copying; Escape, Tab, and Ctrl keys work in
   Win32 input-mode TUIs. Alt+Tab is kept out of the PTY, with raw Alt-event trace logging.
-- **Shells:** New tabs read the current System/User Windows registry environment, including PATH.
+- **Terminal:** Pressing Ctrl alone no longer clears the selection, and Alt alone no longer types
+  `@`. Key releases reach the shell only after their own press.
+- **Shortcuts:** Holding a shortcut that opens, closes, splits or toggles runs it once; tab/pane
+  cycling and font zoom still repeat.
+- **Shells:** New tabs read the current System/User Windows registry environment, including PATH,
+  and keep Windows logon variables (ProgramData, ProgramFiles, PATHEXT, ...) so `cargo`/`cl.exe`
+  builds work inside Ankar.
 
 ## 0.2.3 — 2026-12-22
 

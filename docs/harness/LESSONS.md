@@ -51,3 +51,8 @@ Follow AGENTS.md Budget mode. Subagents only `ankar-step` / `ankar-hard`; they n
 
 Prompt 52 chased a helper-test story while the real cause was a popup sizing pass. Reproduce the
 reported symptom in the app before and after the fix.
+
+## win32-input-mode is on in plain shells
+
+ConPTY itself sends DECSET 9001 at startup, so a plain PowerShell tab uses win32 key records, not
+only TUIs. An unmapped key (bare Ctrl/Alt) must never be written: VK=0 reads as a NUL keypress.
