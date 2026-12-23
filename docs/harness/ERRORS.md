@@ -214,3 +214,7 @@ from key-down state, so the test presses in one frame and repeats in the next).
 The child environment was snapshotted once at startup. `shell::child_environment` now reads and
 merges the System/User registry values for each spawn, falling back to the filtered process
 environment if registry access fails. Test: `child_environment_reads_updated_user_path_on_each_spawn`.
+Logon-time variables (ProgramData, ProgramFiles*, SystemDrive, PATHEXT, PROCESSOR_*, ...) are not
+in those keys and were dropped by `env_clear`, breaking `cc-rs` (`cl.exe` not found) inside Ankar;
+they are now in `KEPT_ENVIRONMENT`, and the inherited USERNAME beats the system key's `SYSTEM`.
+Test: `child_environment_keeps_windows_logon_variables_and_inherited_username`.

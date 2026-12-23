@@ -102,6 +102,12 @@ const WSL_CWD_HOOK: &str = r#"printf '\033]9;9;%s\007' "$PWD"; printf '\033]0;%s
 const KEPT_ENVIRONMENT: &[&str] = &[
     "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
     "SYSTEMROOT", "COMSPEC", "USERNAME", "COMPUTERNAME", "TERM", "COLORTERM",
+    // Set by Windows at logon, not stored in the Environment registry keys.
+    "PROGRAMDATA", "ALLUSERSPROFILE", "PUBLIC", "SYSTEMDRIVE", "WINDIR", "OS", "PATHEXT",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
+    "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE", "LOGONSERVER", "SESSIONNAME",
 ];
 
 fn child_environment_from_registry(
@@ -162,7 +168,8 @@ pub fn build_child_environment(
     }
     let fallback = normalize_environment(inherited);
     for name in KEPT_ENVIRONMENT {
-        if !environment.contains_key(*name) {
+        // The system key often holds USERNAME=SYSTEM; the logged-on user's value wins.
+        if !environment.contains_key(*name) || *name == "USERNAME" {
             if let Some(value) = fallback.get(*name) {
                 environment.insert((*name).into(), value.clone());
             }
@@ -736,6 +743,30 @@ mod tests {
         }
         assert_eq!(value(&env, "USERPROFILE"), Some("C:\\Users\\me"));
         assert_eq!(value(&env, "TEMP"), Some("C:\\Temp"));
+    }
+
+    #[test]
+    fn child_environment_keeps_windows_logon_variables_and_inherited_username() {
+        let system = vars(&[("Path", "C:\\Windows\\System32"), ("USERNAME", "SYSTEM")]);
+        let mut inherited: HashMap<String, String> = super::KEPT_ENVIRONMENT
+            .iter()
+            .filter(|name| **name != "USERNAME")
+            .map(|name| ((*name).to_ascii_lowercase(), format!("from-parent-{name}")))
+            .collect();
+        inherited.insert("Path".into(), "C:\\stale".into());
+        inherited.insert("USERNAME".into(), "Matias".into());
+        inherited.insert("CURSOR_AGENT".into(), "1".into());
+        let env = super::build_child_environment(&system, &HashMap::new(), &inherited);
+        for name in super::KEPT_ENVIRONMENT.iter().filter(|name| **name != "USERNAME") {
+            assert_eq!(
+                value(&env, name),
+                Some(format!("from-parent-{name}").as_str()),
+                "{name} lost"
+            );
+        }
+        assert_eq!(value(&env, "USERNAME"), Some("Matias"));
+        assert_eq!(value(&env, "PATH"), Some("C:\\Windows\\System32"));
+        assert!(value(&env, "CURSOR_AGENT").is_none());
     }
 
     #[test]
