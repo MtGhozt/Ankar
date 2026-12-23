@@ -1103,11 +1103,11 @@ impl eframe::App for AnkarApp {
                             return None;
                         }
                         state
-                            .sync_viewport(
+                            .sync_viewport_with_osc8(
                                 session.display_offset(),
                                 session.grid(),
                                 session.last_output_at(),
-                                || session.viewport_rows(),
+                                || (session.viewport_rows(), session.snapshot().osc8_links.clone()),
                             )
                             .then_some(())
                     })
@@ -2198,9 +2198,11 @@ fn try_open_hints(
     if session.is_exited() || TerminalView::has_modal(ctx, session.id()) {
         return None;
     }
-    let state = HintState::open(
+    let rows = session.viewport_rows();
+    let state = HintState::open_with_osc8(
         session.id(),
-        &session.viewport_rows(),
+        &rows,
+        &session.snapshot().osc8_links,
         session.display_offset(),
         session.grid(),
         session.last_output_at(),

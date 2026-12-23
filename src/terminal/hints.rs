@@ -7,7 +7,7 @@ use std::{
 
 use super::{
     bindings,
-    links::{self, LinkAt},
+    links::{self, LinkAt, Osc8Span, Osc8Target},
     safe,
 };
 use crate::ui_theme;
@@ -18,6 +18,7 @@ const MAX_HINTS: usize = ALPHABET.len() * ALPHABET.len();
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HintKind {
     Url,
+    Osc8,
     File { path: String, line: Option<u32> },
     Ip,
     Hash,
@@ -53,7 +54,15 @@ impl Candidate {
 }
 
 /// Scan visible viewport rows `(text, wrapped)` and assign reading-order hint labels.
-pub(crate) fn find_hints<S: AsRef<str>>(rows: &[(S, bool)]) -> Vec<HintTarget> {
+#[cfg(test)]
+fn find_hints<S: AsRef<str>>(rows: &[(S, bool)]) -> Vec<HintTarget> {
+    find_hints_with_osc8(rows, &[])
+}
+
+pub(crate) fn find_hints_with_osc8<S: AsRef<str>>(
+    rows: &[(S, bool)],
+    osc8_links: &[Osc8Span],
+) -> Vec<HintTarget> {
     let mut raw_targets = Vec::new();
     let mut i = 0;
     while i < rows.len() {
@@ -77,12 +86,60 @@ pub(crate) fn find_hints<S: AsRef<str>>(rows: &[(S, bool)]) -> Vec<HintTarget> {
         }
     }
 
+    let mut osc8_targets: Vec<(u32, String, String, Vec<HintSpan>)> = Vec::new();
+    for span in osc8_links {
+        if !osc8_target_is_openable(&span.uri) {
+            continue;
+        }
+        let target = osc8_targets
+            .iter_mut()
+            .find(|(group, id, uri, _)| *group == span.group && id == &span.id && uri == &span.uri);
+        let target = match target {
+            Some(target) => target,
+            None => {
+                osc8_targets.push((span.group, span.id.clone(), span.uri.clone(), Vec::new()));
+                osc8_targets.last_mut().unwrap()
+            }
+        };
+        target.3.push(HintSpan {
+            row: span.row,
+            start_col: span.start_col,
+            end_col: span.end_col,
+        });
+    }
+    let osc8_spans: Vec<HintSpan> = osc8_targets
+        .iter()
+        .flat_map(|(_, _, _, spans)| spans.iter().copied())
+        .collect();
+    raw_targets.retain(|(_, _, spans)| {
+        !spans.iter().any(|span| {
+            osc8_spans.iter().any(|osc| {
+                span.row == osc.row && span.start_col < osc.end_col && osc.start_col < span.end_col
+            })
+        })
+    });
+    raw_targets.extend(osc8_targets.into_iter().map(|(_, _, uri, spans)| {
+        (HintKind::Osc8, uri.clone(), spans)
+    }));
+    raw_targets.sort_by_key(|(_, _, spans)| {
+        spans.first().map_or((u16::MAX, u16::MAX), |s| (s.row, s.start_col))
+    });
+    raw_targets.truncate(MAX_HINTS);
+
     let labels = make_labels(raw_targets.len());
     raw_targets
         .into_iter()
         .zip(labels)
         .map(|((kind, text, spans), label)| HintTarget { kind, text, label, spans })
         .collect()
+}
+
+fn osc8_target_is_openable(uri: &str) -> bool {
+    match links::parse_osc8_target(uri) {
+        Some(Osc8Target::Url(_)) => true,
+        Some(Osc8Target::File { path, .. }) => safe::openable_local_file(&path) && path.is_file(),
+        None => false,
+    }
 }
 
 fn scan_logical_line(
@@ -356,6 +413,7 @@ enum HintFeed {
 }
 
 impl HintState {
+    #[cfg(test)]
     pub(crate) fn open<S: AsRef<str>>(
         pane_id: u64,
         rows: &[(S, bool)],
@@ -363,7 +421,18 @@ impl HintState {
         grid: (u16, u16),
         last_output_at: Instant,
     ) -> Option<Self> {
-        let targets = find_hints(rows);
+        Self::open_with_osc8(pane_id, rows, &[], display_offset, grid, last_output_at)
+    }
+
+    pub(crate) fn open_with_osc8<S: AsRef<str>>(
+        pane_id: u64,
+        rows: &[(S, bool)],
+        osc8_links: &[Osc8Span],
+        display_offset: usize,
+        grid: (u16, u16),
+        last_output_at: Instant,
+    ) -> Option<Self> {
+        let targets = find_hints_with_osc8(rows, osc8_links);
         if targets.is_empty() {
             return None;
         }
@@ -384,6 +453,7 @@ impl HintState {
 
     /// Re-validates open hints against scroll, resize, and new PTY output.
     /// Returns `false` when hints must close.
+    #[cfg(test)]
     pub(crate) fn sync_viewport<S: AsRef<str>>(
         &mut self,
         display_offset: usize,
@@ -391,12 +461,23 @@ impl HintState {
         last_output_at: Instant,
         rows_fn: impl FnOnce() -> Vec<(S, bool)>,
     ) -> bool {
+        self.sync_viewport_with_osc8(display_offset, grid, last_output_at, || (rows_fn(), Vec::new()))
+    }
+
+    pub(crate) fn sync_viewport_with_osc8<S: AsRef<str>>(
+        &mut self,
+        display_offset: usize,
+        grid: (u16, u16),
+        last_output_at: Instant,
+        rows_fn: impl FnOnce() -> (Vec<(S, bool)>, Vec<Osc8Span>),
+    ) -> bool {
         if display_offset != self.display_offset || grid != self.grid {
             return false;
         }
         if last_output_at != self.last_output_at {
             self.last_output_at = last_output_at;
-            let fresh = find_hints(&rows_fn());
+            let (rows, osc8_links) = rows_fn();
+            let fresh = find_hints_with_osc8(&rows, &osc8_links);
             let intact = self.targets.iter().all(|old| {
                 fresh
                     .iter()
@@ -582,6 +663,15 @@ pub(crate) fn resolve_action(target: &HintTarget, open: bool, cwd: Option<&Path>
                 HintOutcome::Copy(target.text.clone())
             }
         }
+        HintKind::Osc8 => match links::parse_osc8_target(&target.text) {
+            Some(Osc8Target::Url(url)) => HintOutcome::OpenUrl(url),
+            Some(Osc8Target::File { path, line })
+                if safe::openable_local_file(&path) && path.is_file() =>
+            {
+                HintOutcome::OpenFile { path, line }
+            }
+            Some(Osc8Target::File { .. }) | None => HintOutcome::Copy(target.text.clone()),
+        },
         HintKind::File { path, line } => {
             let raw_path = Path::new(path);
             if !raw_path.is_absolute() && cwd.is_none() {
@@ -633,6 +723,78 @@ mod tests {
         assert_eq!(hits[0].text, "https://example.com/docs");
         assert_eq!(hits[0].label, "a");
         assert_eq!(hits[0].spans, vec![HintSpan { row: 0, start_col: 4, end_col: 28 }]);
+    }
+
+    #[test]
+    fn osc8_targets_are_hinted_and_override_detected_urls() {
+        let link = Osc8Span {
+            row: 0,
+            start_col: 0,
+            end_col: 4,
+            group: 0,
+            id: "docs".into(),
+            uri: "https://example.com/target".into(),
+        };
+        let plain = find_hints_with_osc8(&[("docs", false)], std::slice::from_ref(&link));
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].kind, HintKind::Osc8);
+        assert_eq!(plain[0].text, "https://example.com/target");
+
+        let wrapped = find_hints_with_osc8(
+            &[("docs", true), ("s", false)],
+            &[
+                link.clone(),
+                Osc8Span { row: 1, start_col: 0, end_col: 1, ..link.clone() },
+            ],
+        );
+        assert_eq!(wrapped.len(), 1);
+        assert_eq!(
+            wrapped[0].spans,
+            vec![
+                HintSpan { row: 0, start_col: 0, end_col: 4 },
+                HintSpan { row: 1, start_col: 0, end_col: 1 },
+            ]
+        );
+
+        let visible_url = "https://visible.example";
+        let overlay = Osc8Span { end_col: visible_url.len() as u16, ..link };
+        let over_url = find_hints_with_osc8(&[(visible_url, false)], &[overlay]);
+        assert_eq!(over_url.len(), 1);
+        assert_eq!(over_url[0].kind, HintKind::Osc8);
+        assert_eq!(over_url[0].text, "https://example.com/target");
+    }
+
+    #[test]
+    fn osc8_hints_reject_schemes_and_copy_or_open_the_real_uri() {
+        for uri in ["javascript:alert(1)", "mailto:x@y"] {
+            let span = Osc8Span {
+                row: 0,
+                start_col: 0,
+                end_col: 4,
+                group: 0,
+                id: "link".into(),
+                uri: uri.into(),
+            };
+            assert!(find_hints_with_osc8(&[("docs", false)], &[span]).is_empty());
+        }
+
+        let span = Osc8Span {
+            row: 0,
+            start_col: 0,
+            end_col: 4,
+            group: 0,
+            id: "link".into(),
+            uri: "https://example.com/target".into(),
+        };
+        let target = find_hints_with_osc8(&[("docs", false)], &[span]).remove(0);
+        assert_eq!(
+            resolve_action(&target, false, None),
+            HintOutcome::Copy("https://example.com/target".into())
+        );
+        assert_eq!(
+            resolve_action(&target, true, None),
+            HintOutcome::OpenUrl("https://example.com/target".into())
+        );
     }
 
     #[test]
