@@ -188,3 +188,13 @@ Going back to the old word cleared the morph. `dotmatrix::retarget` reverses it 
 The key event carried `UnicodeChar = 0` for these presses, so console TUIs saw no control
 character. `terminal::bindings::win32_input_bytes` now fills the standard Unicode value on key
 down and keeps key-up at zero. Tests: `win32_input_mode_encodes_escape_tab_and_ctrl_unicode`.
+
+## Ctrl+C leaked after copying; Alt+Tab could reach the PTY
+
+The terminal view skipped clipboard key events only in win32 mode, and a copy/cut key release
+could still reach that mode. Alt+Tab matched the generic Tab binding, while Windows `WM_SYSCHAR`
+is passed through winit as printable text. The view now gives clipboard events priority in both
+modes, ignores Alt+Tab across focus changes, and forwards Alt text only with a matching character
+key; Ctrl+Alt text remains available for AltGr. Trace raw Alt events with `ANKAR_LOG=trace`.
+Tests: `copy_cut_key_events_are_skipped_in_both_terminal_modes`,
+`alt_tab_key_event_is_recognized_for_suppression`, `altgr_text_pairs_with_its_win32_key_event`.

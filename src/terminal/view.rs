@@ -940,7 +940,7 @@ fn pair_win32_text(events: &[egui::Event]) -> (Vec<Option<String>>, Vec<bool>) {
         let egui::Event::Key { pressed: true, modifiers, .. } = event else {
             continue;
         };
-        if modifiers.ctrl || modifiers.command {
+        if (modifiers.ctrl || modifiers.command) && !modifiers.alt {
             continue;
         }
         for (text_index, following) in events.iter().enumerate().skip(index + 1) {
@@ -956,6 +956,75 @@ fn pair_win32_text(events: &[egui::Event]) -> (Vec<Option<String>>, Vec<bool>) {
         }
     }
     (key_text, consumed)
+}
+
+fn should_skip_copy_cut_key(
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    pressed: bool,
+    has_copy_event: bool,
+    has_cut_event: bool,
+    win32_input_mode: bool,
+    release_pending: bool,
+) -> bool {
+    (modifiers.command
+        && !modifiers.shift
+        && ((key == egui::Key::C && has_copy_event) || (key == egui::Key::X && has_cut_event)))
+        || (win32_input_mode && !pressed && release_pending)
+}
+
+fn is_alt_tab_key(key: egui::Key, modifiers: egui::Modifiers) -> bool {
+    key == egui::Key::Tab && modifiers.alt
+}
+
+fn alt_text_has_character_key(events: &[egui::Event], text_index: usize) -> bool {
+    events[..text_index]
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => Some(*pressed && modifiers.alt && !modifiers.ctrl && *key != egui::Key::Tab),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+fn text_event_modifiers(
+    events: &[egui::Event],
+    text_index: usize,
+    fallback: egui::Modifiers,
+) -> egui::Modifiers {
+    events[..text_index]
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            egui::Event::Key { modifiers, .. } | egui::Event::ModifiersChanged(modifiers) => {
+                Some(*modifiers)
+            }
+            egui::Event::WindowFocused(_) => Some(egui::Modifiers::NONE),
+            _ => None,
+        })
+        .unwrap_or(fallback)
+}
+
+fn copy_cut_release_store(session_id: u64, key: egui::Key) -> egui::Id {
+    egui::Id::new(("terminal_copy_cut_release", session_id, key))
+}
+
+fn alt_tab_release_store(session_id: u64) -> egui::Id {
+    egui::Id::new(("terminal_alt_tab_release", session_id))
+}
+
+fn clear_input_release_flags(ctx: &egui::Context, session_id: u64) {
+    ctx.data_mut(|d| {
+        d.remove::<bool>(alt_tab_release_store(session_id));
+        d.remove::<bool>(copy_cut_release_store(session_id, egui::Key::C));
+        d.remove::<bool>(copy_cut_release_store(session_id, egui::Key::X));
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -997,11 +1066,31 @@ fn handle_input(
         }
     }
 
-    if !keyboard_focus {
+    let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
+    let alt_tab_release_id = alt_tab_release_store(session.id());
+    let focus_restored = events
+        .iter()
+        .any(|event| matches!(event, egui::Event::WindowFocused(true)));
+    if focus_restored && !keyboard_focus {
+        clear_input_release_flags(ui.ctx(), session.id());
         return;
     }
-
-    let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
+    if !keyboard_focus || !ui.input(|i| i.focused) {
+        return;
+    }
+    let mut alt_tab_release_pending = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(alt_tab_release_id).unwrap_or(false));
+    let alt_tab_in_frame = events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                modifiers,
+                ..
+            } if modifiers.alt
+        )
+    });
     let has_paste_event = events
         .iter()
         .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
@@ -1015,6 +1104,17 @@ fn handle_input(
     } else {
         (vec![None; events.len()], vec![false; events.len()])
     };
+    let text_metadata: Vec<_> = events
+        .iter()
+        .enumerate()
+        .map(|(index, event)| match event {
+            egui::Event::Text(_) => (
+                text_event_modifiers(&events, index, modifiers),
+                alt_text_has_character_key(&events, index),
+            ),
+            _ => (egui::Modifiers::NONE, false),
+        })
+        .collect();
     for (event_index, event) in events.into_iter().enumerate() {
         match event {
             egui::Event::Paste(text) => offer_paste(ui, session, mode, &text, confirm_multiline),
@@ -1035,14 +1135,22 @@ fn handle_input(
                 if consumed_text[event_index] {
                     continue;
                 }
-                if modifiers.ctrl || modifiers.command {
+                let (text_modifiers, alt_character_key) = text_metadata[event_index];
+                if focus_restored
+                    || alt_tab_release_pending
+                    || alt_tab_in_frame
+                    || (text_modifiers.alt && !text_modifiers.ctrl && !alt_character_key)
+                {
+                    continue;
+                }
+                if (text_modifiers.ctrl || text_modifiers.command) && !text_modifiers.alt {
                     continue;
                 }
                 if win32_input_mode {
                     for ch in text.chars() {
-                        session.write(win32_text_bytes(ch, modifiers));
+                        session.write(win32_text_bytes(ch, text_modifiers));
                     }
-                } else if modifiers.alt {
+                } else if text_modifiers.alt && !text_modifiers.ctrl {
                     let mut buf = vec![0x1b];
                     buf.extend(text.as_bytes());
                     session.write(buf);
@@ -1051,6 +1159,11 @@ fn handle_input(
                 }
             }
             egui::Event::Copy => {
+                if win32_input_mode {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(copy_cut_release_store(session.id(), egui::Key::C), true)
+                    });
+                }
                 let text = session.selected_text();
                 if !text.is_empty() {
                     ui.ctx().copy_text(text);
@@ -1077,6 +1190,11 @@ fn handle_input(
                 }
             }
             egui::Event::Cut => {
+                if win32_input_mode {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(copy_cut_release_store(session.id(), egui::Key::X), true)
+                    });
+                }
                 if win32_input_mode {
                     session.write(win32_input_bytes(
                         egui::Key::X,
@@ -1115,12 +1233,50 @@ fn handle_input(
                 {
                     continue;
                 }
-                if win32_input_mode
-                    && modifiers.command
-                    && !modifiers.shift
-                    && ((key == egui::Key::C && has_copy_event)
-                        || (key == egui::Key::X && has_cut_event))
-                {
+                let release_id = copy_cut_release_store(session.id(), key);
+                let release_pending = !pressed
+                    && ui
+                        .ctx()
+                        .data(|d| d.get_temp::<bool>(release_id).unwrap_or(false));
+                let skip_copy_cut = should_skip_copy_cut_key(
+                    key,
+                    modifiers,
+                    pressed,
+                    has_copy_event,
+                    has_cut_event,
+                    win32_input_mode,
+                    release_pending,
+                );
+                if win32_input_mode && (key == egui::Key::C || key == egui::Key::X) {
+                    if pressed && skip_copy_cut {
+                        ui.ctx().data_mut(|d| d.insert_temp(release_id, true));
+                    } else if !pressed {
+                        ui.ctx().data_mut(|d| d.remove::<bool>(release_id));
+                    }
+                }
+                if skip_copy_cut {
+                    continue;
+                }
+                if key == egui::Key::Tab && !pressed && focus_restored {
+                    continue;
+                }
+                if is_alt_tab_key(key, modifiers) {
+                    if pressed {
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(alt_tab_release_id, true));
+                        alt_tab_release_pending = true;
+                    } else {
+                        ui.ctx().data_mut(|d| d.remove::<bool>(alt_tab_release_id));
+                        alt_tab_release_pending = false;
+                    }
+                    continue;
+                }
+                if key == egui::Key::Tab && pressed && alt_tab_release_pending {
+                    ui.ctx().data_mut(|d| d.remove::<bool>(alt_tab_release_id));
+                    alt_tab_release_pending = false;
+                } else if key == egui::Key::Tab && !pressed && alt_tab_release_pending {
+                    ui.ctx().data_mut(|d| d.remove::<bool>(alt_tab_release_id));
+                    alt_tab_release_pending = false;
                     continue;
                 }
                 if key == egui::Key::Enter && session.suppress_enter() {
@@ -1201,6 +1357,9 @@ fn handle_input(
             }
             _ => {}
         }
+    }
+    if focus_restored {
+        clear_input_release_flags(ui.ctx(), session.id());
     }
 }
 
@@ -2271,6 +2430,112 @@ mod tests {
         assert_eq!(paired[2].as_deref(), Some("ñ"));
         assert!(consumed[3]);
         assert_eq!(paired.iter().filter(|text| text.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn altgr_text_pairs_with_its_win32_key_event() {
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            alt: true,
+            command: true,
+            ..Default::default()
+        };
+        let events = [
+            egui::Event::Key {
+                key: egui::Key::Num2,
+                physical_key: Some(egui::Key::Num2),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+            egui::Event::Text("@".into()),
+        ];
+        let (paired, consumed) = pair_win32_text(&events);
+        assert_eq!(paired[0].as_deref(), Some("@"));
+        assert!(consumed[1]);
+    }
+
+    #[test]
+    fn copy_cut_key_events_are_skipped_in_both_terminal_modes() {
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        for win32_input_mode in [false, true] {
+            assert!(should_skip_copy_cut_key(
+                egui::Key::C,
+                modifiers,
+                true,
+                true,
+                false,
+                win32_input_mode,
+                false,
+            ));
+            assert!(should_skip_copy_cut_key(
+                egui::Key::X,
+                modifiers,
+                true,
+                false,
+                true,
+                win32_input_mode,
+                false,
+            ));
+        }
+        assert!(should_skip_copy_cut_key(
+            egui::Key::C,
+            egui::Modifiers::NONE,
+            false,
+            false,
+            false,
+            true,
+            true,
+        ));
+        assert!(!should_skip_copy_cut_key(
+            egui::Key::C,
+            egui::Modifiers::NONE,
+            false,
+            false,
+            false,
+            false,
+            true,
+        ));
+    }
+
+    #[test]
+    fn alt_tab_key_event_is_recognized_for_suppression() {
+        assert!(is_alt_tab_key(egui::Key::Tab, egui::Modifiers::ALT));
+        assert!(!is_alt_tab_key(egui::Key::Tab, egui::Modifiers::NONE));
+        assert!(!is_alt_tab_key(egui::Key::A, egui::Modifiers::ALT));
+    }
+
+    #[test]
+    fn alt_text_requires_a_character_key_and_uses_its_modifiers() {
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        assert!(!alt_text_has_character_key(
+            &[egui::Event::Text("@".into())],
+            0
+        ));
+        let alt_tab = [
+            key(egui::Key::Tab, egui::Modifiers::ALT),
+            egui::Event::Text("@".into()),
+        ];
+        assert!(!alt_text_has_character_key(&alt_tab, 1));
+        let alt_character = [
+            key(egui::Key::A, egui::Modifiers::ALT),
+            egui::Event::Text("@".into()),
+        ];
+        assert!(alt_text_has_character_key(&alt_character, 1));
+        assert_eq!(
+            text_event_modifiers(&alt_character, 1, egui::Modifiers::NONE),
+            egui::Modifiers::ALT
+        );
     }
 
     #[test]

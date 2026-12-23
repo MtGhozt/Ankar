@@ -834,7 +834,11 @@ impl eframe::App for AnkarApp {
         // shortcut: 2048 is egui's default atlas side; GL_MAX_TEXTURE_SIZE (16384) makes a 2 MB strip for 12 px glyphs. Raise it if the atlas fill ratio stays high.
         raw_input.max_texture_side = Some(raw_input.max_texture_side.unwrap_or(2048).min(2048));
         if log::log_enabled!(log::Level::Trace) {
-            log_ctrl_events(&raw_input.events, ctx.memory(|m| m.focused()));
+            log_input_events(
+                &raw_input.events,
+                ctx.input(|input| input.modifiers),
+                ctx.memory(|m| m.focused()),
+            );
         }
     }
 
@@ -2006,17 +2010,32 @@ fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Inst
     }
 }
 
-/// Debug aid for "my shortcut does nothing", at trace only: every key event eframe delivers while
-/// Ctrl is down, before any shortcut sees it. Nothing logged means another app took the chord.
-fn log_ctrl_events(events: &[egui::Event], focused: Option<egui::Id>) {
+/// Trace raw Ctrl/Alt key and text events before shortcuts or the terminal view handle them.
+fn log_input_events(
+    events: &[egui::Event],
+    mut modifiers: egui::Modifiers,
+    focused: Option<egui::Id>,
+) {
     for e in events {
-        if let egui::Event::Key { key, physical_key, pressed, repeat, modifiers } = e {
-            if !modifiers.ctrl {
-                continue;
+        match e {
+            egui::Event::Key {
+                modifiers: event_modifiers,
+                ..
+            } => {
+                modifiers = *event_modifiers;
+                if modifiers.ctrl {
+                    log::trace!("key with ctrl: raw={e:?} focus={focused:?}");
+                }
+                if modifiers.alt {
+                    log::trace!("key with alt: raw={e:?} focus={focused:?}");
+                }
             }
-            log::trace!(
-                "key with ctrl: logical={key:?} physical={physical_key:?} mods={modifiers:?} pressed={pressed} repeat={repeat} focus={focused:?}"
-            );
+            egui::Event::ModifiersChanged(event_modifiers) => modifiers = *event_modifiers,
+            egui::Event::WindowFocused(_) => modifiers = egui::Modifiers::NONE,
+            egui::Event::Text(_) if modifiers.alt => {
+                log::trace!("text with alt: raw={e:?} modifiers={modifiers:?} focus={focused:?}");
+            }
+            _ => {}
         }
     }
 }
