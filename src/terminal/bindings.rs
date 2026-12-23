@@ -97,11 +97,26 @@ pub fn win32_input_bytes(
         _ => (0, 0, false),
     };
     let unicode = if pressed {
-        unicode.or(match key {
-            Key::Backspace => Some('\x08'),
-            Key::Enter => Some('\r'),
-            _ => None,
-        })
+        unicode
+            .or(match key {
+                Key::Backspace => Some('\x08'),
+                Key::Tab => Some('\t'),
+                Key::Enter => Some('\r'),
+                Key::Escape => Some('\x1b'),
+                Key::Space if !modifiers.ctrl && !modifiers.alt => Some(' '),
+                _ => None,
+            })
+            .or_else(|| {
+                if modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                    if key == Key::Space {
+                        Some('\0')
+                    } else {
+                        ctrl_char(key).map(char::from)
+                    }
+                } else {
+                    None
+                }
+            })
     } else {
         None
     };
@@ -161,6 +176,9 @@ fn win32_sequence(
 /// Map egui key events to PTY bytes (Alacritty-compatible sequences).
 pub fn map_key(key: Key, modifiers: Modifiers, mode: TermMode, pressed: bool) -> KeyAction {
     if !pressed {
+        return KeyAction::None;
+    }
+    if key == Key::Tab && modifiers.alt {
         return KeyAction::None;
     }
 
@@ -395,5 +413,29 @@ mod tests {
             win32_input_bytes(Key::A, None, None, false, Modifiers::NONE),
             b"\x1b[65;30;0;0;0;1_"
         );
+    }
+
+    #[test]
+    fn win32_input_mode_encodes_escape_tab_and_ctrl_unicode() {
+        assert_eq!(
+            win32_input_bytes(Key::Escape, None, None, true, Modifiers::NONE),
+            b"\x1b[27;1;27;1;0;1_"
+        );
+        assert_eq!(
+            win32_input_bytes(Key::Escape, None, None, false, Modifiers::NONE),
+            b"\x1b[27;1;0;0;0;1_"
+        );
+        assert_eq!(
+            win32_input_bytes(Key::Tab, None, None, true, Modifiers::NONE),
+            b"\x1b[9;15;9;1;0;1_"
+        );
+        assert_eq!(
+            win32_input_bytes(Key::C, None, None, true, Modifiers::CTRL),
+            b"\x1b[67;46;3;1;8;1_"
+        );
+        assert!(matches!(
+            map_key(Key::Tab, Modifiers::ALT, TermMode::empty(), true),
+            KeyAction::None
+        ));
     }
 }

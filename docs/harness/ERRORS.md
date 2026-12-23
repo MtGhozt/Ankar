@@ -182,3 +182,9 @@ pill and clamps `interact_size.y` to it. Test: `rename_field_sits_centred_inside
 Going back to the old word cleared the morph. `dotmatrix::retarget` reverses it in place
 (`t = 1 - t`); `ease_in_out_cubic` is symmetric so no dot moves. Test:
 `rapid_toggle_mid_morph_reverses_without_moving_a_dot`.
+
+## Win32 input-mode TUIs ignored Escape, Tab, and Ctrl keys
+
+The key event carried `UnicodeChar = 0` for these presses, so console TUIs saw no control
+character. `terminal::bindings::win32_input_bytes` now fills the standard Unicode value on key
+down and keeps key-up at zero. Tests: `win32_input_mode_encodes_escape_tab_and_ctrl_unicode`.
