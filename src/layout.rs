@@ -304,6 +304,20 @@ impl Workspace {
         self.dirty = true;
     }
 
+    pub fn next_waiting_agent(&self) -> Option<usize> {
+        let count = self.tabs.len();
+        if count == 0 {
+            return None;
+        }
+        let active = self.active_tab % count;
+        let steps = if self.showing_home { count } else { count - 1 };
+        let mut candidates = (1..=steps).map(|step| (active + step) % count);
+        candidates
+            .clone()
+            .find(|&i| self.tabs[i].needs_you_now())
+            .or_else(|| candidates.find(|&i| self.tabs[i].status == SessionStatus::Waiting && self.tabs[i].unseen))
+    }
+
     pub fn should_persist(&self) -> bool {
         !self.skip_save_until_dirty || self.dirty
     }
@@ -973,6 +987,44 @@ pub(crate) mod tests {
         assert!(tab.needs_you_now());
         tab.set_status(SessionStatus::Active);
         assert!(!tab.needs_you_now());
+    }
+
+    #[test]
+    fn next_waiting_agent_prefers_needs_you_over_an_earlier_unseen_done_tab() {
+        let mut ws = bare(&[("active", false), ("done", false), ("blocked", false)]);
+        ws.tabs[1].status = SessionStatus::Waiting;
+        ws.tabs[1].unseen = true;
+        ws.tabs[2].status = SessionStatus::Waiting;
+        ws.tabs[2].needs_you = true;
+        assert_eq!(ws.next_waiting_agent(), Some(2));
+    }
+
+    #[test]
+    fn next_waiting_agent_falls_back_to_unseen_done_and_wraps() {
+        let mut ws = bare(&[("active", false), ("seen", false), ("unseen", false)]);
+        ws.tabs[1].status = SessionStatus::Waiting;
+        ws.tabs[2].status = SessionStatus::Waiting;
+        ws.tabs[2].unseen = true;
+        assert_eq!(ws.next_waiting_agent(), Some(2));
+
+        ws.active_tab = 2;
+        ws.tabs[0].status = SessionStatus::Waiting;
+        ws.tabs[0].needs_you = true;
+        assert_eq!(ws.next_waiting_agent(), Some(0));
+    }
+
+    #[test]
+    fn next_waiting_agent_skips_active_tab_unless_home_is_showing() {
+        let mut ws = bare(&[("active", false)]);
+        ws.tabs[0].status = SessionStatus::Waiting;
+        ws.tabs[0].needs_you = true;
+        assert_eq!(ws.next_waiting_agent(), None);
+        ws.showing_home = true;
+        assert_eq!(ws.next_waiting_agent(), Some(0));
+
+        ws.showing_home = false;
+        ws.tabs[0].status = SessionStatus::Idle;
+        assert_eq!(ws.next_waiting_agent(), None);
     }
 
     pub(crate) fn bare(specs: &[(&str, bool)]) -> Workspace {

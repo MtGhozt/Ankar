@@ -711,6 +711,13 @@ impl AnkarApp {
             PaletteAction::TogglePaneZoom => {
                 self.workspace.toggle_pane_zoom_active();
             }
+            PaletteAction::JumpWaitingAgent => {
+                jump_waiting_agent(
+                    &mut self.workspace,
+                    &mut self.tab_prev,
+                    &mut self.tab_seen,
+                );
+            }
             PaletteAction::RestoreArchived(i) => {
                 if i < self.sidebar.archived.len() {
                     let arch = self.sidebar.archived.remove(i);
@@ -2157,6 +2164,9 @@ fn handle_shortcuts(
                         }
                     }
                 }
+                Action::JumpWaitingAgent => {
+                    jump_waiting_agent(workspace, tab_prev, tab_seen);
+                }
                 Action::ZoomIn | Action::ZoomOut | Action::ResetZoom | Action::OpenLink => {}
             }
         }
@@ -2174,6 +2184,29 @@ fn focus_tab(workspace: &mut Workspace, idx: usize, tab_prev: &mut Option<usize>
         *tab_seen = idx;
     }
     workspace.showing_home = false;
+}
+
+fn jump_waiting_agent(
+    workspace: &mut Workspace,
+    tab_prev: &mut Option<usize>,
+    tab_seen: &mut usize,
+) {
+    let Some(idx) = workspace.next_waiting_agent() else {
+        return;
+    };
+    focus_tab(workspace, idx, tab_prev, tab_seen);
+    if let Some(tab) = workspace.tabs.get_mut(idx) {
+        let blocked_pane = tab.sessions.iter().find_map(|(&pane, session)| {
+            let agent = session.agent();
+            (agent.state == Some(crate::terminal::AgentState::Blocked)
+                || agent.state.is_none()
+                    && agent.progress == Some(crate::terminal::Progress::Paused))
+            .then_some(pane)
+        });
+        if let Some(pane) = blocked_pane {
+            tab.focused_pane = pane;
+        }
+    }
 }
 
 fn step_tab(

@@ -58,6 +58,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   blocked/paused agents distinct without changing `Waiting`. Junie reports via
   `JUNIE_PROGRAM_STATUS=on`; agent turns of 1 s+ post localized NeedsYou or Done inbox items and
   toasts follow notification settings; an unfocused toast flashes the taskbar until focus returns.
+  Unseen Waiting tabs stay bright until viewed; the inbox and sidebar show the last turn duration.
 - Exited pane: dimmed, "Process exited (code N) - Enter to restart".
 - Inbox (bell icon): needs-you, done and non-zero exits, newest first, All tabs / This tab, click
   jumps to the tab and marks read; 100 max, memory only. Needs-you dots are red, done/error dots
@@ -117,10 +118,11 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Settings (gear or Ctrl+,): full page, search, seven categories (Appearance, Terminal, Sessions
   & Sidebar, Notifications, Keyboard, Files, Updates & About), ~84 rows plus launcher toggles.
   Highlights: live preview, font picker, window opacity 70–100 % and Mica/Acrylic, Start with
-  Windows, 24 rebindable chords (`[shortcuts]`, rebound chords never reach the PTY), Reset all
+  Windows, 25 rebindable chords (`[shortcuts]`, rebound chords never reach the PTY), Reset all
   keeps pins/archive/launchers. English / Español. Checklist in `docs/settings.md`.
-- Command palette (Ctrl+Shift+K; Ctrl+K too): tabs, profiles, launchers, actions, archived,
-  "Open log folder", "Debug: check colors". Chords are consumed before the PTY.
+- Command palette (Ctrl+Shift+K; Ctrl+K too): tabs, profiles, launchers, actions (including
+  "Jump to next waiting agent"), archived, "Open log folder", "Debug: check colors". Chords are
+  consumed before the PTY. Ctrl+Shift+U also jumps to the next agent that needs you.
 - Stats (Ctrl+Shift+I): read-only local usage in the right pane. Range Today/7/30/90/All,
   KPIs, tokens by day, 7×24 heatmap, MODELS, BY AGENT (click filters the page), loading
   placeholders, 1/2/4 columns by width. Ankar agent time counts launcher tabs only.

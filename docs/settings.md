@@ -4,7 +4,7 @@ Prompt 51, step 1. Source of truth for later layout steps.
 
 - Current UI: `src/settings.rs` (`draw_general`, `draw_shortcuts`), update line from `UpdateState::draw_settings`.
 - Config keys: `Config` and `Launcher` in `src/config.rs` (serde names are the `config.toml` keys). `save` writes the struct; the hand-written default file is a subset.
-- Shortcut rows: `reference_shortcuts()` in `src/shortcuts.rs` (28 rows).
+- Shortcut rows: `reference_shortcuts()` in `src/shortcuts.rs` (29 rows).
 - Target categories: `settings-list.md` (Appearance, Terminal, Sessions & Sidebar, Notifications, Keyboard, Files, Updates & About).
 - Pixels checked against `06-settings.png` (Appearance) and `07-settings-keyboard.png` (Keyboard).
 
@@ -89,6 +89,7 @@ Reference only. Rows are not clickable. One chord chip per row (the whole chord 
 | Tabs & splits | Next tab | Ctrl+Tab | Tabs & panes |
 | Tabs & splits | Previous tab | Ctrl+Shift+Tab | Tabs & panes |
 | Tabs & splits | Jump to tab | Ctrl+1 … Ctrl+9 | Tabs & panes (Jump to tab 1–9) |
+| Tabs & splits | Jump to next waiting agent | Ctrl+Shift+U | Tabs & panes |
 | Navigation & search | Command palette | Ctrl+K | Navigation (one row; also Ctrl+Shift+K) |
 | Navigation & search | Command palette | Ctrl+Shift+K | Same action, second row today. **KEEP** both chords. |
 | Navigation & search | Scrollback search | Ctrl+Shift+F | Navigation |
@@ -108,7 +109,7 @@ Reference only. Rows are not clickable. One chord chip per row (the whole chord 
 | Other | Reset zoom | Ctrl+0 | Sessions & zoom |
 | Other | Zoom with wheel | Ctrl+wheel | **KEEP** — spec says not in the rebind table (mouse). |
 
-Mockup table shows 24 bindings. This list is 28 rows (24 plus rename, reorder, the second command-palette chord, and Ctrl+wheel). Filter field hint today is "Filter shortcuts…". There is no "24 shortcuts" count, no rebind, no per-row reset, no "Reset all".
+Mockup table shows 24 bindings. This list is 29 rows (25 plus rename, reorder, the second command-palette chord, and Ctrl+wheel). Filter field hint today is "Filter shortcuts…". There is no "24 shortcuts" count, no rebind, no per-row reset, no "Reset all".
 
 ### Files
 

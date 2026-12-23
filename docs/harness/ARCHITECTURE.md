@@ -92,6 +92,8 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
   Enter since the last change via `last_submit`) and `next_status(prev, signals)` decides:
   Idle -> Working -> Waiting -> Working…, Finished on exit. Finished and blocked turns both stay
   `Waiting`; `Tab::needs_you` distinguishes needs-input from done for inbox and localized toasts.
+  `unseen` and `last_turn` stay in memory (not `sessions.json`); focus clears unseen, and the
+  inbox/sidebar display the duration for qualifying turns.
 
 ## Layout and panels (top to bottom, left to right)
 

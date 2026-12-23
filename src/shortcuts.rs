@@ -12,6 +12,7 @@ pub enum Action {
     NextTab,
     PrevTab,
     JumpTab,
+    JumpWaitingAgent,
     SplitRight,
     SplitDown,
     NextPane,
@@ -54,6 +55,7 @@ impl Action {
             Action::NextTab => "next_tab",
             Action::PrevTab => "prev_tab",
             Action::JumpTab => "jump_tab",
+            Action::JumpWaitingAgent => "jump_waiting_agent",
             Action::SplitRight => "split_right",
             Action::SplitDown => "split_down",
             Action::NextPane => "next_pane",
@@ -133,6 +135,7 @@ const DEFS: &[Def] = &[
     Def { action: Action::NextTab, group: Group::Tabs, label: StrKey::NextTab, kind: Kind::Keys, defaults: &["Ctrl+Tab"], shown: &["Ctrl+Tab"] },
     Def { action: Action::PrevTab, group: Group::Tabs, label: StrKey::PrevTab, kind: Kind::Keys, defaults: &["Ctrl+Shift+Tab"], shown: &["Ctrl+Shift+Tab"] },
     Def { action: Action::JumpTab, group: Group::Tabs, label: StrKey::JumpTab, kind: Kind::Digits, defaults: &["Ctrl+1"], shown: &["Ctrl+1"] },
+    Def { action: Action::JumpWaitingAgent, group: Group::Tabs, label: StrKey::JumpWaitingAgent, kind: Kind::Keys, defaults: &["Ctrl+Shift+U"], shown: &["Ctrl+Shift+U"] },
     Def { action: Action::SplitRight, group: Group::Tabs, label: StrKey::SplitVertical, kind: Kind::Keys, defaults: &["Ctrl+Shift+D"], shown: &["Ctrl+Shift+D"] },
     Def { action: Action::SplitDown, group: Group::Tabs, label: StrKey::SplitHorizontal, kind: Kind::Keys, defaults: &["Ctrl+Shift+E"], shown: &["Ctrl+Shift+E"] },
     Def { action: Action::NextPane, group: Group::Tabs, label: StrKey::NextPane, kind: Kind::Keys, defaults: &["Alt+Right", "Alt+Down"], shown: &["Alt+Right", "Alt+Down"] },
@@ -557,6 +560,7 @@ mod tests {
         let cs = mods(true, true, false);
         assert_eq!(poll_once(&map, cs, Key::T, true), (None, true), "new tab repeat");
         assert_eq!(poll_once(&map, cs, Key::W, true), (None, true), "close tab repeat");
+        assert_eq!(poll_once(&map, cs, Key::U, true), (None, true), "jump waiting agent repeat");
         assert_eq!(poll_once(&map, cs, Key::T, false).0, Some(Action::NewSession));
         let ctrl = mods(true, false, false);
         assert_eq!(poll_once(&map, ctrl, Key::Tab, true), (Some(Action::NextTab), true));
@@ -564,7 +568,7 @@ mod tests {
 
     #[test]
     fn chord_parse_format_round_trip() {
-        for s in ["Ctrl+Shift+T", "Ctrl+Tab", "Ctrl+Shift+Tab", "Alt+Right", "Alt+Down", "Ctrl+,", "Ctrl+=", "Ctrl+-", "Ctrl+0", "Ctrl+K", "Ctrl+Plus", "Shift+Ctrl+T"] {
+        for s in ["Ctrl+Shift+T", "Ctrl+Shift+U", "Ctrl+Tab", "Ctrl+Shift+Tab", "Alt+Right", "Alt+Down", "Ctrl+,", "Ctrl+=", "Ctrl+-", "Ctrl+0", "Ctrl+K", "Ctrl+Plus", "Shift+Ctrl+T"] {
             let c = parse_chord(s).unwrap_or_else(|| panic!("parse {s}"));
             let back = format_chord(&c);
             assert_eq!(parse_chord(&back), Some(c), "{s} -> {back}");
@@ -584,6 +588,10 @@ mod tests {
         assert_eq!(map.conflict(Action::NewSession, chord), None);
         let digit = parse_chord("Ctrl+1").unwrap();
         assert_eq!(map.conflict(Action::CloseTab, digit), Some(Action::JumpTab));
+        let jump = parse_chord("Ctrl+Shift+U").unwrap();
+        assert_eq!(map.conflict(Action::JumpWaitingAgent, jump), None);
+        assert!(map.is_app_chord(mods(true, true, false), Key::U, true, false));
+        assert_eq!(press(&map, mods(true, true, false), Key::U), Some(Action::JumpWaitingAgent));
     }
 
     #[test]

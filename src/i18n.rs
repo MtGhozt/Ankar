@@ -109,6 +109,7 @@ pub enum Key {
     NextTab,
     PrevTab,
     JumpTab,
+    JumpWaitingAgent,
     CommandPalette,
     ScrollbackSearch,
     FilesSidebar,
@@ -443,6 +444,7 @@ const ALL: &[Key] = &[
     Key::NextTab,
     Key::PrevTab,
     Key::JumpTab,
+    Key::JumpWaitingAgent,
     Key::CommandPalette,
     Key::ScrollbackSearch,
     Key::FilesSidebar,
@@ -833,6 +835,7 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::NextTab => ("Next tab", "Pestaña siguiente"),
         Key::PrevTab => ("Previous tab", "Pestaña anterior"),
         Key::JumpTab => ("Jump to tab 1–9", "Ir a la pestaña 1–9"),
+        Key::JumpWaitingAgent => ("Jump to next waiting agent", "Ir al próximo agente en espera"),
         Key::CommandPalette => ("Command palette", "Paleta de comandos"),
         Key::ScrollbackSearch => ("Scrollback search", "Buscar en el historial"),
         Key::FilesSidebar => ("Files sidebar", "Barra de archivos"),
@@ -1207,5 +1210,7 @@ mod tests {
             assert!(!t(Language::Es, *key).is_empty(), "{key:?} es");
         }
         assert!(seen.iter().all(|hit| *hit));
+        assert_eq!(t(Language::En, Key::JumpWaitingAgent), "Jump to next waiting agent");
+        assert_eq!(t(Language::Es, Key::JumpWaitingAgent), "Ir al próximo agente en espera");
     }
 }

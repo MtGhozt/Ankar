@@ -5,6 +5,8 @@
 - **Agents:** Copilot CLI, OpenCode and Junie blocked on permission, a question or authentication
   now show red "Needs you" with a specific EN/ES toast. Finished turns show neutral "Done";
   Junie's OSC `9;4;4` approval pause is treated as needs-you.
+- **Agents:** Ctrl+Shift+U and the Ctrl+K palette action jump to the next agent that needs you.
+  Unseen turns stay highlighted until viewed; the inbox and sidebar show the agent's last-turn duration.
 - **Terminal:** Ctrl+C no longer sends `^C` after copying; Escape, Tab, and Ctrl keys work in
   Win32 input-mode TUIs. Alt+Tab is kept out of the PTY, with raw Alt-event trace logging.
 - **Terminal:** Pressing Ctrl alone no longer clears the selection, and Alt alone no longer types

@@ -19,6 +19,7 @@ pub enum PaletteAction {
     ColorCheck,
     RestoreArchived(usize),
     TogglePaneZoom,
+    JumpWaitingAgent,
 }
 
 struct PaletteItem {
@@ -242,6 +243,12 @@ fn build_groups(
             action: PaletteAction::NewTab,
         },
         PaletteItem {
+            label: t(lang, Key::JumpWaitingAgent).into(),
+            icon: None,
+            shortcut: "Ctrl+Shift+U".into(),
+            action: PaletteAction::JumpWaitingAgent,
+        },
+        PaletteItem {
             label: t(lang, Key::ToggleSidebar).into(),
             icon: Some(Icon::PanelLeft),
             shortcut: "Ctrl+Shift+B".into(),
@@ -401,5 +408,18 @@ mod tests {
         assert_eq!(p.selected, 0);
         p.navigate(3, true, false, false);
         assert_eq!(p.navigate(3, false, false, true), Some(1));
+    }
+
+    #[test]
+    fn actions_include_jump_to_the_next_waiting_agent() {
+        let workspace = crate::layout::tests::bare(&[("agent", false)]);
+        let groups = build_groups(&workspace, &Config::default(), &[], "", Language::En);
+        let item = groups
+            .iter()
+            .flat_map(|group| &group.items)
+            .find(|item| matches!(item.action, PaletteAction::JumpWaitingAgent))
+            .unwrap();
+        assert_eq!(item.label, "Jump to next waiting agent");
+        assert_eq!(item.shortcut, "Ctrl+Shift+U");
     }
 }
