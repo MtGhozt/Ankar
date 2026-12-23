@@ -34,6 +34,19 @@ pub enum Action {
 }
 
 impl Action {
+    /// Holding the chord repeats the action; every other action runs once per press.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Action::NextTab
+                | Action::PrevTab
+                | Action::NextPane
+                | Action::PrevPane
+                | Action::ZoomIn
+                | Action::ZoomOut
+        )
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Action::NewSession => "new_session",
@@ -219,18 +232,30 @@ impl Keymap {
         self.owner(modifiers, key).is_some()
     }
 
-    /// First chord this frame that belongs to the map. The event is removed.
+    /// First chord this frame that belongs to the map. The event is removed; key repeats of
+    /// one-shot actions are removed without returning them.
     pub fn poll(&self, i: &mut egui::InputState) -> Option<(Action, Key)> {
-        for row in &self.rows {
-            if let Some(key) = self.consume(i, row.action) {
-                return Some((row.action, key));
+        'scan: loop {
+            for row in &self.rows {
+                if let Some((key, repeat)) = self.consume_event(i, row.action) {
+                    if repeat && !row.action.repeats() {
+                        continue 'scan;
+                    }
+                    return Some((row.action, key));
+                }
             }
+            return None;
         }
-        None
     }
 
     /// Removes one chord for `action` if it is in this frame.
     pub fn consume(&self, i: &mut egui::InputState, action: Action) -> Option<Key> {
+        self.consume_event(i, action)
+            .filter(|(_, repeat)| !repeat || action.repeats())
+            .map(|(key, _)| key)
+    }
+
+    fn consume_event(&self, i: &mut egui::InputState, action: Action) -> Option<(Key, bool)> {
         let row = self.rows.iter().find(|r| r.action == action)?;
         match row.kind {
             Kind::Mouse => None,
@@ -239,11 +264,11 @@ impl Keymap {
                 (1..=9).find_map(|n| {
                     let key = digit_key(n);
                     let chord = Chord { key, ..template };
-                    consume_chord(i, chord.egui(), key).then_some(key)
+                    consume_chord_event(i, chord.egui(), key).map(|repeat| (key, repeat))
                 })
             }
             Kind::Keys => row.chords.iter().find_map(|chord| {
-                consume_chord(i, chord.egui(), chord.key).then_some(chord.key)
+                consume_chord_event(i, chord.egui(), chord.key).map(|repeat| (chord.key, repeat))
             }),
         }
     }
@@ -435,17 +460,24 @@ fn digit_key(n: u8) -> Key {
 
 /// Like [`egui::InputState::consume_key`], but also matches by physical key.
 pub fn consume_chord(i: &mut egui::InputState, mods: Modifiers, key: Key) -> bool {
-    if i.consume_key(mods, key) {
-        return true;
-    }
-    let mut hit = false;
+    consume_chord_event(i, mods, key).is_some()
+}
+
+/// `Some(true)` when every press of the chord this frame was a key repeat.
+fn consume_chord_event(i: &mut egui::InputState, mods: Modifiers, key: Key) -> Option<bool> {
+    let mut repeat_only = None;
     i.events.retain(|e| {
-        let is_match = matches!(e, egui::Event::Key { physical_key: Some(k), pressed: true, modifiers, .. }
-            if *k == key && modifiers.matches_logically(mods));
-        hit |= is_match;
-        !is_match
+        let egui::Event::Key { key: logical, physical_key, pressed: true, repeat, modifiers } = e
+        else {
+            return true;
+        };
+        let hit = (*logical == key || *physical_key == Some(key)) && modifiers.matches_logically(mods);
+        if hit {
+            repeat_only = Some(repeat_only.unwrap_or(true) && *repeat);
+        }
+        !hit
     });
-    hit
+    repeat_only
 }
 
 /// The next non-modifier key, consumed. Escape is left for the caller.
@@ -491,20 +523,43 @@ mod tests {
     }
 
     fn press(map: &Keymap, modifiers: Modifiers, key: Key) -> Option<Action> {
+        poll_once(map, modifiers, key, false).0
+    }
+
+    /// Polls one key press (held from a previous frame when `repeat`); returns the action and
+    /// whether the event is gone afterwards. egui derives `repeat` from its own key-down state.
+    fn poll_once(map: &Keymap, modifiers: Modifiers, key: Key, repeat: bool) -> (Option<Action>, bool) {
         let ev = egui::Event::Key {
             key,
             physical_key: Some(key),
             pressed: true,
-            repeat: false,
+            repeat,
             modifiers,
         };
         let ctx = Context::default();
-        ctx.begin_pass(egui::RawInput { events: vec![ev], ..Default::default() });
-        let mut got = None;
-        ctx.input_mut(|i| got = map.poll(i).map(|(a, _)| a));
-        let mut out = ctx.end_pass();
-        out.textures_delta.clear();
+        let frames = if repeat { 2 } else { 1 };
+        let mut got = (None, false);
+        for _ in 0..frames {
+            ctx.begin_pass(egui::RawInput { events: vec![ev.clone()], ..Default::default() });
+            ctx.input_mut(|i| {
+                got.0 = map.poll(i).map(|(a, _)| a);
+                got.1 = i.events.is_empty();
+            });
+            let mut out = ctx.end_pass();
+            out.textures_delta.clear();
+        }
         got
+    }
+
+    #[test]
+    fn held_one_shot_chords_are_consumed_without_repeating() {
+        let map = keymap(&BTreeMap::new());
+        let cs = mods(true, true, false);
+        assert_eq!(poll_once(&map, cs, Key::T, true), (None, true), "new tab repeat");
+        assert_eq!(poll_once(&map, cs, Key::W, true), (None, true), "close tab repeat");
+        assert_eq!(poll_once(&map, cs, Key::T, false).0, Some(Action::NewSession));
+        let ctrl = mods(true, false, false);
+        assert_eq!(poll_once(&map, ctrl, Key::Tab, true), (Some(Action::NextTab), true));
     }
 
     #[test]

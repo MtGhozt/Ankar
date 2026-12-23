@@ -202,6 +202,13 @@ Tests: `win32_bare_modifiers_send_nothing_but_unmapped_text_survives`,
 `win32_release_is_sent_only_after_its_press`,
 `bare_ctrl_keeps_selection_and_ctrl_c_copies_without_sending`, `modifier_keys_never_pair_with_text`.
 
+## Holding Ctrl+Shift+T opened many tabs
+
+egui's `consume_key` matches key repeats, so `Keymap::poll` ran every repeat. `Action::repeats`
+now decides per action (tab/pane cycling and font zoom repeat); other repeats are consumed and
+dropped. Test: `held_one_shot_chords_are_consumed_without_repeating` (egui sets `repeat` itself
+from key-down state, so the test presses in one frame and repeats in the next).
+
 ## New CLI missing from shells opened by an existing Ankar process
 
 The child environment was snapshotted once at startup. `shell::child_environment` now reads and
