@@ -50,6 +50,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   (Enter runs the line in a new tab in the active cwd), PINNED (pinned sessions, then projects),
   RECENT, a Waiting dot on cards, launcher grid. Closing the last tab shows Home.
 - Splits (Ctrl+Shift+D / E), Alt+arrows focus, Ctrl+Shift+W close, pane zoom (Ctrl+Shift+Z).
+- Closing or archiving a running pane/tab, or quitting Ankar with running sessions, asks first (`confirm_close_running`, `warn_quit_running`); Cancel has initial focus.
 - Tab bar: double-click renames in place (pill widens to at least 172 px, frameless field;
   saved, wins over OSC titles); drag reorders within the pinned
   or unpinned group; keyboard focus rings.

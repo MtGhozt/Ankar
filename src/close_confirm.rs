@@ -205,13 +205,21 @@ fn probe_session(tab: &Tab, pane_id: u64) -> Option<PaneProbe> {
     })
 }
 
-fn push_tab_panes(out: &mut Vec<RunningPane>, tab: &Tab, only_pane: Option<u64>, procs: &[ProcEntry]) {
+fn push_tab_panes<F>(
+    out: &mut Vec<RunningPane>,
+    tab: &Tab,
+    only_pane: Option<u64>,
+    procs: &[ProcEntry],
+    probe_fn: &F,
+) where
+    F: Fn(&Tab, u64) -> Option<PaneProbe>,
+{
     let leaves = collect_leaves(&tab.layout);
     for pane_id in leaves {
         if only_pane.is_some_and(|p| p != pane_id) {
             continue;
         }
-        let Some(probe) = probe_session(tab, pane_id) else {
+        let Some(probe) = probe_fn(tab, pane_id) else {
             continue;
         };
         if let Some(what) = detect_running_pane(&probe, procs) {
@@ -230,26 +238,38 @@ pub fn running_for_target(
     target: &CloseTarget,
     procs: &[ProcEntry],
 ) -> Vec<RunningPane> {
+    running_for_target_with(workspace, target, procs, &probe_session)
+}
+
+pub fn running_for_target_with<F>(
+    workspace: &Workspace,
+    target: &CloseTarget,
+    procs: &[ProcEntry],
+    probe_fn: &F,
+) -> Vec<RunningPane>
+where
+    F: Fn(&Tab, u64) -> Option<PaneProbe>,
+{
     let mut out = Vec::new();
     match *target {
         CloseTarget::Pane { tab_id, pane_id } => {
             if let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) {
-                push_tab_panes(&mut out, tab, Some(pane_id), procs);
+                push_tab_panes(&mut out, tab, Some(pane_id), procs, probe_fn);
             }
         }
         CloseTarget::Tab(tab_id) => {
             if let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id && !t.pinned) {
-                push_tab_panes(&mut out, tab, None, procs);
+                push_tab_panes(&mut out, tab, None, procs, probe_fn);
             }
         }
         CloseTarget::Archive(tab_id) => {
             if let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) {
-                push_tab_panes(&mut out, tab, None, procs);
+                push_tab_panes(&mut out, tab, None, procs, probe_fn);
             }
         }
         CloseTarget::Quit => {
             for tab in &workspace.tabs {
-                push_tab_panes(&mut out, tab, None, procs);
+                push_tab_panes(&mut out, tab, None, procs, probe_fn);
             }
         }
     }
@@ -262,6 +282,19 @@ pub fn evaluate_close_request(
     confirm_close_running: bool,
     procs: &[ProcEntry],
 ) -> CloseGate {
+    evaluate_close_with(workspace, target, confirm_close_running, procs, &probe_session)
+}
+
+pub fn evaluate_close_with<F>(
+    workspace: &Workspace,
+    target: CloseTarget,
+    confirm_close_running: bool,
+    procs: &[ProcEntry],
+    probe_fn: &F,
+) -> CloseGate
+where
+    F: Fn(&Tab, u64) -> Option<PaneProbe>,
+{
     let tab_name = match target {
         CloseTarget::Tab(tab_id) => {
             let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) else {
@@ -292,7 +325,7 @@ pub fn evaluate_close_request(
     if !confirm_close_running {
         return CloseGate::CloseNow(target);
     }
-    let items = running_for_target(workspace, &target, procs);
+    let items = running_for_target_with(workspace, &target, procs, probe_fn);
     if items.is_empty() {
         CloseGate::CloseNow(target)
     } else {
@@ -540,28 +573,90 @@ mod tests {
     }
 
     #[test]
-    fn evaluate_gate_handles_pin_archive_and_setting_off() {
-        let mut ws = crate::layout::tests::bare(&[("pin", true), ("tab", false)]);
+    fn evaluate_gate_handles_pin_archive_split_reorder_and_setting_off() {
+        let mut ws = crate::layout::tests::bare(&[("pin", true), ("tab", false), ("other", false)]);
         let pin_id = ws.tabs[0].id;
         let tab_id = ws.tabs[1].id;
+        // Put a split in `tab`: pane 10 is idle, pane 20 runs cargo.exe.
+        ws.tabs[1].layout = crate::layout::LayoutNode::Split {
+            direction: crate::layout::SplitDir::Horizontal,
+            ratio: 0.5,
+            first: Box::new(crate::layout::LayoutNode::Leaf(10)),
+            second: Box::new(crate::layout::LayoutNode::Leaf(20)),
+        };
+        ws.tabs[1].focused_pane = 10;
+        let procs = [
+            p(10, 1, "pwsh.exe"),
+            p(20, 1, "pwsh.exe"),
+            p(21, 20, "cargo.exe"),
+            p(30, 1, "pwsh.exe"),
+            p(31, 30, "cargo.exe"),
+        ];
+        let probe_fn = |tab: &Tab, pane_id: u64| {
+            let shell_pid = if tab.id == pin_id {
+                30
+            } else if pane_id == 20 {
+                20
+            } else {
+                10
+            };
+            Some(PaneProbe {
+                shell_pid: Some(shell_pid),
+                ..base_probe()
+            })
+        };
+
+        // Pinned tab Close is ignored even when busy.
         assert_eq!(
-            evaluate_close_request(&ws, CloseTarget::Tab(pin_id), true, &[]),
+            evaluate_close_with(&ws, CloseTarget::Tab(pin_id), true, &procs, &probe_fn),
             CloseGate::Ignore
         );
+        // Archive on a running pinned tab asks.
+        assert!(matches!(
+            evaluate_close_with(&ws, CloseTarget::Archive(pin_id), true, &procs, &probe_fn),
+            CloseGate::Ask(_)
+        ));
+        // Setting off closes directly even when busy.
         assert_eq!(
-            evaluate_close_request(&ws, CloseTarget::Tab(tab_id), false, &[]),
+            evaluate_close_with(&ws, CloseTarget::Tab(tab_id), false, &procs, &probe_fn),
             CloseGate::CloseNow(CloseTarget::Tab(tab_id))
         );
+        // Split checks only the target pane: idle pane 10 closes directly, busy pane 20 asks.
         assert_eq!(
-            evaluate_close_request(&ws, CloseTarget::Archive(pin_id), true, &[]),
-            CloseGate::CloseNow(CloseTarget::Archive(pin_id))
+            evaluate_close_with(
+                &ws,
+                CloseTarget::Pane { tab_id, pane_id: 10 },
+                true,
+                &procs,
+                &probe_fn
+            ),
+            CloseGate::CloseNow(CloseTarget::Pane { tab_id, pane_id: 10 })
         );
-        // Split check is scoped to target pane id (bare tabs have no sessions so idle closes directly).
-        ws.reorder_tabs(1, 0);
-        assert_eq!(
-            evaluate_close_request(&ws, CloseTarget::Tab(tab_id), true, &[]),
-            CloseGate::CloseNow(CloseTarget::Tab(tab_id))
-        );
+        assert!(matches!(
+            evaluate_close_with(
+                &ws,
+                CloseTarget::Pane { tab_id, pane_id: 20 },
+                true,
+                &procs,
+                &probe_fn
+            ),
+            CloseGate::Ask(_)
+        ));
+        // Closing the whole tab sees busy pane 20 and asks, keeping the tab open.
+        let gate = evaluate_close_with(&ws, CloseTarget::Tab(tab_id), true, &procs, &probe_fn);
+        let CloseGate::Ask(pending) = gate else {
+            panic!("expected Ask for busy tab");
+        };
+        assert_eq!(ws.tabs.len(), 3);
+        // Confirm closes the right tab even after a reorder.
+        ws.reorder_tabs(1, 2);
+        assert_eq!(ws.tabs[2].id, tab_id);
+        let CloseTarget::Tab(confirm_id) = pending.target else {
+            panic!("expected Tab target");
+        };
+        assert!(ws.close_tab_by_id(confirm_id));
+        assert!(ws.tabs.iter().all(|t| t.id != tab_id));
+        assert_eq!(ws.tabs.len(), 2);
     }
 
     #[test]

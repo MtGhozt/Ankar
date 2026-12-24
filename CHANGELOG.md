@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Tabs:** Closing or archiving a running pane/tab, or quitting Ankar with running sessions, now asks for confirmation (honours `confirm_close_running` and `warn_quit_running`).
 - **Viewer:** Splits only its focused terminal pane (stacked below when narrow) and stays independent of Changes, Stats, and Settings.
 - **Viewer:** Ctrl+K scrollback opens at the newest line and returns to the end when reopened.
 - **Terminal:** OSC 8 hyperlinks open on Ctrl+click and appear in hint mode (HTTP(S) and local files); Ctrl+K opens focused-pane scrollback in the read-only viewer.

@@ -137,6 +137,7 @@ pub enum ShotOpenMenu {
     Inbox,
     TermSearch,
     Viewer,
+    CloseConfirm,
 }
 
 impl ShotOpenMenu {
@@ -150,6 +151,7 @@ impl ShotOpenMenu {
             "inbox" => Some(Self::Inbox),
             "term-search" => Some(Self::TermSearch),
             "viewer" => Some(Self::Viewer),
+            "close-confirm" => Some(Self::CloseConfirm),
             _ => None,
         }
     }
@@ -294,6 +296,9 @@ impl AnkarApp {
                     workspace.showing_home = false;
                     shot_open_viewer = true;
                 }
+                Some(ShotOpenMenu::CloseConfirm) => {
+                    workspace.showing_home = false;
+                }
                 None | Some(ShotOpenMenu::TermSearch) => {}
             }
             if job.scroll_y > 0.0 {
@@ -381,6 +386,13 @@ impl AnkarApp {
             files.host = Some(host);
             files.just_opened = false;
         }
+        let pending_close = shot
+            .as_ref()
+            .filter(|job| job.open_menu == Some(ShotOpenMenu::CloseConfirm))
+            .map(|_| crate::close_confirm::PendingClose::sample());
+        if pending_close.is_some() {
+            crate::close_confirm::set_open(&cc.egui_ctx, true);
+        }
         Ok(Self {
             workspace,
             config,
@@ -436,7 +448,7 @@ impl AnkarApp {
             shot_done: None,
             tab_prev: None,
             tab_seen,
-            pending_close: None,
+            pending_close,
             allow_close: false,
         })
     }
@@ -916,6 +928,7 @@ impl AnkarApp {
         };
         if let Some(flag) = &self.shot_done {
             if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
                 ctx.request_repaint();
@@ -1003,6 +1016,7 @@ impl eframe::App for AnkarApp {
             self.updates.tick(ui.ctx(), self.config.check_updates);
         }
         if self.updates.take_quit() {
+            self.allow_close = true;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // Second entry: the first frame has already been painted.
@@ -1040,21 +1054,6 @@ impl eframe::App for AnkarApp {
         if procs_dirty {
             crate::procs::probe(&mut self.workspace);
         }
-        if let Some(pending) = &self.pending_close {
-            let alive = crate::close_confirm::target_exists_with_alive_pane(&self.workspace, pending);
-            let still_running = if !alive {
-                false
-            } else if procs_dirty && !pending.demo {
-                let procs = crate::procs::snapshot();
-                crate::close_confirm::target_still_running(&self.workspace, pending, &procs)
-            } else {
-                true
-            };
-            if !still_running {
-                self.pending_close = None;
-            }
-        }
-        crate::close_confirm::set_open(ui.ctx(), self.pending_close.is_some());
         if !window.minimized && dpi_changed {
             // New cell metrics: apply the new grid at once instead of painting the old one
             // at the new scale for a debounce.
@@ -1068,8 +1067,65 @@ impl eframe::App for AnkarApp {
             self.config.language,
             &mut self.inbox,
         );
+        if let Some(pending) = &self.pending_close {
+            let alive = crate::close_confirm::target_exists_with_alive_pane(&self.workspace, pending);
+            let only_wsl = !pending.demo
+                && !pending.items.is_empty()
+                && pending
+                    .items
+                    .iter()
+                    .all(|it| matches!(it.what, crate::close_confirm::RunningWhat::WslBusy));
+            let still_running = if !alive {
+                false
+            } else if only_wsl {
+                crate::close_confirm::target_still_running(&self.workspace, pending, &[])
+            } else if procs_dirty && !pending.demo {
+                let procs = crate::procs::snapshot();
+                crate::close_confirm::target_still_running(&self.workspace, pending, &procs)
+            } else {
+                true
+            };
+            if !still_running {
+                self.pending_close = None;
+            }
+        }
+        crate::close_confirm::set_open(ui.ctx(), self.pending_close.is_some());
         if let Ok(mut store) = self.ankar_stats.lock() {
             store.tick(&self.workspace);
+        }
+        // Check close_requested BEFORE the minimized early return so taskbar-thumbnail close asks.
+        if ui.ctx().input(|i| i.viewport().close_requested()) {
+            let need_probe = self.config.warn_quit_running
+                && !self.allow_close
+                && self.shot.is_none()
+                && !self.demo_hold;
+            let running = if need_probe {
+                let procs = crate::procs::snapshot();
+                crate::close_confirm::running_for_target(
+                    &self.workspace,
+                    &crate::close_confirm::CloseTarget::Quit,
+                    &procs,
+                )
+            } else {
+                Vec::new()
+            };
+            if crate::close_confirm::should_confirm_quit(crate::close_confirm::QuitCheckInput {
+                warn_quit_running: self.config.warn_quit_running,
+                allow_close: self.allow_close,
+                is_screenshot: self.shot.is_some(),
+                demo_hold: self.demo_hold,
+                update_quit: false,
+                has_running: !running.is_empty(),
+            }) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if window.minimized {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                self.pending_close = Some(crate::close_confirm::PendingClose::quit(running));
+                crate::close_confirm::set_open(ui.ctx(), true);
+                ui.ctx().request_repaint();
+            }
         }
         // Minimized: do not draw. Drawing is what schedules the next frame (spinners, blink).
         if window.minimized {
