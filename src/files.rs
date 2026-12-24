@@ -105,7 +105,6 @@ struct LoadResult {
     content: FileContent,
 }
 
-#[derive(Default)]
 pub struct FileViewer {
     pub root: Option<PathBuf>,
     /// Active tab cwd last seen by `sync_shell_cwd` (for the tab-folder control).
@@ -120,7 +119,8 @@ pub struct FileViewer {
     load_rx: Option<Receiver<LoadResult>>,
     dir_cache: DirCache,
     expanded: HashSet<PathBuf>,
-    /// The viewer pane right of the terminal shows `open_file`.
+    /// Tab and terminal pane hosting this viewer.
+    pub host: Option<(u64, u64)>,
     pub pane_open: bool,
     pub maximized: bool,
     /// Terminal share of the width while the pane is open.
@@ -129,6 +129,7 @@ pub struct FileViewer {
     pub pane_focused: bool,
     /// A file was picked in the tree this frame: the pane moves to the active tab.
     pub just_opened: bool,
+    focus_id: Option<egui::Id>,
     /// 1-based line to scroll to once the text is ready.
     jump_line: Option<u32>,
     /// 1-based line tinted while this file stays open.
@@ -137,6 +138,35 @@ pub struct FileViewer {
     highlight_deadline: f64,
     /// Resolved viewer font size (0 → use terminal size from [`sync_viewer_font`]).
     viewer_font_px: f32,
+}
+
+impl Default for FileViewer {
+    fn default() -> Self {
+        Self {
+            root: None,
+            synced_cwd: None,
+            synced_tab_id: None,
+            files_panel_visible: false,
+            open_file: None,
+            document_title: None,
+            content: FileContent::Empty,
+            generation: 0,
+            load_rx: None,
+            dir_cache: DirCache::default(),
+            expanded: HashSet::new(),
+            host: None,
+            pane_open: false,
+            maximized: false,
+            pane_ratio: 0.5,
+            pane_focused: false,
+            just_opened: false,
+            focus_id: None,
+            jump_line: None,
+            highlight_line: None,
+            highlight_deadline: 0.0,
+            viewer_font_px: 0.0,
+        }
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -381,9 +411,6 @@ impl FileViewer {
     /// Shows `path` in the viewer pane (tree click, changes pane, or a Ctrl+Click file link).
     /// `line` is 1-based; `None` opens at the top.
     pub fn open_in_pane(&mut self, ctx: &egui::Context, path: PathBuf, line: Option<u32>) {
-        if !self.pane_open {
-            self.pane_ratio = 0.5;
-        }
         self.pane_open = true;
         self.just_opened = true;
         let line = line.filter(|n| *n >= 1);
@@ -396,9 +423,6 @@ impl FileViewer {
     }
 
     pub fn open_text_in_pane(&mut self, ctx: &egui::Context, title: String, text: String) {
-        if !self.pane_open {
-            self.pane_ratio = 0.5;
-        }
         self.pane_open = true;
         self.just_opened = true;
         self.cancel_load();
@@ -448,6 +472,7 @@ impl FileViewer {
         {
             self.pane_focused = rect.contains(p);
         }
+        self.focus_id = Some(pane_id);
         if self.pane_focused {
             ui.memory_mut(|m| m.request_focus(pane_id));
         }
@@ -607,14 +632,20 @@ impl FileViewer {
                     });
             }
         }
+        if self.pane_focused {
+            self.focus_id = ui.memory(|m| m.focused()).or(Some(pane_id));
+        }
         action
     }
 
     /// Close the pane and free its text.
     pub fn close_pane(&mut self) {
         self.pane_open = false;
+        self.host = None;
         self.maximized = false;
         self.pane_focused = false;
+        self.just_opened = false;
+        self.focus_id = None;
         self.open_file = None;
         self.document_title = None;
         self.jump_line = None;
@@ -622,6 +653,17 @@ impl FileViewer {
         self.highlight_deadline = 0.0;
         self.cancel_load();
         self.content = FileContent::Empty;
+    }
+
+    pub fn close_pane_with_ctx(&mut self, ctx: &egui::Context) {
+        self.release_focus(ctx);
+        self.close_pane();
+    }
+
+    pub fn release_focus(&self, ctx: &egui::Context) {
+        if let Some(id) = self.focus_id {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
     }
 }
 
@@ -683,19 +725,47 @@ fn reveal_in_explorer(path: &Path, is_dir: bool) {
 }
 
 pub const PANE_DIVIDER: f32 = 5.0;
+const MIN_SPLIT_SIDE: f32 = 120.0;
+const STACK_VIEWER_BELOW_WIDTH: f32 = 260.0;
 
-/// Terminal area (`None` when the viewer is maximized), divider and viewer for a viewer pane
-/// on the right of `area`. `ratio` is the terminal's share of the width.
+pub fn pane_split_is_vertical(area: Rect) -> bool {
+    area.width() < STACK_VIEWER_BELOW_WIDTH
+}
+
+/// Clamp a split so both sides keep 120 px when the available axis allows it.
+pub fn clamp_pane_ratio(ratio: f32, axis_len: f32) -> f32 {
+    let min_ratio = if axis_len >= MIN_SPLIT_SIDE * 2.0 + PANE_DIVIDER {
+        0.2f32.max((MIN_SPLIT_SIDE + PANE_DIVIDER * 0.5) / axis_len)
+    } else {
+        0.2
+    };
+    ratio.clamp(min_ratio, 1.0 - min_ratio)
+}
+
+/// Terminal area (`None` when the viewer is maximized), divider and viewer.
+/// Narrow areas stack the viewer below the terminal.
 pub fn pane_split(area: Rect, ratio: f32, maximized: bool) -> (Option<Rect>, Rect, Rect) {
     if maximized {
         return (None, Rect::NOTHING, area);
     }
-    let x = area.left() + area.width() * ratio.clamp(0.2, 0.8);
     let half = PANE_DIVIDER * 0.5;
-    let term = Rect::from_min_max(area.min, egui::pos2(x - half, area.bottom()));
-    let divider = Rect::from_min_max(egui::pos2(x - half, area.top()), egui::pos2(x + half, area.bottom()));
-    let viewer = Rect::from_min_max(egui::pos2(x + half, area.top()), area.max);
-    (Some(term), divider, viewer)
+    if pane_split_is_vertical(area) {
+        let y = area.top() + area.height() * clamp_pane_ratio(ratio, area.height());
+        let term = Rect::from_min_max(area.min, egui::pos2(area.right(), y - half));
+        let divider = Rect::from_min_max(
+            egui::pos2(area.left(), y - half),
+            egui::pos2(area.right(), y + half),
+        );
+        let viewer = Rect::from_min_max(egui::pos2(area.left(), y + half), area.max);
+        (Some(term), divider, viewer)
+    } else {
+        let x = area.left() + area.width() * clamp_pane_ratio(ratio, area.width());
+        let term = Rect::from_min_max(area.min, egui::pos2(x - half, area.bottom()));
+        let divider =
+            Rect::from_min_max(egui::pos2(x - half, area.top()), egui::pos2(x + half, area.bottom()));
+        let viewer = Rect::from_min_max(egui::pos2(x + half, area.top()), area.max);
+        (Some(term), divider, viewer)
+    }
 }
 
 fn gutter_digits(lines: usize) -> usize {
@@ -1187,11 +1257,35 @@ mod tests {
         assert!((div.center().x - 500.0).abs() < 1e-3, "divider in the middle");
         assert!(term.right() <= div.left() + 1e-3 && div.right() <= view.left() + 1e-3);
         assert_eq!((term.height(), view.height()), (600.0, 600.0));
-        let (_, _, narrow) = pane_split(area, 0.97, false);
+        let (narrow_term, _, narrow) = pane_split(area, 0.97, false);
+        assert!(narrow_term.unwrap().width() >= 120.0);
         assert!(narrow.width() >= 800.0 * 0.2 - 3.0, "ratio clamped: viewer stays usable");
         let (term, _, view) = pane_split(area, 0.5, true);
         assert!(term.is_none());
         assert_eq!(view, area, "maximized fills the area");
+    }
+
+    #[test]
+    fn narrow_viewer_split_stacks_below_the_terminal() {
+        let area = Rect::from_min_size(egui::pos2(20.0, 30.0), Vec2::new(250.0, 600.0));
+        let (term, divider, viewer) = pane_split(area, 0.5, false);
+        let term = term.unwrap();
+        assert_eq!(term.left(), area.left());
+        assert_eq!(viewer.right(), area.right());
+        assert!(term.bottom() <= divider.top());
+        assert!(divider.bottom() <= viewer.top());
+        assert!(term.height() >= 120.0 && viewer.height() >= 120.0);
+    }
+
+    #[test]
+    fn opening_and_reopening_the_viewer_keeps_its_split_ratio() {
+        let mut viewer = FileViewer::default();
+        viewer.pane_ratio = 0.7;
+        let ctx = egui::Context::default();
+        viewer.open_text_in_pane(&ctx, "snapshot".into(), "text".into());
+        viewer.close_pane();
+        viewer.open_text_in_pane(&ctx, "snapshot".into(), "text".into());
+        assert_eq!(viewer.pane_ratio, 0.7);
     }
 
     #[test]

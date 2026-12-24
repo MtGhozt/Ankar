@@ -167,6 +167,8 @@ pub(crate) fn render_layout(
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
+    tab_id: u64,
+    viewer: &mut crate::files::FileViewer,
 ) -> bool {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
@@ -233,6 +235,8 @@ pub(crate) fn render_layout(
             open_file,
             lang,
             config,
+            tab_id,
+            viewer,
         );
         if paint_pane_zoom_chip(ui, rect) {
             tab.zoomed_pane = None;
@@ -264,6 +268,8 @@ pub(crate) fn render_layout(
             zoomed_pane,
             lang,
             config,
+            tab_id,
+            viewer,
         );
     }
     if let Some((hl, count)) = drop_highlight {
@@ -290,6 +296,8 @@ fn render_node_zoomed(
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
+    tab_id: u64,
+    viewer: &mut crate::files::FileViewer,
 ) {
     match node {
         LayoutNode::Leaf(id) => {
@@ -297,32 +305,45 @@ fn render_node_zoomed(
                 return;
             }
             let is_focused = *id == focused;
-            if let Some(session) = sessions.get_mut(id) {
+            let hosts_viewer = viewer.pane_open && viewer.host == Some((tab_id, *id));
+            let (term_rect, divider, viewer_rect) = if hosts_viewer {
+                crate::files::pane_split(outer_rect, viewer.pane_ratio, viewer.maximized)
+            } else {
+                (Some(outer_rect), egui::Rect::NOTHING, egui::Rect::NOTHING)
+            };
+            if let (Some(session), Some(term_rect)) = (sessions.get_mut(id), term_rect) {
+                let term_focused = is_focused && !(hosts_viewer && viewer.pane_focused);
                 let mut child = ui.new_child(
                     egui::UiBuilder::new()
-                        .max_rect(outer_rect)
+                        .max_rect(term_rect)
                         .layout(*ui.layout()),
                 );
                 Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
                     let response = TerminalView::show(
                         ui,
                         session,
-                        is_focused,
+                        term_focused,
                         font_size,
-                        if is_focused { Some(search) } else { None },
-                        if is_focused { Some(hints) } else { None },
-                        is_focused && hints_block_keys,
+                        if term_focused { Some(search) } else { None },
+                        if term_focused { Some(hints) } else { None },
+                        term_focused && hints_block_keys,
                         open_file,
                         lang,
                         config,
                     );
                     if response.clicked() || (focus_on_hover && response.hovered()) {
+                        viewer.pane_focused = false;
+                    }
+                    if response.clicked() || (focus_on_hover && response.hovered()) {
                         *focused_pane = *id;
                     }
                 });
                 if dim_inactive && !is_focused {
-                    ui.painter().rect_filled(outer_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
+                    ui.painter().rect_filled(term_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
                 }
+            }
+            if hosts_viewer {
+                draw_viewer_in_leaf(ui, viewer, *id, outer_rect, divider, viewer_rect);
             }
         }
         LayoutNode::Split { first, second, .. } => {
@@ -343,6 +364,8 @@ fn render_node_zoomed(
                 open_file,
                 lang,
                 config,
+                tab_id,
+                viewer,
             );
             render_node_zoomed(
                 ui,
@@ -361,8 +384,59 @@ fn render_node_zoomed(
                 open_file,
                 lang,
                 config,
+                tab_id,
+                viewer,
             );
         }
+    }
+}
+
+fn draw_viewer_in_leaf(
+    ui: &mut egui::Ui,
+    viewer: &mut crate::files::FileViewer,
+    host_pane: u64,
+    area: egui::Rect,
+    divider: egui::Rect,
+    viewer_rect: egui::Rect,
+) {
+    if !viewer.maximized {
+        let response = ui.interact(
+            divider,
+            ui.scope_id().with(("file_viewer_divider", host_pane)),
+            egui::Sense::drag(),
+        );
+        let vertical = crate::files::pane_split_is_vertical(area);
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(if vertical {
+                egui::CursorIcon::ResizeVertical
+            } else {
+                egui::CursorIcon::ResizeHorizontal
+            });
+        }
+        if let Some(pos) = response.interact_pointer_pos().filter(|_| response.dragged()) {
+            let axis_len = if vertical { area.height() } else { area.width() };
+            let ratio = if vertical {
+                (pos.y - area.top()) / axis_len
+            } else {
+                (pos.x - area.left()) / axis_len
+            };
+            viewer.pane_ratio = crate::files::clamp_pane_ratio(ratio, axis_len);
+        }
+        let color = if response.hovered() || response.dragged() {
+            ui_theme::DIVIDER_ACTIVE
+        } else {
+            ui_theme::BORDER
+        };
+        if vertical {
+            ui.painter()
+                .hline(divider.x_range(), divider.center().y, egui::Stroke::new(1.0, color));
+        } else {
+            ui.painter()
+                .vline(divider.center().x, divider.y_range(), egui::Stroke::new(1.0, color));
+        }
+    }
+    if viewer.draw_pane(ui, viewer_rect) == crate::files::PaneAction::Close {
+        viewer.close_pane_with_ctx(ui.ctx());
     }
 }
 
@@ -386,14 +460,23 @@ fn render_node(
     zoomed_pane: &mut Option<u64>,
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
+    tab_id: u64,
+    viewer: &mut crate::files::FileViewer,
 ) {
     match node {
         LayoutNode::Leaf(id) => {
             let is_focused = *id == focused;
-            if let Some(session) = sessions.get_mut(id) {
+            let hosts_viewer = viewer.pane_open && viewer.host == Some((tab_id, *id));
+            let (term_rect, divider, viewer_rect) = if hosts_viewer {
+                crate::files::pane_split(rect, viewer.pane_ratio, viewer.maximized)
+            } else {
+                (Some(rect), egui::Rect::NOTHING, egui::Rect::NOTHING)
+            };
+            if let (Some(session), Some(term_rect)) = (sessions.get_mut(id), term_rect) {
+                let term_focused = is_focused && !(hosts_viewer && viewer.pane_focused);
                 let mut child = ui.new_child(
                     egui::UiBuilder::new()
-                        .max_rect(rect)
+                        .max_rect(term_rect)
                         .layout(*ui.layout()),
                 );
                 // Edge-to-edge: padding created a visible black frame around TUIs.
@@ -401,15 +484,18 @@ fn render_node(
                     let response = TerminalView::show(
                         ui,
                         session,
-                        is_focused,
+                        term_focused,
                         font_size,
-                        if is_focused { Some(search) } else { None },
-                        if is_focused { Some(hints) } else { None },
-                        is_focused && hints_block_keys,
+                        if term_focused { Some(search) } else { None },
+                        if term_focused { Some(hints) } else { None },
+                        term_focused && hints_block_keys,
                         open_file,
                         lang,
                         config,
                     );
+                    if response.clicked() || (focus_on_hover && response.hovered()) {
+                        viewer.pane_focused = false;
+                    }
                     if response.clicked() || (focus_on_hover && response.hovered()) {
                         let old = *focused_pane;
                         *focused_pane = *id;
@@ -421,12 +507,11 @@ fn render_node(
                 });
                 if dim_inactive && !is_focused {
                     // Midterm: black @ alpha 0.4 (measured brightness ×0.6).
-                    ui.painter().rect_filled(
-                        rect,
-                        CornerRadius::ZERO,
-                        ui_theme::PANE_DIM,
-                    );
+                    ui.painter().rect_filled(term_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
                 }
+            }
+            if hosts_viewer {
+                draw_viewer_in_leaf(ui, viewer, *id, rect, divider, viewer_rect);
             }
         }
         LayoutNode::Split {
@@ -527,6 +612,8 @@ fn render_node(
                 zoomed_pane,
                 lang,
                 config,
+                tab_id,
+                viewer,
             );
             let mut path_second = path.to_vec();
             path_second.push(1);
@@ -549,6 +636,8 @@ fn render_node(
                 zoomed_pane,
                 lang,
                 config,
+                tab_id,
+                viewer,
             );
     }
 }

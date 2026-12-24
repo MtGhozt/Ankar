@@ -73,8 +73,9 @@ pub struct AnkarApp {
     term_search: TermSearch,
     /// Keyboard hint mode for the focused pane (Ctrl+Shift+Space). `None` when closed.
     hints: Option<HintState>,
-    /// Tab the file viewer pane was opened in; it shows only there.
+    /// Tab showing the active Changes, Stats, or Settings pane.
     pane_tab: Option<u64>,
+    right_pane_ratio: f32,
     /// (pane shown, maximized) last frame: opening/closing it is a discrete layout jump.
     last_pane_layout: (bool, bool),
     /// Footer visibility last frame (shell tab vs agent tab): a discrete layout jump.
@@ -394,6 +395,7 @@ impl AnkarApp {
             term_search,
             hints: None,
             pane_tab: None,
+            right_pane_ratio: 0.5,
             last_pane_layout: (false, false),
             last_footer_shown: false,
             pending_cd: None,
@@ -499,7 +501,7 @@ impl AnkarApp {
             return;
         }
         if self.right_pane() == RightPane::None {
-            self.files.pane_ratio = 0.5;
+            self.right_pane_ratio = 0.5;
         }
         self.changes.open_here();
     }
@@ -529,8 +531,20 @@ impl AnkarApp {
                 self.workspace.tabs[idx].id
             }
         };
-        self.close_right_panes_except(RightPane::Files);
-        self.pane_tab = Some(tab_id);
+        if let Some(tab) = self.workspace.tabs.iter().find(|tab| tab.id == tab_id) {
+            self.files.host = Some((tab_id, tab.focused_pane));
+        }
+    }
+
+    fn sync_file_viewer_host(&mut self, ctx: &Context) {
+        sync_file_viewer_host(&mut self.files, &self.workspace, ctx);
+    }
+
+    fn viewer_focused_in_active_pane(&self) -> bool {
+        self.files.pane_focused
+            && self.workspace.active_tab().is_some_and(|tab| {
+                self.files.host == Some((tab.id, tab.focused_pane))
+            })
     }
 
     fn draw_settings_page(&mut self, ui: &mut egui::Ui) {
@@ -743,7 +757,7 @@ impl AnkarApp {
                         &self.workspace,
                         self.palette.open,
                         self.settings.open,
-                        self.files.pane_focused || self.stats.focused,
+                        self.viewer_focused_in_active_pane() || self.stats.focused,
                         &mut self.term_search,
                     );
                 }
@@ -1071,7 +1085,11 @@ impl eframe::App for AnkarApp {
 
         let mut hints_opened_this_frame = false;
         let mut hints_active_this_frame = self.hints.is_some();
-        let non_term_pane_focused = self.files.pane_focused || self.stats.focused;
+        let focus_before_shortcuts = self
+            .workspace
+            .active_tab()
+            .map(|tab| (tab.id, tab.focused_pane));
+        let non_term_pane_focused = self.viewer_focused_in_active_pane() || self.stats.focused;
         if handle_shortcuts(
             ui,
             &mut self.workspace,
@@ -1092,13 +1110,22 @@ impl eframe::App for AnkarApp {
         {
             let _ = self.config.save();
         }
+        if focus_before_shortcuts.is_some_and(|(tab_id, pane_id)| {
+            self.workspace.active_tab().is_some_and(|tab| {
+                tab.id == tab_id
+                    && tab.focused_pane != pane_id
+                    && self.files.host == Some((tab_id, pane_id))
+            })
+        }) {
+            self.files.pane_focused = false;
+        }
 
         if self.hints.is_some() {
             let keep = ui.input(|i| i.focused)
                 && !self.workspace.showing_home
                 && !self.palette.open
                 && !self.settings.open
-                && !self.files.pane_focused
+                && !self.viewer_focused_in_active_pane()
                 && !self.stats.focused
                 && self
                     .workspace
@@ -1415,10 +1442,22 @@ impl eframe::App for AnkarApp {
                 if self.workspace.showing_home {
                     self.focus_file_viewer_from_home(ui.ctx());
                 }
+                self.sync_file_viewer_host(ui.ctx());
+                let viewer_open_here = self.workspace.active_tab().is_some_and(|tab| {
+                    self.files.pane_open && self.files.host.is_some_and(|(id, _)| id == tab.id)
+                });
+                if self.files.pane_focused
+                    && self.files.host.is_some_and(|(id, _)| {
+                        self.workspace.active_tab().is_some_and(|tab| tab.id != id)
+                    })
+                {
+                    self.files.release_focus(ui.ctx());
+                }
                 // Settings is the whole area under the tab bar. A pane that just opened
                 // falls through so the existing split path can take the slot.
                 if self.settings.open
                     && matches!(self.pending_right_pane(), RightPane::None | RightPane::Settings)
+                    && !viewer_open_here
                 {
                     self.draw_settings_page(ui);
                     return;
@@ -1437,12 +1476,18 @@ impl eframe::App for AnkarApp {
                 }
                 let active = self.workspace.active_tab;
                 let slot = if on_home { HOME_PANE_TAB } else { self.workspace.tabs[active].id };
-                // The viewer, changes, stats, and settings share the right-hand slot.
+                // Changes, stats, and settings share the right-hand slot.
                 self.claim_right_pane(slot, on_home);
                 let stale = !on_home
                     && self.pane_tab.is_some_and(|id| {
                         id != HOME_PANE_TAB && !self.workspace.tabs.iter().any(|t| t.id == id)
                     });
+                if self.files.pane_focused
+                    && self.files.host.is_some_and(|(tab_id, _)| tab_id == slot)
+                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+                {
+                    self.files.close_pane_with_ctx(ui.ctx());
+                }
                 if self.right_pane_esc(ui, slot) || stale {
                     self.close_right_panes_except(RightPane::None);
                     self.pane_tab = None;
@@ -1461,8 +1506,7 @@ impl eframe::App for AnkarApp {
                 let shown = self.right_pane();
                 let pane = shown != RightPane::None && self.pane_tab == Some(slot);
                 let maximized = match shown {
-                    RightPane::Changes => self.changes.maximized,
-                    RightPane::Files => self.files.maximized,
+                    RightPane::Changes => self.changes.maximized && !viewer_open_here,
                     _ => false,
                 };
                 let pane_layout = (pane, pane && maximized);
@@ -1472,17 +1516,23 @@ impl eframe::App for AnkarApp {
                 }
                 let area = ui.available_rect_before_wrap();
                 let (term_rect, divider, viewer) = if pane {
-                    files::pane_split(area, self.files.pane_ratio, maximized)
+                    files::pane_split(area, self.right_pane_ratio, maximized)
                 } else {
                     (Some(area), egui::Rect::NOTHING, egui::Rect::NOTHING)
                 };
                 if let Some(term_rect) = term_rect {
                     let (frame_rect, inner) = terminal_chrome_rect(term_rect);
                     ui_theme::paint_terminal_frame(ui.painter(), frame_rect);
-                    if ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| inner.contains(p))) {
+                    let pointer_down = ui.input(|i| {
+                        i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()
+                    });
+                    if pointer_down.is_some_and(|p| inner.contains(p)) {
                         self.files.pane_focused = false;
                         self.stats.focused = false;
                         self.settings.focused = false;
+                    }
+                    if pointer_down.is_some_and(|p| pane && viewer.contains(p)) {
+                        self.files.pane_focused = false;
                     }
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
                     if on_home {
@@ -1509,6 +1559,8 @@ impl eframe::App for AnkarApp {
                             &mut open_file,
                             ui_lang,
                             &mut self.config,
+                            slot,
+                            &mut self.files,
                         );
                         if let Some((path, line)) = open_file {
                             self.files.open_in_pane(ui.ctx(), path, line);
@@ -1529,27 +1581,46 @@ impl eframe::App for AnkarApp {
                 }
                 if term_rect.is_some() {
                     let resp = ui.interact(divider, ui.scope_id().with("viewer_divider"), egui::Sense::drag());
+                    let split_vertical = files::pane_split_is_vertical(area);
                     if resp.hovered() || resp.dragged() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        ui.ctx().set_cursor_icon(if split_vertical {
+                            egui::CursorIcon::ResizeVertical
+                        } else {
+                            egui::CursorIcon::ResizeHorizontal
+                        });
                     }
                     if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
-                        let ratio = (pos.x - area.left()) / area.width();
-                        let min_w = match shown {
-                            RightPane::Stats => Some(crate::stats::STATS_PANE_MIN_W),
-                            RightPane::Settings => Some(crate::settings::SETTINGS_PANE_MIN_W),
-                            _ => None,
+                        let axis_len = if split_vertical { area.height() } else { area.width() };
+                        let mut ratio = if split_vertical {
+                            (pos.y - area.top()) / area.height()
+                        } else {
+                            (pos.x - area.left()) / area.width()
                         };
-                        let max_ratio = min_w.map_or(0.8, |min_w| {
-                            let half = files::PANE_DIVIDER * 0.5;
-                            (1.0 - (min_w + half) / area.width()).clamp(0.2, 0.8)
-                        });
-                        self.files.pane_ratio = ratio.clamp(0.2, max_ratio);
+                        ratio = files::clamp_pane_ratio(ratio, axis_len);
+                        if !split_vertical {
+                            let min_w = match shown {
+                                RightPane::Stats => Some(crate::stats::STATS_PANE_MIN_W),
+                                RightPane::Settings => Some(crate::settings::SETTINGS_PANE_MIN_W),
+                                _ => None,
+                            };
+                            if let Some(min_w) = min_w {
+                                let max_ratio = (1.0
+                                    - (min_w + files::PANE_DIVIDER * 0.5) / axis_len)
+                                    .max(files::clamp_pane_ratio(0.0, axis_len));
+                                ratio = ratio.min(max_ratio);
+                            }
+                        }
+                        self.right_pane_ratio = ratio;
                     }
                     if resp.drag_stopped() {
                         resize_now(&mut self.workspace);
                     }
                     let color = if resp.hovered() || resp.dragged() { ui_theme::DIVIDER_ACTIVE } else { ui_theme::BORDER };
-                    ui.painter().vline(divider.center().x, divider.y_range(), Stroke::new(1.0, color));
+                    if split_vertical {
+                        ui.painter().hline(divider.x_range(), divider.center().y, Stroke::new(1.0, color));
+                    } else {
+                        ui.painter().vline(divider.center().x, divider.y_range(), Stroke::new(1.0, color));
+                    }
                 }
                 match shown {
                     RightPane::Stats => {
@@ -1589,12 +1660,7 @@ impl eframe::App for AnkarApp {
                         Some(ChangesAction::OpenFile(path)) => self.files.open_in_pane(ui.ctx(), path, None),
                         None => {}
                     },
-                    RightPane::Files | RightPane::None => {
-                        if self.files.draw_pane(ui, viewer) == files::PaneAction::Close {
-                            self.files.close_pane();
-                            self.pane_tab = None;
-                        }
-                    }
+                    RightPane::None => {}
                 }
             });
 
@@ -1852,34 +1918,29 @@ fn sidebar_slide_width(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RightPane {
     None,
-    Files,
     Changes,
     Stats,
     Settings,
 }
 
 impl RightPane {
-    /// Open flags in draw order: stats and settings cover changes, changes covers the viewer.
-    fn shown(files: bool, changes: bool, stats: bool, settings: bool) -> Self {
+    /// Open flags in draw order: stats and settings cover changes.
+    fn shown(changes: bool, stats: bool, settings: bool) -> Self {
         if stats {
             Self::Stats
         } else if settings {
             Self::Settings
         } else if changes {
             Self::Changes
-        } else if files {
-            Self::Files
         } else {
             Self::None
         }
     }
 
     /// `just_opened` flags in one frame; the later opener wins.
-    fn opened(files: bool, changes: bool, stats: bool, settings: bool) -> Self {
+    fn opened(changes: bool, stats: bool, settings: bool) -> Self {
         if changes {
             Self::Changes
-        } else if files {
-            Self::Files
         } else if stats {
             Self::Stats
         } else if settings {
@@ -1889,10 +1950,9 @@ impl RightPane {
         }
     }
 
-    /// Only a focused viewer, stats, or settings pane takes Esc.
-    fn takes_esc(self, files_focused: bool, stats_focused: bool, settings_focused: bool) -> bool {
+    /// Only focused stats or settings panes take Esc.
+    fn takes_esc(self, stats_focused: bool, settings_focused: bool) -> bool {
         match self {
-            Self::Files => files_focused,
             Self::Stats => stats_focused,
             Self::Settings => settings_focused,
             Self::Changes | Self::None => false,
@@ -1902,12 +1962,11 @@ impl RightPane {
 
 impl AnkarApp {
     fn right_pane(&self) -> RightPane {
-        RightPane::shown(self.files.pane_open, self.changes.open, self.stats.open, self.settings.open)
+        RightPane::shown(self.changes.open, self.stats.open, self.settings.open)
     }
 
     fn pending_right_pane(&self) -> RightPane {
         RightPane::opened(
-            self.files.just_opened,
             self.changes.just_opened,
             self.stats.just_opened,
             self.settings.just_opened,
@@ -1915,9 +1974,6 @@ impl AnkarApp {
     }
 
     fn close_right_panes_except(&mut self, keep: RightPane) {
-        if keep != RightPane::Files {
-            self.files.close_pane();
-        }
         if keep != RightPane::Changes {
             self.changes.close();
         }
@@ -1929,11 +1985,9 @@ impl AnkarApp {
         }
     }
 
-    /// Takes this frame's `just_opened` flags: the new pane closes the others and claims `slot`.
-    /// Home only hosts stats and settings, so the viewer and changes flags wait for a tab.
+    /// Takes this frame's `just_opened` flags: the new right pane closes the others and claims `slot`.
     fn claim_right_pane(&mut self, slot: u64, on_home: bool) {
         let opened = RightPane::opened(
-            !on_home && std::mem::take(&mut self.files.just_opened),
             !on_home && std::mem::take(&mut self.changes.just_opened),
             std::mem::take(&mut self.stats.just_opened),
             std::mem::take(&mut self.settings.just_opened),
@@ -1942,13 +1996,12 @@ impl AnkarApp {
             return;
         }
         let alone = RightPane::shown(
-            self.files.pane_open && opened != RightPane::Files,
             self.changes.open && opened != RightPane::Changes,
             self.stats.open && opened != RightPane::Stats,
             self.settings.open && opened != RightPane::Settings,
         ) == RightPane::None;
         if matches!(opened, RightPane::Stats | RightPane::Settings) && (on_home || alone) {
-            self.files.pane_ratio = 0.5;
+            self.right_pane_ratio = 0.5;
         }
         self.close_right_panes_except(opened);
         self.pane_tab = Some(slot);
@@ -1958,7 +2011,7 @@ impl AnkarApp {
     fn right_pane_esc(&mut self, ui: &egui::Ui, slot: u64) -> bool {
         let pane = self.right_pane();
         self.pane_tab == Some(slot)
-            && pane.takes_esc(self.files.pane_focused, self.stats.focused, self.settings.focused)
+            && pane.takes_esc(self.stats.focused, self.settings.focused)
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
             && match pane {
                 RightPane::Stats => self.stats.esc(),
@@ -2434,6 +2487,24 @@ fn terminal_chrome_rect(area: egui::Rect) -> (egui::Rect, egui::Rect) {
     (frame, inner)
 }
 
+fn sync_file_viewer_host(viewer: &mut FileViewer, workspace: &Workspace, ctx: &Context) {
+    if std::mem::take(&mut viewer.just_opened) {
+        if let Some(tab) = workspace.active_tab() {
+            viewer.host = Some((tab.id, tab.focused_pane));
+        }
+    }
+    if let Some((tab_id, pane_id)) = viewer.host {
+        let host_exists = workspace
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .is_some_and(|tab| crate::layout::collect_leaves(&tab.layout).contains(&pane_id));
+        if !host_exists {
+            viewer.close_pane_with_ctx(ctx);
+        }
+    }
+}
+
 fn sync_appearance_runtime(ctx: &egui::Context, config: &crate::config::Config) {
     ui_theme::set_term_font_size(config.font_size);
     ui_theme::set_line_height(config.line_height);
@@ -2461,17 +2532,74 @@ mod tests {
 
     #[test]
     fn right_pane_switches_to_the_latest_opener_and_esc_needs_focus() {
-        assert_eq!(RightPane::shown(true, false, true, false), RightPane::Stats);
-        assert_eq!(RightPane::shown(true, true, false, false), RightPane::Changes);
-        assert_eq!(RightPane::shown(false, false, false, false), RightPane::None);
-        assert_eq!(RightPane::opened(true, false, true, true), RightPane::Files);
-        assert_eq!(RightPane::opened(false, false, true, true), RightPane::Stats);
-        assert_eq!(RightPane::opened(false, false, false, true), RightPane::Settings);
-        assert!(RightPane::Files.takes_esc(true, false, false));
-        assert!(!RightPane::Files.takes_esc(false, true, true));
-        assert!(RightPane::Settings.takes_esc(false, false, true));
-        assert!(!RightPane::Changes.takes_esc(true, true, true));
-        assert!(!RightPane::None.takes_esc(true, true, true));
+        assert_eq!(RightPane::shown(false, true, false), RightPane::Stats);
+        assert_eq!(RightPane::shown(true, false, false), RightPane::Changes);
+        assert_eq!(RightPane::shown(false, false, true), RightPane::Settings);
+        assert_eq!(RightPane::shown(false, false, false), RightPane::None);
+        assert_eq!(RightPane::opened(true, true, true), RightPane::Changes);
+        assert_eq!(RightPane::opened(false, true, false), RightPane::Stats);
+        assert_eq!(RightPane::opened(false, false, true), RightPane::Settings);
+        assert!(RightPane::Settings.takes_esc(false, true));
+        assert!(!RightPane::Changes.takes_esc(true, true));
+        assert!(!RightPane::None.takes_esc(true, true));
+    }
+
+    #[test]
+    fn opening_from_another_pane_moves_the_viewer_host() {
+        use crate::layout::{LayoutNode, SplitDir};
+        let mut workspace = crate::layout::tests::bare(&[("a", false), ("b", false)]);
+        workspace.tabs[0].layout = LayoutNode::Split {
+            direction: SplitDir::Vertical,
+            ratio: 0.5,
+            first: Box::new(LayoutNode::Leaf(1000)),
+            second: Box::new(LayoutNode::Leaf(2000)),
+        };
+        let mut viewer = FileViewer::default();
+        let ctx = Context::default();
+        viewer.pane_open = true;
+        viewer.just_opened = true;
+        sync_file_viewer_host(&mut viewer, &workspace, &ctx);
+        assert_eq!(viewer.host, Some((workspace.tabs[0].id, workspace.tabs[0].focused_pane)));
+
+        workspace.tabs[0].focused_pane = 2000;
+        viewer.just_opened = true;
+        sync_file_viewer_host(&mut viewer, &workspace, &ctx);
+        assert_eq!(viewer.host, Some((workspace.tabs[0].id, 2000)));
+
+        workspace.active_tab = 1;
+        viewer.just_opened = true;
+        sync_file_viewer_host(&mut viewer, &workspace, &ctx);
+        assert_eq!(viewer.host, Some((workspace.tabs[1].id, workspace.tabs[1].focused_pane)));
+    }
+
+    #[test]
+    fn viewer_closes_only_when_its_host_pane_or_tab_is_gone() {
+        use crate::layout::{LayoutNode, SplitDir};
+        let mut workspace = crate::layout::tests::bare(&[("a", false)]);
+        workspace.tabs[0].layout = LayoutNode::Split {
+            direction: SplitDir::Vertical,
+            ratio: 0.5,
+            first: Box::new(LayoutNode::Leaf(1000)),
+            second: Box::new(LayoutNode::Leaf(2000)),
+        };
+        let mut viewer = FileViewer::default();
+        let ctx = Context::default();
+        viewer.pane_open = true;
+        viewer.host = Some((workspace.tabs[0].id, 1000));
+
+        workspace.tabs[0].layout = LayoutNode::Leaf(1000);
+        sync_file_viewer_host(&mut viewer, &workspace, &ctx);
+        assert!(viewer.pane_open, "closing another pane keeps the hosted viewer");
+
+        workspace.tabs[0].layout = LayoutNode::Leaf(2000);
+        sync_file_viewer_host(&mut viewer, &workspace, &ctx);
+        assert!(!viewer.pane_open, "closing the host pane closes the viewer");
+
+        viewer.pane_open = true;
+        viewer.host = Some((workspace.tabs[0].id, 2000));
+        workspace.tabs.clear();
+        sync_file_viewer_host(&mut viewer, &workspace, &ctx);
+        assert!(!viewer.pane_open, "closing the host tab closes the viewer");
     }
 
     /// epaint debug-asserts that a frame's texture uploads were handled before the output drops.
