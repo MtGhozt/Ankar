@@ -1289,6 +1289,81 @@ mod tests {
     }
 
     #[test]
+    fn scrollback_draw_shows_the_last_line_at_the_bottom_after_open_and_reopen() {
+        fn draw_until_last_line(
+            ctx: &egui::Context,
+            viewer: &mut FileViewer,
+            rect: Rect,
+            needle: &str,
+        ) -> Option<f32> {
+            for _ in 0..20 {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        viewer.draw_pane(ui, rect);
+                    },
+                );
+                let last_line_y = out.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(needle) => {
+                        Some(text.pos.y)
+                    }
+                    _ => None,
+                });
+                out.textures_delta.clear();
+                if last_line_y.is_some() {
+                    return last_line_y;
+                }
+                std::thread::yield_now();
+            }
+            None
+        }
+
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 280.0));
+        let title = "scrollback draw test";
+        let text = (0..500)
+            .map(|line| format!("line-{line:03}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut viewer = FileViewer::default();
+        viewer.pane_focused = true;
+        viewer.open_text_in_pane(&ctx, title.into(), text.clone());
+        let y = draw_until_last_line(&ctx, &mut viewer, rect, "line-499")
+            .expect("last line should be visible");
+        assert!(y > rect.bottom() - 50.0, "last line should sit at the bottom, y={y}");
+
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![egui::Event::Key {
+                    key: EKey::PageUp,
+                    physical_key: Some(EKey::PageUp),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                viewer.draw_pane(ui, rect);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(!out.shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.job.text.contains("line-499"),
+            _ => false,
+        }));
+
+        viewer.open_text_in_pane(&ctx, title.into(), text);
+        let y = draw_until_last_line(&ctx, &mut viewer, rect, "line-499")
+            .expect("reopened scrollback should return to the last line");
+        assert!(y > rect.bottom() - 50.0, "reopened last line should sit at the bottom, y={y}");
+    }
+
+    #[test]
     fn gutter_fits_the_widest_line_number() {
         assert_eq!(gutter_digits(0), 1);
         assert_eq!(gutter_digits(9), 1);
