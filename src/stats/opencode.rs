@@ -412,9 +412,7 @@ fn finish_v2(snap: &mut StatsSnapshot, acc: V2Acc) {
     } = acc;
     snap.opencode_hours = hours_ms as f64 / 3_600_000.0;
 
-    let mut model_vec: Vec<ModelRow> = models.into_values().collect();
-    model_vec.sort_by_key(|a| std::cmp::Reverse(a.tokens.total()));
-    snap.models = model_vec;
+    super::merge_models(&mut snap.models, models.into_values());
 
     let mut agent_vec: Vec<AgentRow> = agents.into_values().collect();
     agent_vec.sort_by(|a, b| b.busy_secs.cmp(&a.busy_secs).then(b.tasks.cmp(&a.tasks)));

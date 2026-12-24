@@ -2,7 +2,10 @@
 //! No network, no telemetry. Heavy IO runs on a background thread when the panel opens.
 
 mod ankar;
+mod antigravity;
 mod charts;
+mod claude;
+mod copilot;
 mod cursor_agent;
 mod format;
 mod junie;
@@ -31,13 +34,49 @@ fn window_idx(split_ms: i64, time_ms: i64, windows: usize) -> usize {
 
 #[cfg(test)]
 mod window_tests {
-    use super::window_idx;
+    use super::{fold_agent_rows, window_idx, AgentRow, Source, Tokens};
 
     #[test]
     fn rows_split_at_boundary() {
         assert_eq!(window_idx(100, 100, 2), 0);
         assert_eq!(window_idx(100, 99, 2), 1);
         assert_eq!(window_idx(100, 0, 1), 0);
+    }
+
+    #[test]
+    fn fold_agent_rows_keeps_loader_tokens_in_either_order() {
+        let loader_row = || AgentRow {
+            source: Source::Copilot,
+            name: "Copilot".into(),
+            busy_secs: 0,
+            waiting_secs: 0,
+            tasks: 3,
+            tokens: Some(Tokens {
+                input: 100,
+                output: 20,
+                ..Tokens::default()
+            }),
+            modes: String::new(),
+        };
+        let ankar_row = || AgentRow {
+            source: Source::Ankar,
+            name: "copilot".into(),
+            busy_secs: 60,
+            waiting_secs: 5,
+            tasks: 1,
+            tokens: None,
+            modes: String::new(),
+        };
+
+        let a = fold_agent_rows(vec![ankar_row(), loader_row()]);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].tokens.as_ref().map(|t| (t.input, t.output)), Some((100, 20)));
+        assert_eq!((a[0].busy_secs, a[0].tasks), (60, 4));
+
+        let b = fold_agent_rows(vec![loader_row(), ankar_row()]);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].tokens.as_ref().map(|t| (t.input, t.output)), Some((100, 20)));
+        assert_eq!((b[0].busy_secs, b[0].tasks), (60, 4));
     }
 }
 
@@ -80,6 +119,9 @@ pub enum Source {
     OpenCode,
     CursorAgent,
     Ankar,
+    Antigravity,
+    Copilot,
+    Claude,
 }
 
 /// Page-wide filter: one AGENTS row. `source` is what the click stored; matching is the tool name.
@@ -133,6 +175,81 @@ pub struct AgentRow {
     pub tokens: Option<Tokens>,
     /// OpenCode modes seen on this row (`build`, `plan`, …). Empty for other tools.
     pub modes: String,
+}
+
+/// Merge model rows into `dst` by `(provider, model)`.
+pub(super) fn merge_models(dst: &mut Vec<ModelRow>, src: impl IntoIterator<Item = ModelRow>) {
+    for m in src {
+        if let Some(ex) = dst
+            .iter_mut()
+            .find(|x| x.provider == m.provider && x.model == m.model)
+        {
+            ex.steps = ex.steps.saturating_add(m.steps);
+            ex.tokens.add_assign(&m.tokens);
+            ex.cost += m.cost;
+        } else {
+            dst.push(m);
+        }
+    }
+}
+
+/// Merge day buckets into `dst` by `day`.
+pub(super) fn merge_days(dst: &mut Vec<DayBucket>, src: impl IntoIterator<Item = DayBucket>) {
+    for d in src {
+        if let Some(ex) = dst.iter_mut().find(|x| x.day == d.day) {
+            ex.input = ex.input.saturating_add(d.input);
+            ex.output = ex.output.saturating_add(d.output);
+            ex.tasks = ex.tasks.saturating_add(d.tasks);
+            ex.busy_secs = ex.busy_secs.saturating_add(d.busy_secs);
+        } else {
+            dst.push(d);
+        }
+    }
+}
+
+/// Increment the heatmap cell for `time_ms` in `tz`.
+pub(super) fn bump_activity(activity: &mut [[u32; 24]; 7], tz: &jiff::tz::TimeZone, time_ms: i64) {
+    if time_ms <= 0 {
+        return;
+    }
+    let Ok(ts) = jiff::Timestamp::from_millisecond(time_ms) else {
+        return;
+    };
+    let z = ts.to_zoned_datetime(tz.clone());
+    let wd = z.weekday().to_monday_zero_offset() as usize;
+    let hour = z.hour() as usize;
+    if let Some(row) = activity.get_mut(wd) {
+        if let Some(h) = row.get_mut(hour) {
+            *h = h.saturating_add(1);
+        }
+    }
+}
+
+/// Stat-only `(file_size_bytes, mtime_unix_nanos)`.
+pub(super) fn file_stat(path: &std::path::Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+/// SQLite literal `-wal` sibling path (`foo.db` -> `foo.db-wal`).
+pub(super) fn wal_path(db: &std::path::Path) -> std::path::PathBuf {
+    let mut s = db.as_os_str().to_owned();
+    s.push("-wal");
+    std::path::PathBuf::from(s)
+}
+
+/// Fast byte-slice substring check used before JSON parsing.
+pub(super) fn bytes_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 /// Busy seconds the AGENTS table is showing, every tool included.

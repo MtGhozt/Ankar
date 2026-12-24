@@ -401,6 +401,9 @@ pub(super) fn draw_agents(
         let hay = match a.source {
             Source::OpenCode => "opencode",
             Source::CursorAgent => "cursor",
+            Source::Antigravity => "antigravity",
+            Source::Copilot => "copilot",
+            Source::Claude => "claude",
             Source::Ankar => a.name.as_str(),
         };
         let (icon, icon_color, key) = logos::agent_visual_named(hay, config);

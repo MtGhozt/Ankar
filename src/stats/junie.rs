@@ -1,11 +1,11 @@
 //! Junie session summaries: timestamps and token totals only (no prompts, no message text).
 
 use super::ankar::{parse_hour_key, AnkarHours};
-use super::{window_idx, AgentFilter, AgentRow, DayBucket, Source, StatsSnapshot, Tokens};
+use super::{window_idx, AgentFilter, AgentRow, DayBucket, ModelRow, Source, StatsSnapshot, Tokens};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_FILES: usize = 500;
 const MAX_BYTES: u64 = 64 * 1024;
@@ -25,12 +25,26 @@ pub fn load_into(
     let Some(root) = sessions_root() else {
         return;
     };
+    load_root_into(&root, snaps, tz, split_ms, scan_since, until_ms, prev_since, hours, filter);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn load_root_into(
+    root: &Path,
+    snaps: &mut [StatsSnapshot],
+    tz: &jiff::tz::TimeZone,
+    split_ms: i64,
+    scan_since: i64,
+    until_ms: i64,
+    prev_since: i64,
+    hours: Option<&AnkarHours>,
+    filter: Option<&AgentFilter>,
+) {
     let keep = AgentFilter::allows(filter, Source::Ankar, AGENT_NAME);
     let mut files = 0usize;
     let mut accs: Vec<Acc> = snaps.iter().map(|_| Acc::default()).collect();
 
-    let Ok(sessions) = fs::read_dir(&root) else {
-        snaps[0].warnings.push("Junie: cannot read ~/.junie/sessions".into());
+    let Ok(sessions) = fs::read_dir(root) else {
         return;
     };
     for entry in sessions.flatten() {
@@ -54,7 +68,11 @@ pub fn load_into(
         let Ok(summary) = serde_json::from_str::<Summary>(&text) else {
             continue;
         };
-        let created = summary.created_at;
+        let created = if summary.created_at > 0 {
+            summary.created_at
+        } else {
+            summary.updated_at
+        };
         if created <= 0 || created < scan_since || created >= until_ms {
             continue;
         }
@@ -68,23 +86,58 @@ pub fn load_into(
         let acc = &mut accs[i];
         acc.tasks = acc.tasks.saturating_add(1);
         acc.busy_secs = acc.busy_secs.saturating_add(add_secs);
-        for use_ in &summary.main_agent.model_usage {
-            acc.tokens.input = acc.tokens.input.saturating_add(use_.input_tokens);
-            acc.tokens.output = acc.tokens.output.saturating_add(use_.output_tokens);
-            acc.tokens.cache_read = acc.tokens.cache_read.saturating_add(use_.cache_input_tokens);
-            acc.tokens.cache_write = acc.tokens.cache_write.saturating_add(use_.cache_create_tokens);
-        }
-        if !keep {
-            continue;
-        }
-        bump_activity(&mut snaps[i].activity, tz, created);
         let day = local_day(tz, created);
         let d = acc.days.entry(day.clone()).or_insert_with(|| DayBucket {
             day,
             ..DayBucket::default()
         });
-        d.tasks = d.tasks.saturating_add(1);
-        d.busy_secs = d.busy_secs.saturating_add(add_secs);
+        if keep {
+            d.tasks = d.tasks.saturating_add(1);
+            d.busy_secs = d.busy_secs.saturating_add(add_secs);
+        }
+        for use_ in &summary.main_agent.model_usage {
+            let tok = Tokens {
+                input: use_.input_tokens,
+                output: use_.output_tokens,
+                reasoning: 0,
+                cache_read: use_.cache_input_tokens,
+                cache_write: use_.cache_create_tokens,
+            };
+            if tok.total() > 0 || tok.cache_read > 0 || tok.cache_write > 0 {
+                acc.has_tokens = true;
+            }
+            acc.tokens.add_assign(&tok);
+            if !keep {
+                continue;
+            }
+            if tok.total() > 0 || tok.cache_read > 0 || tok.cache_write > 0 {
+                acc.steps = acc.steps.saturating_add(1);
+                acc.total_tokens.add_assign(&tok);
+                d.input = d.input.saturating_add(tok.input);
+                d.output = d.output.saturating_add(tok.output);
+                let model = if use_.model.trim().is_empty() {
+                    "unknown".to_string()
+                } else {
+                    use_.model.trim().to_string()
+                };
+                let entry = acc
+                    .models
+                    .entry(("junie".to_string(), model.clone()))
+                    .or_insert_with(|| ModelRow {
+                        provider: "junie".into(),
+                        model,
+                        steps: 0,
+                        tokens: Tokens::default(),
+                        cost: 0.0,
+                    });
+                entry.steps = entry.steps.saturating_add(1);
+                entry.tokens.add_assign(&tok);
+            }
+        }
+        if !keep {
+            continue;
+        }
+        bump_activity(&mut snaps[i].activity, tz, created);
     }
 
     for (snap, acc) in snaps.iter_mut().zip(accs) {
@@ -162,29 +215,38 @@ fn sessions_root() -> Option<PathBuf> {
 struct Acc {
     tasks: u64,
     busy_secs: u64,
+    steps: u64,
+    has_tokens: bool,
     tokens: Tokens,
+    total_tokens: Tokens,
+    models: HashMap<(String, String), ModelRow>,
     days: HashMap<String, DayBucket>,
 }
 
 fn finish(snap: &mut StatsSnapshot, acc: Acc) {
-    let Acc { tasks, busy_secs, tokens, days } = acc;
+    let Acc {
+        tasks,
+        busy_secs,
+        steps,
+        has_tokens,
+        tokens,
+        total_tokens,
+        models,
+        days,
+    } = acc;
     snap.agents.push(AgentRow {
         source: Source::Ankar,
         name: AGENT_NAME.into(),
         busy_secs,
         waiting_secs: 0,
         tasks,
-        tokens: Some(tokens),
+        tokens: has_tokens.then_some(tokens),
         modes: String::new(),
     });
-    for d in days.into_values() {
-        if let Some(ex) = snap.days.iter_mut().find(|x| x.day == d.day) {
-            ex.tasks = ex.tasks.saturating_add(d.tasks);
-            ex.busy_secs = ex.busy_secs.saturating_add(d.busy_secs);
-        } else {
-            snap.days.push(d);
-        }
-    }
+    snap.steps = snap.steps.saturating_add(steps);
+    snap.tokens.add_assign(&total_tokens);
+    super::merge_models(&mut snap.models, models.into_values());
+    super::merge_days(&mut snap.days, days.into_values());
 }
 
 #[derive(Deserialize)]
@@ -208,6 +270,8 @@ struct MainAgent {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelUse {
+    #[serde(default)]
+    model: String,
     #[serde(default)]
     input_tokens: u64,
     #[serde(default)]
@@ -284,5 +348,42 @@ mod tests {
             ),
             600
         );
+    }
+
+    #[test]
+    fn junie_tokens_reach_totals_days_and_models() {
+        let dir = std::env::temp_dir().join(format!("ankar-junie-test-{}", std::process::id()));
+        let sess = dir.join("s1");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&sess).unwrap();
+        let json = r#"{
+            "createdAt": 1700000000000,
+            "updatedAt": 1700000120000,
+            "mainAgent": {
+                "modelUsage": [{
+                    "model": "gpt-5",
+                    "inputTokens": 1200,
+                    "outputTokens": 300,
+                    "cacheInputTokens": 400,
+                    "cacheCreateTokens": 50
+                }]
+            }
+        }"#;
+        fs::write(sess.join("summary.json"), json).unwrap();
+        let mut snaps = [StatsSnapshot::default()];
+        load_root_into(&dir, &mut snaps, &jiff::tz::TimeZone::UTC, 0, 0, i64::MAX, 0, None, None);
+        let snap = &snaps[0];
+        assert_eq!(snap.tokens.input, 1200);
+        assert_eq!(snap.tokens.output, 300);
+        assert_eq!(snap.tokens.cache_read, 400);
+        assert_eq!(snap.tokens.cache_write, 50);
+        assert_eq!(snap.steps, 1);
+        assert_eq!(snap.models.len(), 1);
+        assert_eq!(snap.models[0].model, "gpt-5");
+        assert_eq!(snap.days.len(), 1);
+        assert_eq!(snap.days[0].input, 1200);
+        assert_eq!(snap.days[0].output, 300);
+        assert_eq!(snap.agents[0].busy_secs, 120);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

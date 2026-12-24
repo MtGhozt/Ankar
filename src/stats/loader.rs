@@ -3,7 +3,7 @@
 use super::ankar::AnkarStatsStore;
 use crate::i18n::{t, Key, Language};
 use super::format::pct_change;
-use super::{cursor_agent, junie, opencode, AgentFilter, StatsSnapshot};
+use super::{antigravity, claude, copilot, cursor_agent, junie, opencode, AgentFilter, StatsSnapshot};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -301,6 +301,9 @@ fn compute(
     // Clone Ankar hours before reading Junie summaries so the UI lock is not held during disk IO.
     let hours = ankar.lock().ok().map(|store| store.hours_clone());
     opencode::load_into(&mut windows[..n], &tz, since_ms, scan_since, until_ms, filter);
+    antigravity::load_into(&mut windows[..n], &tz, since_ms, scan_since, until_ms, filter);
+    copilot::load_into(&mut windows[..n], &tz, since_ms, scan_since, until_ms, filter);
+    claude::load_into(&mut windows[..n], &tz, since_ms, scan_since, until_ms, filter);
     cursor_agent::load_into(&mut windows[..n], &tz, since_ms, scan_since, until_ms, filter);
     junie::load_into(
         &mut windows[..n],
@@ -345,8 +348,9 @@ fn compute(
     snap.agents = super::fold_agent_rows(std::mem::take(&mut snap.agents));
     snap.agent_hours = super::summed_busy_secs(&snap.agents) as f64 / 3600.0;
 
-    // Sort days & agents.
+    // Sort days, models & agents.
     snap.days.sort_by(|a, b| a.day.cmp(&b.day));
+    snap.models.sort_by_key(|m| std::cmp::Reverse(m.tokens.total()));
     snap.agents.sort_by(|a, b| {
         let at = a.tokens.as_ref().map(|t| t.total()).unwrap_or(0);
         let bt = b.tokens.as_ref().map(|t| t.total()).unwrap_or(0);
