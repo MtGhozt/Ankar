@@ -2,7 +2,8 @@
 
 use super::format::format_tokens;
 use super::panel::{ordered_range_days, BAR_IN, BAR_OUT, CARD_BORDER, MUTED};
-use super::{DayBucket, StatsSnapshot};
+use super::tables::agent_bar_color;
+use super::{AgentFilter, DayBucket, StatsSnapshot};
 use crate::i18n::{self, Key, Language};
 use egui::{pos2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -69,15 +70,65 @@ pub(super) fn heatmap_card_min_h(width: f32) -> f32 {
     16.0 + 8.0 + heatmap_layout(width).total_h
 }
 
-/// One `(day, input, output)` per slot of `ordered`; days without data are zeros.
-fn day_slots(ordered: &[String], days: &[DayBucket]) -> Vec<(String, u64, u64)> {
+/// Output bars use ~60% brightness of the same agent colour so input and output stay distinct.
+pub(super) fn dim_output_color(c: Color32) -> Color32 {
+    let dim = |ch: u8| (ch as f32 * 0.6).round() as u8;
+    Color32::from_rgb(dim(c.r()), dim(c.g()), dim(c.b()))
+}
+
+struct DaySlot {
+    day: String,
+    input: u64,
+    output: u64,
+    /// Ordered by the AGENTS table, filtered by `snap.filter` when set.
+    by_agent: Vec<(String, u64, u64)>,
+}
+
+/// One slot per entry of `ordered`; days without data are zeros.
+fn day_slots(ordered: &[String], snap: &StatsSnapshot) -> Vec<DaySlot> {
     let map: std::collections::HashMap<&str, &DayBucket> =
-        days.iter().map(|d| (d.day.as_str(), d)).collect();
+        snap.days.iter().map(|d| (d.day.as_str(), d)).collect();
     ordered
         .iter()
         .map(|d| match map.get(d.as_str()) {
-            Some(b) => (d.clone(), b.input, b.output),
-            None => (d.clone(), 0, 0),
+            Some(b) => {
+                let mut by_agent: Vec<(String, u64, u64)> = Vec::new();
+                for a in &snap.agents {
+                    let canon = super::canonical_tool(&a.name).name;
+                    if let Some((_, inp, out)) = b
+                        .by_agent
+                        .iter()
+                        .find(|(n, _, _)| super::canonical_tool(n).name == canon)
+                    {
+                        if (*inp > 0 || *out > 0)
+                            && AgentFilter::allows(snap.filter.as_ref(), super::Source::Ankar, canon)
+                        {
+                            by_agent.push((canon.to_string(), *inp, *out));
+                        }
+                    }
+                }
+                for (n, inp, out) in &b.by_agent {
+                    let canon = super::canonical_tool(n).name;
+                    if (*inp > 0 || *out > 0)
+                        && !by_agent.iter().any(|(have, _, _)| have == canon)
+                        && AgentFilter::allows(snap.filter.as_ref(), super::Source::Ankar, canon)
+                    {
+                        by_agent.push((canon.to_string(), *inp, *out));
+                    }
+                }
+                DaySlot {
+                    day: d.clone(),
+                    input: b.input,
+                    output: b.output,
+                    by_agent,
+                }
+            }
+            None => DaySlot {
+                day: d.clone(),
+                input: 0,
+                output: 0,
+                by_agent: Vec::new(),
+            },
         })
         .collect()
 }
@@ -196,7 +247,7 @@ pub(super) fn draw_tokens_by_day(
     );
     section_title(ui, i18n::t(lang, Key::StatsTokensByDay), &right, width);
 
-    let slots = day_slots(&ordered, &snap.days);
+    let slots = day_slots(&ordered, snap);
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(width, PLOT_H + DATES_H),
         Sense::hover(),
@@ -206,13 +257,15 @@ pub(super) fn draw_tokens_by_day(
         Vec2::new((rect.width() - LABEL_W).max(1.0), PLOT_H),
     );
     let zero_y = plot.top() + PLOT_H * ZERO_FRAC;
-    let max_in = slots.iter().map(|s| s.1).max().unwrap_or(0);
-    let max_out = slots.iter().map(|s| s.2).max().unwrap_or(0);
+    let max_in = slots.iter().map(|s| s.input).max().unwrap_or(0);
+    let max_out = slots.iter().map(|s| s.output).max().unwrap_or(0);
     let n = slots.len();
     let hovered = resp
         .hover_pos()
         .and_then(|p| slot_at(p.x, plot.left(), plot.width(), n));
 
+    let in_lbl = i18n::t(lang, Key::StatsColInput);
+    let out_lbl = i18n::t(lang, Key::StatsColOutput);
     let painter = ui.painter();
     painter.hline(plot.x_range(), zero_y, Stroke::new(1.0, CARD_BORDER));
     let small = FontId::proportional(10.0);
@@ -220,7 +273,7 @@ pub(super) fn draw_tokens_by_day(
     painter.text(
         rect.left_top() + Vec2::new(0.0, 12.0),
         Align2::LEFT_TOP,
-        "input",
+        in_lbl,
         FontId::proportional(9.0),
         MUTED,
     );
@@ -235,7 +288,7 @@ pub(super) fn draw_tokens_by_day(
     painter.text(
         pos2(rect.left(), bottom),
         Align2::LEFT_BOTTOM,
-        "output",
+        out_lbl,
         FontId::proportional(9.0),
         BAR_OUT,
     );
@@ -243,48 +296,114 @@ pub(super) fn draw_tokens_by_day(
     let pitch = plot.width() / n.max(1) as f32;
     let bar_w = (pitch - if pitch > 4.0 { 2.0 } else { 1.0 }).max(1.0);
     let (up_h, down_h) = (zero_y - plot.top() - 2.0, bottom - zero_y - 2.0);
-    for (i, (_, input, output)) in slots.iter().enumerate() {
+    for (i, slot) in slots.iter().enumerate() {
         let x = plot.left() + i as f32 * pitch;
         if hovered == Some(i) {
             let col = Rect::from_min_max(pos2(x, plot.top()), pos2(x + pitch, bottom));
             painter.rect_filled(col, CornerRadius::ZERO, Color32::from_white_alpha(8));
         }
-        let up = if max_in > 0 { *input as f32 / max_in as f32 * up_h } else { 0.0 };
-        let down = if max_out > 0 { *output as f32 / max_out as f32 * down_h } else { 0.0 };
-        let (up, down) = (if *input > 0 { up.max(1.0) } else { 0.0 }, if *output > 0 { down.max(1.0) } else { 0.0 });
-        painter.rect_filled(
-            Rect::from_min_max(pos2(x, zero_y - up), pos2(x + bar_w, zero_y)),
-            CornerRadius::ZERO,
-            BAR_IN,
-        );
-        painter.rect_filled(
-            Rect::from_min_max(pos2(x, zero_y), pos2(x + bar_w, zero_y + down)),
-            CornerRadius::ZERO,
-            BAR_OUT,
-        );
+        let up = if max_in > 0 && slot.input > 0 {
+            (slot.input as f32 / max_in as f32 * up_h).max(1.0)
+        } else {
+            0.0
+        };
+        let down = if max_out > 0 && slot.output > 0 {
+            (slot.output as f32 / max_out as f32 * down_h).max(1.0)
+        } else {
+            0.0
+        };
+        if slot.by_agent.is_empty() {
+            if up > 0.0 {
+                painter.rect_filled(
+                    Rect::from_min_max(pos2(x, zero_y - up), pos2(x + bar_w, zero_y)),
+                    CornerRadius::ZERO,
+                    BAR_IN,
+                );
+            }
+            if down > 0.0 {
+                painter.rect_filled(
+                    Rect::from_min_max(pos2(x, zero_y), pos2(x + bar_w, zero_y + down)),
+                    CornerRadius::ZERO,
+                    BAR_OUT,
+                );
+            }
+        } else {
+            let in_sum: u64 = slot.by_agent.iter().map(|a| a.1).sum();
+            let out_sum: u64 = slot.by_agent.iter().map(|a| a.2).sum();
+            if up > 0.0 && in_sum > 0 {
+                let mut cur_y = zero_y;
+                let top_y = zero_y - up;
+                let last_idx = slot.by_agent.iter().rposition(|a| a.1 > 0);
+                for (idx, (agent, inp, _)) in slot.by_agent.iter().enumerate() {
+                    if *inp == 0 {
+                        continue;
+                    }
+                    let next_y = if Some(idx) == last_idx {
+                        top_y
+                    } else {
+                        (cur_y - (*inp as f32 / in_sum as f32 * up)).max(top_y)
+                    };
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(x, next_y), pos2(x + bar_w, cur_y)),
+                        CornerRadius::ZERO,
+                        agent_bar_color(agent),
+                    );
+                    cur_y = next_y;
+                }
+            }
+            if down > 0.0 && out_sum > 0 {
+                let mut cur_y = zero_y;
+                let bot_y = zero_y + down;
+                let last_idx = slot.by_agent.iter().rposition(|a| a.2 > 0);
+                for (idx, (agent, _, out)) in slot.by_agent.iter().enumerate() {
+                    if *out == 0 {
+                        continue;
+                    }
+                    let next_y = if Some(idx) == last_idx {
+                        bot_y
+                    } else {
+                        (cur_y + (*out as f32 / out_sum as f32 * down)).min(bot_y)
+                    };
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(x, cur_y), pos2(x + bar_w, next_y)),
+                        CornerRadius::ZERO,
+                        dim_output_color(agent_bar_color(agent)),
+                    );
+                    cur_y = next_y;
+                }
+            }
+        }
     }
 
     // Dates: first, middle, today.
     let y = bottom + 4.0;
     let date_font = FontId::proportional(10.0);
     if let Some(first) = slots.first() {
-        painter.text(pos2(plot.left(), y), Align2::LEFT_TOP, super::panel::short_day(&first.0), date_font.clone(), MUTED);
+        painter.text(pos2(plot.left(), y), Align2::LEFT_TOP, super::panel::short_day(&first.day), date_font.clone(), MUTED);
     }
     if n > 2 {
-        painter.text(pos2(plot.center().x, y), Align2::CENTER_TOP, super::panel::short_day(&slots[n / 2].0), date_font.clone(), MUTED);
+        painter.text(pos2(plot.center().x, y), Align2::CENTER_TOP, super::panel::short_day(&slots[n / 2].day), date_font.clone(), MUTED);
     }
     if let Some(last) = slots.last().filter(|_| n > 1) {
-        let label = if last.0 == super::panel::today_str() { "today".into() } else { super::panel::short_day(&last.0) };
+        let label = if last.day == super::panel::today_str() {
+            i18n::t(lang, Key::Today).into()
+        } else {
+            super::panel::short_day(&last.day)
+        };
         painter.text(pos2(plot.right(), y), Align2::RIGHT_TOP, label, date_font, MUTED);
     }
 
-    if let Some((day, input, output)) = hovered.and_then(|i| slots.get(i)) {
-        resp.on_hover_text_at_pointer(format!(
-            "{}\ninput {}\noutput {}",
-            super::panel::short_day(day),
-            format_tokens(*input),
-            format_tokens(*output)
-        ));
+    if let Some(slot) = hovered.and_then(|i| slots.get(i)) {
+        let mut tip = format!(
+            "{}\n{in_lbl} {}\n{out_lbl} {}",
+            super::panel::short_day(&slot.day),
+            format_tokens(slot.input),
+            format_tokens(slot.output),
+        );
+        for (agent, inp, out) in &slot.by_agent {
+            tip.push_str(&format!("\n{agent}: {} / {}", format_tokens(*inp), format_tokens(*out)));
+        }
+        resp.on_hover_text_at_pointer(tip);
     }
 }
 
@@ -462,11 +581,29 @@ mod tests {
 
     #[test]
     fn day_slots_fill_missing_days_with_zeros() {
-        let days = vec![DayBucket { day: "2025-01-02".into(), input: 7, output: 3, ..DayBucket::default() }];
+        let snap = StatsSnapshot {
+            days: vec![DayBucket {
+                day: "2025-01-02".into(),
+                input: 7,
+                output: 3,
+                by_agent: vec![("Antigravity".into(), 7, 3)],
+                ..DayBucket::default()
+            }],
+            ..StatsSnapshot::default()
+        };
         let ordered = vec!["2025-01-01".to_string(), "2025-01-02".to_string()];
-        assert_eq!(
-            day_slots(&ordered, &days),
-            vec![("2025-01-01".into(), 0, 0), ("2025-01-02".into(), 7, 3)]
-        );
+        let slots = day_slots(&ordered, &snap);
+        assert_eq!(slots.len(), 2);
+        assert_eq!((slots[0].day.as_str(), slots[0].input, slots[0].output), ("2025-01-01", 0, 0));
+        assert!(slots[0].by_agent.is_empty());
+        assert_eq!((slots[1].day.as_str(), slots[1].input, slots[1].output), ("2025-01-02", 7, 3));
+        assert_eq!(slots[1].by_agent, vec![("Antigravity".into(), 7, 3)]);
+    }
+
+    #[test]
+    fn dim_output_color_scales_to_sixty_percent() {
+        let c = Color32::from_rgb(0x30, 0x80, 0xF0);
+        let d = dim_output_color(c);
+        assert_eq!(d, Color32::from_rgb(29, 77, 144));
     }
 }

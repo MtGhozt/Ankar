@@ -392,6 +392,13 @@ pub enum Key {
     StatsExcludesTokens,
     StatsAgentTokensTip,
     StatsOutputTokensTip,
+    StatsPerTurn,
+    StatsTurns,
+    StatsFromCache,
+    StatsNoCacheData,
+    StatsAgentBusyWaiting,
+    StatsModelsMore,
+    StatsShowLess,
 }
 
 #[cfg(test)]
@@ -747,6 +754,13 @@ const ALL: &[Key] = &[
     Key::StatsExcludesTokens,
     Key::StatsAgentTokensTip,
     Key::StatsOutputTokensTip,
+    Key::StatsPerTurn,
+    Key::StatsTurns,
+    Key::StatsFromCache,
+    Key::StatsNoCacheData,
+    Key::StatsAgentBusyWaiting,
+    Key::StatsModelsMore,
+    Key::StatsShowLess,
 ];
 
 impl Key {
@@ -1221,6 +1235,16 @@ fn row(key: Key) -> (&'static str, &'static str) {
         ),
         Key::StatsAgentTokensTip => ("Input {in} · Output {out}", "Entrada {in} · Salida {out}"),
         Key::StatsOutputTokensTip => ("Assistant output tokens", "Tokens de salida del asistente"),
+        Key::StatsPerTurn => ("{n} per turn", "{n} por turno"),
+        Key::StatsTurns => ("{n} turns", "{n} turnos"),
+        Key::StatsFromCache => ("{pct}% from cache", "{pct}% de caché"),
+        Key::StatsNoCacheData => ("no cache data", "sin datos de caché"),
+        Key::StatsAgentBusyWaiting => (
+            "busy {busy} · waiting {waiting}",
+            "activo {busy} · esperando {waiting}",
+        ),
+        Key::StatsModelsMore => ("{n} more", "{n} más"),
+        Key::StatsShowLess => ("Show less", "Mostrar menos"),
     }
 }
 

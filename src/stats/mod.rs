@@ -105,13 +105,15 @@ impl Tokens {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ModelRow {
     pub provider: String,
     pub model: String,
     pub steps: u64,
     pub tokens: Tokens,
     pub cost: f64,
+    /// Canonical agent name -> token share for this `(provider, model)` row.
+    pub agents: Vec<(String, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +179,32 @@ pub struct AgentRow {
     pub modes: String,
 }
 
+/// Record token share for `name` (canonicalized) on a model row.
+pub(super) fn add_model_agent(agents: &mut Vec<(String, u64)>, name: &str, tokens: u64) {
+    let canon = canonical_tool(name).name;
+    if let Some((_, have)) = agents.iter_mut().find(|(a, _)| a == canon) {
+        *have = have.saturating_add(tokens);
+    } else {
+        agents.push((canon.to_string(), tokens));
+    }
+}
+
+/// Add input/output tokens to a day bucket and attribute positive counts to `agent`.
+pub(super) fn add_day_agent(d: &mut DayBucket, agent: &str, input: u64, output: u64) {
+    d.input = d.input.saturating_add(input);
+    d.output = d.output.saturating_add(output);
+    if input == 0 && output == 0 {
+        return;
+    }
+    let canon = canonical_tool(agent).name;
+    if let Some((_, hi, ho)) = d.by_agent.iter_mut().find(|(a, _, _)| a == canon) {
+        *hi = hi.saturating_add(input);
+        *ho = ho.saturating_add(output);
+    } else {
+        d.by_agent.push((canon.to_string(), input, output));
+    }
+}
+
 /// Merge model rows into `dst` by `(provider, model)`.
 pub(super) fn merge_models(dst: &mut Vec<ModelRow>, src: impl IntoIterator<Item = ModelRow>) {
     for m in src {
@@ -187,6 +215,9 @@ pub(super) fn merge_models(dst: &mut Vec<ModelRow>, src: impl IntoIterator<Item 
             ex.steps = ex.steps.saturating_add(m.steps);
             ex.tokens.add_assign(&m.tokens);
             ex.cost += m.cost;
+            for (agent, share) in m.agents {
+                add_model_agent(&mut ex.agents, &agent, share);
+            }
         } else {
             dst.push(m);
         }
@@ -201,8 +232,41 @@ pub(super) fn merge_days(dst: &mut Vec<DayBucket>, src: impl IntoIterator<Item =
             ex.output = ex.output.saturating_add(d.output);
             ex.tasks = ex.tasks.saturating_add(d.tasks);
             ex.busy_secs = ex.busy_secs.saturating_add(d.busy_secs);
+            for (agent, inp, out) in d.by_agent {
+                let canon = canonical_tool(&agent).name;
+                if let Some((_, hi, ho)) = ex.by_agent.iter_mut().find(|(a, _, _)| a == canon) {
+                    *hi = hi.saturating_add(inp);
+                    *ho = ho.saturating_add(out);
+                } else {
+                    ex.by_agent.push((canon.to_string(), inp, out));
+                }
+            }
         } else {
             dst.push(d);
+        }
+    }
+}
+
+/// Record that `agent`'s token loader succeeded for this scan (even if it found zero rows in range).
+pub(super) fn mark_token_loader_ok(snaps: &mut [StatsSnapshot], agent: &str) {
+    let canon = canonical_tool(agent).name;
+    for snap in snaps {
+        if !snap.known_token_agents.iter().any(|k| k == canon) {
+            snap.known_token_agents.push(canon.to_string());
+        }
+    }
+}
+
+/// Replace `tokens: None` with zero tokens for agents whose token loader succeeded.
+pub(super) fn fill_known_zero_tokens(snap: &mut StatsSnapshot) {
+    for a in &mut snap.agents {
+        if a.tokens.is_none()
+            && snap
+                .known_token_agents
+                .iter()
+                .any(|k| canonical_tool(k).name == canonical_tool(&a.name).name)
+        {
+            a.tokens = Some(Tokens::default());
         }
     }
 }
@@ -257,6 +321,14 @@ pub(crate) fn summed_busy_secs(agents: &[AgentRow]) -> u64 {
     agents.iter().fold(0, |n, a| n.saturating_add(a.busy_secs))
 }
 
+fn agent_has_known_tokens(snap: &StatsSnapshot, agent: &AgentRow) -> bool {
+    agent.tokens.is_some()
+        || snap
+            .known_token_agents
+            .iter()
+            .any(|k| canonical_tool(k).name == canonical_tool(&agent.name).name)
+}
+
 /// True when the current view (filtered or unfiltered) has token data from at least one loader.
 pub(crate) fn tokens_known(snap: &StatsSnapshot) -> bool {
     if let Some(f) = &snap.filter {
@@ -264,10 +336,10 @@ pub(crate) fn tokens_known(snap: &StatsSnapshot) -> bool {
         return snap
             .agents
             .iter()
-            .any(|a| canonical_tool(&a.name).name == want && a.tokens.is_some());
+            .any(|a| canonical_tool(&a.name).name == want && agent_has_known_tokens(snap, a));
     }
     snap.agents.is_empty()
-        || snap.agents.iter().any(|a| a.tokens.is_some())
+        || snap.agents.iter().any(|a| agent_has_known_tokens(snap, a))
         || snap.tokens.total() > 0
 }
 
@@ -278,7 +350,10 @@ pub(crate) fn agents_without_tokens(snap: &StatsSnapshot) -> Vec<String> {
     }
     snap.agents
         .iter()
-        .filter(|a| a.tokens.is_none() && (a.tasks > 0 || a.busy_secs > 0 || a.waiting_secs > 0))
+        .filter(|a| {
+            !agent_has_known_tokens(snap, a)
+                && (a.tasks > 0 || a.busy_secs > 0 || a.waiting_secs > 0)
+        })
         .map(|a| a.name.clone())
         .collect()
 }
@@ -349,6 +424,107 @@ mod honesty_tests {
         });
         assert!(tokens_known(&filtered_known));
     }
+
+    #[test]
+    fn merge_models_keeps_agent_shares_and_totals() {
+        let mut dst = vec![ModelRow {
+            provider: "anthropic".into(),
+            model: "claude-sonnet-4-6".into(),
+            steps: 2,
+            tokens: Tokens { input: 100, output: 20, ..Tokens::default() },
+            cost: 1.0,
+            agents: vec![("Junie".into(), 120)],
+        }];
+        merge_models(
+            &mut dst,
+            vec![ModelRow {
+                provider: "anthropic".into(),
+                model: "claude-sonnet-4-6".into(),
+                steps: 3,
+                tokens: Tokens { input: 200, output: 50, ..Tokens::default() },
+                cost: 2.5,
+                agents: vec![("Claude".into(), 250)],
+            }],
+        );
+        assert_eq!(dst.len(), 1);
+        assert_eq!(dst[0].steps, 5);
+        assert_eq!(dst[0].tokens.total(), 370);
+        assert_eq!(dst[0].cost, 3.5);
+        assert_eq!(
+            dst[0].agents,
+            vec![("Junie".into(), 120), ("Claude".into(), 250)]
+        );
+    }
+
+    #[test]
+    fn merge_days_combines_per_agent_shares_and_totals() {
+        let mut dst = vec![DayBucket {
+            day: "2026-12-24".into(),
+            input: 10,
+            output: 5,
+            tasks: 1,
+            busy_secs: 30,
+            by_agent: vec![("Antigravity".into(), 10, 5)],
+        }];
+        merge_days(
+            &mut dst,
+            vec![DayBucket {
+                day: "2026-12-24".into(),
+                input: 20,
+                output: 10,
+                tasks: 2,
+                busy_secs: 60,
+                by_agent: vec![
+                    ("Antigravity".into(), 5, 2),
+                    ("Copilot".into(), 15, 8),
+                ],
+            }],
+        );
+        assert_eq!(dst.len(), 1);
+        assert_eq!((dst[0].input, dst[0].output, dst[0].tasks, dst[0].busy_secs), (30, 15, 3, 90));
+        assert_eq!(
+            dst[0].by_agent,
+            vec![("Antigravity".into(), 15, 7), ("Copilot".into(), 15, 8)]
+        );
+    }
+
+    #[test]
+    fn known_loader_with_zero_in_range_is_not_excluded() {
+        let mut snap = StatsSnapshot {
+            agents: vec![
+                agent("OpenCode", 1, None),
+                agent("cursor-agent", 2, None),
+            ],
+            known_token_agents: vec!["OpenCode".into()],
+            ..StatsSnapshot::default()
+        };
+        assert_eq!(
+            excluded_tokens_note(&snap, Language::En).as_deref(),
+            Some("Excludes cursor-agent: tokens not available")
+        );
+        fill_known_zero_tokens(&mut snap);
+        assert!(snap.agents[0].tokens.is_some());
+        assert!(snap.agents[1].tokens.is_none());
+
+        // When every present agent has tokens (or a healthy loader), no note appears.
+        let clean = StatsSnapshot {
+            agents: vec![agent("OpenCode", 1, None)],
+            known_token_agents: vec!["OpenCode".into()],
+            ..StatsSnapshot::default()
+        };
+        assert!(tokens_known(&clean));
+        assert_eq!(excluded_tokens_note(&clean, Language::En), None);
+
+        // Failed loader (not in known_token_agents) stays excluded.
+        let failed = StatsSnapshot {
+            agents: vec![agent("OpenCode", 1, None)],
+            ..StatsSnapshot::default()
+        };
+        assert_eq!(
+            excluded_tokens_note(&failed, Language::En).as_deref(),
+            Some("Excludes OpenCode: tokens not available")
+        );
+    }
 }
 
 struct Tool {
@@ -412,6 +588,8 @@ pub struct DayBucket {
     pub output: u64,
     pub tasks: u64,
     pub busy_secs: u64,
+    /// Per-agent `(canonical_name, input, output)`.
+    pub by_agent: Vec<(String, u64, u64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -445,6 +623,8 @@ pub struct StatsSnapshot {
     pub range_label: String,
     /// Agent every number except the AGENTS table was limited to.
     pub filter: Option<AgentFilter>,
+    /// Canonical names of agents whose token loader ran cleanly in this scan.
+    pub known_token_agents: Vec<String>,
 }
 
 impl Default for StatsSnapshot {
@@ -475,6 +655,7 @@ impl Default for StatsSnapshot {
             computed_at: SystemTime::UNIX_EPOCH,
             range_label: String::new(),
             filter: None,
+            known_token_agents: Vec::new(),
         }
     }
 }

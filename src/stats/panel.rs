@@ -41,6 +41,7 @@ pub struct StatsPanel {
     loader: StatsLoader,
     snapshot: Option<StatsSnapshot>,
     filter_agent: Option<AgentFilter>,
+    models_expanded: bool,
     /// Opened this frame: the app moves the pane to the active tab and closes the other panes.
     pub just_opened: bool,
     /// Last click landed in the pane: Esc closes it instead of reaching the terminal.
@@ -59,6 +60,7 @@ impl StatsPanel {
             loader: StatsLoader::new(ankar),
             snapshot: None,
             filter_agent: None,
+            models_expanded: false,
             just_opened: false,
             focused: false,
             ram_mb: 0,
@@ -87,6 +89,7 @@ impl StatsPanel {
         self.focused = true;
         self.range = StatsRange::Days30;
         self.filter_agent = None;
+        self.models_expanded = false;
         self.snapshot = Some(sample_snapshot());
     }
 
@@ -98,6 +101,7 @@ impl StatsPanel {
         self.snapshot = None;
         self.loader.clear_cache();
         self.filter_agent = None;
+        self.models_expanded = false;
         self.ram_rx = None;
         self.ram_mb = 0;
         self.ram_consoles = 0;
@@ -133,6 +137,7 @@ impl StatsPanel {
     /// Esc: clears the agent filter first, else closes. Returns true when it closed.
     pub fn esc(&mut self) -> bool {
         if self.filter_agent.take().is_some() {
+            self.models_expanded = false;
             self.loader.request(self.range, None, false);
             return false;
         }
@@ -210,7 +215,7 @@ impl StatsPanel {
         let stack_header = plan.tier == LayoutTier::Narrow;
         let leaf_spacing = ui.spacing().item_spacing;
 
-        let mut draw_page = |ui: &mut Ui| {
+        let draw_page = |ui: &mut Ui| {
             let missing = self.snapshot.is_none();
             let loading = missing || self.loader.is_loading();
             let range = self.range;
@@ -263,16 +268,40 @@ impl StatsPanel {
             // Bottom: models + agents. A click on an agent row refilters the whole page.
             let filter_before = self.filter_agent.clone();
             let filter = &mut self.filter_agent;
+            let models_expanded = &mut self.models_expanded;
+            let logos_cell = std::cell::RefCell::new(logos);
             boxes(
                 ui,
                 [180.0, 180.0],
                 plan.columns,
                 21,
                 leaf_spacing,
-                |ui, w| tables::draw_models(ui, &snap, w, lang, loading),
-                |ui, w| tables::draw_agents(ui, &snap, filter, config, logos, w, loading),
+                |ui, w| {
+                    tables::draw_models(
+                        ui,
+                        &snap,
+                        models_expanded,
+                        config,
+                        &mut logos_cell.borrow_mut(),
+                        w,
+                        lang,
+                        loading,
+                    )
+                },
+                |ui, w| {
+                    tables::draw_agents(
+                        ui,
+                        &snap,
+                        filter,
+                        config,
+                        &mut logos_cell.borrow_mut(),
+                        w,
+                        loading,
+                    )
+                },
             );
             if self.filter_agent != filter_before {
+                self.models_expanded = false;
                 self.loader.request(self.range, self.filter_agent.clone(), false);
             }
 
@@ -584,6 +613,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
                             }
                             if resp.clicked() && panel.range != r {
                                 panel.range = r;
+                                panel.models_expanded = false;
                                 panel.loader.request(r, panel.filter_agent.clone(), false);
                             }
                         }
@@ -599,6 +629,7 @@ fn header_controls(panel: &mut StatsPanel, ui: &mut Ui, lang: Language) -> bool 
             }
             if clear_resp.clicked() {
                 panel.filter_agent = None;
+                panel.models_expanded = false;
                 panel.loader.request(panel.range, None, false);
             }
         }
@@ -746,7 +777,7 @@ fn draw_metric(
             t(lang, Key::InputTokens),
             format_tokens(snap.tokens.input),
             snap.delta_input_pct,
-            cache_subtext(snap),
+            cache_subtext(snap, lang),
             format!(
                 "reasoning {} · cache read {} · write {}",
                 format_tokens(snap.tokens.reasoning),
@@ -761,9 +792,11 @@ fn draw_metric(
             t(lang, Key::OutputTokens),
             format_tokens(snap.tokens.output),
             snap.delta_output_pct,
-            format!(
-                "{} per turn",
-                format_tokens(snap.tokens.output.checked_div(snap.steps).unwrap_or(0))
+            i18n::fill(
+                lang,
+                Key::StatsPerTurn,
+                "{n}",
+                &format_tokens(snap.tokens.output.checked_div(snap.steps).unwrap_or(0)),
             ),
             t(lang, Key::StatsOutputTokensTip).into(),
             false,
@@ -774,7 +807,12 @@ fn draw_metric(
             t(lang, Key::Tasks),
             format_with_commas(snap.sessions.saturating_add(snap.ankar_starts)),
             snap.delta_tasks_pct,
-            format!("{} turns", format_with_commas(snap.steps)),
+            i18n::fill(
+                lang,
+                Key::StatsTurns,
+                "{n}",
+                &format_with_commas(snap.steps),
+            ),
             format!(
                 "Sessions {} · Ankar starts {}",
                 snap.sessions, snap.ankar_starts
@@ -1033,13 +1071,13 @@ fn delta_badge_colors(pct: Option<f64>) -> Option<(Color32, Color32)> {
     }
 }
 
-fn cache_subtext(snap: &StatsSnapshot) -> String {
+fn cache_subtext(snap: &StatsSnapshot, lang: Language) -> String {
     let total = snap.tokens.input.saturating_add(snap.tokens.cache_read);
     if total == 0 {
-        return "no cache data".into();
+        return t(lang, Key::StatsNoCacheData).into();
     }
     let pct = (snap.tokens.cache_read as f64 / total as f64) * 100.0;
-    format!("{:.0}% from cache", pct)
+    i18n::fill(lang, Key::StatsFromCache, "{pct}", &format!("{pct:.0}"))
 }
 
 pub(super) fn short_day(ymd: &str) -> String {
@@ -1076,12 +1114,20 @@ fn sample_snapshot() -> StatsSnapshot {
     let mut days = Vec::new();
     for (i, d) in days_list.iter().enumerate() {
         let m = (i as u64 + 1) * 18_000;
+        let inp = m * 3;
+        let out = m / 2;
         days.push(DayBucket {
             day: d.clone(),
-            input: m * 3,
-            output: m / 2,
+            input: inp,
+            output: out,
             tasks: (i as u64 % 5) + 2,
             busy_secs: 900 + i as u64 * 120,
+            by_agent: vec![
+                ("Antigravity".into(), inp * 50 / 100, out * 50 / 100),
+                ("Copilot".into(), inp * 25 / 100, out * 25 / 100),
+                ("Junie".into(), inp * 15 / 100, out * 15 / 100),
+                ("Claude".into(), inp - inp * 90 / 100, out - out * 90 / 100),
+            ],
         });
     }
     let mut activity = [[0u32; 24]; 7];
@@ -1144,6 +1190,7 @@ fn sample_snapshot() -> StatsSnapshot {
             steps: 112,
             tokens: tok(1_900_000, 185_000, 72_000, 38_000_000, 95_000),
             cost: 0.0,
+            agents: vec![("Antigravity".into(), 2_157_000)],
         },
         ModelRow {
             provider: "github-copilot".into(),
@@ -1151,20 +1198,55 @@ fn sample_snapshot() -> StatsSnapshot {
             steps: 96,
             tokens: tok(980_000, 145_000, 32_000, 6_200_000, 80_000),
             cost: 0.0,
-        },
-        ModelRow {
-            provider: "junie".into(),
-            model: "claude-sonnet-4-6".into(),
-            steps: 44,
-            tokens: tok(420_000, 68_000, 0, 1_100_000, 24_000),
-            cost: 0.0,
+            agents: vec![("Copilot".into(), 1_157_000)],
         },
         ModelRow {
             provider: "anthropic".into(),
             model: "claude-sonnet-4-6".into(),
-            steps: 28,
-            tokens: tok(310_000, 52_000, 0, 840_000, 40_000),
+            steps: 72,
+            tokens: tok(730_000, 120_000, 0, 1_940_000, 64_000),
             cost: 0.0,
+            agents: vec![("Junie".into(), 488_000), ("Claude".into(), 362_000)],
+        },
+        ModelRow {
+            provider: "antigravity".into(),
+            model: "gemini-2.5-pro".into(),
+            steps: 18,
+            tokens: tok(210_000, 28_000, 12_000, 900_000, 0),
+            cost: 0.0,
+            agents: vec![("Antigravity".into(), 250_000)],
+        },
+        ModelRow {
+            provider: "github-copilot".into(),
+            model: "gpt-5-mini".into(),
+            steps: 12,
+            tokens: tok(95_000, 14_000, 4_000, 120_000, 0),
+            cost: 0.0,
+            agents: vec![("Copilot".into(), 113_000)],
+        },
+        ModelRow {
+            provider: "anthropic".into(),
+            model: "claude-opus-4-6".into(),
+            steps: 8,
+            tokens: tok(70_000, 12_000, 0, 90_000, 0),
+            cost: 0.0,
+            agents: vec![("Claude".into(), 82_000)],
+        },
+        ModelRow {
+            provider: "junie".into(),
+            model: "gpt-4.1".into(),
+            steps: 5,
+            tokens: tok(40_000, 6_000, 0, 0, 0),
+            cost: 0.0,
+            agents: vec![("Junie".into(), 46_000)],
+        },
+        ModelRow {
+            provider: "openai".into(),
+            model: "o3-mini".into(),
+            steps: 3,
+            tokens: tok(18_000, 3_000, 2_000, 0, 0),
+            cost: 0.0,
+            agents: vec![("Copilot".into(), 23_000)],
         },
     ];
     StatsSnapshot {

@@ -91,10 +91,12 @@ pub(super) fn load_dirs_into(
     let mut accs: Vec<Acc> = snaps.iter().map(|_| Acc::default()).collect();
     let mut seen_ids: HashSet<String> = HashSet::new();
 
+    let mut any_dir_ok = false;
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
+        any_dir_ok = true;
         let mut dbs: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
@@ -136,8 +138,7 @@ pub(super) fn load_dirs_into(
                     day,
                     ..DayBucket::default()
                 });
-                d.input = d.input.saturating_add(call.tokens.input);
-                d.output = d.output.saturating_add(call.tokens.output);
+                super::add_day_agent(d, AGENT_NAME, call.tokens.input, call.tokens.output);
                 d.tasks = d.tasks.saturating_add(1);
                 let model = if call.model.is_empty() {
                     "unknown".to_string()
@@ -153,9 +154,11 @@ pub(super) fn load_dirs_into(
                         steps: 0,
                         tokens: Tokens::default(),
                         cost: 0.0,
+                        agents: Vec::new(),
                     });
                 entry.steps = entry.steps.saturating_add(1);
                 entry.tokens.add_assign(&call.tokens);
+                super::add_model_agent(&mut entry.agents, AGENT_NAME, call.tokens.total());
             }
             if keep {
                 for (i, touched) in touched_win.into_iter().enumerate() {
@@ -167,6 +170,9 @@ pub(super) fn load_dirs_into(
         }
     }
 
+    if any_dir_ok {
+        super::mark_token_loader_ok(snaps, AGENT_NAME);
+    }
     for (snap, acc) in snaps.iter_mut().zip(accs) {
         if acc.tasks == 0 {
             continue;

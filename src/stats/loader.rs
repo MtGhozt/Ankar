@@ -474,6 +474,7 @@ fn compute(
 
     // One row per tool after OpenCode, cursor-agent, Junie, and Ankar have each appended theirs.
     snap.agents = super::fold_agent_rows(std::mem::take(&mut snap.agents));
+    super::fill_known_zero_tokens(&mut snap);
     snap.agent_hours = super::summed_busy_secs(&snap.agents) as f64 / 3600.0;
 
     // Sort days, models & agents.
@@ -497,6 +498,7 @@ fn compute(
             prev.agents.extend(agents);
         }
         prev.agents = super::fold_agent_rows(std::mem::take(&mut prev.agents));
+        super::fill_known_zero_tokens(&mut prev);
         let prev_tasks = prev.sessions.saturating_add(prev.ankar_starts);
         snap.delta_input_pct = pct_change(snap.tokens.input, prev.tokens.input);
         snap.delta_output_pct = pct_change(snap.tokens.output, prev.tokens.output);

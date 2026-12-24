@@ -47,6 +47,7 @@ pub(super) fn load_root_into(
     let Ok(sessions) = fs::read_dir(root) else {
         return;
     };
+    super::mark_token_loader_ok(snaps, AGENT_NAME);
     for entry in sessions.flatten() {
         if files >= MAX_FILES {
             break;
@@ -113,8 +114,7 @@ pub(super) fn load_root_into(
             if tok.total() > 0 || tok.cache_read > 0 || tok.cache_write > 0 {
                 acc.steps = acc.steps.saturating_add(1);
                 acc.total_tokens.add_assign(&tok);
-                d.input = d.input.saturating_add(tok.input);
-                d.output = d.output.saturating_add(tok.output);
+                super::add_day_agent(d, AGENT_NAME, tok.input, tok.output);
                 let model = if use_.model.trim().is_empty() {
                     "unknown".to_string()
                 } else {
@@ -129,9 +129,11 @@ pub(super) fn load_root_into(
                         steps: 0,
                         tokens: Tokens::default(),
                         cost: 0.0,
+                        agents: Vec::new(),
                     });
                 entry.steps = entry.steps.saturating_add(1);
                 entry.tokens.add_assign(&tok);
+                super::add_model_agent(&mut entry.agents, AGENT_NAME, tok.total());
             }
         }
         if !keep {

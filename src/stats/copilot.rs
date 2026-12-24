@@ -78,6 +78,7 @@ pub(super) fn load_root_into(
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
+    super::mark_token_loader_ok(snaps, AGENT_NAME);
     let keep = AgentFilter::allows(filter, Source::Copilot, AGENT_NAME);
     let mut accs: Vec<Acc> = snaps.iter().map(|_| Acc::default()).collect();
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -118,8 +119,7 @@ pub(super) fn load_root_into(
                 day,
                 ..DayBucket::default()
             });
-            d.input = d.input.saturating_add(call.tokens.input);
-            d.output = d.output.saturating_add(call.tokens.output);
+            super::add_day_agent(d, AGENT_NAME, call.tokens.input, call.tokens.output);
             d.tasks = d.tasks.saturating_add(1);
             let model = if call.model.is_empty() {
                 "unknown".to_string()
@@ -135,9 +135,11 @@ pub(super) fn load_root_into(
                     steps: 0,
                     tokens: Tokens::default(),
                     cost: 0.0,
+                    agents: Vec::new(),
                 });
             m.steps = m.steps.saturating_add(1);
             m.tokens.add_assign(&call.tokens);
+            super::add_model_agent(&mut m.agents, AGENT_NAME, call.tokens.total());
         }
         if keep {
             for (i, touched) in touched_win.into_iter().enumerate() {

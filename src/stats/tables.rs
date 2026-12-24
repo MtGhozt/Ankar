@@ -165,6 +165,7 @@ fn top_with_rest(models: &[ModelRow], n: usize) -> (Vec<ModelRow>, Option<ModelR
         steps: 0,
         tokens: Tokens::default(),
         cost: 0.0,
+        agents: Vec::new(),
     };
     for r in &rest {
         more.steps = more.steps.saturating_add(r.steps);
@@ -275,6 +276,139 @@ fn paint_dot_frac_bar(ui: &Ui, left: f32, right: f32, y: f32, frac: f32, color: 
     }
 }
 
+/// Order a model's agent shares by their order in the AGENTS table.
+fn ordered_model_agents(m: &ModelRow, agents: &[AgentRow]) -> Vec<(String, u64)> {
+    let mut out = Vec::with_capacity(m.agents.len());
+    for a in agents {
+        let canon = super::canonical_tool(&a.name).name;
+        if let Some((_, tok)) = m
+            .agents
+            .iter()
+            .find(|(n, _)| super::canonical_tool(n).name == canon)
+        {
+            out.push((canon.to_string(), *tok));
+        }
+    }
+    for (n, tok) in &m.agents {
+        let canon = super::canonical_tool(n).name;
+        if !out.iter().any(|(have, _)| have == canon) {
+            out.push((canon.to_string(), *tok));
+        }
+    }
+    out
+}
+
+/// Split `lit_cols` across `shares`, summing to exactly `lit_cols`.
+fn segment_dot_counts(lit_cols: usize, shares: &[u64]) -> Vec<usize> {
+    let mut out = vec![0usize; shares.len()];
+    let total: u64 = shares.iter().copied().sum();
+    if lit_cols == 0 || total == 0 {
+        return out;
+    }
+    let mut assigned = 0usize;
+    let mut remainders: Vec<(usize, f64)> = Vec::new();
+    for (i, &s) in shares.iter().enumerate() {
+        if s == 0 {
+            continue;
+        }
+        let exact = s as f64 / total as f64 * lit_cols as f64;
+        let base = exact.floor() as usize;
+        out[i] = base;
+        assigned += base;
+        remainders.push((i, exact - base as f64));
+    }
+    remainders.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    for &(i, _) in remainders.iter().take(lit_cols.saturating_sub(assigned)) {
+        out[i] += 1;
+    }
+    // Give every positive share at least one dot when there are enough lit columns.
+    let positive = shares.iter().filter(|&&s| s > 0).count();
+    if lit_cols >= positive {
+        for i in 0..out.len() {
+            if shares[i] > 0 && out[i] == 0 {
+                if let Some((donor, _)) = out
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &c)| c > 1)
+                    .max_by_key(|(_, &c)| c)
+                {
+                    out[donor] -= 1;
+                    out[i] += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn paint_dot_frac_bar_segments(
+    ui: &Ui,
+    left: f32,
+    right: f32,
+    y: f32,
+    frac: f32,
+    segments: &[(Color32, u64)],
+) {
+    let span = right - left;
+    if span < 8.0 || frac <= 0.0 {
+        return;
+    }
+    let cols = ((span / AGENT_DOT_PITCH).floor() as usize).max(1);
+    let lit = ((frac.clamp(0.0, 1.0) * cols as f32).round() as usize).min(cols);
+    let shares: Vec<u64> = segments.iter().map(|s| s.1).collect();
+    let counts = segment_dot_counts(lit, &shares);
+    let row_off = AGENT_DOT_PITCH * 0.55;
+    let painter = ui.painter();
+    let mut col = 0usize;
+    for (&(color, _), &n) in segments.iter().zip(&counts) {
+        for _ in 0..n {
+            let cx = left + AGENT_DOT_R + col as f32 * AGENT_DOT_PITCH;
+            for row in 0..2u32 {
+                let cy = y + (row as f32 - 0.5) * row_off;
+                painter.circle_filled(pos2(cx, cy), AGENT_DOT_R, color);
+            }
+            col += 1;
+        }
+    }
+}
+
+fn paint_agent_logo(
+    ui: &mut Ui,
+    center: egui::Pos2,
+    size: f32,
+    hay: &str,
+    config: &Config,
+    logos: &mut LogoAtlas,
+    tint: Color32,
+) {
+    let (icon, icon_color, key) = logos::agent_visual_named(hay, config);
+    let logo_rect = Rect::from_center_size(center, Vec2::splat(size));
+    match key.and_then(|k| logos.get(ui.ctx(), k, size)) {
+        Some(tex) => {
+            ui.painter().image(
+                tex.id(),
+                logo_rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                tint,
+            );
+        }
+        None => {
+            let c = if tint == Color32::WHITE {
+                icon_color
+            } else {
+                tint
+            };
+            ui.painter().text(
+                logo_rect.center(),
+                Align2::CENTER_CENTER,
+                icon.codepoint().to_string(),
+                FontId::new(size, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                c,
+            );
+        }
+    }
+}
+
 fn paint_numbers(ui: &Ui, c: &Cols, y: f32, vals: [String; 3], color: Color32) {
     for (x, v) in c.x.iter().zip(vals) {
         ui.painter()
@@ -282,7 +416,17 @@ fn paint_numbers(ui: &Ui, c: &Cols, y: f32, vals: [String; 3], color: Color32) {
     }
 }
 
-pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: Language, loading: bool) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_models(
+    ui: &mut Ui,
+    snap: &StatsSnapshot,
+    models_expanded: &mut bool,
+    config: &Config,
+    logos: &mut LogoAtlas,
+    width: f32,
+    lang: Language,
+    loading: bool,
+) {
     let right = i18n::fill(
         lang,
         Key::StatsModelsCount,
@@ -346,39 +490,95 @@ pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: L
         );
         return;
     }
-    let (rows, more) = top_with_rest(&snap.models, TOP_MODELS);
+    let has_overflow = snap.models.len() > TOP_MODELS;
+    let (rows, more) = if *models_expanded || !has_overflow {
+        let mut all = snap.models.clone();
+        all.sort_by_key(|m| std::cmp::Reverse(m.tokens.total()));
+        (all, None)
+    } else {
+        top_with_rest(&snap.models, TOP_MODELS)
+    };
     let max = rows.iter().map(|m| m.tokens.total()).max().unwrap_or(0).max(1);
-    for (m, is_more) in rows.iter().map(|m| (m, false)).chain(more.iter().map(|m| (m, true))) {
-        let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
+    for m in &rows {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
         let c = cols(rect);
         let y = rect.center().y;
-        let color = if is_more { MUTED } else { TEXT };
-        let fam = family_of(&m.provider, &m.model);
-        if !is_more {
-            ui.painter().circle_filled(pos2(rect.left() + 6.0, y), 3.5, fam.color());
+        let origins = ordered_model_agents(m, &snap.agents);
+        let row_name_x = match origins.len() {
+            0 => {
+                ui.painter().circle_filled(pos2(rect.left() + 6.0, y), 3.5, ui_theme::TEXT);
+                c.name_x
+            }
+            1 => {
+                paint_agent_logo(ui, pos2(rect.left() + 9.0, y), 14.0, &origins[0].0, config, logos, Color32::WHITE);
+                rect.left() + 20.0
+            }
+            _ => {
+                let shown = origins.len().min(3);
+                for (i, (agent_name, _)) in origins.iter().take(shown).enumerate() {
+                    let lx = rect.left() + 7.5 + i as f32 * 12.0;
+                    paint_agent_logo(ui, pos2(lx, y), 11.0, agent_name, config, logos, Color32::WHITE);
+                }
+                rect.left() + 4.0 + shown as f32 * 12.0 + 4.0
+            }
+        };
+        let name = truncate_to(&m.model, (c.bar_l - row_name_x - 6.0).max(24.0));
+        ui.painter().text(pos2(row_name_x, y), Align2::LEFT_CENTER, name, FontId::proportional(12.0), TEXT);
+        let frac = m.tokens.total() as f32 / max as f32;
+        match origins.len() {
+            0 => paint_dot_frac_bar(ui, c.bar_l, c.bar_r, y, frac, ui_theme::TEXT),
+            1 => paint_dot_frac_bar(ui, c.bar_l, c.bar_r, y, frac, agent_bar_color(&origins[0].0)),
+            _ => {
+                let segs: Vec<(Color32, u64)> = origins
+                    .iter()
+                    .map(|(a, tok)| (agent_bar_color(a), *tok))
+                    .collect();
+                paint_dot_frac_bar_segments(ui, c.bar_l, c.bar_r, y, frac, &segs);
+            }
         }
-        let name = truncate_to(&m.model, c.bar_l - c.name_x - 6.0);
-        let name_x = if is_more { rect.left() + 6.0 } else { c.name_x };
-        ui.painter().text(pos2(name_x, y), Align2::LEFT_CENTER, name, FontId::proportional(12.0), color);
-        if !is_more {
-            paint_dot_frac_bar(
-                ui,
-                c.bar_l,
-                c.bar_r,
-                y,
-                m.tokens.total() as f32 / max as f32,
-                fam.color(),
-            );
-            resp.on_hover_text(format!("{} / {}", m.provider, m.model));
+        let mut tip = format!("{} / {}", m.provider, m.model);
+        for (agent_name, tok) in &origins {
+            tip.push_str(&format!("\n{agent_name}: {}", format_tokens(*tok)));
         }
+        resp.on_hover_text(tip);
         paint_numbers(
             ui,
             &c,
             y,
             [format_tokens(m.tokens.input), format_tokens(m.tokens.output), format_with_commas(m.steps)],
-            color,
+            TEXT,
         );
+    }
+    if has_overflow {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::click());
+        let c = cols(rect);
+        let y = rect.center().y;
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+        let toggle_label = if *models_expanded {
+            i18n::t(lang, Key::StatsShowLess).to_string()
+        } else {
+            let n_rest = snap.models.len().saturating_sub(TOP_MODELS);
+            i18n::fill(lang, Key::StatsModelsMore, "{n}", &n_rest.to_string())
+        };
+        ui.painter().text(pos2(rect.left() + 6.0, y), Align2::LEFT_CENTER, toggle_label, FontId::proportional(12.0), MUTED);
+        if let Some(m) = &more {
+            paint_numbers(
+                ui,
+                &c,
+                y,
+                [format_tokens(m.tokens.input), format_tokens(m.tokens.output), format_with_commas(m.steps)],
+                MUTED,
+            );
+        }
+        let key_toggle = ui_theme::keyboard_focused(&resp)
+            && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+        if resp.clicked() || key_toggle {
+            *models_expanded = !*models_expanded;
+        }
     }
     if !loading {
         if let Some(note) = super::excluded_tokens_note(snap, lang) {
@@ -432,27 +632,7 @@ pub(super) fn draw_agents(
             Source::Claude => "claude",
             Source::Ankar => a.name.as_str(),
         };
-        let (icon, icon_color, key) = logos::agent_visual_named(hay, config);
-        let logo_rect = Rect::from_center_size(pos2(rect.left() + 9.0, y), Vec2::splat(14.0));
-        match key.and_then(|k| logos.get(ui.ctx(), k, 14.0)) {
-            Some(tex) => {
-                ui.painter().image(
-                    tex.id(),
-                    logo_rect,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    fade(Color32::WHITE),
-                );
-            }
-            None => {
-                ui.painter().text(
-                    logo_rect.center(),
-                    Align2::CENTER_CENTER,
-                    icon.codepoint().to_string(),
-                    FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-                    fade(icon_color),
-                );
-            }
-        }
+        paint_agent_logo(ui, pos2(rect.left() + 9.0, y), 14.0, hay, config, logos, fade(Color32::WHITE));
         let name_x = rect.left() + 22.0;
         let num_w = 40.0;
         let bar_r = rect.right() - num_w;
@@ -483,11 +663,18 @@ pub(super) fn draw_agents(
         if resp.clicked() {
             *filter = (!selected).then(|| AgentFilter { source: a.source, name: a.name.clone() });
         }
+        let busy_wait = i18n::fill_many(
+            config.language,
+            Key::StatsAgentBusyWaiting,
+            &[
+                ("{busy}", &format_hours_short(a.busy_secs)),
+                ("{waiting}", &format_hours_short(a.waiting_secs)),
+            ],
+        );
         let mut tip = format!(
-            "{} tasks · busy {} · waiting {}",
+            "{} {} · {busy_wait}",
             format_with_commas(a.tasks),
-            format_hours_short(a.busy_secs),
-            format_hours_short(a.waiting_secs)
+            i18n::t(config.language, Key::StatsColTasks),
         );
         if let Some(tok) = &a.tokens {
             tip.push('\n');
@@ -547,6 +734,7 @@ mod tests {
             steps: 1,
             tokens: Tokens { input: tokens, ..Tokens::default() },
             cost: 0.0,
+            agents: Vec::new(),
         }
     }
 
@@ -611,5 +799,13 @@ mod tests {
         assert_eq!(agent_bar_color("OpenCode"), ui_theme::TEXT);
         assert_eq!(agent_bar_color("cursor-agent"), ui_theme::TEXT);
         assert_eq!(agent_bar_color("unknown"), ui_theme::TEXT);
+    }
+
+    #[test]
+    fn segment_dots_sum_to_lit_cols() {
+        assert_eq!(segment_dot_counts(10, &[70, 30]), vec![7, 3]);
+        assert_eq!(segment_dot_counts(5, &[99, 1]), vec![4, 1]);
+        assert_eq!(segment_dot_counts(1, &[99, 1]), vec![1, 0]);
+        assert_eq!(segment_dot_counts(0, &[50, 50]), vec![0, 0]);
     }
 }

@@ -121,10 +121,12 @@ pub fn load_into(
     }
 
     let mut v2_ids: HashMap<String, ()> = HashMap::new();
+    let mut all_ok = true;
     if has_v2 {
         if let Err(e) =
             aggregate_v2(&conn, snaps, tz, (split_ms, since_ms, until_ms), filter, &mut v2_ids)
         {
+            all_ok = false;
             snaps[0]
                 .warnings
                 .push(format!("OpenCode v2 query failed: {e}"));
@@ -134,10 +136,14 @@ pub fn load_into(
         if let Err(e) =
             aggregate_v1(&conn, snaps, tz, (split_ms, since_ms, until_ms), filter, &v2_ids)
         {
+            all_ok = false;
             snaps[0]
                 .warnings
                 .push(format!("OpenCode v1 query failed: {e}"));
         }
+    }
+    if all_ok {
+        super::mark_token_loader_ok(snaps, "OpenCode");
     }
 }
 
@@ -338,7 +344,7 @@ fn aggregate_v2(
         };
         let a = agents.entry(agent_name.clone()).or_insert_with(|| AgentRow {
             source: Source::OpenCode,
-            name: agent_name,
+            name: agent_name.clone(),
             busy_secs: 0,
             waiting_secs: 0,
             tasks: 0,
@@ -366,8 +372,7 @@ fn aggregate_v2(
             day,
             ..DayBucket::default()
         });
-        day_e.input = day_e.input.saturating_add(row.input);
-        day_e.output = day_e.output.saturating_add(row.output);
+        super::add_day_agent(day_e, &agent_name, row.input, row.output);
         day_e.tasks = day_e.tasks.saturating_add(1);
         if let Some(ms) = busy_ms {
             *hours_ms = hours_ms.saturating_add(ms as u64);
@@ -392,10 +397,12 @@ fn aggregate_v2(
                 steps: 0,
                 tokens: Tokens::default(),
                 cost: 0.0,
+                agents: Vec::new(),
             });
         m.steps = m.steps.saturating_add(1);
         m.tokens.add_assign(&tok);
         m.cost += row.cost.max(0.0);
+        super::add_model_agent(&mut m.agents, &agent_name, tok.total());
     }
 
     for (snap, acc) in snaps.iter_mut().zip(accs) {
@@ -516,7 +523,7 @@ fn aggregate_v1(
             super::remember_mode(&mut modes, &agent);
             snap.agents.push(AgentRow {
                 source: Source::OpenCode,
-                name: agent_name,
+                name: agent_name.clone(),
                 busy_secs: busy,
                 waiting_secs: 0,
                 tasks: 1,
@@ -549,13 +556,17 @@ fn aggregate_v1(
             m.steps = m.steps.saturating_add(1);
             m.tokens.add_assign(&tok);
             m.cost += cost.max(0.0);
+            super::add_model_agent(&mut m.agents, &agent_name, tok.total());
         } else {
+            let mut agents = Vec::new();
+            super::add_model_agent(&mut agents, &agent_name, tok.total());
             snap.models.push(ModelRow {
                 provider,
                 model,
                 steps: 1,
                 tokens: tok.clone(),
                 cost: cost.max(0.0),
+                agents,
             });
         }
     }
@@ -606,16 +617,7 @@ fn shown_agent(agent: &str) -> String {
 }
 
 fn merge_days(dst: &mut Vec<DayBucket>, src: HashMap<String, DayBucket>) {
-    for (k, v) in src {
-        if let Some(d) = dst.iter_mut().find(|d| d.day == k) {
-            d.input = d.input.saturating_add(v.input);
-            d.output = d.output.saturating_add(v.output);
-            d.tasks = d.tasks.saturating_add(v.tasks);
-            d.busy_secs = d.busy_secs.saturating_add(v.busy_secs);
-        } else {
-            dst.push(v);
-        }
-    }
+    super::merge_days(dst, src.into_values());
     dst.sort_by(|a, b| a.day.cmp(&b.day));
 }
 
