@@ -104,6 +104,10 @@ pub struct AnkarApp {
     /// Tab index before the last change. Ctrl+Tab "most recent" swaps with it.
     tab_prev: Option<usize>,
     tab_seen: usize,
+    /// Pending confirmation dialog for closing a running pane/tab, archiving, or quitting.
+    pending_close: Option<crate::close_confirm::PendingClose>,
+    /// Set right before Ankar itself sends `ViewportCommand::Close`.
+    allow_close: bool,
 }
 
 /// Dev-only capture requested from the CLI. Not used on a normal launch.
@@ -432,7 +436,49 @@ impl AnkarApp {
             shot_done: None,
             tab_prev: None,
             tab_seen,
+            pending_close: None,
+            allow_close: false,
         })
+    }
+
+    fn request_close(&mut self, ctx: &Context, target: crate::close_confirm::CloseTarget) {
+        let procs = crate::procs::snapshot();
+        match crate::close_confirm::evaluate_close_request(
+            &self.workspace,
+            target,
+            self.config.confirm_close_running,
+            &procs,
+        ) {
+            crate::close_confirm::CloseGate::Ignore => {}
+            crate::close_confirm::CloseGate::CloseNow(t) => self.execute_close(ctx, t),
+            crate::close_confirm::CloseGate::Ask(pending) => {
+                self.pending_close = Some(pending);
+                crate::close_confirm::set_open(ctx, true);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn execute_close(&mut self, ctx: &Context, target: crate::close_confirm::CloseTarget) {
+        match target {
+            crate::close_confirm::CloseTarget::Pane { tab_id, pane_id } => {
+                if self.workspace.close_pane_by_id(tab_id, pane_id) {
+                    ctx.request_repaint();
+                }
+            }
+            crate::close_confirm::CloseTarget::Tab(tab_id) => {
+                if self.workspace.close_tab_by_id(tab_id) {
+                    ctx.request_repaint();
+                }
+            }
+            crate::close_confirm::CloseTarget::Archive(tab_id) => {
+                sidebar::archive_tab_by_id(ctx, &mut self.workspace, &mut self.sidebar, tab_id);
+            }
+            crate::close_confirm::CloseTarget::Quit => {
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 
     /// Hidden tabs already have names. Their consoles start after this frame, off the UI thread.
@@ -990,9 +1036,25 @@ impl eframe::App for AnkarApp {
         crate::terminal::hold_layout(window.layout_untrusted());
         crate::procs::publish_interest(&self.workspace);
         crate::procs::ensure_watcher(ui.ctx());
-        if crate::procs::take_dirty() {
+        let procs_dirty = crate::procs::take_dirty();
+        if procs_dirty {
             crate::procs::probe(&mut self.workspace);
         }
+        if let Some(pending) = &self.pending_close {
+            let alive = crate::close_confirm::target_exists_with_alive_pane(&self.workspace, pending);
+            let still_running = if !alive {
+                false
+            } else if procs_dirty && !pending.demo {
+                let procs = crate::procs::snapshot();
+                crate::close_confirm::target_still_running(&self.workspace, pending, &procs)
+            } else {
+                true
+            };
+            if !still_running {
+                self.pending_close = None;
+            }
+        }
+        crate::close_confirm::set_open(ui.ctx(), self.pending_close.is_some());
         if !window.minimized && dpi_changed {
             // New cell metrics: apply the new grid at once instead of painting the old one
             // at the new scale for a debounce.
@@ -1075,7 +1137,8 @@ impl eframe::App for AnkarApp {
             self.tab_prev = Some(self.tab_seen);
             self.tab_seen = self.workspace.active_tab;
         }
-        if !self.settings.is_rebinding() {
+        let close_modal_open = self.pending_close.is_some();
+        if !self.settings.is_rebinding() && !close_modal_open {
             if let Some(size) = ui.input_mut(|i| {
                 let map = shortcuts::keymap(&self.config.shortcuts);
                 zoom_request(i, self.config.font_size, &map)
@@ -1111,25 +1174,32 @@ impl eframe::App for AnkarApp {
             .active_tab()
             .map(|tab| (tab.id, tab.focused_pane));
         let non_term_pane_focused = self.viewer_focused_in_active_pane() || self.stats.focused;
-        if handle_shortcuts(
-            ui,
-            &mut self.workspace,
-            &mut self.show_profile_menu,
-            &mut self.sidebar,
-            &mut self.palette,
-            &mut self.settings,
-            &mut self.stats,
-            &mut self.term_search,
-            &mut self.hints,
-            &mut hints_opened_this_frame,
-            &mut hints_active_this_frame,
-            non_term_pane_focused,
-            &mut self.config,
-            &mut self.tab_prev,
-            &mut self.tab_seen,
-        ) && !self.config_load_failed
+        let mut close_request: Option<crate::close_confirm::CloseTarget> = None;
+        if !close_modal_open
+            && handle_shortcuts(
+                ui,
+                &mut self.workspace,
+                &mut self.show_profile_menu,
+                &mut self.sidebar,
+                &mut self.palette,
+                &mut self.settings,
+                &mut self.stats,
+                &mut self.term_search,
+                &mut self.hints,
+                &mut hints_opened_this_frame,
+                &mut hints_active_this_frame,
+                non_term_pane_focused,
+                &mut self.config,
+                &mut self.tab_prev,
+                &mut self.tab_seen,
+                &mut close_request,
+            )
+            && !self.config_load_failed
         {
             let _ = self.config.save();
+        }
+        if let Some(target) = close_request.take() {
+            self.request_close(ui.ctx(), target);
         }
         if focus_before_shortcuts.is_some_and(|(tab_id, pane_id)| {
             self.workspace.active_tab().is_some_and(|tab| {
@@ -1250,6 +1320,9 @@ impl eframe::App for AnkarApp {
                 if clicks.inbox {
                     self.inbox.toggle();
                 }
+                if let Some(id) = clicks.close_tab {
+                    self.request_close(ui.ctx(), crate::close_confirm::CloseTarget::Tab(id));
+                }
                 if let Some(id) = self.inbox.show(ui.ctx(), clicks.inbox_rect, active_id, self.config.language) {
                     if let Some(i) = self.workspace.tabs.iter().position(|t| t.id == id) {
                         self.workspace.active_tab = i;
@@ -1262,6 +1335,7 @@ impl eframe::App for AnkarApp {
         // Manual panel widths — egui's built-in SidePanel resize fought PanelState
         // and bounced on release. We own the width via exact_size + drag handles.
         let width = self.sidebar_drawn_width(ui.ctx());
+        let mut sidebar_close = None;
         if width >= 1.0 {
             let panel = egui::Panel::left("sidebar_v6")
                 .exact_size(width)
@@ -1271,7 +1345,7 @@ impl eframe::App for AnkarApp {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.set_clip_rect(ui.max_rect());
-                    sidebar::draw(
+                    sidebar_close = sidebar::draw(
                         ui,
                         &mut self.workspace,
                         &mut self.config,
@@ -1298,6 +1372,9 @@ impl eframe::App for AnkarApp {
                     let _ = self.config.save();
                 }
             }
+        }
+        if let Some(target) = sidebar_close {
+            self.request_close(ui.ctx(), target);
         }
 
         // The tree is dropped (caches, highlighter) while the sidebar is not showing it.
@@ -1698,6 +1775,31 @@ impl eframe::App for AnkarApp {
         if (self.config.font_size - prev_font).abs() > f32::EPSILON {
             ui_theme::set_term_font_size(self.config.font_size);
             resize_now(&mut self.workspace);
+        }
+
+        if let Some(mut pending) = self.pending_close.take() {
+            match crate::close_confirm::show_dialog(&ctx, self.config.language, &mut pending) {
+                crate::close_confirm::CloseDialogChoice::Open => {
+                    self.pending_close = Some(pending);
+                }
+                crate::close_confirm::CloseDialogChoice::Cancel => {
+                    crate::close_confirm::set_open(&ctx, false);
+                    ctx.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                }
+                crate::close_confirm::CloseDialogChoice::Confirm => {
+                    crate::close_confirm::set_open(&ctx, false);
+                    ctx.memory_mut(|m| {
+                        if let Some(id) = m.focused() {
+                            m.surrender_focus(id);
+                        }
+                    });
+                    self.execute_close(&ctx, pending.target);
+                }
+            }
         }
 
         paint_window_outline(&ctx);
@@ -2315,6 +2417,7 @@ fn handle_shortcuts(
     config: &mut crate::config::Config,
     tab_prev: &mut Option<usize>,
     tab_seen: &mut usize,
+    close_request: &mut Option<crate::close_confirm::CloseTarget>,
 ) -> bool {
     if settings.is_rebinding() {
         ui.input_mut(|i| settings.capture_rebind(config, i));
@@ -2348,7 +2451,20 @@ fn handle_shortcuts(
                 let profile = workspace.profile_by_id(&default_shell);
                 workspace.new_session(&ctx, &profile, config);
             }
-            Action::CloseTab => workspace.close_shortcut(),
+            Action::CloseTab => {
+                if !workspace.showing_home {
+                    if let Some(tab) = workspace.active_tab() {
+                        *close_request = Some(if crate::layout::collect_leaves(&tab.layout).len() > 1 {
+                            crate::close_confirm::CloseTarget::Pane {
+                                tab_id: tab.id,
+                                pane_id: tab.focused_pane,
+                            }
+                        } else {
+                            crate::close_confirm::CloseTarget::Tab(tab.id)
+                        });
+                    }
+                }
+            }
             Action::CommandPalette => {
                 palette.open = !palette.open;
                 if palette.open {
@@ -2748,6 +2864,7 @@ mod tests {
                     &mut cfg,
                     &mut tab_prev,
                     &mut tab_seen,
+                    &mut None,
                 );
                 left_over = ui.input(|i| i.events.len());
             }));
@@ -2831,6 +2948,7 @@ mod tests {
                             &mut cfg,
                             &mut tab_prev,
                             &mut tab_seen,
+                            &mut None,
                         );
                         if hints_state.is_some() || hints_active {
                             let _ = ui.input_mut(|i| {

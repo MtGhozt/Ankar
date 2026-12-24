@@ -460,6 +460,8 @@ impl SidebarState {
     }
 }
 
+pub use rows::archive_tab_by_id;
+
 pub fn draw(
     ui: &mut Ui,
     workspace: &mut Workspace,
@@ -468,7 +470,7 @@ pub fn draw(
     files: &mut FileViewer,
     logos: &mut LogoAtlas,
     allow_config_save: bool,
-) {
+) -> Option<crate::close_confirm::CloseTarget> {
     let sidebar_rect = ui.max_rect();
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let painter = ui.painter().clone();
@@ -613,7 +615,7 @@ pub fn draw(
         if let Some(spawn) = files.draw(&mut child, &launcher_names, config.language) {
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
-        return;
+        return None;
     }
     // Ages in the subtitles (`2m`) tick only while focused. Glyphs themselves stay still.
     if let Some(after) = age_repaint_after(sidebar.min_age).filter(|_| ui.input(|i| i.focused)) {
@@ -1175,14 +1177,21 @@ pub fn draw(
         workspace.active_tab = i;
         workspace.showing_home = false;
     }
+    let mut close_request = None;
     if let Some(i) = close_idx {
-        run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::Close, allow_config_save);
+        close_request = workspace
+            .tabs
+            .get(i)
+            .map(|t| crate::close_confirm::CloseTarget::Tab(t.id));
     }
     if let Some(i) = toggle_pin_session {
         run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::TogglePin, allow_config_save);
     }
     if let Some(i) = archive_idx {
-        run_session_menu(&ctx, workspace, config, sidebar, i, SessionMenuAction::Archive, allow_config_save);
+        close_request = workspace
+            .tabs
+            .get(i)
+            .map(|t| crate::close_confirm::CloseTarget::Archive(t.id));
     }
     if let Some(i) = restore {
         let arch = sidebar.archived.remove(i);
@@ -1220,6 +1229,7 @@ pub fn draw(
         }
         sidebar.rename_idx = None;
     }
+    close_request
 }
 
 /// Full-width outline pill. The main part opens a session; the right segment toggles the folder picker.

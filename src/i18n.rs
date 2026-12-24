@@ -377,6 +377,17 @@ pub enum Key {
     SetFontMono,
     SetFontOther,
     SetFontSearch,
+    CloseTabTitle,
+    ClosePaneTitle,
+    ArchiveTabTitle,
+    QuitAnkarTitle,
+    Quit,
+    AgentIsWorking,
+    AgentIsStillOpen,
+    ProcessIsRunning,
+    CommandIsRunning,
+    AndMoreCount,
+    QuitStillRunning,
 }
 
 #[cfg(test)]
@@ -717,6 +728,17 @@ const ALL: &[Key] = &[
     Key::SetFontMono,
     Key::SetFontOther,
     Key::SetFontSearch,
+    Key::CloseTabTitle,
+    Key::ClosePaneTitle,
+    Key::ArchiveTabTitle,
+    Key::QuitAnkarTitle,
+    Key::Quit,
+    Key::AgentIsWorking,
+    Key::AgentIsStillOpen,
+    Key::ProcessIsRunning,
+    Key::CommandIsRunning,
+    Key::AndMoreCount,
+    Key::QuitStillRunning,
 ];
 
 impl Key {
@@ -1173,6 +1195,17 @@ fn row(key: Key) -> (&'static str, &'static str) {
             "{n} collapsed project groups.",
             "{n} grupos de proyecto contraídos.",
         ),
+        Key::CloseTabTitle => ("Close this tab?", "¿Cerrar esta pestaña?"),
+        Key::ClosePaneTitle => ("Close this pane?", "¿Cerrar este panel?"),
+        Key::ArchiveTabTitle => ("Archive this tab?", "¿Archivar esta pestaña?"),
+        Key::QuitAnkarTitle => ("Quit Ankar?", "¿Salir de Ankar?"),
+        Key::Quit => ("Quit", "Salir"),
+        Key::AgentIsWorking => ("{name} is working", "{name} está trabajando"),
+        Key::AgentIsStillOpen => ("{name} is still open", "{name} sigue abierto"),
+        Key::ProcessIsRunning => ("{name} is running", "{name} está en ejecución"),
+        Key::CommandIsRunning => ("A command is running", "Hay un proceso en ejecución"),
+        Key::AndMoreCount => ("+{n} more", "+{n} más"),
+        Key::QuitStillRunning => ("Still running: {tabs}", "Todavía en ejecución: {tabs}"),
     }
 }
 

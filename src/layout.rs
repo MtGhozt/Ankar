@@ -568,6 +568,43 @@ impl Workspace {
         true
     }
 
+    /// Closes one tab by stable tab id. Returns true if it was removed.
+    pub fn close_tab_by_id(&mut self, tab_id: u64) -> bool {
+        let Some(index) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return false;
+        };
+        self.close_tab(index)
+    }
+
+    /// Closes one pane by stable `(tab_id, pane_id)`. If it is the last pane in the tab,
+    /// closes the tab (respecting `pinned`).
+    pub fn close_pane_by_id(&mut self, tab_id: u64, pane_id: u64) -> bool {
+        let Some(index) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return false;
+        };
+        if collect_leaves(&self.tabs[index].layout).len() <= 1 {
+            return self.close_tab(index);
+        }
+        let changed = {
+            let tab = &mut self.tabs[index];
+            let Some((new_layout, sibling)) = collapse_leaf(&tab.layout, pane_id) else {
+                return false;
+            };
+            tab.layout = new_layout;
+            tab.sessions.remove(&pane_id);
+            if tab.focused_pane == pane_id {
+                tab.focused_pane = sibling;
+            }
+            tab.zoomed_pane = pane_zoom_after_close(tab.zoomed_pane, pane_id);
+            true
+        };
+        if changed {
+            self.mark_dirty();
+        }
+        changed
+    }
+
+    #[allow(dead_code)]
     pub fn close_active_tab(&mut self) {
         self.close_tab(self.active_tab);
     }
@@ -581,6 +618,7 @@ impl Workspace {
     }
 
     /// Ctrl+Shift+W. Ignored while Home is focused, so Home cannot be closed.
+    #[allow(dead_code)]
     pub fn close_shortcut(&mut self) {
         if self.showing_home {
             return;
@@ -738,6 +776,7 @@ impl Workspace {
     }
 
     /// Returns true if the whole tab should be closed (only one pane left).
+    #[allow(dead_code)]
     pub fn close_focused_pane(&mut self) -> bool {
         {
             let Some(tab) = self.active_tab_mut() else {
@@ -1221,6 +1260,26 @@ pub(crate) mod tests {
         ws.reorder_tabs(0, 1);
         assert_eq!(names(&ws), ["b", "a"]);
         assert!(ws.tabs.iter().all(|t| t.session_name != "Home"));
+    }
+
+    #[test]
+    fn close_tab_and_pane_by_id_follow_reordering() {
+        let mut ws = bare(&[("a", false), ("b", false), ("c", false)]);
+        let id_b = ws.tabs[1].id;
+        ws.reorder_tabs(0, 2);
+        assert_eq!(names(&ws), ["b", "c", "a"]);
+        assert!(ws.close_tab_by_id(id_b));
+        assert_eq!(names(&ws), ["c", "a"]);
+
+        let tab_c = ws.tabs[0].id;
+        ws.tabs[0].layout = LayoutNode::Leaf(10);
+        assert!(split_leaf(&mut ws.tabs[0].layout, 10, 20, SplitDir::Horizontal));
+        ws.tabs[0].focused_pane = 20;
+        assert!(ws.close_pane_by_id(tab_c, 10));
+        assert_eq!(collect_leaves(&ws.tabs[0].layout), vec![20]);
+        assert_eq!(ws.tabs[0].focused_pane, 20);
+        assert!(ws.close_pane_by_id(tab_c, 20));
+        assert_eq!(names(&ws), ["a"]);
     }
 
     #[test]

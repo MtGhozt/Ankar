@@ -1,0 +1,660 @@
+//! Confirmation gate and dialog for closing running panes/tabs, archiving, or quitting Ankar.
+
+use crate::i18n::{fill, t, Key, Language};
+use crate::layout::{collect_leaves, SessionStatus, Tab, Workspace};
+use crate::procs::{self, ProcEntry};
+use crate::shell;
+use crate::status::AGENT_STALE;
+use crate::terminal::{AgentState, Progress};
+use crate::ui_theme;
+use egui::{Align2, Context, Vec2};
+
+/// Stored by stable tab/pane id so reordering tabs while the dialog is open still targets the right one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseTarget {
+    Pane { tab_id: u64, pane_id: u64 },
+    Tab(u64),
+    Archive(u64),
+    Quit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunningWhat {
+    AgentWorking(String),
+    AgentOpen(String),
+    Process(String),
+    WslBusy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningPane {
+    pub tab_id: u64,
+    pub pane_id: u64,
+    pub tab_name: String,
+    pub what: RunningWhat,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingClose {
+    pub target: CloseTarget,
+    pub tab_name: String,
+    pub items: Vec<RunningPane>,
+    /// Cancel has initial focus so Enter and Esc both cancel.
+    pub focus_cancel: bool,
+    /// Dev screenshot preview (never auto-dropped when no real process is running).
+    pub demo: bool,
+}
+
+impl PendingClose {
+    pub fn quit(items: Vec<RunningPane>) -> Self {
+        Self {
+            target: CloseTarget::Quit,
+            tab_name: String::new(),
+            items,
+            focus_cancel: true,
+            demo: false,
+        }
+    }
+
+    pub fn sample() -> Self {
+        Self {
+            target: CloseTarget::Tab(1),
+            tab_name: "OpenCode".into(),
+            items: vec![RunningPane {
+                tab_id: 1,
+                pane_id: 1,
+                tab_name: "OpenCode".into(),
+                what: RunningWhat::AgentWorking("OpenCode".into()),
+            }],
+            focus_cancel: true,
+            demo: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseDialogChoice {
+    Open,
+    Cancel,
+    Confirm,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloseGate {
+    Ignore,
+    CloseNow(CloseTarget),
+    Ask(PendingClose),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct QuitCheckInput {
+    pub warn_quit_running: bool,
+    pub allow_close: bool,
+    pub is_screenshot: bool,
+    pub demo_hold: bool,
+    pub update_quit: bool,
+    pub has_running: bool,
+}
+
+pub fn should_confirm_quit(input: QuitCheckInput) -> bool {
+    input.warn_quit_running
+        && !input.allow_close
+        && !input.is_screenshot
+        && !input.demo_hold
+        && !input.update_quit
+        && input.has_running
+}
+
+fn open_flag_id() -> egui::Id {
+    egui::Id::unique("ankar_close_confirm_open")
+}
+
+pub fn set_open(ctx: &Context, open: bool) {
+    ctx.data_mut(|d| {
+        if open {
+            d.insert_temp(open_flag_id(), true);
+        } else {
+            d.remove::<bool>(open_flag_id());
+        }
+    });
+}
+
+pub fn is_open(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(open_flag_id()).unwrap_or(false))
+}
+
+#[derive(Clone, Debug)]
+pub struct PaneProbe {
+    pub exited: bool,
+    pub is_wsl: bool,
+    pub shell_pid: Option<u32>,
+    pub tab_status: SessionStatus,
+    pub tab_detected: Option<String>,
+    pub agent_state: Option<AgentState>,
+    pub agent_updated_recent: bool,
+    pub agent_progress: Option<Progress>,
+}
+
+fn display_agent_name(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "opencode" => "OpenCode".into(),
+        "copilot" => "Copilot".into(),
+        "junie" => "Junie".into(),
+        "claude" => "Claude".into(),
+        "codex" => "Codex".into(),
+        "gemini" => "Gemini".into(),
+        "grok" => "Grok".into(),
+        "antigravity" | "agy" => "Antigravity".into(),
+        "cursor-agent" | "cursor" => "cursor-agent".into(),
+        other => other.to_string(),
+    }
+}
+
+pub fn detect_running_pane(probe: &PaneProbe, procs: &[ProcEntry]) -> Option<RunningWhat> {
+    if probe.exited {
+        return None;
+    }
+    if probe.is_wsl {
+        let working = (probe.agent_state == Some(AgentState::Working) && probe.agent_updated_recent)
+            || probe.agent_state == Some(AgentState::Blocked)
+            || matches!(probe.agent_progress, Some(Progress::Busy | Progress::Paused))
+            || probe.tab_status == SessionStatus::Active;
+        if !working {
+            return None;
+        }
+        return match probe.tab_detected.as_deref().filter(|s| !s.is_empty()) {
+            Some(agent) => Some(RunningWhat::AgentWorking(display_agent_name(agent))),
+            None => Some(RunningWhat::WslBusy),
+        };
+    }
+    let pid = probe.shell_pid?;
+    if !procs::has_foreground_child(pid, procs) {
+        return None;
+    }
+    let agent = procs::agent_under(pid, procs)
+        .or_else(|| probe.tab_detected.as_deref().filter(|s| !s.is_empty()));
+    if let Some(raw) = agent {
+        let name = display_agent_name(raw);
+        let working = probe.tab_status == SessionStatus::Active
+            || (probe.agent_state == Some(AgentState::Working) && probe.agent_updated_recent)
+            || probe.agent_progress == Some(Progress::Busy);
+        return Some(if working {
+            RunningWhat::AgentWorking(name)
+        } else {
+            RunningWhat::AgentOpen(name)
+        });
+    }
+    procs::foreground_child_exe(pid, procs).map(RunningWhat::Process)
+}
+
+fn probe_session(tab: &Tab, pane_id: u64) -> Option<PaneProbe> {
+    let session = tab.sessions.get(&pane_id)?;
+    let agent = session.agent();
+    let is_wsl = tab.profile_id == "wsl"
+        || tab.profile_id.starts_with("wsl:")
+        || shell::is_wsl_program(session.program());
+    Some(PaneProbe {
+        exited: session.is_exited(),
+        is_wsl,
+        shell_pid: session.shell_pid(),
+        tab_status: tab.status,
+        tab_detected: tab.detected.clone(),
+        agent_state: agent.state,
+        agent_updated_recent: agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE),
+        agent_progress: agent.progress,
+    })
+}
+
+fn push_tab_panes(out: &mut Vec<RunningPane>, tab: &Tab, only_pane: Option<u64>, procs: &[ProcEntry]) {
+    let leaves = collect_leaves(&tab.layout);
+    for pane_id in leaves {
+        if only_pane.is_some_and(|p| p != pane_id) {
+            continue;
+        }
+        let Some(probe) = probe_session(tab, pane_id) else {
+            continue;
+        };
+        if let Some(what) = detect_running_pane(&probe, procs) {
+            out.push(RunningPane {
+                tab_id: tab.id,
+                pane_id,
+                tab_name: tab.shown_name().to_string(),
+                what,
+            });
+        }
+    }
+}
+
+pub fn running_for_target(
+    workspace: &Workspace,
+    target: &CloseTarget,
+    procs: &[ProcEntry],
+) -> Vec<RunningPane> {
+    let mut out = Vec::new();
+    match *target {
+        CloseTarget::Pane { tab_id, pane_id } => {
+            if let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) {
+                push_tab_panes(&mut out, tab, Some(pane_id), procs);
+            }
+        }
+        CloseTarget::Tab(tab_id) => {
+            if let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id && !t.pinned) {
+                push_tab_panes(&mut out, tab, None, procs);
+            }
+        }
+        CloseTarget::Archive(tab_id) => {
+            if let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) {
+                push_tab_panes(&mut out, tab, None, procs);
+            }
+        }
+        CloseTarget::Quit => {
+            for tab in &workspace.tabs {
+                push_tab_panes(&mut out, tab, None, procs);
+            }
+        }
+    }
+    out
+}
+
+pub fn evaluate_close_request(
+    workspace: &Workspace,
+    target: CloseTarget,
+    confirm_close_running: bool,
+    procs: &[ProcEntry],
+) -> CloseGate {
+    let tab_name = match target {
+        CloseTarget::Tab(tab_id) => {
+            let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) else {
+                return CloseGate::Ignore;
+            };
+            if tab.pinned {
+                return CloseGate::Ignore;
+            }
+            tab.shown_name().to_string()
+        }
+        CloseTarget::Pane { tab_id, .. } => {
+            let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) else {
+                return CloseGate::Ignore;
+            };
+            if tab.pinned && collect_leaves(&tab.layout).len() <= 1 {
+                return CloseGate::Ignore;
+            }
+            tab.shown_name().to_string()
+        }
+        CloseTarget::Archive(tab_id) => {
+            let Some(tab) = workspace.tabs.iter().find(|t| t.id == tab_id) else {
+                return CloseGate::Ignore;
+            };
+            tab.shown_name().to_string()
+        }
+        CloseTarget::Quit => String::new(),
+    };
+    if !confirm_close_running {
+        return CloseGate::CloseNow(target);
+    }
+    let items = running_for_target(workspace, &target, procs);
+    if items.is_empty() {
+        CloseGate::CloseNow(target)
+    } else {
+        CloseGate::Ask(PendingClose {
+            target,
+            tab_name,
+            items,
+            focus_cancel: true,
+            demo: false,
+        })
+    }
+}
+
+pub fn target_still_running(
+    workspace: &Workspace,
+    pending: &PendingClose,
+    procs: &[ProcEntry],
+) -> bool {
+    if pending.demo {
+        return true;
+    }
+    !running_for_target(workspace, &pending.target, procs).is_empty()
+}
+
+/// Fast O(1) check before taking a fresh `procs::snapshot()` on each frame while a dialog is open.
+pub fn target_exists_with_alive_pane(workspace: &Workspace, pending: &PendingClose) -> bool {
+    if pending.demo {
+        return true;
+    }
+    match pending.target {
+        CloseTarget::Pane { tab_id, pane_id } => workspace
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.sessions.get(&pane_id))
+            .is_some_and(|s| !s.is_exited()),
+        CloseTarget::Tab(tab_id) | CloseTarget::Archive(tab_id) => workspace
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .is_some_and(|t| t.sessions.values().any(|s| !s.is_exited())),
+        CloseTarget::Quit => workspace
+            .tabs
+            .iter()
+            .any(|t| t.sessions.values().any(|s| !s.is_exited())),
+    }
+}
+
+pub fn title_key(target: CloseTarget) -> Key {
+    match target {
+        CloseTarget::Tab(_) => Key::CloseTabTitle,
+        CloseTarget::Pane { .. } => Key::ClosePaneTitle,
+        CloseTarget::Archive(_) => Key::ArchiveTabTitle,
+        CloseTarget::Quit => Key::QuitAnkarTitle,
+    }
+}
+
+pub fn confirm_key(target: CloseTarget) -> Key {
+    match target {
+        CloseTarget::Tab(_) | CloseTarget::Pane { .. } => Key::Close,
+        CloseTarget::Archive(_) => Key::Archive,
+        CloseTarget::Quit => Key::Quit,
+    }
+}
+
+pub fn format_what(what: &RunningWhat, lang: Language) -> String {
+    match what {
+        RunningWhat::AgentWorking(name) => fill(lang, Key::AgentIsWorking, "{name}", name),
+        RunningWhat::AgentOpen(name) => fill(lang, Key::AgentIsStillOpen, "{name}", name),
+        RunningWhat::Process(name) => fill(lang, Key::ProcessIsRunning, "{name}", name),
+        RunningWhat::WslBusy => t(lang, Key::CommandIsRunning).to_string(),
+    }
+}
+
+pub fn format_body(pending: &PendingClose, lang: Language) -> String {
+    if pending.target == CloseTarget::Quit {
+        let mut seen = Vec::new();
+        let mut names = Vec::new();
+        for item in &pending.items {
+            if !seen.contains(&item.tab_id) {
+                seen.push(item.tab_id);
+                names.push(item.tab_name.clone());
+            }
+        }
+        let shown: String = if names.len() > 3 {
+            let rem = names.len() - 3;
+            format!("{} +{rem}", names[..3].join(", "))
+        } else {
+            names.join(", ")
+        };
+        return fill(lang, Key::QuitStillRunning, "{tabs}", &shown);
+    }
+    let Some(first) = pending.items.first() else {
+        return pending.tab_name.clone();
+    };
+    let mut detail = format_what(&first.what, lang);
+    if pending.items.len() > 1 {
+        let extra = (pending.items.len() - 1).to_string();
+        detail.push(' ');
+        detail.push('(');
+        detail.push_str(&fill(lang, Key::AndMoreCount, "{n}", &extra));
+        detail.push(')');
+    }
+    format!("{}\n{detail}", pending.tab_name)
+}
+
+pub fn show_dialog(ctx: &Context, lang: Language, pending: &mut PendingClose) -> CloseDialogChoice {
+    let mut choice = CloseDialogChoice::Open;
+    let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let toggle_focus = ctx.input_mut(|i| {
+        i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+            || i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab)
+            || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
+            || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
+    });
+    if toggle_focus {
+        pending.focus_cancel = !pending.focus_cancel;
+    }
+    let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+
+    let heading = t(lang, title_key(pending.target));
+    let body = format_body(pending, lang);
+    let cancel_label = t(lang, Key::Cancel);
+    let action_label = t(lang, confirm_key(pending.target));
+
+    egui::Window::new(heading)
+        .id(egui::Id::unique("ankar_close_confirm_dialog"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .order(egui::Order::Foreground)
+        .frame(ui_theme::confirm_dialog_frame())
+        .show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.label(ui_theme::text_title(heading));
+            ui.add_space(6.0);
+            ui.label(ui_theme::text_sub(body));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let cancel_btn = ui_theme::dialog_pill_btn(ui, cancel_label);
+                if pending.focus_cancel {
+                    ui_theme::paint_focus_ring(ui.painter(), cancel_btn.rect);
+                }
+                ui.add_space(6.0);
+                let confirm_btn = ui_theme::dialog_pill_btn(ui, action_label);
+                if !pending.focus_cancel {
+                    ui_theme::paint_focus_ring(ui.painter(), confirm_btn.rect);
+                }
+                if cancel_btn.clicked() {
+                    choice = CloseDialogChoice::Cancel;
+                } else if confirm_btn.clicked() {
+                    choice = CloseDialogChoice::Confirm;
+                }
+            });
+        });
+
+    if esc {
+        choice = CloseDialogChoice::Cancel;
+    } else if enter && choice == CloseDialogChoice::Open {
+        choice = if pending.focus_cancel {
+            CloseDialogChoice::Cancel
+        } else {
+            CloseDialogChoice::Confirm
+        };
+    }
+    choice
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(pid: u32, ppid: u32, exe: &str) -> ProcEntry {
+        ProcEntry {
+            pid,
+            ppid,
+            exe: exe.into(),
+        }
+    }
+
+    fn base_probe() -> PaneProbe {
+        PaneProbe {
+            exited: false,
+            is_wsl: false,
+            shell_pid: Some(10),
+            tab_status: SessionStatus::Idle,
+            tab_detected: None,
+            agent_state: None,
+            agent_updated_recent: false,
+            agent_progress: None,
+        }
+    }
+
+    #[test]
+    fn windows_pane_detection_covers_idle_exited_process_and_agent() {
+        let idle = [p(10, 1, "pwsh.exe"), p(11, 10, "OpenConsole.exe")];
+        assert_eq!(detect_running_pane(&base_probe(), &idle), None);
+
+        let cargo = [p(10, 1, "pwsh.exe"), p(12, 10, "cargo.exe")];
+        assert_eq!(
+            detect_running_pane(&base_probe(), &cargo),
+            Some(RunningWhat::Process("cargo.exe".into()))
+        );
+
+        let mut exited = base_probe();
+        exited.exited = true;
+        assert_eq!(detect_running_pane(&exited, &cargo), None);
+
+        let oc = [p(10, 1, "pwsh.exe"), p(12, 10, "opencode.exe")];
+        assert_eq!(
+            detect_running_pane(&base_probe(), &oc),
+            Some(RunningWhat::AgentOpen("OpenCode".into()))
+        );
+
+        let mut working = base_probe();
+        working.tab_status = SessionStatus::Active;
+        assert_eq!(
+            detect_running_pane(&working, &oc),
+            Some(RunningWhat::AgentWorking("OpenCode".into()))
+        );
+    }
+
+    #[test]
+    fn wsl_pane_ignores_windows_children_and_uses_ankar_state() {
+        let wsl_helpers = [p(10, 1, "wsl.exe"), p(11, 10, "wslrelay.exe")];
+        let mut probe = base_probe();
+        probe.is_wsl = true;
+        assert_eq!(detect_running_pane(&probe, &wsl_helpers), None);
+
+        probe.tab_status = SessionStatus::Active;
+        assert_eq!(
+            detect_running_pane(&probe, &wsl_helpers),
+            Some(RunningWhat::WslBusy)
+        );
+
+        probe.tab_status = SessionStatus::Idle;
+        probe.agent_state = Some(AgentState::Working);
+        probe.agent_updated_recent = true;
+        probe.tab_detected = Some("opencode".into());
+        assert_eq!(
+            detect_running_pane(&probe, &wsl_helpers),
+            Some(RunningWhat::AgentWorking("OpenCode".into()))
+        );
+    }
+
+    #[test]
+    fn evaluate_gate_handles_pin_archive_and_setting_off() {
+        let mut ws = crate::layout::tests::bare(&[("pin", true), ("tab", false)]);
+        let pin_id = ws.tabs[0].id;
+        let tab_id = ws.tabs[1].id;
+        assert_eq!(
+            evaluate_close_request(&ws, CloseTarget::Tab(pin_id), true, &[]),
+            CloseGate::Ignore
+        );
+        assert_eq!(
+            evaluate_close_request(&ws, CloseTarget::Tab(tab_id), false, &[]),
+            CloseGate::CloseNow(CloseTarget::Tab(tab_id))
+        );
+        assert_eq!(
+            evaluate_close_request(&ws, CloseTarget::Archive(pin_id), true, &[]),
+            CloseGate::CloseNow(CloseTarget::Archive(pin_id))
+        );
+        // Split check is scoped to target pane id (bare tabs have no sessions so idle closes directly).
+        ws.reorder_tabs(1, 0);
+        assert_eq!(
+            evaluate_close_request(&ws, CloseTarget::Tab(tab_id), true, &[]),
+            CloseGate::CloseNow(CloseTarget::Tab(tab_id))
+        );
+    }
+
+    #[test]
+    fn format_body_handles_single_multiple_and_quit_overflow() {
+        let single = PendingClose {
+            target: CloseTarget::Tab(1),
+            tab_name: "OpenCode".into(),
+            items: vec![RunningPane {
+                tab_id: 1,
+                pane_id: 1,
+                tab_name: "OpenCode".into(),
+                what: RunningWhat::AgentWorking("OpenCode".into()),
+            }],
+            focus_cancel: true,
+            demo: false,
+        };
+        assert_eq!(format_body(&single, Language::En), "OpenCode\nOpenCode is working");
+        assert_eq!(format_body(&single, Language::Es), "OpenCode\nOpenCode está trabajando");
+
+        let mut multi = single.clone();
+        multi.items.push(RunningPane {
+            tab_id: 1,
+            pane_id: 2,
+            tab_name: "OpenCode".into(),
+            what: RunningWhat::Process("cargo.exe".into()),
+        });
+        assert_eq!(
+            format_body(&multi, Language::En),
+            "OpenCode\nOpenCode is working (+1 more)"
+        );
+
+        let quit_items: Vec<RunningPane> = ["A", "B", "C", "D", "E"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| RunningPane {
+                tab_id: i as u64 + 1,
+                pane_id: 1,
+                tab_name: n.into(),
+                what: RunningWhat::Process("pwsh.exe".into()),
+            })
+            .collect();
+        let quit = PendingClose::quit(quit_items);
+        assert_eq!(format_body(&quit, Language::En), "Still running: A, B, C +2");
+    }
+
+    #[test]
+    fn dialog_cancel_has_initial_focus_and_tab_moves_to_confirm() {
+        let ctx = Context::default();
+        let mut pending = PendingClose::sample();
+
+        let key_event = |key: egui::Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let run = |events: Vec<egui::Event>, pending: &mut PendingClose| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut choice = CloseDialogChoice::Open;
+            let mut out = ctx.run_ui(input, |ui| {
+                choice = show_dialog(ui.ctx(), Language::En, pending);
+            });
+            out.textures_delta.clear();
+            choice
+        };
+
+        assert_eq!(run(vec![key_event(egui::Key::Enter)], &mut pending), CloseDialogChoice::Cancel);
+        assert_eq!(run(vec![key_event(egui::Key::Escape)], &mut pending), CloseDialogChoice::Cancel);
+        assert_eq!(run(vec![key_event(egui::Key::Tab)], &mut pending), CloseDialogChoice::Open);
+        assert!(!pending.focus_cancel);
+        assert_eq!(run(vec![key_event(egui::Key::Enter)], &mut pending), CloseDialogChoice::Confirm);
+    }
+
+    #[test]
+    fn quit_decision_matrix() {
+        let base = QuitCheckInput {
+            warn_quit_running: true,
+            allow_close: false,
+            is_screenshot: false,
+            demo_hold: false,
+            update_quit: false,
+            has_running: true,
+        };
+        assert!(should_confirm_quit(base));
+        assert!(!should_confirm_quit(QuitCheckInput { has_running: false, ..base }));
+        assert!(!should_confirm_quit(QuitCheckInput { warn_quit_running: false, ..base }));
+        assert!(!should_confirm_quit(QuitCheckInput { is_screenshot: true, ..base }));
+        assert!(!should_confirm_quit(QuitCheckInput { demo_hold: true, ..base }));
+        assert!(!should_confirm_quit(QuitCheckInput { update_quit: true, ..base }));
+        assert!(!should_confirm_quit(QuitCheckInput { allow_close: true, ..base }));
+    }
+}

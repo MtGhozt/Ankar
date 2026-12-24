@@ -470,29 +470,9 @@ pub(crate) fn run_session_menu(
             }
         }
         SessionMenuAction::Archive => {
-            if index >= workspace.tabs.len() {
-                return;
+            if let Some(tab_id) = workspace.tabs.get(index).map(|t| t.id) {
+                archive_tab_by_id(ctx, workspace, sidebar, tab_id);
             }
-            let tab = workspace.tabs.remove(index);
-            sidebar.archived.push(ArchivedSession {
-                name: tab.session_name,
-                profile_id: tab.profile_id,
-                cwd: tab.cwd,
-                command: tab.command,
-                program: tab.program,
-                args: tab.args,
-            });
-            if workspace.active_tab >= workspace.tabs.len() && !workspace.tabs.is_empty() {
-                workspace.active_tab = workspace.tabs.len() - 1;
-            } else if index < workspace.active_tab {
-                workspace.active_tab = workspace.active_tab.saturating_sub(1);
-            }
-            workspace.focus_home_if_no_tabs();
-            workspace.mark_dirty();
-            let _ = persist::save_workspace(workspace, &sidebar.archived, &sidebar.expanded_projects);
-            workspace.dirty = false;
-            workspace.skip_save_until_dirty = false;
-            ctx.request_repaint();
         }
         SessionMenuAction::Close => {
             if workspace.close_tab(index) {
@@ -500,6 +480,38 @@ pub(crate) fn run_session_menu(
             }
         }
     }
+}
+
+/// Archives the tab with `tab_id` and persists the workspace immediately.
+pub fn archive_tab_by_id(
+    ctx: &egui::Context,
+    workspace: &mut Workspace,
+    sidebar: &mut SidebarState,
+    tab_id: u64,
+) {
+    let Some(index) = workspace.tabs.iter().position(|t| t.id == tab_id) else {
+        return;
+    };
+    let tab = workspace.tabs.remove(index);
+    sidebar.archived.push(ArchivedSession {
+        name: tab.session_name,
+        profile_id: tab.profile_id,
+        cwd: tab.cwd,
+        command: tab.command,
+        program: tab.program,
+        args: tab.args,
+    });
+    if workspace.active_tab >= workspace.tabs.len() && !workspace.tabs.is_empty() {
+        workspace.active_tab = workspace.tabs.len() - 1;
+    } else if index < workspace.active_tab {
+        workspace.active_tab = workspace.active_tab.saturating_sub(1);
+    }
+    workspace.focus_home_if_no_tabs();
+    workspace.mark_dirty();
+    let _ = persist::save_workspace(workspace, &sidebar.archived, &sidebar.expanded_projects);
+    workspace.dirty = false;
+    workspace.skip_save_until_dirty = false;
+    ctx.request_repaint();
 }
 
 pub(super) fn session_context_menu(

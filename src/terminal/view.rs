@@ -34,11 +34,12 @@ pub struct TerminalView;
 
 impl TerminalView {
     pub(crate) fn has_modal(ctx: &egui::Context, session_id: u64) -> bool {
-        ctx.data(|d| {
-            d.get_temp::<PendingPaste>(paste_store(session_id)).is_some()
-                || d.get_temp::<PendingExternalUrl>(external_url_store(session_id))
-                    .is_some()
-        })
+        crate::close_confirm::is_open(ctx)
+            || ctx.data(|d| {
+                d.get_temp::<PendingPaste>(paste_store(session_id)).is_some()
+                    || d.get_temp::<PendingExternalUrl>(external_url_store(session_id))
+                        .is_some()
+            })
     }
 
     pub(crate) fn surrender_search_focus(ctx: &egui::Context) {
@@ -135,8 +136,10 @@ impl TerminalView {
             d.get_temp::<PendingExternalUrl>(external_url_store(session.id()))
                 .is_some()
         });
+        let close_confirm_open = crate::close_confirm::is_open(ui.ctx());
         // Opening the bar (or the field already owning keys) must not feed this frame to the PTY.
-        let block_keys = paste_open
+        let block_keys = close_confirm_open
+            || paste_open
             || external_url_open
             || hints_open
             || hints_block_keys
@@ -196,7 +199,7 @@ impl TerminalView {
             session,
             font_size,
             focused && response.has_focus() && !block_keys,
-            hints_open,
+            hints_open || close_confirm_open,
             content,
             hover.as_ref(),
             config,
@@ -942,26 +945,6 @@ fn finish_paste_confirm(
     }
 }
 
-fn dialog_pill_btn(ui: &mut Ui, label: &str) -> egui::Response {
-    let font = FontId::new(ui_theme::SIZE_UI, egui::FontFamily::Proportional);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ui_theme::TEXT);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(24.0, 10.0), Sense::click());
-    let fill = if resp.hovered() { ui_theme::SURFACE_2 } else { ui_theme::BG };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(ui_theme::RADIUS_PILL),
-        fill,
-        Stroke::new(ui_theme::STROKE, ui_theme::CHIP_BORDER),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().galley(
-        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
-        galley,
-        ui_theme::TEXT,
-    );
-    resp
-}
-
 fn show_paste_confirm(
     ctx: &egui::Context,
     session_id: u64,
@@ -979,14 +962,7 @@ fn show_paste_confirm(
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .order(egui::Order::Foreground)
-        .frame(
-            egui::Frame::NONE
-                .fill(ui_theme::BG)
-                .stroke(Stroke::new(1.0, ui_theme::BORDER))
-                .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
-                .shadow(ui_theme::popup_shadow())
-                .inner_margin(14.0),
-        )
+        .frame(ui_theme::confirm_dialog_frame())
         .show(ctx, |ui| {
             ui.set_width(340.0);
             ui.label(ui_theme::text_title(heading));
@@ -997,9 +973,9 @@ fn show_paste_confirm(
             ui.add_space(8.0);
             ui.checkbox(&mut pending.dont_ask, t(lang, Key::DontAskAgain));
             ui.horizontal(|ui| {
-                let paste_btn = dialog_pill_btn(ui, t(lang, Key::Paste));
+                let paste_btn = ui_theme::dialog_pill_btn(ui, t(lang, Key::Paste));
                 ui_theme::paint_focus_if_keyboard(ui.painter(), &paste_btn);
-                let cancel_btn = dialog_pill_btn(ui, t(lang, Key::Cancel));
+                let cancel_btn = ui_theme::dialog_pill_btn(ui, t(lang, Key::Cancel));
                 ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
                 // Enter confirms from anywhere; Tab/arrows move the ring to Cancel first.
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));

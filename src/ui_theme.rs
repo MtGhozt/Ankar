@@ -727,6 +727,37 @@ pub fn popup_chrome_frame() -> Frame {
         .inner_margin(POPUP_INNER_PAD)
 }
 
+/// Centered confirmation dialog frame: black, 1 px border, popup radius, no red.
+pub fn confirm_dialog_frame() -> Frame {
+    Frame::NONE
+        .fill(BG)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(RADIUS_POPUP))
+        .shadow(popup_shadow())
+        .inner_margin(14.0)
+}
+
+/// Pill button shared by paste-confirm and close-confirm dialogs.
+pub fn dialog_pill_btn(ui: &mut Ui, label: &str) -> Response {
+    let font = FontId::new(SIZE_UI, FontFamily::Proportional);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, TEXT);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + egui::vec2(24.0, 10.0), Sense::click());
+    let fill = if resp.hovered() { SURFACE_2 } else { BG };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_PILL),
+        fill,
+        Stroke::new(STROKE, CHIP_BORDER),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    resp
+}
+
 pub fn ankar_menu_style(style: &mut Style) {
     egui::menu::menu_style(style);
     style.spacing.item_spacing = egui::vec2(0.0, 0.0);

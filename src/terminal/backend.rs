@@ -968,6 +968,10 @@ impl TerminalSession {
         &self.launch_cwd
     }
 
+    pub fn program(&self) -> &str {
+        &self.program
+    }
+
     pub fn activity(&self) -> Option<String> {
         self.activity.lock().ok().and_then(|g| g.clone())
     }

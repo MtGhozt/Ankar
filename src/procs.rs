@@ -246,9 +246,19 @@ const HOSTS: &[&str] = &["conhost.exe", "openconsole.exe"];
 
 /// True while the shell runs a command (any child that is not a console host).
 pub fn has_foreground_child(shell_pid: u32, procs: &[ProcEntry]) -> bool {
-    procs.iter().any(|p| {
-        p.ppid == shell_pid && p.pid != shell_pid && !HOSTS.contains(&p.exe.to_ascii_lowercase().as_str())
-    })
+    foreground_child_exe(shell_pid, procs).is_some()
+}
+
+/// Exe name of the first foreground child directly under `shell_pid` (excluding console hosts).
+pub fn foreground_child_exe(shell_pid: u32, procs: &[ProcEntry]) -> Option<String> {
+    procs
+        .iter()
+        .find(|p| {
+            p.ppid == shell_pid
+                && p.pid != shell_pid
+                && !HOSTS.contains(&p.exe.to_ascii_lowercase().as_str())
+        })
+        .map(|p| p.exe.clone())
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -593,8 +603,10 @@ mod tests {
     fn a_shell_at_its_prompt_has_no_foreground_child() {
         let procs = [p(10, 1, "pwsh.exe"), p(11, 1, "conhost.exe"), p(12, 10, "OpenConsole.exe")];
         assert!(!has_foreground_child(10, &procs), "console hosts do not count");
-        let busy = [p(10, 1, "pwsh.exe"), p(13, 10, "cargo.exe")];
+        assert_eq!(foreground_child_exe(10, &procs), None);
+        let busy = [p(10, 1, "pwsh.exe"), p(12, 10, "OpenConsole.exe"), p(13, 10, "cargo.exe")];
         assert!(has_foreground_child(10, &busy));
+        assert_eq!(foreground_child_exe(10, &busy).as_deref(), Some("cargo.exe"));
         assert!(!has_foreground_child(13, &busy));
     }
 

@@ -2,6 +2,7 @@
 
 mod app;
 mod changes;
+mod close_confirm;
 mod config;
 mod files;
 mod launchers;

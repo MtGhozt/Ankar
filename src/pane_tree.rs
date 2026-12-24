@@ -197,7 +197,7 @@ pub(crate) fn render_layout(
         .map(|(id, _)| id)
         .unwrap_or(focused);
 
-    if !dropped_paths.is_empty() {
+    if !dropped_paths.is_empty() && !crate::close_confirm::is_open(ui.ctx()) {
         tab.focused_pane = target_pane;
         if let Some(session) = tab.sessions.get_mut(&target_pane) {
             TerminalView::paste_file_paths(

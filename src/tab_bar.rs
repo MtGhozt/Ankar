@@ -611,9 +611,7 @@ pub(crate) fn draw_tab_bar(
         clicks.tab = true;
     }
     if let Some(i) = close_idx {
-        if workspace.close_tab(i) {
-            ui.ctx().request_repaint();
-        }
+        clicks.close_tab = workspace.tabs.get(i).map(|t| t.id);
     }
     clicks
 }
@@ -639,6 +637,8 @@ pub(crate) struct BarClicks {
     pub(crate) tab: bool,
     /// Where the inbox icon sits, to hang its panel under it.
     pub(crate) inbox_rect: egui::Rect,
+    /// Tab id requested to close from X or middle-click.
+    pub(crate) close_tab: Option<u64>,
 }
 
 impl Default for BarClicks {
@@ -651,6 +651,7 @@ impl Default for BarClicks {
             inbox: false,
             tab: false,
             inbox_rect: egui::Rect::NOTHING,
+            close_tab: None,
         }
     }
 }
