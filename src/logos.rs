@@ -220,6 +220,9 @@ fn visual_for(
     if hay.contains("copilot") {
         return (Icon::Bot, ui_theme::TEXT, Some("copilot"));
     }
+    if hay.contains("junie") {
+        return (Icon::Bot, ui_theme::rgb(0x40, 0xE0, 0x50), Some("junie"));
+    }
     if has_command {
         return (Icon::Bot, ui_theme::TEXT_MUTED, None);
     }

@@ -285,7 +285,6 @@ impl AnkarApp {
                     shot_force_session_menu = true;
                 }
                 Some(ShotOpenMenu::Stats) => {
-                    workspace.showing_home = true;
                     shot_open_stats = true;
                 }
                 Some(ShotOpenMenu::Inbox) => {
@@ -335,11 +334,7 @@ impl AnkarApp {
         let win_fx_stamp = Some((config.window_opacity, config.window_backdrop));
         let mut stats = StatsPanel::new(ankar_stats.clone());
         if shot_open_stats {
-            // Match StatsPanel::toggle open path so Home keeps the side pane on frame 1.
-            stats.open = true;
-            stats.just_opened = true;
-            stats.focused = true;
-            stats.range = crate::stats::StatsRange::Today;
+            stats.load_sample_snapshot();
         }
         let mut inbox = Inbox::default();
         if shot_open_inbox {

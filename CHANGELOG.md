@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Stats:** Reads local tokens from Antigravity, Copilot CLI, Claude Code and Junie alongside OpenCode, shows "Tokens not available" honestly for agents without token data, and colours the AGENTS bars per agent.
 - **Tabs:** Closing or archiving a running pane/tab, or quitting Ankar with running sessions, now asks for confirmation (honours `confirm_close_running` and `warn_quit_running`).
 - **Viewer:** Splits only its focused terminal pane (stacked below when narrow) and stays independent of Changes, Stats, and Settings.
 - **Viewer:** Ctrl+K scrollback opens at the newest line and returns to the end when reopened.

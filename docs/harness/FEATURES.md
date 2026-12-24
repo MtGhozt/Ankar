@@ -135,9 +135,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   "Jump to next waiting agent", "Open scrollback in viewer"), archived, "Open log folder",
   "Debug: check colors". Chords are consumed before the PTY. Ctrl+Shift+U also jumps to the next
   agent that needs you.
-- Stats (Ctrl+Shift+I): read-only local usage in the right pane. Range Today/7/30/90/All,
-  KPIs, tokens by day, 7×24 heatmap, MODELS, BY AGENT (click filters the page), loading
-  placeholders, 1/2/4 columns by width. Ankar agent time counts launcher tabs only.
+- Stats (Ctrl+Shift+I): read-only local usage in the right pane (OpenCode, Antigravity, Copilot CLI, Claude Code, Junie, cursor-agent, Ankar). Range Today/7/30/90/All, KPIs, tokens by day, 7×24 heatmap, MODELS, coloured BY AGENT bars (click filters; unknown agents say "Tokens not available" and add a muted exclusion note), 1/2/4 columns by width.
 - Thin floating scroll bars on UI lists (not the terminal).
 
 ## Distribution

@@ -33,4 +33,4 @@ behaviour in `FEATURES.md`).
 - Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
 - Group keys are case-sensitive; collapsed groups saved in lowercase need re-collapsing.
 - Stats AGENTS subline shows "N agents" — no real concurrency metric yet.
-- Ankar / cursor-agent have no token metadata; filtering by them leaves token charts at zero.
+- Agents without local token metadata (cursor-agent, Ankar-only tabs) show "Tokens not available" when filtered and a muted exclusion note in totals and MODELS.

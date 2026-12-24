@@ -80,6 +80,16 @@ impl StatsPanel {
         }
     }
 
+    /// Loads synthetic sample data for dev screenshot captures without touching real agent files.
+    pub(crate) fn load_sample_snapshot(&mut self) {
+        self.open = true;
+        self.just_opened = true;
+        self.focused = true;
+        self.range = StatsRange::Days30;
+        self.filter_agent = None;
+        self.snapshot = Some(sample_snapshot());
+    }
+
     /// Close and free the snapshot and loader cache.
     pub fn close(&mut self) {
         self.open = false;
@@ -1051,6 +1061,132 @@ pub(super) fn today_str() -> String {
     jiff::ZonedDateTime::now()
         .strftime("%Y-%m-%d")
         .to_string()
+}
+
+fn sample_snapshot() -> StatsSnapshot {
+    use super::{AgentRow, DayBucket, ModelRow, Source, Tokens};
+    let tok = |input, output, reasoning, cache_read, cache_write| Tokens {
+        input,
+        output,
+        reasoning,
+        cache_read,
+        cache_write,
+    };
+    let days_list = ordered_range_days(14);
+    let mut days = Vec::new();
+    for (i, d) in days_list.iter().enumerate() {
+        let m = (i as u64 + 1) * 18_000;
+        days.push(DayBucket {
+            day: d.clone(),
+            input: m * 3,
+            output: m / 2,
+            tasks: (i as u64 % 5) + 2,
+            busy_secs: 900 + i as u64 * 120,
+        });
+    }
+    let mut activity = [[0u32; 24]; 7];
+    for (wd, row) in activity.iter_mut().enumerate() {
+        for h in 9..19 {
+            row[h] = (((wd + h) % 6) + 1) as u32;
+        }
+    }
+    let agents = vec![
+        AgentRow {
+            source: Source::Antigravity,
+            name: "Antigravity".into(),
+            busy_secs: 18_400,
+            waiting_secs: 1_200,
+            tasks: 142,
+            tokens: Some(tok(2_250_000, 235_000, 90_000, 44_000_000, 120_000)),
+            modes: String::new(),
+        },
+        AgentRow {
+            source: Source::Copilot,
+            name: "Copilot".into(),
+            busy_secs: 12_600,
+            waiting_secs: 900,
+            tasks: 96,
+            tokens: Some(tok(980_000, 145_000, 32_000, 6_200_000, 80_000)),
+            modes: String::new(),
+        },
+        AgentRow {
+            source: Source::Ankar,
+            name: "Junie".into(),
+            busy_secs: 5_400,
+            waiting_secs: 420,
+            tasks: 44,
+            tokens: Some(tok(420_000, 68_000, 0, 1_100_000, 24_000)),
+            modes: String::new(),
+        },
+        AgentRow {
+            source: Source::Claude,
+            name: "Claude".into(),
+            busy_secs: 3_600,
+            waiting_secs: 300,
+            tasks: 28,
+            tokens: Some(tok(310_000, 52_000, 0, 840_000, 40_000)),
+            modes: String::new(),
+        },
+        AgentRow {
+            source: Source::CursorAgent,
+            name: "cursor-agent".into(),
+            busy_secs: 2_400,
+            waiting_secs: 0,
+            tasks: 14,
+            tokens: None,
+            modes: String::new(),
+        },
+    ];
+    let models = vec![
+        ModelRow {
+            provider: "antigravity".into(),
+            model: "gemini-3.8-flash-n".into(),
+            steps: 112,
+            tokens: tok(1_900_000, 185_000, 72_000, 38_000_000, 95_000),
+            cost: 0.0,
+        },
+        ModelRow {
+            provider: "github-copilot".into(),
+            model: "gpt-5".into(),
+            steps: 96,
+            tokens: tok(980_000, 145_000, 32_000, 6_200_000, 80_000),
+            cost: 0.0,
+        },
+        ModelRow {
+            provider: "junie".into(),
+            model: "claude-sonnet-4-6".into(),
+            steps: 44,
+            tokens: tok(420_000, 68_000, 0, 1_100_000, 24_000),
+            cost: 0.0,
+        },
+        ModelRow {
+            provider: "anthropic".into(),
+            model: "claude-sonnet-4-6".into(),
+            steps: 28,
+            tokens: tok(310_000, 52_000, 0, 840_000, 40_000),
+            cost: 0.0,
+        },
+    ];
+    StatsSnapshot {
+        range: StatsRange::Days30,
+        tokens: tok(3_960_000, 500_000, 122_000, 52_140_000, 264_000),
+        sessions: 38,
+        steps: 310,
+        agent_hours: 11.8,
+        ankar_busy_secs: 9_000,
+        ankar_starts: 12,
+        activity,
+        models,
+        agents,
+        days,
+        delta_input_pct: Some(14.0),
+        delta_output_pct: Some(8.0),
+        delta_tasks_pct: Some(11.0),
+        delta_hours_pct: Some(-4.0),
+        computed_at: std::time::SystemTime::now(),
+        range_label: "30 days".into(),
+        ..StatsSnapshot::default()
+    }
 }
 
 #[cfg(test)]

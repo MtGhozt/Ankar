@@ -189,6 +189,17 @@ fn family_shares(models: &[ModelRow]) -> Vec<(Family, u64)> {
     out
 }
 
+/// Fixed bar colour per canonical agent id (keeps the rest of the UI monochrome).
+pub(super) fn agent_bar_color(name: &str) -> Color32 {
+    match super::canonical_tool(name).id {
+        "claude" => Color32::from_rgb(0xD9, 0x77, 0x57),
+        "antigravity" => Color32::from_rgb(0x30, 0x80, 0xF0),
+        "junie" => Color32::from_rgb(0x40, 0xE0, 0x50),
+        "copilot" => Color32::from_rgb(0xF0, 0xF0, 0xF0),
+        _ => ui_theme::TEXT,
+    }
+}
+
 /// Token total for bar scaling; rows without positive tokens get no bar.
 fn is_selected(filter: Option<&AgentFilter>, a: &AgentRow) -> bool {
     AgentFilter::allows(filter, a.source, &a.name) && filter.is_some()
@@ -458,7 +469,7 @@ pub(super) fn draw_agents(
         let bar_l = name_x + name_w + 10.0;
         if max_tasks > 0 && a.tasks > 0 {
             let frac = a.tasks as f32 / max_tasks as f32;
-            paint_dot_frac_bar(ui, bar_l, bar_r, y, frac, fade(ui_theme::TEXT));
+            paint_dot_frac_bar(ui, bar_l, bar_r, y, frac, fade(agent_bar_color(&a.name)));
         }
         let count = format_with_commas(a.tasks);
         ui.painter().text(
@@ -588,5 +599,17 @@ mod tests {
         assert!(is_selected(Some(&other_source), &row));
         assert!(!is_selected(Some(&other_tool), &row));
         assert!(!is_selected(None, &row));
+    }
+
+    #[test]
+    fn agent_bar_colors_match_spec_with_fallback() {
+        assert_eq!(agent_bar_color("Claude"), Color32::from_rgb(0xD9, 0x77, 0x57));
+        assert_eq!(agent_bar_color("Antigravity"), Color32::from_rgb(0x30, 0x80, 0xF0));
+        assert_eq!(agent_bar_color("agy"), Color32::from_rgb(0x30, 0x80, 0xF0));
+        assert_eq!(agent_bar_color("Junie"), Color32::from_rgb(0x40, 0xE0, 0x50));
+        assert_eq!(agent_bar_color("Copilot"), Color32::from_rgb(0xF0, 0xF0, 0xF0));
+        assert_eq!(agent_bar_color("OpenCode"), ui_theme::TEXT);
+        assert_eq!(agent_bar_color("cursor-agent"), ui_theme::TEXT);
+        assert_eq!(agent_bar_color("unknown"), ui_theme::TEXT);
     }
 }

@@ -589,4 +589,40 @@ mod tests {
         assert_ne!(s1, s3);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[ignore]
+    #[test]
+    fn real_data_antigravity_and_copilot_totals() {
+        let tz = jiff::tz::TimeZone::system();
+        let t0 = Instant::now();
+        let mut agy = [StatsSnapshot::default()];
+        antigravity::load_into(&mut agy, &tz, 0, 0, i64::MAX, None);
+        let agy_ms = t0.elapsed().as_millis();
+        println!(
+            "antigravity: calls={} input={} output={} reasoning={} out+reas={} cache_read={} cache_write={} elapsed_ms={}",
+            agy[0].steps,
+            agy[0].tokens.input,
+            agy[0].tokens.output,
+            agy[0].tokens.reasoning,
+            agy[0].tokens.output.saturating_add(agy[0].tokens.reasoning),
+            agy[0].tokens.cache_read,
+            agy[0].tokens.cache_write,
+            agy_ms,
+        );
+
+        let t1 = Instant::now();
+        let mut cop = [StatsSnapshot::default()];
+        copilot::load_into(&mut cop, &tz, 0, 0, i64::MAX, None);
+        let cop_ms = t1.elapsed().as_millis();
+        println!(
+            "copilot: calls={} input={} output={} reasoning={} cache_read={} cache_write={} elapsed_ms={}",
+            cop[0].steps,
+            cop[0].tokens.input,
+            cop[0].tokens.output,
+            cop[0].tokens.reasoning,
+            cop[0].tokens.cache_read,
+            cop[0].tokens.cache_write,
+            cop_ms,
+        );
+    }
 }
