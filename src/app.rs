@@ -138,6 +138,7 @@ pub enum ShotOpenMenu {
     TermSearch,
     Viewer,
     CloseConfirm,
+    Update,
 }
 
 impl ShotOpenMenu {
@@ -152,6 +153,7 @@ impl ShotOpenMenu {
             "term-search" => Some(Self::TermSearch),
             "viewer" => Some(Self::Viewer),
             "close-confirm" => Some(Self::CloseConfirm),
+            "update" => Some(Self::Update),
             _ => None,
         }
     }
@@ -295,7 +297,7 @@ impl AnkarApp {
                     workspace.showing_home = false;
                     shot_open_viewer = true;
                 }
-                Some(ShotOpenMenu::CloseConfirm) => {
+                Some(ShotOpenMenu::CloseConfirm) | Some(ShotOpenMenu::Update) => {
                     workspace.showing_home = false;
                 }
                 None | Some(ShotOpenMenu::TermSearch) => {}
@@ -381,6 +383,11 @@ impl AnkarApp {
             files.host = Some(host);
             files.just_opened = false;
         }
+        let mut updates = crate::update::UpdateState::load();
+        if shot.as_ref().is_some_and(|job| job.open_menu == Some(ShotOpenMenu::Update)) {
+            updates.load_sample_offer();
+            crate::update::set_open(&cc.egui_ctx, true);
+        }
         let pending_close = shot
             .as_ref()
             .filter(|job| job.open_menu == Some(ShotOpenMenu::CloseConfirm))
@@ -436,7 +443,7 @@ impl AnkarApp {
             deferred_spawns,
             restore_rx: None,
             saw_first_frame: false,
-            updates: crate::update::UpdateState::load(),
+            updates,
             shot,
             demo_hold,
             shot_frames: 0,

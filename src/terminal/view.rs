@@ -35,6 +35,7 @@ pub struct TerminalView;
 impl TerminalView {
     pub(crate) fn has_modal(ctx: &egui::Context, session_id: u64) -> bool {
         crate::close_confirm::is_open(ctx)
+            || crate::update::is_open(ctx)
             || ctx.data(|d| {
                 d.get_temp::<PendingPaste>(paste_store(session_id)).is_some()
                     || d.get_temp::<PendingExternalUrl>(external_url_store(session_id))
@@ -136,7 +137,8 @@ impl TerminalView {
             d.get_temp::<PendingExternalUrl>(external_url_store(session.id()))
                 .is_some()
         });
-        let close_confirm_open = crate::close_confirm::is_open(ui.ctx());
+        let close_confirm_open =
+            crate::close_confirm::is_open(ui.ctx()) || crate::update::is_open(ui.ctx());
         // Opening the bar (or the field already owning keys) must not feed this frame to the PTY.
         let block_keys = close_confirm_open
             || paste_open

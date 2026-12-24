@@ -177,6 +177,7 @@ pub enum Key {
     UpdateAvailable,
     UpdatePill,
     ReleaseNotes,
+    #[allow(dead_code)]
     UpdateRestart,
     Later,
     UpdateCloseTerminals,
@@ -401,6 +402,10 @@ pub enum Key {
     StatsAgentBusyWaiting,
     StatsModelsMore,
     StatsShowLess,
+    UpdateNoReleaseNotes,
+    UpdateScreenTitle,
+    UpdateVersionsLine,
+    UpdateInstallRestart,
 }
 
 #[cfg(test)]
@@ -764,6 +769,10 @@ const ALL: &[Key] = &[
     Key::StatsAgentBusyWaiting,
     Key::StatsModelsMore,
     Key::StatsShowLess,
+    Key::UpdateNoReleaseNotes,
+    Key::UpdateScreenTitle,
+    Key::UpdateVersionsLine,
+    Key::UpdateInstallRestart,
 ];
 
 impl Key {
@@ -1249,6 +1258,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         ),
         Key::StatsModelsMore => ("{n} more", "{n} más"),
         Key::StatsShowLess => ("Show less", "Mostrar menos"),
+        Key::UpdateNoReleaseNotes => ("No release notes.", "Sin notas de la versión."),
+        Key::UpdateScreenTitle => ("Update available", "Actualización disponible"),
+        Key::UpdateVersionsLine => ("Current {current} · New {new}", "Actual {current} · Nueva {new}"),
+        Key::UpdateInstallRestart => ("Install & restart", "Instalar y reiniciar"),
     }
 }
 

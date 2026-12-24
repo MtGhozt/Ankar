@@ -9,7 +9,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Font 12 px default (old 13 migrated once); cell height is the OS/2 typo box, pixel-snapped,
   glyphs on the row top. Startup logs the metrics.
 - TERM=xterm-256color, COLORTERM=truecolor, COLORFGBG=15;0, TERM_PROGRAM=Ankar + version.
-- Replies: OSC 4/10/11/12, DA1/DA2, XTVERSION, text-area size (all logged at debug). Cursor from
+- Replies: OSC 4/10/11/12, OSC 7501 `?` capability probe, DA1/DA2, XTVERSION, text-area size (all logged at debug). Cursor from
   DECSCUSR, OSC 12/112, DECTCEM. Box/block/braille drawn as snapped geometry; bold never dims.
 - Windows `win32-input-mode` (DECSET 9001) encodes key presses and releases, including Escape,
   Tab, and Ctrl Unicode values; composed text and paste are forwarded once without duplicates.
@@ -50,7 +50,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   (Enter runs the line in a new tab in the active cwd), PINNED (pinned sessions, then projects),
   RECENT, a Waiting dot on cards, launcher grid. Closing the last tab shows Home.
 - Splits (Ctrl+Shift+D / E), Alt+arrows focus, Ctrl+Shift+W close, pane zoom (Ctrl+Shift+Z).
-- Closing or archiving a running pane/tab, or quitting Ankar with running sessions, asks first (`confirm_close_running`, `warn_quit_running`); Cancel has initial focus.
+- Closing or archiving a running pane/tab, or quitting Ankar with running sessions, asks first (`confirm_close_running`, `warn_quit_running`); working/needs-you/unknown agents use distinct text, reported-idle agents close directly, and Cancel has initial focus.
 - Tab bar: double-click renames in place (pill widens to at least 172 px, frameless field;
   saved, wins over OSC titles); drag reorders within the pinned
   or unpinned group; keyboard focus rings.
@@ -60,8 +60,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Plain shells take the name and icon of the agent running inside (process snapshot).
 - Status: Idle → Working (OSC 7501, OSC 9;4 in agent tabs, or output after Enter) → Waiting
   (work stops, a bell, or `waiting_timeout_secs`) → Finished. A per-tab needs-you flag keeps
-  blocked/paused agents distinct without changing `Waiting`. Junie reports via
-  `JUNIE_PROGRAM_STATUS=on`; agent turns of 1 s+ post localized NeedsYou or Done inbox items and
+  blocked/paused agents distinct without changing `Waiting`. Junie and Antigravity report via
+  `JUNIE_PROGRAM_STATUS=on` and `AGY_CLI_OSC7501=on` (without overriding user values, passed into WSL); agent turns of 1 s+ post localized NeedsYou or Done inbox items and
   toasts follow notification settings; an unfocused toast flashes the taskbar until focus returns.
   Unseen Waiting tabs stay bright until viewed; the inbox and sidebar show the last turn duration.
 - Exited pane: dimmed, "Process exited (code N) - Enter to restart".

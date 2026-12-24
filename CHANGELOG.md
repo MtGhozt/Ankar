@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Stats:** Day chart and model rows show agent colours and origin logos (stacked/segmented), model "N more" expands in place, leftover English strings are localized, and agents with zero calls in range are not falsely listed as excluded.
+- **Close:** Warns when an agent is working or waiting for you (and softer text when unknown), closes directly when an agent reports idle, and answers the `OSC 7501;?` probe with `AGY_CLI_OSC7501=on`.
+- **Update:** Clicking the update pill opens a centered release-notes screen with plain markdown rendering (cutting `## Instalar`), progress bar, and Install & restart.
 - **Stats:** Reads local tokens from Antigravity, Copilot CLI, Claude Code and Junie alongside OpenCode, shows "Tokens not available" honestly for agents without token data, and colours the AGENTS bars per agent.
 - **Tabs:** Closing or archiving a running pane/tab, or quitting Ankar with running sessions, now asks for confirmation (honours `confirm_close_running` and `warn_quit_running`).
 - **Viewer:** Splits only its focused terminal pane (stacked below when narrow) and stays independent of Changes, Stats, and Settings.

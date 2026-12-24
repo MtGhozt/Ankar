@@ -15,6 +15,7 @@ pub(crate) const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
 const TIMEOUT_MS: i32 = 10_000;
 const DOWNLOAD_TIMEOUT_MS: i32 = 30_000;
 const MAX_BODY: usize = 512 * 1024;
+const MAX_NOTES_BYTES: usize = 16 * 1024;
 const MAX_INSTALLER: u64 = 100 * 1024 * 1024;
 const MAX_SUMS: u64 = 1024 * 1024;
 const MAX_REDIRECTS: u32 = 5;
@@ -23,6 +24,7 @@ const MAX_REDIRECTS: u32 = 5;
 pub struct Offer {
     pub version: String,
     pub notes_url: String,
+    pub notes: String,
     pub setup_url: Option<String>,
     pub sums_url: Option<String>,
 }
@@ -33,6 +35,7 @@ pub(crate) struct ParsedRelease {
     pub draft: bool,
     pub prerelease: bool,
     pub notes_url: String,
+    pub notes: String,
     pub setup_url: Option<String>,
     pub sums_url: Option<String>,
 }
@@ -91,6 +94,25 @@ pub struct UpdateState {
     dl_rx: Option<Receiver<DlMsg>>,
     dl_error: Option<DlFail>,
     quit: bool,
+    demo: bool,
+}
+
+fn open_flag_id() -> egui::Id {
+    egui::Id::unique("ankar_update_screen_open")
+}
+
+pub fn set_open(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| {
+        if open {
+            d.insert_temp(open_flag_id(), true);
+        } else {
+            d.remove::<bool>(open_flag_id());
+        }
+    });
+}
+
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(open_flag_id()).unwrap_or(false))
 }
 
 impl UpdateState {
@@ -108,7 +130,16 @@ impl UpdateState {
             dl_rx: None,
             dl_error: None,
             quit: false,
+            demo: false,
         }
+    }
+
+    /// Loads synthetic release notes for dev screenshot captures (`--open-menu update`).
+    pub(crate) fn load_sample_offer(&mut self) {
+        self.demo = true;
+        self.popover = true;
+        self.block_outside = true;
+        self.phase = Phase::Available(sample_offer());
     }
 
     /// Startup check, at most once per process and once per 24 h. Never blocks.
@@ -247,12 +278,14 @@ impl UpdateState {
 
     pub fn draw_popover(&mut self, ui: &mut Ui, lang: Language, running: u32) {
         if !self.popover || self.visible_version().is_none() {
+            set_open(ui.ctx(), false);
             return;
         }
+        set_open(ui.ctx(), true);
         let anchor = self.anchor;
         let mut close = false;
         let mut later = false;
-        let mut notes = false;
+        let mut notes_click = false;
         let mut restart = false;
         let mut confirmed = false;
         let mut cancelled = false;
@@ -261,114 +294,176 @@ impl UpdateState {
         let dl_error = self.dl_error.clone();
         let busy = self.dl_rx.is_some();
         let version = self.visible_version().unwrap_or("").to_string();
-        let popover_id = ui.scope_id().with("ankar_update_popover");
-        let area = egui::Area::new(popover_id)
+        let notes_body = match &self.phase {
+            Phase::Available(offer) => offer.notes.clone(),
+            _ => String::new(),
+        };
+        let screen = ui.ctx().content_rect();
+        let modal_w = 420.0_f32.min((screen.width() - 48.0).max(260.0));
+        let scroll_h = (screen.height() - 220.0).clamp(120.0, 290.0);
+        let win_id = ui.scope_id().with("ankar_update_screen");
+        let win = egui::Window::new(t(lang, Key::UpdateScreenTitle))
+            .id(win_id)
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .order(egui::Order::Foreground)
-            .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(egui::pos2(anchor.right(), anchor.bottom() + 4.0))
+            .frame(crate::ui_theme::confirm_dialog_frame())
             .show(ui.ctx(), |ui| {
-                crate::ui_theme::popup_chrome_frame()
+                ui.set_width(modal_w);
+                ui.label(
+                    egui::RichText::new(t(lang, Key::UpdateScreenTitle))
+                        .font(egui::FontId::new(
+                            crate::ui_theme::SIZE_UI + 2.0,
+                            egui::FontFamily::Name(crate::ui_theme::FONT_MEDIUM.into()),
+                        ))
+                        .color(crate::ui_theme::TEXT),
+                );
+                ui.add_space(2.0);
+                ui.label(crate::ui_theme::text_sub(i18n::fill_many(
+                    lang,
+                    Key::UpdateVersionsLine,
+                    &[("{current}", CURRENT), ("{new}", &version)],
+                )));
+                ui.add_space(10.0);
+                let (div, _) = ui.allocate_exact_size(Vec2::new(modal_w, 1.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(div, CornerRadius::ZERO, crate::ui_theme::BORDER);
+                ui.add_space(8.0);
+
+                egui::ScrollArea::vertical()
+                    .id_salt("ankar_update_notes")
+                    .max_height(scroll_h)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        crate::ui_theme::apply_popup_open_anim(ui, popover_id);
-                        ui.set_min_width(220.0);
-                        ui.set_max_width(260.0);
-                        ui.label(crate::ui_theme::text_title(i18n::fill(
-                            lang,
-                            Key::UpdateAvailable,
-                            "{version}",
-                            &version,
-                        )));
-                        ui.add_space(8.0);
-                        let link = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new(t(lang, Key::ReleaseNotes))
-                                    .color(crate::ui_theme::TEXT),
-                            )
-                            .frame(false),
-                        );
-                        hand(ui, &link);
-                        crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &link);
-                        notes = link.clicked();
-                        if let Some(n) = confirm_n {
+                        ui.set_width(ui.available_width());
+                        draw_notes_body(ui, &notes_body, lang);
+                    });
+
+                ui.add_space(10.0);
+                let (div2, _) = ui.allocate_exact_size(Vec2::new(modal_w, 1.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(div2, CornerRadius::ZERO, crate::ui_theme::BORDER);
+                ui.add_space(10.0);
+
+                if let Some(n) = confirm_n {
+                    ui.label(crate::ui_theme::text_sub(i18n::fill(
+                        lang,
+                        Key::UpdateCloseTerminals,
+                        "{n}",
+                        &n.to_string(),
+                    )));
+                    ui.add_space(8.0);
+                } else if busy || progress.is_some() {
+                    let verifying = progress.as_ref().is_some_and(|p| p.verifying);
+                    ui.label(crate::ui_theme::text_sub(t(
+                        lang,
+                        if verifying {
+                            Key::UpdateVerifying
+                        } else {
+                            Key::UpdateDownloading
+                        },
+                    )));
+                    if let Some(p) = progress.as_ref().filter(|p| !p.verifying) {
+                        if let Some(total) = p.total.filter(|t| *t > 0) {
+                            let frac = (p.got as f32 / total as f32).clamp(0.0, 1.0);
                             ui.add_space(4.0);
-                            ui.label(i18n::fill(
-                                lang,
-                                Key::UpdateCloseTerminals,
-                                "{n}",
-                                &n.to_string(),
-                            ));
-                            ui.add_space(4.0);
-                            let go = ui.button(t(lang, Key::UpdateRestart));
+                            ui.add(
+                                egui::ProgressBar::new(frac)
+                                    .fill(crate::ui_theme::TEXT)
+                                    .show_percentage(),
+                            );
+                        }
+                    }
+                    ui.add_space(8.0);
+                } else if let Some(err) = &dl_error {
+                    ui.label(crate::ui_theme::text_sub(dl_fail_line(lang, err)));
+                    ui.add_space(8.0);
+                }
+
+                ui.horizontal(|ui| {
+                    let link_label = t(lang, Key::ReleaseNotes);
+                    let link_font = egui::FontId::proportional(crate::ui_theme::SIZE_UI_SMALL);
+                    let link_size = ui
+                        .painter()
+                        .layout_no_wrap(link_label.to_string(), link_font.clone(), crate::ui_theme::TEXT)
+                        .size();
+                    let (link_rect, link_resp) =
+                        ui.allocate_exact_size(link_size, Sense::click());
+                    let link_color = if link_resp.hovered() {
+                        crate::ui_theme::TEXT
+                    } else {
+                        crate::ui_theme::TEXT_MUTED
+                    };
+                    ui.painter().text(
+                        link_rect.left_center(),
+                        egui::Align2::LEFT_CENTER,
+                        link_label,
+                        link_font,
+                        link_color,
+                    );
+                    hand(ui, &link_resp);
+                    crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &link_resp);
+                    notes_click = link_resp.clicked();
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if confirm_n.is_some() {
+                            let go = crate::ui_theme::dialog_pill_btn(
+                                ui,
+                                t(lang, Key::UpdateInstallRestart),
+                            );
                             hand(ui, &go);
                             crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &go);
                             confirmed = go.clicked()
                                 || (crate::ui_theme::keyboard_focused(&go)
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                            let cancel = ui.button(t(lang, Key::Cancel));
+                            ui.add_space(6.0);
+                            let cancel =
+                                crate::ui_theme::dialog_pill_btn(ui, t(lang, Key::Cancel));
                             hand(ui, &cancel);
                             crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel);
                             cancelled = cancel.clicked()
                                 || (crate::ui_theme::keyboard_focused(&cancel)
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                        } else if busy || progress.is_some() {
-                            ui.add_space(4.0);
-                            let verifying = progress.as_ref().is_some_and(|p| p.verifying);
-                            ui.label(crate::ui_theme::text_sub(t(
-                                lang,
-                                if verifying { Key::UpdateVerifying } else { Key::UpdateDownloading },
-                            )));
-                            if let Some(p) = progress.as_ref().filter(|p| !p.verifying) {
-                                if let Some(total) = p.total.filter(|t| *t > 0) {
-                                    let frac = (p.got as f32 / total as f32).clamp(0.0, 1.0);
-                                    ui.add(
-                                        egui::ProgressBar::new(frac)
-                                            .fill(crate::ui_theme::TEXT)
-                                            .show_percentage(),
-                                    );
-                                }
-                            }
-                        } else {
-                            if let Some(err) = &dl_error {
-                                ui.add_space(4.0);
-                                ui.label(crate::ui_theme::text_sub(dl_fail_line(lang, err)));
-                            }
-                            let go = ui.button(t(lang, Key::UpdateRestart));
+                        } else if !(busy || progress.is_some()) {
+                            let go = crate::ui_theme::dialog_pill_btn(
+                                ui,
+                                t(lang, Key::UpdateInstallRestart),
+                            );
                             hand(ui, &go);
                             crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &go);
                             restart = go.clicked()
                                 || (crate::ui_theme::keyboard_focused(&go)
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                            let wait = ui.button(t(lang, Key::Later));
+                            ui.add_space(6.0);
+                            let wait = crate::ui_theme::dialog_pill_btn(ui, t(lang, Key::Later));
                             hand(ui, &wait);
                             crate::ui_theme::paint_focus_if_keyboard(ui.painter(), &wait);
                             later = wait.clicked()
                                 || (crate::ui_theme::keyboard_focused(&wait)
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                         }
-                    })
-                    .response
-                    .rect
-            })
-            .response
-            .rect;
-
-        if self.block_outside {
-            ui.memory_mut(|m| m.request_focus(popover_id));
-        }
+                    });
+                });
+            });
+        let area = win.map(|w| w.response.rect).unwrap_or(egui::Rect::NOTHING);
 
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             close = true;
         }
         let outside = ui.ctx().input(|i| {
             i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| !area.contains(p) && !anchor.contains(p))
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !area.contains(p) && !anchor.contains(p))
         });
         if self.block_outside {
             self.block_outside = false;
         } else if outside {
             close = true;
         }
-        if notes {
+        if notes_click {
             self.open_notes();
         }
         if confirmed {
@@ -381,17 +476,21 @@ impl UpdateState {
         }
         if later {
             self.later();
+            set_open(ui.ctx(), false);
         } else if close {
             self.popover = false;
+            set_open(ui.ctx(), false);
         }
     }
 
     fn visible_version(&self) -> Option<&str> {
-        if crate::config::is_portable() {
+        if !self.demo && crate::config::is_portable() {
             return None;
         }
         match &self.phase {
-            Phase::Available(offer) if self.disk.dismissed.as_deref() != Some(offer.version.as_str()) => {
+            Phase::Available(offer)
+                if self.demo || self.disk.dismissed.as_deref() != Some(offer.version.as_str()) =>
+            {
                 Some(offer.version.as_str())
             }
             _ => None,
@@ -576,6 +675,7 @@ fn fake_offer(version: &str) -> Offer {
     Offer {
         version: version.to_string(),
         notes_url: format!("https://github.com/MtGhozt/Ankar/releases/tag/v{version}"),
+        notes: String::new(),
         setup_url: Some(format!(
             "https://github.com/MtGhozt/Ankar/releases/download/v{version}/Ankar-Setup-{version}.exe"
         )),
@@ -642,6 +742,226 @@ fn cmp_parts(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
+pub(crate) fn sanitize_release_notes(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len().min(MAX_NOTES_BYTES));
+    let mut prev_cr = false;
+    for ch in raw.chars() {
+        let ch = match ch {
+            '\r' => {
+                prev_cr = true;
+                '\n'
+            }
+            '\n' if prev_cr => {
+                prev_cr = false;
+                continue;
+            }
+            other => {
+                prev_cr = false;
+                other
+            }
+        };
+        if ch.is_control() && ch != '\n' && ch != '\t' {
+            continue;
+        }
+        if cleaned.len() + ch.len_utf8() > MAX_NOTES_BYTES {
+            break;
+        }
+        cleaned.push(ch);
+    }
+    let mut lines = Vec::new();
+    for line in cleaned.split('\n') {
+        if line.trim() == "## Instalar" {
+            break;
+        }
+        lines.push(line);
+    }
+    lines.join("\n").trim_end().to_string()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NoteSpan {
+    text: String,
+    bold: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum NoteLine {
+    Blank,
+    Heading(Vec<NoteSpan>),
+    Bullet(Vec<NoteSpan>),
+    Paragraph(Vec<NoteSpan>),
+}
+
+fn push_span(out: &mut Vec<NoteSpan>, text: &str, bold: bool) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = out.last_mut().filter(|s| s.bold == bold) {
+        last.text.push_str(text);
+    } else {
+        out.push(NoteSpan {
+            text: text.to_string(),
+            bold,
+        });
+    }
+}
+
+fn parse_inline_spans(input: &str) -> Vec<NoteSpan> {
+    let mut out = Vec::new();
+    let mut bold = false;
+    let mut i = 0;
+    let bytes = input.as_bytes();
+    while i < bytes.len() {
+        let rest = &input[i..];
+        if rest.starts_with("**") {
+            bold = !bold;
+            i += 2;
+            continue;
+        }
+        if rest.starts_with('`') {
+            i += 1;
+            continue;
+        }
+        if rest.starts_with('[') {
+            if let Some(mid) = rest.find("](") {
+                let after_mid = &rest[mid + 2..];
+                if let Some(end) = after_mid.find(')') {
+                    let link_text = &rest[1..mid];
+                    for sp in parse_inline_spans(link_text) {
+                        push_span(&mut out, &sp.text, bold || sp.bold);
+                    }
+                    i += mid + 2 + end + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = rest.chars().next().unwrap();
+        let mut buf = [0u8; 4];
+        push_span(&mut out, ch.encode_utf8(&mut buf), bold);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn parse_notes_lines(notes: &str) -> Vec<NoteLine> {
+    let mut out = Vec::new();
+    let mut prev_blank = true;
+    for raw in notes.split('\n') {
+        let line = raw.trim();
+        if line.is_empty() {
+            if !prev_blank {
+                out.push(NoteLine::Blank);
+                prev_blank = true;
+            }
+            continue;
+        }
+        prev_blank = false;
+        let heading = line
+            .strip_prefix("### ")
+            .or_else(|| line.strip_prefix("## "))
+            .or_else(|| line.strip_prefix("# "));
+        if let Some(h) = heading {
+            out.push(NoteLine::Heading(parse_inline_spans(h.trim())));
+        } else if let Some(b) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            out.push(NoteLine::Bullet(parse_inline_spans(b.trim())));
+        } else {
+            out.push(NoteLine::Paragraph(parse_inline_spans(line)));
+        }
+    }
+    while matches!(out.last(), Some(NoteLine::Blank)) {
+        out.pop();
+    }
+    out
+}
+
+fn spans_job(spans: &[NoteSpan], force_bold: bool, size: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    for sp in spans {
+        let is_bold = force_bold || sp.bold;
+        let family = if is_bold {
+            egui::FontFamily::Name(crate::ui_theme::FONT_MEDIUM.into())
+        } else {
+            egui::FontFamily::Proportional
+        };
+        job.append(
+            &sp.text,
+            0.0,
+            egui::text::TextFormat {
+                font_id: egui::FontId::new(size, family),
+                color: crate::ui_theme::TEXT,
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
+
+fn draw_notes_body(ui: &mut Ui, notes: &str, lang: Language) {
+    if notes.trim().is_empty() {
+        ui.label(crate::ui_theme::text_sub(t(lang, Key::UpdateNoReleaseNotes)));
+        return;
+    }
+    for (idx, line) in parse_notes_lines(notes).into_iter().enumerate() {
+        match line {
+            NoteLine::Blank => ui.add_space(6.0),
+            NoteLine::Heading(spans) => {
+                if idx > 0 {
+                    ui.add_space(8.0);
+                }
+                ui.add(
+                    egui::Label::new(spans_job(&spans, true, crate::ui_theme::SIZE_UI)).wrap(),
+                );
+                ui.add_space(3.0);
+            }
+            NoteLine::Bullet(spans) => {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(12.0, crate::ui_theme::SIZE_UI + 2.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new("•")
+                                    .size(crate::ui_theme::SIZE_UI)
+                                    .color(crate::ui_theme::TEXT_MUTED),
+                            );
+                        },
+                    );
+                    ui.add(
+                        egui::Label::new(spans_job(&spans, false, crate::ui_theme::SIZE_UI)).wrap(),
+                    );
+                });
+                ui.add_space(2.0);
+            }
+            NoteLine::Paragraph(spans) => {
+                ui.add(
+                    egui::Label::new(spans_job(&spans, false, crate::ui_theme::SIZE_UI)).wrap(),
+                );
+                ui.add_space(2.0);
+            }
+        }
+    }
+}
+
+fn sample_offer() -> Offer {
+    let raw = "# Highlights\n\n\
+- **Agent colours** on the stats day chart and model origin logos.\n\
+* Expandable `N more` model rows with full totals.\n\n\
+## Close dialog\n\
+- Answers the `OSC 7501;?` probe so **Antigravity** reports state.\n\
+- See [the changelog](https://github.com/MtGhozt/Ankar/releases) for details.\n\n\
+### Notes\n\
+No extra timers or idle CPU.\n\n\
+## Instalar\n\
+Esta sección no debe aparecer.\n";
+    Offer {
+        version: "0.3.0".into(),
+        notes_url: "https://github.com/MtGhozt/Ankar/releases/tag/v0.3.0".into(),
+        notes: sanitize_release_notes(raw),
+        setup_url: None,
+        sums_url: None,
+    }
+}
+
 pub(crate) fn parse_latest(body: &str) -> Result<ParsedRelease, String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|_| "release JSON was not valid".to_string())?;
     let tag = v.get("tag_name").and_then(|t| t.as_str()).ok_or("release has no tag_name")?;
@@ -654,9 +974,14 @@ pub(crate) fn parse_latest(body: &str) -> Result<ParsedRelease, String> {
         .filter(|u| u.starts_with("https://"))
         .map(str::to_string)
         .unwrap_or_else(|| format!("https://github.com/MtGhozt/Ankar/releases/tag/v{version}"));
+    let notes = v
+        .get("body")
+        .and_then(|b| b.as_str())
+        .map(sanitize_release_notes)
+        .unwrap_or_default();
     let setup_url = asset_url(&v, &format!("Ankar-Setup-{version}.exe"));
     let sums_url = asset_url(&v, "SHA256SUMS.txt");
-    Ok(ParsedRelease { version, draft, prerelease, notes_url, setup_url, sums_url })
+    Ok(ParsedRelease { version, draft, prerelease, notes_url, notes, setup_url, sums_url })
 }
 
 fn asset_url(v: &serde_json::Value, name: &str) -> Option<String> {
@@ -678,6 +1003,7 @@ pub(crate) fn decide(parsed: &ParsedRelease, current: &str) -> CheckResult {
         CheckResult::Available(Offer {
             version: parsed.version.clone(),
             notes_url: parsed.notes_url.clone(),
+            notes: parsed.notes.clone(),
             setup_url: parsed.setup_url.clone(),
             sums_url: parsed.sums_url.clone(),
         })
@@ -1574,6 +1900,44 @@ ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff *other.exe
         assert!(parse_download_url("https://user@github.com/a").is_none());
         assert!(parse_download_url("https://objects.githubusercontent.com.evil.com/a").is_none());
         assert!(parse_download_url("https://release-assets.githubusercontent.com.evil.com/a").is_none());
+    }
+
+    #[test]
+    fn release_notes_sanitized_cut_bounded_and_stripped() {
+        let json = serde_json::json!({
+            "tag_name": "v0.3.0",
+            "draft": false,
+            "prerelease": false,
+            "body": "# Title\r\n- **Bold** item with `code` and [link](https://evil.example)\u{0007}\n## Instalar\nHidden"
+        })
+        .to_string();
+        let parsed = parse_latest(&json).unwrap();
+        assert!(!parsed.notes.contains("Instalar"));
+        assert!(!parsed.notes.contains("Hidden"));
+        assert!(!parsed.notes.contains('\u{0007}'));
+        assert!(!parsed.notes.contains('\r'));
+        let lines = parse_notes_lines(&parsed.notes);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], NoteLine::Heading(vec![NoteSpan { text: "Title".into(), bold: false }]));
+        assert_eq!(
+            lines[1],
+            NoteLine::Bullet(vec![
+                NoteSpan { text: "Bold".into(), bold: true },
+                NoteSpan { text: " item with code and link".into(), bold: false },
+            ])
+        );
+
+        let empty = parse_latest(r#"{"tag_name":"v0.3.0","body":""}"#).unwrap();
+        assert!(empty.notes.is_empty());
+
+        let long = "é".repeat(MAX_NOTES_BYTES);
+        let bounded = sanitize_release_notes(&long);
+        assert!(bounded.len() <= MAX_NOTES_BYTES);
+        assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
+
+        let sample = sample_offer();
+        assert!(!sample.notes.contains("Instalar"));
+        assert!(!sample.notes.contains("Esta sección"));
     }
 
     #[test]
