@@ -1965,6 +1965,30 @@ mod tests {
     }
 
     #[test]
+    fn scrollback_export_and_resizes_keep_the_viewport_at_the_bottom() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        const SCREEN: usize = 8;
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(2_000, CursorShape::Block, true),
+            &TermSize::new(20, SCREEN),
+            EventProxy(tx),
+        );
+        let mut parser: Processor = Processor::new();
+        for n in 0..500u32 {
+            parser.advance(&mut term, format!("line-{n:04}\r\n").as_bytes());
+        }
+        assert!(scrollback_text_from_term(&term).ends_with("line-0499"));
+        assert_eq!(term.grid().display_offset(), 0);
+
+        term.resize(TermSize::new(10, SCREEN));
+        assert_eq!(term.grid().display_offset(), 0);
+        term.resize(TermSize::new(80, SCREEN));
+        assert_eq!(term.grid().display_offset(), 0);
+    }
+
+    #[test]
     fn scrollback_export_uses_only_visible_alt_screen_rows() {
         use alacritty_terminal::vte::ansi::Processor;
 
