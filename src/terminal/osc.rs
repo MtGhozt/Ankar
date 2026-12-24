@@ -37,6 +37,10 @@ pub enum Progress {
     Paused,
 }
 
+/// Answer to `OSC 7501 ; ? ST` capability probe (sent before DA1 on a following `CSI c`).
+const OSC_7501_PROBE_REPLY: &str =
+    "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
+
 /// Latest 7501 report. `state` stays `None` for PTYs that never send one.
 #[derive(Clone, Debug, Default)]
 pub struct AgentInfo {
@@ -46,6 +50,8 @@ pub struct AgentInfo {
     pub title: Option<String>,
     /// When the last report arrived; a `Working` that stays silent for too long is stale.
     pub updated: Option<Instant>,
+    /// True once this pane has received a 7501 `state=working` report (preserved across `clear`).
+    pub saw_working: bool,
     /// OSC 9 / 777 text, already sanitized. Taken once by the status tick.
     pub notice: Option<String>,
     /// OSC `9;4` progress (Copilot CLI). Any program may send it, so status trusts it only in
@@ -198,7 +204,11 @@ impl OscScanner {
                     }
                 }
             }
-            if let Some(rest) = self.buf.strip_prefix(b"7501;") {
+            if self.buf == b"7501;?" {
+                if let Some(reply) = &self.reply {
+                    reply(OSC_7501_PROBE_REPLY.to_owned());
+                }
+            } else if let Some(rest) = self.buf.strip_prefix(b"7501;") {
                 if let Ok(report) = std::str::from_utf8(rest) {
                     if let Ok(mut info) = self.info.lock() {
                         apply_report(&mut info, report);
@@ -354,17 +364,22 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
     match state {
         Some(AgentState::Clear) => {
             let notice = info.notice.take();
+            let saw_working = info.saw_working;
             *info = AgentInfo {
                 state,
                 updated: Some(Instant::now()),
+                saw_working,
                 notice,
                 ..AgentInfo::default()
             };
         }
-        Some(_) => {
+        Some(st) => {
             info.updated = Some(Instant::now());
             info.state = state;
-            info.blocked = if state == Some(AgentState::Blocked) {
+            if st == AgentState::Working {
+                info.saw_working = true;
+            }
+            info.blocked = if st == AgentState::Blocked {
                 Some(blocked)
             } else {
                 None
@@ -651,9 +666,24 @@ mod tests {
             b"\x1b]52;c;aGVsbG8=\x07",
         ]);
         assert_eq!((a.state, a.title.as_deref()), (Some(AgentState::Working), Some("Hi")));
+        assert!(a.saw_working);
         let b = scan(&[b"\x1b]7501;state=working:title=SGk=\x07\x1b]7501;state=clear:id=ses_1\x07"]);
         assert_eq!(b.state, Some(AgentState::Clear));
+        assert!(b.saw_working, "saw_working survives clear");
         assert!(b.title.is_none() && b.session_id.is_none());
+        let c = scan(&[b"\x1b]7501;state=blocked:app=copilot\x07\x1b]7501;state=clear\x07"]);
+        assert_eq!(c.state, Some(AgentState::Clear));
+        assert!(!c.saw_working, "copilot blocked->clear never saw working");
+    }
+
+    #[test]
+    fn osc_7501_probe_gets_capability_reply() {
+        let want = OSC_7501_PROBE_REPLY.to_owned();
+        assert_eq!(replies(&[b"\x1b]7501;?\x07"]), std::slice::from_ref(&want));
+        assert_eq!(replies(&[b"\x1b]7501", b";?\x1b\\"]), [want]);
+        // Non-probe 7501 payloads do not trigger a reply.
+        assert!(replies(&[b"\x1b]7501;state=working\x07"]).is_empty());
+        assert!(replies(&[b"\x1b]7501;?;extra\x07"]).is_empty());
     }
 
     fn replies(chunks: &[&[u8]]) -> Vec<String> {

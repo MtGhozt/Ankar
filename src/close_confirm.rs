@@ -1,13 +1,15 @@
 //! Confirmation gate and dialog for closing running panes/tabs, archiving, or quitting Ankar.
 
+use crate::config::Config;
 use crate::i18n::{fill, t, Key, Language};
 use crate::layout::{collect_leaves, SessionStatus, Tab, Workspace};
+use crate::logos::{self, LogoAtlas};
 use crate::procs::{self, ProcEntry};
 use crate::shell;
 use crate::status::AGENT_STALE;
 use crate::terminal::{AgentState, Progress};
 use crate::ui_theme;
-use egui::{Align2, Context, Vec2};
+use egui::{pos2, Align2, Color32, Context, FontFamily, FontId, Rect, RichText, Vec2};
 
 /// Stored by stable tab/pane id so reordering tabs while the dialog is open still targets the right one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +23,8 @@ pub enum CloseTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunningWhat {
     AgentWorking(String),
-    AgentOpen(String),
+    AgentNeedsYou(String),
+    AgentUnknown(String),
     Process(String),
     WslBusy,
 }
@@ -132,6 +135,7 @@ pub struct PaneProbe {
     pub tab_detected: Option<String>,
     pub agent_state: Option<AgentState>,
     pub agent_updated_recent: bool,
+    pub agent_saw_working: bool,
     pub agent_progress: Option<Progress>,
 }
 
@@ -150,22 +154,37 @@ fn display_agent_name(raw: &str) -> String {
     }
 }
 
+fn classify_agent(name: String, probe: &PaneProbe) -> Option<RunningWhat> {
+    if probe.agent_state == Some(AgentState::Blocked) || probe.agent_progress == Some(Progress::Paused) {
+        return Some(RunningWhat::AgentNeedsYou(name));
+    }
+    if (probe.agent_state == Some(AgentState::Working) && probe.agent_updated_recent)
+        || probe.agent_progress == Some(Progress::Busy)
+        || probe.tab_status == SessionStatus::Active
+    {
+        return Some(RunningWhat::AgentWorking(name));
+    }
+    if probe.agent_state == Some(AgentState::Idle)
+        || (probe.agent_state == Some(AgentState::Clear) && probe.agent_saw_working)
+    {
+        return None;
+    }
+    Some(RunningWhat::AgentUnknown(name))
+}
+
 pub fn detect_running_pane(probe: &PaneProbe, procs: &[ProcEntry]) -> Option<RunningWhat> {
     if probe.exited {
         return None;
     }
     if probe.is_wsl {
+        if let Some(raw) = probe.tab_detected.as_deref().filter(|s| !s.is_empty()) {
+            return classify_agent(display_agent_name(raw), probe);
+        }
         let working = (probe.agent_state == Some(AgentState::Working) && probe.agent_updated_recent)
             || probe.agent_state == Some(AgentState::Blocked)
             || matches!(probe.agent_progress, Some(Progress::Busy | Progress::Paused))
             || probe.tab_status == SessionStatus::Active;
-        if !working {
-            return None;
-        }
-        return match probe.tab_detected.as_deref().filter(|s| !s.is_empty()) {
-            Some(agent) => Some(RunningWhat::AgentWorking(display_agent_name(agent))),
-            None => Some(RunningWhat::WslBusy),
-        };
+        return working.then_some(RunningWhat::WslBusy);
     }
     let pid = probe.shell_pid?;
     if !procs::has_foreground_child(pid, procs) {
@@ -174,15 +193,7 @@ pub fn detect_running_pane(probe: &PaneProbe, procs: &[ProcEntry]) -> Option<Run
     let agent = procs::agent_under(pid, procs)
         .or_else(|| probe.tab_detected.as_deref().filter(|s| !s.is_empty()));
     if let Some(raw) = agent {
-        let name = display_agent_name(raw);
-        let working = probe.tab_status == SessionStatus::Active
-            || (probe.agent_state == Some(AgentState::Working) && probe.agent_updated_recent)
-            || probe.agent_progress == Some(Progress::Busy);
-        return Some(if working {
-            RunningWhat::AgentWorking(name)
-        } else {
-            RunningWhat::AgentOpen(name)
-        });
+        return classify_agent(display_agent_name(raw), probe);
     }
     procs::foreground_child_exe(pid, procs).map(RunningWhat::Process)
 }
@@ -201,8 +212,40 @@ fn probe_session(tab: &Tab, pane_id: u64) -> Option<PaneProbe> {
         tab_detected: tab.detected.clone(),
         agent_state: agent.state,
         agent_updated_recent: agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE),
+        agent_saw_working: agent.saw_working,
         agent_progress: agent.progress,
     })
+}
+
+/// True when every listed item is an agent pane that has now reported itself idle (or exited).
+pub fn all_agents_known_idle(workspace: &Workspace, pending: &PendingClose) -> bool {
+    if pending.demo || pending.items.is_empty() {
+        return false;
+    }
+    pending.items.iter().all(|item| {
+        let Some(agent_name) = agent_name_of(&item.what) else {
+            return false;
+        };
+        let Some(tab) = workspace.tabs.iter().find(|t| t.id == item.tab_id) else {
+            return true;
+        };
+        let Some(probe) = probe_session(tab, item.pane_id) else {
+            return true;
+        };
+        if probe.exited {
+            return true;
+        }
+        classify_agent(agent_name.to_string(), &probe).is_none()
+    })
+}
+
+fn agent_name_of(what: &RunningWhat) -> Option<&str> {
+    match what {
+        RunningWhat::AgentWorking(n)
+        | RunningWhat::AgentNeedsYou(n)
+        | RunningWhat::AgentUnknown(n) => Some(n.as_str()),
+        RunningWhat::Process(_) | RunningWhat::WslBusy => None,
+    }
 }
 
 fn push_tab_panes<F>(
@@ -394,12 +437,14 @@ pub fn confirm_key(target: CloseTarget) -> Key {
 pub fn format_what(what: &RunningWhat, lang: Language) -> String {
     match what {
         RunningWhat::AgentWorking(name) => fill(lang, Key::AgentIsWorking, "{name}", name),
-        RunningWhat::AgentOpen(name) => fill(lang, Key::AgentIsStillOpen, "{name}", name),
+        RunningWhat::AgentNeedsYou(name) => fill(lang, Key::AgentIsWaitingForYou, "{name}", name),
+        RunningWhat::AgentUnknown(name) => fill(lang, Key::AgentMayStillBeWorking, "{name}", name),
         RunningWhat::Process(name) => fill(lang, Key::ProcessIsRunning, "{name}", name),
         RunningWhat::WslBusy => t(lang, Key::CommandIsRunning).to_string(),
     }
 }
 
+#[cfg(test)]
 pub fn format_body(pending: &PendingClose, lang: Language) -> String {
     if pending.target == CloseTarget::Quit {
         let mut seen = Vec::new();
@@ -432,7 +477,13 @@ pub fn format_body(pending: &PendingClose, lang: Language) -> String {
     format!("{}\n{detail}", pending.tab_name)
 }
 
-pub fn show_dialog(ctx: &Context, lang: Language, pending: &mut PendingClose) -> CloseDialogChoice {
+pub fn show_dialog(
+    ctx: &Context,
+    lang: Language,
+    pending: &mut PendingClose,
+    config: &Config,
+    logos: &mut LogoAtlas,
+) -> CloseDialogChoice {
     let mut choice = CloseDialogChoice::Open;
     let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let toggle_focus = ctx.input_mut(|i| {
@@ -447,9 +498,13 @@ pub fn show_dialog(ctx: &Context, lang: Language, pending: &mut PendingClose) ->
     let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
 
     let heading = t(lang, title_key(pending.target));
-    let body = format_body(pending, lang);
     let cancel_label = t(lang, Key::Cancel);
     let action_label = t(lang, confirm_key(pending.target));
+    let first_agent = pending
+        .items
+        .first()
+        .and_then(|it| agent_name_of(&it.what))
+        .map(str::to_string);
 
     egui::Window::new(heading)
         .id(egui::Id::unique("ankar_close_confirm_dialog"))
@@ -460,20 +515,75 @@ pub fn show_dialog(ctx: &Context, lang: Language, pending: &mut PendingClose) ->
         .order(egui::Order::Foreground)
         .frame(ui_theme::confirm_dialog_frame())
         .show(ctx, |ui| {
-            ui.set_width(340.0);
-            ui.label(ui_theme::text_title(heading));
-            ui.add_space(6.0);
-            ui.label(ui_theme::text_sub(body));
-            ui.add_space(12.0);
+            ui.set_width(380.0);
             ui.horizontal(|ui| {
-                let cancel_btn = ui_theme::dialog_pill_btn(ui, cancel_label);
-                if pending.focus_cancel {
-                    ui_theme::paint_focus_ring(ui.painter(), cancel_btn.rect);
+                if let Some(agent_name) = &first_agent {
+                    let (icon, icon_color, key) = logos::agent_visual_named(agent_name, config);
+                    let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                    match key.and_then(|k| logos.get(ui.ctx(), k, 16.0)) {
+                        Some(tex) => {
+                            ui.painter().image(
+                                tex.id(),
+                                logo_rect,
+                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        }
+                        None => {
+                            let c = if icon_color == ui_theme::NEEDS {
+                                ui_theme::TEXT
+                            } else {
+                                icon_color
+                            };
+                            ui.painter().text(
+                                logo_rect.center(),
+                                Align2::CENTER_CENTER,
+                                icon.codepoint().to_string(),
+                                FontId::new(15.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                                c,
+                            );
+                        }
+                    }
+                    ui.add_space(6.0);
                 }
-                ui.add_space(6.0);
+                ui.label(ui_theme::text_title(heading));
+            });
+            ui.add_space(8.0);
+            if pending.items.len() == 1 {
+                let item = &pending.items[0];
+                ui.label(
+                    RichText::new(&item.tab_name)
+                        .size(ui_theme::SIZE_UI)
+                        .color(ui_theme::TEXT),
+                );
+                ui.add_space(2.0);
+                ui.label(ui_theme::text_sub(format_what(&item.what, lang)));
+            } else {
+                for item in pending.items.iter().take(4) {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&item.tab_name)
+                                .size(ui_theme::SIZE_UI)
+                                .color(ui_theme::TEXT),
+                        );
+                        ui.label(ui_theme::text_sub(format!("· {}", format_what(&item.what, lang))));
+                    });
+                }
+                if pending.items.len() > 4 {
+                    let rem = (pending.items.len() - 4).to_string();
+                    ui.label(ui_theme::text_sub(fill(lang, Key::AndMoreCount, "{n}", &rem)));
+                }
+            }
+            ui.add_space(14.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let confirm_btn = ui_theme::dialog_pill_btn(ui, action_label);
                 if !pending.focus_cancel {
                     ui_theme::paint_focus_ring(ui.painter(), confirm_btn.rect);
+                }
+                ui.add_space(6.0);
+                let cancel_btn = ui_theme::dialog_pill_btn(ui, cancel_label);
+                if pending.focus_cancel {
+                    ui_theme::paint_focus_ring(ui.painter(), cancel_btn.rect);
                 }
                 if cancel_btn.clicked() {
                     choice = CloseDialogChoice::Cancel;
@@ -516,6 +626,7 @@ mod tests {
             tab_detected: None,
             agent_state: None,
             agent_updated_recent: false,
+            agent_saw_working: false,
             agent_progress: None,
         }
     }
@@ -538,7 +649,7 @@ mod tests {
         let oc = [p(10, 1, "pwsh.exe"), p(12, 10, "opencode.exe")];
         assert_eq!(
             detect_running_pane(&base_probe(), &oc),
-            Some(RunningWhat::AgentOpen("OpenCode".into()))
+            Some(RunningWhat::AgentUnknown("OpenCode".into()))
         );
 
         let mut working = base_probe();
@@ -546,6 +657,47 @@ mod tests {
         assert_eq!(
             detect_running_pane(&working, &oc),
             Some(RunningWhat::AgentWorking("OpenCode".into()))
+        );
+
+        let mut blocked = base_probe();
+        blocked.agent_state = Some(AgentState::Blocked);
+        assert_eq!(
+            detect_running_pane(&blocked, &oc),
+            Some(RunningWhat::AgentNeedsYou("OpenCode".into()))
+        );
+
+        let mut paused = base_probe();
+        paused.agent_progress = Some(Progress::Paused);
+        assert_eq!(
+            detect_running_pane(&paused, &oc),
+            Some(RunningWhat::AgentNeedsYou("OpenCode".into()))
+        );
+
+        let mut reported_idle = base_probe();
+        reported_idle.agent_state = Some(AgentState::Idle);
+        assert_eq!(detect_running_pane(&reported_idle, &oc), None);
+
+        let mut cleared_after_working = base_probe();
+        cleared_after_working.agent_state = Some(AgentState::Clear);
+        cleared_after_working.agent_saw_working = true;
+        assert_eq!(detect_running_pane(&cleared_after_working, &oc), None);
+
+        // Copilot sends only blocked then clear (saw_working == false): unknown, not idle.
+        let mut copilot_clear = base_probe();
+        copilot_clear.agent_state = Some(AgentState::Clear);
+        copilot_clear.agent_saw_working = false;
+        assert_eq!(
+            detect_running_pane(&copilot_clear, &oc),
+            Some(RunningWhat::AgentUnknown("OpenCode".into()))
+        );
+
+        // Stale Working is unknown.
+        let mut stale = base_probe();
+        stale.agent_state = Some(AgentState::Working);
+        stale.agent_updated_recent = false;
+        assert_eq!(
+            detect_running_pane(&stale, &oc),
+            Some(RunningWhat::AgentUnknown("OpenCode".into()))
         );
     }
 
@@ -569,6 +721,15 @@ mod tests {
         assert_eq!(
             detect_running_pane(&probe, &wsl_helpers),
             Some(RunningWhat::AgentWorking("OpenCode".into()))
+        );
+
+        probe.agent_state = Some(AgentState::Idle);
+        assert_eq!(detect_running_pane(&probe, &wsl_helpers), None);
+
+        probe.agent_state = None;
+        assert_eq!(
+            detect_running_pane(&probe, &wsl_helpers),
+            Some(RunningWhat::AgentUnknown("OpenCode".into()))
         );
     }
 
@@ -675,6 +836,22 @@ mod tests {
         };
         assert_eq!(format_body(&single, Language::En), "OpenCode\nOpenCode is working");
         assert_eq!(format_body(&single, Language::Es), "OpenCode\nOpenCode está trabajando");
+        assert_eq!(
+            format_what(&RunningWhat::AgentNeedsYou("Copilot".into()), Language::En),
+            "Copilot is waiting for you"
+        );
+        assert_eq!(
+            format_what(&RunningWhat::AgentNeedsYou("Copilot".into()), Language::Es),
+            "Copilot está esperando tu respuesta"
+        );
+        assert_eq!(
+            format_what(&RunningWhat::AgentUnknown("Antigravity".into()), Language::En),
+            "Antigravity may still be working"
+        );
+        assert_eq!(
+            format_what(&RunningWhat::AgentUnknown("Antigravity".into()), Language::Es),
+            "Antigravity podría seguir trabajando"
+        );
 
         let mut multi = single.clone();
         multi.items.push(RunningPane {
@@ -705,6 +882,8 @@ mod tests {
     #[test]
     fn dialog_cancel_has_initial_focus_and_tab_moves_to_confirm() {
         let ctx = Context::default();
+        let config = Config::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
         let mut pending = PendingClose::sample();
 
         let key_event = |key: egui::Key| egui::Event::Key {
@@ -714,24 +893,24 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         };
-        let run = |events: Vec<egui::Event>, pending: &mut PendingClose| {
+        let run = |events: Vec<egui::Event>, pending: &mut PendingClose, logos: &mut LogoAtlas| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
             };
             let mut choice = CloseDialogChoice::Open;
             let mut out = ctx.run_ui(input, |ui| {
-                choice = show_dialog(ui.ctx(), Language::En, pending);
+                choice = show_dialog(ui.ctx(), Language::En, pending, &config, logos);
             });
             out.textures_delta.clear();
             choice
         };
 
-        assert_eq!(run(vec![key_event(egui::Key::Enter)], &mut pending), CloseDialogChoice::Cancel);
-        assert_eq!(run(vec![key_event(egui::Key::Escape)], &mut pending), CloseDialogChoice::Cancel);
-        assert_eq!(run(vec![key_event(egui::Key::Tab)], &mut pending), CloseDialogChoice::Open);
+        assert_eq!(run(vec![key_event(egui::Key::Enter)], &mut pending, &mut logos), CloseDialogChoice::Cancel);
+        assert_eq!(run(vec![key_event(egui::Key::Escape)], &mut pending, &mut logos), CloseDialogChoice::Cancel);
+        assert_eq!(run(vec![key_event(egui::Key::Tab)], &mut pending, &mut logos), CloseDialogChoice::Open);
         assert!(!pending.focus_cancel);
-        assert_eq!(run(vec![key_event(egui::Key::Enter)], &mut pending), CloseDialogChoice::Confirm);
+        assert_eq!(run(vec![key_event(egui::Key::Enter)], &mut pending, &mut logos), CloseDialogChoice::Confirm);
     }
 
     #[test]

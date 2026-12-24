@@ -555,6 +555,9 @@ impl TerminalSession {
             // Junie sends OSC 7501 state reports only with this set (or to terminals it knows).
             ("JUNIE_PROGRAM_STATUS".to_owned(), "on".to_owned()),
         ]);
+        if crate::shell::environment_value(&env, "AGY_CLI_OSC7501").is_none() {
+            env.insert("AGY_CLI_OSC7501".to_owned(), "on".to_owned());
+        }
         // cmd has no prompt function. PROMPT is expanded by cmd.exe itself; ConPTY just
         // hosts the process, so `$E]9;9;$P` reaches the OSC scanner (and OSC 0 the title).
         if crate::shell::is_cmd_program(program) {

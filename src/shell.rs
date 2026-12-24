@@ -176,6 +176,13 @@ pub fn build_child_environment(
         }
     }
     environment.insert("JUNIE_PROGRAM_STATUS".into(), "on".into());
+    if !environment.contains_key("AGY_CLI_OSC7501") {
+        let val = fallback
+            .get("AGY_CLI_OSC7501")
+            .cloned()
+            .unwrap_or_else(|| "on".into());
+        environment.insert("AGY_CLI_OSC7501".into(), val);
+    }
     let mut expansion_variables = fallback;
     expansion_variables.extend(environment.clone());
     for value in environment.values_mut() {
@@ -231,6 +238,9 @@ fn fallback_child_environment() -> HashMap<String, String> {
 fn clean_fallback_environment(inherited: &HashMap<String, String>) -> HashMap<String, String> {
     let mut environment = normalize_environment(inherited);
     environment.insert("JUNIE_PROGRAM_STATUS".into(), "on".into());
+    environment
+        .entry("AGY_CLI_OSC7501".into())
+        .or_insert_with(|| "on".into());
     environment
 }
 
@@ -365,16 +375,19 @@ pub fn wsl_prompt_command(existing: Option<&str>) -> String {
 }
 
 pub fn wslenv_with_prompt(existing: Option<&str>) -> String {
-    let existing = existing.unwrap_or("");
-    let listed = existing.split(':').any(|entry| entry.split('/').next() == Some("PROMPT_COMMAND"));
-    if listed {
-        return existing.to_string();
+    let mut out = existing.unwrap_or("").to_string();
+    for var in ["PROMPT_COMMAND", "JUNIE_PROGRAM_STATUS", "AGY_CLI_OSC7501"] {
+        let listed = out
+            .split(':')
+            .any(|entry| entry.split('/').next() == Some(var));
+        if !listed {
+            if !out.is_empty() {
+                out.push(':');
+            }
+            out.push_str(var);
+        }
     }
-    if existing.is_empty() {
-        "PROMPT_COMMAND".into()
-    } else {
-        format!("{existing}:PROMPT_COMMAND")
-    }
+    out
 }
 
 impl ShellProfile {
@@ -727,6 +740,26 @@ mod tests {
     }
 
     #[test]
+    fn child_environment_sets_agy_osc7501_without_overriding_user_value() {
+        let default_env = super::build_child_environment(&HashMap::new(), &HashMap::new(), &HashMap::new());
+        assert_eq!(value(&default_env, "AGY_CLI_OSC7501"), Some("on"));
+
+        let user_env = super::build_child_environment(
+            &HashMap::new(),
+            &vars(&[("AGY_CLI_OSC7501", "off")]),
+            &HashMap::new(),
+        );
+        assert_eq!(value(&user_env, "AGY_CLI_OSC7501"), Some("off"));
+
+        let inherited_env = super::build_child_environment(
+            &HashMap::new(),
+            &HashMap::new(),
+            &vars(&[("AGY_CLI_OSC7501", "off")]),
+        );
+        assert_eq!(value(&inherited_env, "AGY_CLI_OSC7501"), Some("off"));
+    }
+
+    #[test]
     fn child_environment_strips_leaked_parent_terminal_variables() {
         let inherited = vars(&[
             ("NO_COLOR", "1"), ("FORCE_COLOR", "1"), ("CLICOLOR", "1"),
@@ -861,9 +894,18 @@ mod tests {
         assert!(!hook.contains('^'));
         assert_eq!(super::wsl_prompt_command(Some("date")), format!("{hook}; date"));
         assert_eq!(super::wsl_prompt_command(Some(&hook)), hook);
-        assert_eq!(super::wslenv_with_prompt(None), "PROMPT_COMMAND");
-        assert_eq!(super::wslenv_with_prompt(Some("USERPROFILE/up")), "USERPROFILE/up:PROMPT_COMMAND");
-        assert_eq!(super::wslenv_with_prompt(Some("PROMPT_COMMAND/u")), "PROMPT_COMMAND/u");
+        assert_eq!(
+            super::wslenv_with_prompt(None),
+            "PROMPT_COMMAND:JUNIE_PROGRAM_STATUS:AGY_CLI_OSC7501"
+        );
+        assert_eq!(
+            super::wslenv_with_prompt(Some("USERPROFILE/up")),
+            "USERPROFILE/up:PROMPT_COMMAND:JUNIE_PROGRAM_STATUS:AGY_CLI_OSC7501"
+        );
+        assert_eq!(
+            super::wslenv_with_prompt(Some("PROMPT_COMMAND/u:JUNIE_PROGRAM_STATUS")),
+            "PROMPT_COMMAND/u:JUNIE_PROGRAM_STATUS:AGY_CLI_OSC7501"
+        );
     }
 
     #[test]

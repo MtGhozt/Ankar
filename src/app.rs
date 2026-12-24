@@ -1070,7 +1070,9 @@ impl eframe::App for AnkarApp {
                     .items
                     .iter()
                     .all(|it| matches!(it.what, crate::close_confirm::RunningWhat::WslBusy));
-            let still_running = if !alive {
+            let still_running = if !alive
+                || crate::close_confirm::all_agents_known_idle(&self.workspace, pending)
+            {
                 false
             } else if only_wsl {
                 crate::close_confirm::target_still_running(&self.workspace, pending, &[])
@@ -1829,7 +1831,13 @@ impl eframe::App for AnkarApp {
         }
 
         if let Some(mut pending) = self.pending_close.take() {
-            match crate::close_confirm::show_dialog(&ctx, self.config.language, &mut pending) {
+            match crate::close_confirm::show_dialog(
+                &ctx,
+                self.config.language,
+                &mut pending,
+                &self.config,
+                &mut self.logos,
+            ) {
                 crate::close_confirm::CloseDialogChoice::Open => {
                     self.pending_close = Some(pending);
                 }
