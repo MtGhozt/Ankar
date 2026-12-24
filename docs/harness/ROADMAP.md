@@ -13,7 +13,7 @@ behaviour in `FEATURES.md`).
 
 ## Next
 
-- Viewer pane as a real layout leaf (splits the focused pane, not the whole tab); persist its ratio.
+- Persist the viewer split ratio across restarts; viewer host and scrollback remain runtime-only.
 - `dir_picker::list` still reads the directory on the UI thread (open and each navigation).
 - Signed installer (Authenticode / SignPath) so SmartScreen stops warning.
 

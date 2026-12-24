@@ -132,6 +132,7 @@ pub enum ShotOpenMenu {
     Stats,
     Inbox,
     TermSearch,
+    Viewer,
 }
 
 impl ShotOpenMenu {
@@ -144,6 +145,7 @@ impl ShotOpenMenu {
             "stats" => Some(Self::Stats),
             "inbox" => Some(Self::Inbox),
             "term-search" => Some(Self::TermSearch),
+            "viewer" => Some(Self::Viewer),
             _ => None,
         }
     }
@@ -246,6 +248,7 @@ impl AnkarApp {
         let mut shot_force_session_menu = false;
         let mut shot_open_stats = false;
         let mut shot_open_inbox = false;
+        let mut shot_open_viewer = false;
         let mut shot_sidebar_projects_expanded = false;
         let mut shot_hover_project_row = false;
         let mut sidebar_view = match config.sidebar_default_view {
@@ -282,6 +285,10 @@ impl AnkarApp {
                 Some(ShotOpenMenu::Inbox) => {
                     workspace.showing_home = false;
                     shot_open_inbox = true;
+                }
+                Some(ShotOpenMenu::Viewer) => {
+                    workspace.showing_home = false;
+                    shot_open_viewer = true;
                 }
                 None | Some(ShotOpenMenu::TermSearch) => {}
             }
@@ -356,6 +363,20 @@ impl AnkarApp {
             }
             sidebar_expanded_projects = keys.into_iter().collect();
         }
+        let mut files = FileViewer::default();
+        if shot_open_viewer {
+            let Some(tab) = workspace.active_tab() else {
+                anyhow::bail!("viewer screenshot requires an active terminal tab");
+            };
+            let host = (tab.id, tab.focused_pane);
+            files.open_in_pane(
+                &cc.egui_ctx,
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+                None,
+            );
+            files.host = Some(host);
+            files.just_opened = false;
+        }
         Ok(Self {
             workspace,
             config,
@@ -377,7 +398,7 @@ impl AnkarApp {
             status: StatusTracker::default(),
             palette: CommandPalette::default(),
             settings,
-            files: FileViewer::default(),
+            files,
             logos,
             stats,
             ankar_stats,
@@ -2493,15 +2514,15 @@ fn sync_file_viewer_host(viewer: &mut FileViewer, workspace: &Workspace, ctx: &C
             viewer.host = Some((tab.id, tab.focused_pane));
         }
     }
-    if let Some((tab_id, pane_id)) = viewer.host {
-        let host_exists = workspace
+    let host_exists = viewer.host.is_some_and(|(tab_id, pane_id)| {
+        workspace
             .tabs
             .iter()
             .find(|tab| tab.id == tab_id)
-            .is_some_and(|tab| crate::layout::collect_leaves(&tab.layout).contains(&pane_id));
-        if !host_exists {
-            viewer.close_pane_with_ctx(ctx);
-        }
+            .is_some_and(|tab| crate::layout::collect_leaves(&tab.layout).contains(&pane_id))
+    });
+    if viewer.pane_open && !host_exists {
+        viewer.close_pane_with_ctx(ctx);
     }
 }
 
@@ -2600,6 +2621,15 @@ mod tests {
         workspace.tabs.clear();
         sync_file_viewer_host(&mut viewer, &workspace, &ctx);
         assert!(!viewer.pane_open, "closing the host tab closes the viewer");
+    }
+
+    #[test]
+    fn viewer_without_a_host_is_closed() {
+        let workspace = crate::layout::tests::bare(&[]);
+        let mut viewer = FileViewer::default();
+        viewer.open_text_in_pane(&Context::default(), "snapshot".into(), "text".into());
+        sync_file_viewer_host(&mut viewer, &workspace, &Context::default());
+        assert!(!viewer.pane_open);
     }
 
     /// epaint debug-asserts that a frame's texture uploads were handled before the output drops.

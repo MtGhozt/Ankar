@@ -92,13 +92,17 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 
 ## File viewer
 
-- Opens right of the terminal (50/50, draggable) from the tree, changes pane, links, or Files
-  while Home is focused (uses the last terminal tab). Header ⋮: maximize, copy path, reveal.
+- Splits only its host terminal pane: starts 50/50, draggable, and stacks below when the pane is
+  under 260 px wide. One viewer moves to the newly opened file and keeps its ratio across close,
+  reopen, or host changes. Files opened from Home use the chosen tab's focused pane.
+- Header ⋮: maximize within the host pane, copy path, reveal. Changes, Stats, and Settings remain
+  in the right column and coexist with the viewer.
 - Takes keyboard focus on click; Esc closes; arrows / Page keys scroll.
 - Reads and syntect off the UI thread; 256 KB / 5000 lines cap; `file:line` lands a third down
   with a fading highlight. Syntax set dropped after colouring.
 - Ctrl+K can open the focused pane's scrollback as a read-only, plain-text snapshot held only in
-  viewer memory; newest 256 KB / 5000 lines are kept, and closing frees the snapshot.
+  viewer memory; opens at the newest line, reopening returns to the end, newest 256 KB / 5000 lines
+  are kept, and closing frees the snapshot.
 
 ## Shell footer
 

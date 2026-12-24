@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Viewer:** Splits only its focused terminal pane (stacked below when narrow) and stays independent of Changes, Stats, and Settings.
+- **Viewer:** Ctrl+K scrollback opens at the newest line and returns to the end when reopened.
 - **Terminal:** OSC 8 hyperlinks open on Ctrl+click and appear in hint mode (HTTP(S) and local files); Ctrl+K opens focused-pane scrollback in the read-only viewer.
 - **Terminal:** Hint mode ignores numeric/version-like tokens and bare relative word pairs; labels use contrasting text/background colours.
 - **Terminal:** Search bar controls align with the query in a compact 28 px layout; `--open-menu term-search` captures it with regex enabled.

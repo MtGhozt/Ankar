@@ -75,7 +75,7 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
 
 1. `TerminalView::show` asks `session.resize(w, h, metrics)` every frame.
 2. `ResizeDebouncer` (80 ms) waits for the size to settle; `apply_now` skips the wait after a
-   drag release, a panel toggle, the footer/viewer appearing, or a zoom.
+   drag release, a panel toggle, the footer appearing, or a zoom.
 3. `apply_size` is the only place that changes the size: grid first, then the PTY, so they
    never disagree.
 4. If a frame was on screen, `sync` keeps returning it until the app has redrawn (output quiet
@@ -108,13 +108,15 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
   Launcher pills and Archived sit on the bottom.
 - Bottom: shell footer (39 px) only when the active tab is a plain shell; the cd picker
   (`dir_picker`) floats above its cwd chip and lists folders on a thread (like the file tree).
-- Centre: the tab's split tree (`pane_tree::render_layout`), and, when open for this tab, one
-  right-hand pane (`files::pane_split`): the file viewer or the changes pane (`changes.rs`).
+- Centre: the tab's split tree (`pane_tree::render_layout`). The one in-memory `FileViewer` is
+  hosted by a `(tab id, pane id)` and splits only that terminal leaf (below it under 260 px);
+  pane zoom preserves the viewer inside its host.
 - `changes::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
-- Right pane slot (`app::RightPane`): viewer, changes, stats (`stats/`), or settings; the pane
-  that opened last closes the others.
+- Right pane slot (`app::RightPane`): Changes, Stats (`stats/`), or Settings; the latest opener
+  replaces the other right-column panel. The viewer is independent and can coexist.
 - The viewer can hold a capped, read-only scrollback snapshot in memory; it is never written to a
-  temporary file and is dropped when the pane closes.
+  temporary file, opens at the end, and is dropped when its host pane closes. Host and snapshot
+  are not persisted in `sessions.json`.
 - Startup lists built-in shells only; WSL distros arrive from a thread (`Workspace::poll_profiles`).
 - Overlays: palette, inbox panel, zoom toast, colour check, 1 px window outline.
 - Headless: `layout_guard.rs` panel/galley checks for sidebar (flush column rect, 220/280/340),

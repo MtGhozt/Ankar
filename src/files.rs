@@ -1279,8 +1279,10 @@ mod tests {
 
     #[test]
     fn opening_and_reopening_the_viewer_keeps_its_split_ratio() {
-        let mut viewer = FileViewer::default();
-        viewer.pane_ratio = 0.7;
+        let mut viewer = FileViewer {
+            pane_ratio: 0.7,
+            ..Default::default()
+        };
         let ctx = egui::Context::default();
         viewer.open_text_in_pane(&ctx, "snapshot".into(), "text".into());
         viewer.close_pane();
@@ -1328,8 +1330,10 @@ mod tests {
             .map(|line| format!("line-{line:03}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut viewer = FileViewer::default();
-        viewer.pane_focused = true;
+        let mut viewer = FileViewer {
+            pane_focused: true,
+            ..Default::default()
+        };
         viewer.open_text_in_pane(&ctx, title.into(), text.clone());
         let y = draw_until_last_line(&ctx, &mut viewer, rect, "line-499")
             .expect("last line should be visible");
