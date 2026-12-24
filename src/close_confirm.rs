@@ -575,22 +575,26 @@ pub fn show_dialog(
                 }
             }
             ui.add_space(14.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let confirm_btn = ui_theme::dialog_pill_btn(ui, action_label);
-                if !pending.focus_cancel {
-                    ui_theme::paint_focus_ring(ui.painter(), confirm_btn.rect);
-                }
-                ui.add_space(6.0);
-                let cancel_btn = ui_theme::dialog_pill_btn(ui, cancel_label);
-                if pending.focus_cancel {
-                    ui_theme::paint_focus_ring(ui.painter(), cancel_btn.rect);
-                }
-                if cancel_btn.clicked() {
-                    choice = CloseDialogChoice::Cancel;
-                } else if confirm_btn.clicked() {
-                    choice = CloseDialogChoice::Confirm;
-                }
-            });
+            ui.allocate_ui_with_layout(
+                Vec2::new(380.0, 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let confirm_btn = ui_theme::dialog_pill_btn(ui, action_label);
+                    if !pending.focus_cancel {
+                        ui_theme::paint_focus_ring(ui.painter(), confirm_btn.rect);
+                    }
+                    ui.add_space(6.0);
+                    let cancel_btn = ui_theme::dialog_pill_btn(ui, cancel_label);
+                    if pending.focus_cancel {
+                        ui_theme::paint_focus_ring(ui.painter(), cancel_btn.rect);
+                    }
+                    if cancel_btn.clicked() {
+                        choice = CloseDialogChoice::Cancel;
+                    } else if confirm_btn.clicked() {
+                        choice = CloseDialogChoice::Confirm;
+                    }
+                },
+            );
         });
 
     if esc {
