@@ -1086,8 +1086,8 @@ fn sample_snapshot() -> StatsSnapshot {
     }
     let mut activity = [[0u32; 24]; 7];
     for (wd, row) in activity.iter_mut().enumerate() {
-        for h in 9..19 {
-            row[h] = (((wd + h) % 6) + 1) as u32;
+        for (h, cell) in row.iter_mut().enumerate().take(19).skip(9) {
+            *cell = (((wd + h) % 6) + 1) as u32;
         }
     }
     let agents = vec![

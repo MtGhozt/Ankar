@@ -25,9 +25,12 @@ struct CallRecord {
     tokens: Tokens,
 }
 
+type FileStat = (u64, u128);
+type DbStamp = (Option<FileStat>, Option<FileStat>);
+
 #[derive(Clone)]
 struct CachedDb {
-    stamp: (Option<(u64, u128)>, Option<(u64, u128)>),
+    stamp: DbStamp,
     calls: Vec<CallRecord>,
 }
 
@@ -681,7 +684,7 @@ mod tests {
         drop(conn);
 
         let mut snaps = [StatsSnapshot::default()];
-        load_dirs_into(&[dir.clone()], &mut snaps, &jiff::tz::TimeZone::UTC, 0, 0, i64::MAX, None, false);
+        load_dirs_into(std::slice::from_ref(&dir), &mut snaps, &jiff::tz::TimeZone::UTC, 0, 0, i64::MAX, None, false);
         let snap = &snaps[0];
         assert_eq!(snap.steps, 2);
         assert_eq!(snap.tokens.input, 1200);
