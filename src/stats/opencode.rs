@@ -45,6 +45,7 @@ fn data_dir() -> Option<PathBuf> {
     }
 }
 
+#[allow(dead_code)]
 pub fn mtime_pair(path: &Path) -> (Option<u64>, Option<u64>) {
     let db = path
         .metadata()

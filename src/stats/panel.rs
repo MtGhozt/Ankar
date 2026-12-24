@@ -225,6 +225,12 @@ impl StatsPanel {
                 leaf_spacing,
                 config.language,
             );
+            if !missing {
+                if let Some(note) = super::excluded_tokens_note(&snap, lang) {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(note).size(11.0).color(MUTED));
+                }
+            }
             ui.add_space(14.0);
 
             // No snapshot yet: `snap` is an empty skeleton, never a blank page.
@@ -699,7 +705,33 @@ fn draw_metric(
     w: f32,
     lang: Language,
 ) {
-    let (title, value, delta, sub, tip, tick_ring, tick_minute) = match (i, snap) {
+    let (title, value, delta, sub, tip, tick_ring, tick_minute, value_muted) = match (i, snap) {
+        (0, Some(snap)) if !super::tokens_known(snap) => {
+            let msg = t(lang, Key::StatsTokensUnavailable);
+            (
+                t(lang, Key::InputTokens),
+                msg.into(),
+                None,
+                String::new(),
+                msg.into(),
+                false,
+                0,
+                true,
+            )
+        }
+        (1, Some(snap)) if !super::tokens_known(snap) => {
+            let msg = t(lang, Key::StatsTokensUnavailable);
+            (
+                t(lang, Key::OutputTokens),
+                msg.into(),
+                None,
+                String::new(),
+                msg.into(),
+                false,
+                0,
+                true,
+            )
+        }
         (0, Some(snap)) => (
             t(lang, Key::InputTokens),
             format_tokens(snap.tokens.input),
@@ -713,6 +745,7 @@ fn draw_metric(
             ),
             false,
             0,
+            false,
         ),
         (1, Some(snap)) => (
             t(lang, Key::OutputTokens),
@@ -722,9 +755,10 @@ fn draw_metric(
                 "{} per turn",
                 format_tokens(snap.tokens.output.checked_div(snap.steps).unwrap_or(0))
             ),
-            "Assistant output tokens (OpenCode)".into(),
+            t(lang, Key::StatsOutputTokensTip).into(),
             false,
             0,
+            false,
         ),
         (2, Some(snap)) => (
             t(lang, Key::Tasks),
@@ -732,11 +766,12 @@ fn draw_metric(
             snap.delta_tasks_pct,
             format!("{} turns", format_with_commas(snap.steps)),
             format!(
-                "OpenCode+cursor sessions {} · Ankar starts {}",
+                "Sessions {} · Ankar starts {}",
                 snap.sessions, snap.ankar_starts
             ),
             false,
             0,
+            false,
         ),
         (_, Some(snap)) => {
             let secs = super::summed_busy_secs(&snap.agents);
@@ -756,6 +791,7 @@ fn draw_metric(
                 ),
                 true,
                 ((secs / 60) % 60) as u32,
+                false,
             )
         }
         _ => (
@@ -775,6 +811,7 @@ fn draw_metric(
             String::new(),
             false,
             0,
+            true,
         ),
     };
     metric_card(
@@ -787,7 +824,7 @@ fn draw_metric(
         &tip,
         tick_ring,
         tick_minute,
-        snap.is_none(),
+        value_muted,
     );
 }
 

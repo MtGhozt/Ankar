@@ -257,6 +257,100 @@ pub(crate) fn summed_busy_secs(agents: &[AgentRow]) -> u64 {
     agents.iter().fold(0, |n, a| n.saturating_add(a.busy_secs))
 }
 
+/// True when the current view (filtered or unfiltered) has token data from at least one loader.
+pub(crate) fn tokens_known(snap: &StatsSnapshot) -> bool {
+    if let Some(f) = &snap.filter {
+        let want = canonical_tool(&f.name).name;
+        return snap
+            .agents
+            .iter()
+            .any(|a| canonical_tool(&a.name).name == want && a.tokens.is_some());
+    }
+    snap.agents.is_empty()
+        || snap.agents.iter().any(|a| a.tokens.is_some())
+        || snap.tokens.total() > 0
+}
+
+/// Agents present in the range that have no local token data.
+pub(crate) fn agents_without_tokens(snap: &StatsSnapshot) -> Vec<String> {
+    if snap.filter.is_some() {
+        return Vec::new();
+    }
+    snap.agents
+        .iter()
+        .filter(|a| a.tokens.is_none() && (a.tasks > 0 || a.busy_secs > 0 || a.waiting_secs > 0))
+        .map(|a| a.name.clone())
+        .collect()
+}
+
+/// Short muted note naming agents excluded from token totals, if any.
+pub(crate) fn excluded_tokens_note(snap: &StatsSnapshot, lang: crate::i18n::Language) -> Option<String> {
+    let missing = agents_without_tokens(snap);
+    if missing.is_empty() {
+        return None;
+    }
+    Some(crate::i18n::fill(
+        lang,
+        crate::i18n::Key::StatsExcludesTokens,
+        "{agents}",
+        &missing.join(", "),
+    ))
+}
+
+#[cfg(test)]
+mod honesty_tests {
+    use super::*;
+    use crate::i18n::Language;
+
+    fn agent(name: &str, tasks: u64, tokens: Option<Tokens>) -> AgentRow {
+        AgentRow {
+            source: Source::Ankar,
+            name: name.into(),
+            busy_secs: 0,
+            waiting_secs: 0,
+            tasks,
+            tokens,
+            modes: String::new(),
+        }
+    }
+
+    #[test]
+    fn unknown_and_known_agent_token_state_and_notes() {
+        let snap = StatsSnapshot {
+            agents: vec![
+                agent("Copilot", 4, Some(Tokens { input: 10, output: 5, ..Tokens::default() })),
+                agent("cursor-agent", 2, None),
+            ],
+            tokens: Tokens { input: 10, output: 5, ..Tokens::default() },
+            ..StatsSnapshot::default()
+        };
+        assert!(tokens_known(&snap));
+        assert_eq!(
+            excluded_tokens_note(&snap, Language::En).as_deref(),
+            Some("Excludes cursor-agent: tokens not available")
+        );
+        assert_eq!(
+            excluded_tokens_note(&snap, Language::Es).as_deref(),
+            Some("Sin cursor-agent: tokens no disponibles")
+        );
+
+        let mut filtered_unknown = snap.clone();
+        filtered_unknown.filter = Some(AgentFilter {
+            source: Source::CursorAgent,
+            name: "cursor-agent".into(),
+        });
+        assert!(!tokens_known(&filtered_unknown));
+        assert_eq!(excluded_tokens_note(&filtered_unknown, Language::En), None);
+
+        let mut filtered_known = snap;
+        filtered_known.filter = Some(AgentFilter {
+            source: Source::Copilot,
+            name: "Copilot".into(),
+        });
+        assert!(tokens_known(&filtered_known));
+    }
+}
+
 struct Tool {
     id: &'static str,
     name: &'static str,

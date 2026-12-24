@@ -326,6 +326,15 @@ pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: L
         placeholder_rows(ui, width, TOP_MODELS);
         return;
     }
+    if !loading && !super::tokens_known(snap) {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(i18n::t(lang, Key::StatsTokensUnavailable))
+                .size(11.0)
+                .color(MUTED),
+        );
+        return;
+    }
     let (rows, more) = top_with_rest(&snap.models, TOP_MODELS);
     let max = rows.iter().map(|m| m.tokens.total()).max().unwrap_or(0).max(1);
     for (m, is_more) in rows.iter().map(|m| (m, false)).chain(more.iter().map(|m| (m, true))) {
@@ -359,6 +368,12 @@ pub(super) fn draw_models(ui: &mut Ui, snap: &StatsSnapshot, width: f32, lang: L
             [format_tokens(m.tokens.input), format_tokens(m.tokens.output), format_with_commas(m.steps)],
             color,
         );
+    }
+    if !loading {
+        if let Some(note) = super::excluded_tokens_note(snap, lang) {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(note).size(11.0).color(MUTED));
+        }
     }
 }
 
@@ -463,10 +478,19 @@ pub(super) fn draw_agents(
             format_hours_short(a.busy_secs),
             format_hours_short(a.waiting_secs)
         );
-        if a.name == "Junie" && a.tokens.is_none() {
-            tip.push_str("\nTime is only what Ankar measured in the terminal.");
-        } else if a.tokens.is_none() {
-            tip.push_str("\ncursor-agent and Ankar do not store tokens locally");
+        if let Some(tok) = &a.tokens {
+            tip.push('\n');
+            tip.push_str(&i18n::fill_many(
+                config.language,
+                Key::StatsAgentTokensTip,
+                &[
+                    ("{in}", &format_tokens(tok.input)),
+                    ("{out}", &format_tokens(tok.output)),
+                ],
+            ));
+        } else {
+            tip.push('\n');
+            tip.push_str(i18n::t(config.language, Key::StatsTokensUnavailable));
         }
         if !a.modes.is_empty() {
             tip.push_str("\nmodes: ");

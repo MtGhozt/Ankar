@@ -388,6 +388,10 @@ pub enum Key {
     CommandIsRunning,
     AndMoreCount,
     QuitStillRunning,
+    StatsTokensUnavailable,
+    StatsExcludesTokens,
+    StatsAgentTokensTip,
+    StatsOutputTokensTip,
 }
 
 #[cfg(test)]
@@ -739,6 +743,10 @@ const ALL: &[Key] = &[
     Key::CommandIsRunning,
     Key::AndMoreCount,
     Key::QuitStillRunning,
+    Key::StatsTokensUnavailable,
+    Key::StatsExcludesTokens,
+    Key::StatsAgentTokensTip,
+    Key::StatsOutputTokensTip,
 ];
 
 impl Key {
@@ -1206,6 +1214,13 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::CommandIsRunning => ("A command is running", "Hay un proceso en ejecución"),
         Key::AndMoreCount => ("+{n} more", "+{n} más"),
         Key::QuitStillRunning => ("Still running: {tabs}", "Todavía en ejecución: {tabs}"),
+        Key::StatsTokensUnavailable => ("Tokens not available", "Tokens no disponibles"),
+        Key::StatsExcludesTokens => (
+            "Excludes {agents}: tokens not available",
+            "Sin {agents}: tokens no disponibles",
+        ),
+        Key::StatsAgentTokensTip => ("Input {in} · Output {out}", "Entrada {in} · Salida {out}"),
+        Key::StatsOutputTokensTip => ("Assistant output tokens", "Tokens de salida del asistente"),
     }
 }
 

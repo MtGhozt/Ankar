@@ -50,6 +50,7 @@ pub struct AnkarStatsStore {
     pending_secs: f64,
     /// Launcher tab ids already counted as a start.
     seen: HashSet<u64>,
+    revision: u64,
     path: PathBuf,
 }
 
@@ -66,6 +67,7 @@ impl Default for AnkarStatsStore {
             last_tick: Instant::now(),
             pending_secs: 0.0,
             seen: HashSet::new(),
+            revision: 0,
             path,
         }
     }
@@ -113,6 +115,7 @@ impl AnkarStatsStore {
                 Activity::None => {}
             }
             self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
         }
 
         if self.dirty && self.last_flush.elapsed() >= FLUSH_EVERY {
@@ -156,6 +159,11 @@ impl AnkarStatsStore {
     /// Copy of the hour buckets, so the lock can be released before aggregating.
     pub fn hours_clone(&self) -> AnkarHours {
         self.data.hours.clone()
+    }
+
+    /// Monotonic counter bumped whenever in-memory hour totals change.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Aggregate cloned hour buckets for `[since_ms, until_ms)`; no lock needed.
@@ -523,6 +531,7 @@ mod tests {
             last_tick: Instant::now(),
             pending_secs: 0.0,
             seen: HashSet::new(),
+            revision: 0,
             path: path.clone(),
         };
         s.flush_sync();

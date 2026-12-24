@@ -93,7 +93,137 @@ struct CacheEntry {
     req: Req,
     snap: StatsSnapshot,
     loaded_at: Instant,
-    db_mtime: (Option<u64>, Option<u64>),
+    sources_stamp: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct SourceRoots {
+    pub opencode_db: Option<std::path::PathBuf>,
+    pub antigravity_dirs: Vec<std::path::PathBuf>,
+    pub copilot_root: Option<std::path::PathBuf>,
+    pub claude_root: Option<std::path::PathBuf>,
+    pub junie_root: Option<std::path::PathBuf>,
+    pub cursor_root: Option<std::path::PathBuf>,
+}
+
+impl SourceRoots {
+    fn live() -> Self {
+        Self {
+            opencode_db: opencode::db_path(),
+            antigravity_dirs: antigravity::conversation_dirs(),
+            copilot_root: copilot::sessions_root(),
+            claude_root: claude::projects_root(),
+            junie_root: dirs::home_dir().map(|h| h.join(".junie").join("sessions")),
+            cursor_root: cursor_agent::chats_root(),
+        }
+    }
+}
+
+fn hash_file_stat(hasher: &mut std::collections::hash_map::DefaultHasher, path: &std::path::Path) {
+    use std::hash::Hash;
+    path.hash(hasher);
+    super::file_stat(path).hash(hasher);
+}
+
+/// Cheap stat-only fingerprint across all local stats sources (never opens file contents).
+pub(crate) fn compute_sources_stamp(roots: &SourceRoots, ankar_rev: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ankar_rev.hash(&mut h);
+    if let Some(db) = &roots.opencode_db {
+        hash_file_stat(&mut h, db);
+        hash_file_stat(&mut h, &super::wal_path(db));
+    }
+    for dir in &roots.antigravity_dirs {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut dbs: Vec<std::path::PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("db"))
+                })
+                .collect();
+            dbs.sort();
+            for db in dbs {
+                hash_file_stat(&mut h, &db);
+                hash_file_stat(&mut h, &super::wal_path(&db));
+            }
+        }
+    }
+    if let Some(root) = &roots.copilot_root {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            let mut files: Vec<std::path::PathBuf> = entries
+                .flatten()
+                .map(|e| e.path().join("events.jsonl"))
+                .filter(|p| p.is_file())
+                .collect();
+            files.sort();
+            for f in files {
+                hash_file_stat(&mut h, &f);
+            }
+        }
+    }
+    if let Some(root) = &roots.claude_root {
+        if let Ok(projs) = std::fs::read_dir(root) {
+            let mut files = Vec::new();
+            for proj in projs.flatten() {
+                if let Ok(entries) = std::fs::read_dir(proj.path()) {
+                    for e in entries.flatten() {
+                        let p = e.path();
+                        if p.extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+                        {
+                            files.push(p);
+                        }
+                    }
+                }
+            }
+            files.sort();
+            for f in files {
+                hash_file_stat(&mut h, &f);
+            }
+        }
+    }
+    if let Some(root) = &roots.junie_root {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            let mut files: Vec<std::path::PathBuf> = entries
+                .flatten()
+                .take(500)
+                .map(|e| e.path().join("summary.json"))
+                .filter(|p| p.is_file())
+                .collect();
+            files.sort();
+            for f in files {
+                hash_file_stat(&mut h, &f);
+            }
+        }
+    }
+    if let Some(root) = &roots.cursor_root {
+        if let Ok(l1) = std::fs::read_dir(root) {
+            let mut count = 0usize;
+            for e1 in l1.flatten() {
+                if count >= 5000 {
+                    break;
+                }
+                if let Ok(l2) = std::fs::read_dir(e1.path()) {
+                    for e2 in l2.flatten() {
+                        if count >= 5000 {
+                            break;
+                        }
+                        let meta = e2.path().join("meta.json");
+                        if meta.is_file() {
+                            hash_file_stat(&mut h, &meta);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    h.finish()
 }
 
 /// Request scheduling: one worker at a time, newest request wins.
@@ -168,10 +298,9 @@ impl StatsLoader {
         if !self.sched.inflight && !force {
             if let Some(c) = &self.cache {
                 if c.req == req && c.loaded_at.elapsed() < Duration::from_secs(60) {
-                    let mtime = opencode::db_path()
-                        .map(|p| opencode::mtime_pair(&p))
-                        .unwrap_or((None, None));
-                    if mtime == c.db_mtime {
+                    let rev = self.ankar.lock().map(|s| s.revision()).unwrap_or(0);
+                    let stamp = compute_sources_stamp(&SourceRoots::live(), rev);
+                    if stamp == c.sources_stamp {
                         return;
                     }
                 }
@@ -228,14 +357,13 @@ impl StatsLoader {
                 if !keep {
                     return self.failed.take();
                 }
-                let mtime = opencode::db_path()
-                    .map(|p| opencode::mtime_pair(&p))
-                    .unwrap_or((None, None));
+                let rev = self.ankar.lock().map(|s| s.revision()).unwrap_or(0);
+                let stamp = compute_sources_stamp(&SourceRoots::live(), rev);
                 self.cache = Some(CacheEntry {
                     req: (snap.range, snap.filter.clone()),
                     snap: snap.clone(),
                     loaded_at: Instant::now(),
-                    db_mtime: mtime,
+                    sources_stamp: stamp,
                 });
                 Some(snap)
             }
@@ -436,5 +564,29 @@ mod tests {
         let (keep, next) = s.finish(g1);
         assert!(!keep);
         assert_eq!(next.unwrap().1, (StatsRange::Days30, Some(f)));
+    }
+
+    #[test]
+    fn sources_stamp_changes_when_a_source_file_grows_or_ankar_updates() {
+        let dir = std::env::temp_dir().join(format!("ankar-stamp-test-{}", std::process::id()));
+        let sess = dir.join("u1");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&sess).unwrap();
+        let events = sess.join("events.jsonl");
+        std::fs::write(&events, b"a\n").unwrap();
+
+        let roots = SourceRoots {
+            copilot_root: Some(dir.clone()),
+            ..SourceRoots::default()
+        };
+        let s1 = compute_sources_stamp(&roots, 0);
+        let s2 = compute_sources_stamp(&roots, 0);
+        assert_eq!(s1, s2);
+        assert_ne!(s1, compute_sources_stamp(&roots, 1));
+
+        std::fs::write(&events, b"a\nb\n").unwrap();
+        let s3 = compute_sources_stamp(&roots, 0);
+        assert_ne!(s1, s3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

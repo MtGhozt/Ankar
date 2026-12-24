@@ -157,16 +157,21 @@ pub(super) fn draw_tokens_by_day(
     lang: Language,
     first_load: bool,
 ) {
-    if first_load {
+    if first_load || !super::tokens_known(snap) {
         section_title(ui, i18n::t(lang, Key::StatsTokensByDay), "", width);
         let (rect, _) = ui.allocate_exact_size(
             Vec2::new(width, PLOT_H + DATES_H),
             Sense::hover(),
         );
+        let msg = if first_load {
+            i18n::t(lang, Key::StatsLoading)
+        } else {
+            i18n::t(lang, Key::StatsTokensUnavailable)
+        };
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
-            i18n::t(lang, Key::StatsLoading),
+            msg,
             FontId::proportional(11.0),
             MUTED,
         );
