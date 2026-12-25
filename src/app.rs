@@ -139,6 +139,7 @@ pub enum ShotOpenMenu {
     Viewer,
     CloseConfirm,
     Update,
+    History,
 }
 
 impl ShotOpenMenu {
@@ -154,6 +155,7 @@ impl ShotOpenMenu {
             "viewer" => Some(Self::Viewer),
             "close-confirm" => Some(Self::CloseConfirm),
             "update" => Some(Self::Update),
+            "history" => Some(Self::History),
             _ => None,
         }
     }
@@ -297,7 +299,9 @@ impl AnkarApp {
                     workspace.showing_home = false;
                     shot_open_viewer = true;
                 }
-                Some(ShotOpenMenu::CloseConfirm) | Some(ShotOpenMenu::Update) => {
+                Some(ShotOpenMenu::CloseConfirm)
+                | Some(ShotOpenMenu::Update)
+                | Some(ShotOpenMenu::History) => {
                     workspace.showing_home = false;
                 }
                 None | Some(ShotOpenMenu::TermSearch) => {}
@@ -401,20 +405,33 @@ impl AnkarApp {
         if pending_close.is_some() {
             crate::close_confirm::set_open(&cc.egui_ctx, true);
         }
+        let mut sidebar_state = SidebarState::default();
+        sidebar_state.archived = archived;
+        sidebar_state.expanded_projects = sidebar_expanded_projects;
+        sidebar_state.show = show_sidebar;
+        sidebar_state.set_view_silent(sidebar_view);
+        sidebar_state.shot_force_session_menu = shot_force_session_menu;
+        sidebar_state.shot_hover_project_row = shot_hover_project_row;
+        if shot.as_ref().is_some_and(|job| job.open_menu == Some(ShotOpenMenu::History)) {
+            if let Some(tab) = workspace.active_tab_mut() {
+                tab.detected = Some("opencode".into());
+                tab.session_name = "OpenCode".into();
+                tab.title = "OpenCode".into();
+                let gkey = sidebar::project_group_key(&tab.project_key);
+                let cwd = tab.cwd.clone().unwrap_or_else(|| PathBuf::from(r"C:\work"));
+                if !sidebar_state.expanded_projects.iter().any(|g| g == &gkey) {
+                    sidebar_state.expanded_projects.push(gkey.clone());
+                }
+                sidebar_state.history_open.insert(gkey.clone());
+                sidebar_state.history_demo = true;
+                sidebar_state.history.load_sample(&gkey, cwd);
+            }
+        }
         Ok(Self {
             workspace,
             config,
             config_load_failed,
-            sidebar: {
-                let mut s = SidebarState::default();
-                s.archived = archived;
-                s.expanded_projects = sidebar_expanded_projects;
-                s.show = show_sidebar;
-                s.set_view_silent(sidebar_view);
-                s.shot_force_session_menu = shot_force_session_menu;
-                s.shot_hover_project_row = shot_hover_project_row;
-                s
-            },
+            sidebar: sidebar_state,
             show_profile_menu,
             last_sidebar_show: show_sidebar,
             sidebar_px: None,

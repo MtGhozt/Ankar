@@ -602,8 +602,14 @@ pub(super) fn draw_session_row(
     };
     let selected = idx == workspace.active_tab;
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual(tab, config);
+    let tree_has_agent = tree_row
+        && (tab.detected.is_some() || (tab.command.is_some() && logo_key.is_some()));
     let logo_tex = if tree_row {
-        None
+        if tree_has_agent {
+            logo_key.and_then(|k| logos.get(ui.ctx(), k, 14.0))
+        } else {
+            None
+        }
     } else {
         logo_key.and_then(|k| logos.get(ui.ctx(), k, LOGO_PX))
     };
@@ -652,8 +658,17 @@ pub(super) fn draw_session_row(
     } else {
         (l.title_y, l.sub_y)
     };
+    let tree_logo_px = 14.0;
+    let tree_logo_rect = Rect::from_center_size(
+        egui::pos2(status_center.x + STATUS_HALF + 5.0 + tree_logo_px * 0.5, l.icon_y),
+        Vec2::splat(tree_logo_px),
+    );
     let text_left = if tree_row {
-        row_rect.left() + indent + STATUS_HALF * 2.0 + 6.0
+        if tree_has_agent {
+            tree_logo_rect.right() + 5.0
+        } else {
+            row_rect.left() + indent + STATUS_HALF * 2.0 + 6.0
+        }
     } else {
         row_rect.left() + SHELL_PAD + LOGO_PX + 8.0
     };
@@ -734,6 +749,24 @@ pub(super) fn draw_session_row(
                     tab.needs_you_now(),
                     tab.unseen,
                 );
+            }
+            if tree_has_agent {
+                if let Some(tex) = logo_tex.as_ref() {
+                    painter.image(
+                        tex.id(),
+                        tree_logo_rect,
+                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    painter.text(
+                        tree_logo_rect.center(),
+                        Align2::CENTER_CENTER,
+                        agent_icon.codepoint().to_string(),
+                        FontId::new(13.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                        agent_color,
+                    );
+                }
             }
         } else if let Some(tex) = logo_tex.as_ref() {
             painter.image(
@@ -879,4 +912,158 @@ pub(super) fn draw_session_row(
         *activate = Some(idx);
     }
 
+}
+
+/// Muted "Previous" / "Anteriores" toggle row inside an expanded project tree.
+pub(super) fn draw_history_header_row(
+    ui: &mut Ui,
+    lang: crate::i18n::Language,
+    expanded: bool,
+    tree_indent: f32,
+) -> bool {
+    let full = ui.available_rect_before_wrap();
+    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::click());
+    let hovered = resp.hovered();
+    let painter = ui.painter();
+    let bg = Rect::from_min_max(
+        egui::pos2(row_rect.left() + 4.0, row_rect.top() + 1.0),
+        egui::pos2(row_rect.right() - 4.0, row_rect.bottom() - 1.0),
+    );
+    if hovered {
+        painter.rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui_theme::paint_focus_if_keyboard(painter, &resp);
+    let y = row_rect.center().y;
+    let x = row_rect.left() + SHELL_PAD + tree_indent;
+    let open_t = if expanded { 1.0 } else { 0.0 };
+    paint_chevron(painter, egui::pos2(x + 5.0, y), open_t, ui_theme::TEXT_MUTED);
+    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let label = t(lang, Key::PreviousSessions);
+    let color = if hovered { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
+    painter.text(egui::pos2(x + 15.0, y), Align2::LEFT_CENTER, label, font, color);
+    resp.clicked()
+}
+
+pub(super) fn draw_history_status_row(ui: &mut Ui, text: &str, tree_indent: f32) {
+    let full = ui.available_rect_before_wrap();
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::hover());
+    let x = row_rect.left() + SHELL_PAD + tree_indent + 15.0;
+    ui.painter().text(
+        egui::pos2(x, row_rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        ui_theme::TEXT_MUTED,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_history_session_row(
+    ui: &mut Ui,
+    config: &Config,
+    logos: &mut LogoAtlas,
+    session: &crate::agent_history::AgentSession,
+    now_ms: i64,
+    tree_indent: f32,
+) -> bool {
+    let full = ui.available_rect_before_wrap();
+    let (_, row_rect) = ui.allocate_space(Vec2::new(full.width(), ROW_H));
+    if !ui.is_rect_visible(row_rect) {
+        return false;
+    }
+    let resp = ui.interact(
+        row_rect,
+        egui::Id::unique(("history_row", session.agent.as_str(), session.id.as_str())),
+        Sense::click(),
+    );
+    let hovered = resp.hovered();
+    let bg = Rect::from_min_max(
+        egui::pos2(row_rect.left() + 4.0, row_rect.top() + 1.0),
+        egui::pos2(row_rect.right() - 4.0, row_rect.bottom() - 1.0),
+    );
+    if hovered {
+        ui.painter()
+            .rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+
+    let y = row_rect.center().y;
+    let logo_sz = 14.0;
+    let logo_x = row_rect.left() + SHELL_PAD + tree_indent + 12.0;
+    let logo_rect = Rect::from_center_size(egui::pos2(logo_x + logo_sz * 0.5, y), Vec2::splat(logo_sz));
+    let (icon, icon_color, key) = crate::logos::agent_visual_named(session.agent.as_str(), config);
+    match key.and_then(|k| logos.get(ui.ctx(), k, logo_sz)) {
+        Some(tex) => {
+            ui.painter().image(
+                tex.id(),
+                logo_rect,
+                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        None => {
+            ui.painter().text(
+                logo_rect.center(),
+                Align2::CENTER_CENTER,
+                icon.codepoint().to_string(),
+                FontId::new(13.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                icon_color,
+            );
+        }
+    }
+
+    let age = format_history_age(now_ms, session.updated_ms);
+    let age_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let age_w = ui
+        .painter()
+        .layout_no_wrap(age.clone(), age_font.clone(), ui_theme::TEXT_MUTED)
+        .size()
+        .x;
+    let right_x = row_rect.right() - STATUS_INSET;
+    let text_left = logo_rect.right() + 6.0;
+    let text_max = (right_x - age_w - 6.0 - text_left).max(0.0);
+    let title_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let title = ellipsize(ui, &session.title, title_font.clone(), text_max);
+    let color = if hovered { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
+    ui.painter()
+        .text(egui::pos2(text_left, y), Align2::LEFT_CENTER, title, title_font, color);
+    ui.painter()
+        .text(egui::pos2(right_x, y), Align2::RIGHT_CENTER, age, age_font, ui_theme::TEXT_MUTED);
+    resp.clicked()
+}
+
+pub(super) fn draw_history_toggle_row(ui: &mut Ui, label: &str, tree_indent: f32) -> bool {
+    let full = ui.available_rect_before_wrap();
+    let (row_rect, resp) = ui.allocate_exact_size(Vec2::new(full.width(), ROW_H), Sense::click());
+    let hovered = resp.hovered();
+    let bg = Rect::from_min_max(
+        egui::pos2(row_rect.left() + 4.0, row_rect.top() + 1.0),
+        egui::pos2(row_rect.right() - 4.0, row_rect.bottom() - 1.0),
+    );
+    if hovered {
+        ui.painter()
+            .rect_filled(bg, CornerRadius::same(ui_theme::RADIUS_ROW), ui_theme::HOVER);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    let x = row_rect.left() + SHELL_PAD + tree_indent + 12.0;
+    let color = if hovered { ui_theme::TEXT } else { ui_theme::TEXT_MUTED };
+    ui.painter().text(
+        egui::pos2(x, row_rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        color,
+    );
+    resp.clicked()
+}
+
+fn format_history_age(now_ms: i64, updated_ms: i64) -> String {
+    if updated_ms <= 0 || now_ms <= updated_ms {
+        return "now".into();
+    }
+    let secs = (now_ms - updated_ms) as u64 / 1000;
+    relative_time(Duration::from_secs(secs))
 }

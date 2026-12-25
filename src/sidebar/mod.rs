@@ -12,7 +12,7 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Rect, RichText,
     Sense, Stroke, Ui, Vec2,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use crate::ui_theme::motion::{open_amount, seg_pos, thumb_rect};
@@ -410,6 +410,14 @@ pub struct SidebarState {
     title_from: SidebarView,
     title_to: SidebarView,
     title_fade_at: Option<Instant>,
+    /// Saved agent sessions loaded lazily on worker thread when "Previous" opens.
+    pub history: crate::agent_history::AgentHistoryLoader,
+    /// Project `group_key` values whose "Previous" section is expanded (not saved to disk).
+    pub history_open: HashSet<String>,
+    /// Project `group_key` values showing every saved session ("View all", not saved).
+    pub history_all: HashSet<String>,
+    /// Dev screenshot mode: never poll real agent stores.
+    pub history_demo: bool,
 }
 
 impl Default for SidebarState {
@@ -437,6 +445,10 @@ impl Default for SidebarState {
             title_from: SidebarView::Sessions,
             title_to: SidebarView::Sessions,
             title_fade_at: None,
+            history: crate::agent_history::AgentHistoryLoader::default(),
+            history_open: HashSet::new(),
+            history_all: HashSet::new(),
+            history_demo: false,
         }
     }
 }
@@ -472,6 +484,10 @@ pub fn draw(
     allow_config_save: bool,
 ) -> Option<crate::close_confirm::CloseTarget> {
     let sidebar_rect = ui.max_rect();
+    if !sidebar.history_demo {
+        sidebar.history.poll();
+    }
+    let now_ms = jiff::Timestamp::now().as_millisecond();
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let painter = ui.painter().clone();
     // Flush column: no card gutter. The 1 px line is the edge against the pane.
@@ -914,6 +930,35 @@ pub fn draw(
                     }
                     let mut ordered = indices;
                     ordered.sort_by_key(|i| !workspace.tabs[*i].pinned);
+                    let hist_open = !flat && sidebar.history_open.contains(key);
+                    let hist_all = !flat && sidebar.history_all.contains(key);
+                    let hist_loading = sidebar.history.is_loading();
+                    let hist_loaded = sidebar.history.has_loaded();
+                    let (hist_rows, hist_has_more): (Vec<crate::agent_history::AgentSession>, bool) =
+                        if hist_open {
+                            let (rows, more) = visible_history_for_group(
+                                sidebar.history.sessions(),
+                                workspace,
+                                key,
+                                hist_all,
+                            );
+                            (rows.into_iter().cloned().collect(), more)
+                        } else {
+                            (Vec::new(), false)
+                        };
+                    let hist_extra_rows = if flat {
+                        0
+                    } else if !hist_open {
+                        1
+                    } else if hist_loading && hist_rows.is_empty() {
+                        2
+                    } else if hist_rows.is_empty() {
+                        2
+                    } else {
+                        1 + hist_rows.len() + usize::from(hist_has_more)
+                    };
+                    let mut toggle_hist = false;
+                    let mut toggle_hist_all = false;
                     let mut paint_rows = |ui: &mut Ui| {
                         for i in &ordered {
                             let force_menu = sidebar.shot_force_session_menu && *i == workspace.active_tab;
@@ -935,12 +980,57 @@ pub fn draw(
                                 !flat,
                             );
                         }
+                        if !flat {
+                            if draw_history_header_row(
+                                ui,
+                                config.language,
+                                hist_open,
+                                PROJECT_TREE_INDENT,
+                            ) {
+                                toggle_hist = true;
+                            }
+                            if hist_open {
+                                if hist_loading && hist_rows.is_empty() {
+                                    draw_history_status_row(
+                                        ui,
+                                        t(config.language, Key::LoadingEllipsis),
+                                        PROJECT_TREE_INDENT,
+                                    );
+                                } else if hist_rows.is_empty() && hist_loaded {
+                                    draw_history_status_row(
+                                        ui,
+                                        t(config.language, Key::NoPreviousSessions),
+                                        PROJECT_TREE_INDENT,
+                                    );
+                                } else {
+                                    for s in &hist_rows {
+                                        let _ = draw_history_session_row(
+                                            ui,
+                                            config,
+                                            logos,
+                                            s,
+                                            now_ms,
+                                            PROJECT_TREE_INDENT,
+                                        );
+                                    }
+                                    if hist_has_more {
+                                        let label = t(
+                                            config.language,
+                                            if hist_all { Key::ViewLess } else { Key::ViewAll },
+                                        );
+                                        if draw_history_toggle_row(ui, label, PROJECT_TREE_INDENT) {
+                                            toggle_hist_all = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     };
                     let show = if flat { 1.0 } else { openness };
                     if show >= 0.999 {
                         paint_rows(ui);
-                    } else if show > 0.001 && !ordered.is_empty() {
-                        let h = (ordered.len() as f32 * ROW_H * show).max(1.0);
+                    } else if show > 0.001 && (!ordered.is_empty() || hist_extra_rows > 0) {
+                        let h = ((ordered.len() + hist_extra_rows) as f32 * ROW_H * show).max(1.0);
                         egui::ScrollArea::vertical()
                             .id_salt(("group_body", key))
                             .max_height(h)
@@ -951,6 +1041,24 @@ pub fn draw(
                             )
                             .animated(false)
                             .show(ui, paint_rows);
+                    }
+                    if toggle_hist {
+                        if hist_open {
+                            sidebar.history_open.remove(key);
+                            sidebar.history_all.remove(key);
+                        } else {
+                            sidebar.history_open.insert(key.clone());
+                            if !sidebar.history_demo {
+                                sidebar.history.request(ui.ctx());
+                            }
+                        }
+                    }
+                    if toggle_hist_all {
+                        if hist_all {
+                            sidebar.history_all.remove(key);
+                        } else {
+                            sidebar.history_all.insert(key.clone());
+                        }
                     }
                 }
             });
@@ -1389,6 +1497,45 @@ fn matches_filter(status: SessionStatus, filter: SessionFilter) -> bool {
 
 /// Sidebar group of a session: the last folder of its project path (git root, else cwd);
 /// a drive root is its drive (`C:\` -> `C:`).
+/// True when `s` is already open in a tab (matching agent and OSC 7501 `session_id`).
+pub(crate) fn is_history_session_open(
+    workspace: &Workspace,
+    s: &crate::agent_history::AgentSession,
+) -> bool {
+    workspace.tabs.iter().any(|tab| {
+        let same_agent = tab
+            .detected
+            .as_deref()
+            .is_some_and(|a| s.agent.matches_name(a))
+            || s.agent.matches_name(tab.shown_name());
+        same_agent
+            && tab
+                .sessions
+                .values()
+                .any(|sess| sess.agent().session_id.as_deref() == Some(s.id.as_str()))
+    })
+}
+
+/// Filter saved sessions for `group_key`, hiding already-open ones. Returns `(visible, has_more)`.
+pub(crate) fn visible_history_for_group<'a>(
+    sessions: &'a [crate::agent_history::AgentSession],
+    workspace: &Workspace,
+    group_key: &str,
+    show_all: bool,
+) -> (Vec<&'a crate::agent_history::AgentSession>, bool) {
+    let matching: Vec<&crate::agent_history::AgentSession> = sessions
+        .iter()
+        .filter(|s| s.group_key == group_key && !is_history_session_open(workspace, s))
+        .collect();
+    let has_more = matching.len() > 5;
+    let shown = if show_all {
+        matching
+    } else {
+        matching.into_iter().take(5).collect()
+    };
+    (shown, has_more)
+}
+
 pub(crate) fn project_group_key(project_key: &str) -> String {
     if project_key.is_empty() || project_key == "(no project)" {
         return "C:".into();
@@ -2274,5 +2421,45 @@ mod tests {
         assert_eq!(project_group_key(r"C:\"), "C:");
         assert_eq!(project_group_key("(no project)"), "C:");
         assert_eq!(project_group_key(""), "C:");
+    }
+
+    #[test]
+    fn visible_history_caps_at_five_then_expands_and_groups_correctly() {
+        use crate::agent_history::{AgentSession, HistoryAgent};
+        let ws = crate::layout::tests::bare(&[("Shell", false)]);
+        let sessions: Vec<AgentSession> = (0..7)
+            .map(|i| AgentSession {
+                agent: HistoryAgent::OpenCode,
+                id: format!("ses_{i}"),
+                title: format!("Session {i}"),
+                cwd: PathBuf::from(r"C:\dev\Ankar"),
+                group_key: if i == 6 { "Other".into() } else { "Ankar".into() },
+                updated_ms: 1000 - i as i64,
+            })
+            .collect();
+        let (five, has_more) = visible_history_for_group(&sessions, &ws, "Ankar", false);
+        assert_eq!(five.len(), 5);
+        assert!(has_more);
+        let (all, has_more_all) = visible_history_for_group(&sessions, &ws, "Ankar", true);
+        assert_eq!(all.len(), 6);
+        assert!(has_more_all);
+        let (other, other_more) = visible_history_for_group(&sessions, &ws, "Other", false);
+        assert_eq!(other.len(), 1);
+        assert!(!other_more);
+    }
+
+    #[test]
+    fn history_labels_are_localized_en_and_es() {
+        use crate::i18n::Language;
+        assert_eq!(t(Language::En, Key::PreviousSessions), "Previous");
+        assert_eq!(t(Language::Es, Key::PreviousSessions), "Anteriores");
+        assert_eq!(t(Language::En, Key::ViewAll), "View all");
+        assert_eq!(t(Language::Es, Key::ViewAll), "Ver todas");
+        assert_eq!(t(Language::En, Key::ViewLess), "View less");
+        assert_eq!(t(Language::Es, Key::ViewLess), "Ver menos");
+        assert_eq!(t(Language::En, Key::LoadingEllipsis), "Loading…");
+        assert_eq!(t(Language::Es, Key::LoadingEllipsis), "Cargando…");
+        assert_eq!(t(Language::En, Key::NoPreviousSessions), "No previous sessions");
+        assert_eq!(t(Language::Es, Key::NoPreviousSessions), "Sin sesiones anteriores");
     }
 }

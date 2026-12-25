@@ -169,11 +169,11 @@ where
         }
         if arg == "--open-menu" {
             let Some(val) = iter.next() else {
-                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language|stats|inbox|term-search|viewer|close-confirm|update");
+                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language|stats|inbox|term-search|viewer|close-confirm|update|history");
             };
             let name = val.as_ref().to_string_lossy();
             let Some(menu) = app::ShotOpenMenu::parse(&name) else {
-                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language|stats|inbox|term-search|viewer|close-confirm|update");
+                return Cli::Fail("--open-menu needs session-context|new-tab-profiles|font-picker|language|stats|inbox|term-search|viewer|close-confirm|update|history");
             };
             shot_open_menu = Some(menu);
             continue;
@@ -751,6 +751,13 @@ mod tests {
             parse_cli(["--screenshot", "out.png", "--page", "terminal", "--open-menu", "update"]),
             Cli::Screenshot {
                 open_menu: Some(app::ShotOpenMenu::Update),
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_cli(["--screenshot", "out.png", "--page", "terminal", "--open-menu", "history"]),
+            Cli::Screenshot {
+                open_menu: Some(app::ShotOpenMenu::History),
                 ..
             }
         ));

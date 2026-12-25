@@ -410,6 +410,11 @@ pub enum Key {
     StatsAgentCountMany,
     StatsTasksTip,
     StatsAgentTimeTip,
+    PreviousSessions,
+    ViewAll,
+    ViewLess,
+    LoadingEllipsis,
+    NoPreviousSessions,
 }
 
 #[cfg(test)]
@@ -781,6 +786,11 @@ const ALL: &[Key] = &[
     Key::StatsAgentCountMany,
     Key::StatsTasksTip,
     Key::StatsAgentTimeTip,
+    Key::PreviousSessions,
+    Key::ViewAll,
+    Key::ViewLess,
+    Key::LoadingEllipsis,
+    Key::NoPreviousSessions,
 ];
 
 impl Key {
@@ -1280,6 +1290,11 @@ fn row(key: Key) -> (&'static str, &'static str) {
             "Ankar busy {ankar} · OpenCode {opencode} h · cursor-agent {cursor} h",
             "Ankar activo {ankar} · OpenCode {opencode} h · cursor-agent {cursor} h",
         ),
+        Key::PreviousSessions => ("Previous", "Anteriores"),
+        Key::ViewAll => ("View all", "Ver todas"),
+        Key::ViewLess => ("View less", "Ver menos"),
+        Key::LoadingEllipsis => ("Loading…", "Cargando…"),
+        Key::NoPreviousSessions => ("No previous sessions", "Sin sesiones anteriores"),
     }
 }
 
