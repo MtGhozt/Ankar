@@ -798,7 +798,7 @@ pub fn draw(
     // Collect filtered indices
     let q = sidebar.search.to_lowercase();
     let filter = sidebar.filter;
-    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut group_indices: Vec<usize> = Vec::new();
     let mut pinned: Vec<usize> = Vec::new();
     for (i, tab) in workspace.tabs.iter().enumerate() {
         if !matches_filter(tab.status, filter) {
@@ -820,10 +820,10 @@ pub fn draw(
         if tab.pinned {
             pinned.push(i);
         } else {
-            let key = project_group_key(&tab.project_key);
-            groups.entry(key).or_default().push(i);
+            group_indices.push(i);
         }
     }
+    let groups = group_project_tabs(&workspace.tabs, group_indices);
 
     let list_rect = Rect::from_min_max(
         egui::pos2(sidebar_rect.left(), list_top),
@@ -871,8 +871,8 @@ pub fn draw(
 
                 let mut keys: Vec<String> = groups.keys().cloned().collect();
                 keys.sort_by(|a, b| {
-                    let ap = config.pinned_projects.iter().any(|p| p == a);
-                    let bp = config.pinned_projects.iter().any(|p| p == b);
+                    let ap = config.pinned_projects.iter().any(|p| same_project_group(p, a));
+                    let bp = config.pinned_projects.iter().any(|p| same_project_group(p, b));
                     match (ap, bp) {
                         (true, false) => std::cmp::Ordering::Less,
                         (false, true) => std::cmp::Ordering::Greater,
@@ -889,9 +889,14 @@ pub fn draw(
                     }
                 }
                 for (proj_i, key) in keys.iter().enumerate() {
-                    let indices = groups.get(key).cloned().unwrap_or_default();
-                    let display = key.clone();
-                    let expanded = sidebar.expanded_projects.iter().any(|g| g == key);
+                    let (display, indices) = groups
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_else(|| (key.clone(), Vec::new()));
+                    let expanded = sidebar
+                        .expanded_projects
+                        .iter()
+                        .any(|g| same_project_group(g, key));
                     let open_id = ui.scope_id().with(("group_open", key));
                     let mut openness = if flat {
                         1.0
@@ -899,7 +904,7 @@ pub fn draw(
                         open_amount(ui, open_id, expanded)
                     };
                     if !flat {
-                        let key_toggle = key.clone();
+                        let key_toggle = display.clone();
                         let mut toggled = false;
                         let mut spawn_here = false;
                         let force_hover =
@@ -925,7 +930,10 @@ pub fn draw(
                             openness = open_amount(
                                 ui,
                                 open_id,
-                                sidebar.expanded_projects.iter().any(|g| g == key),
+                                sidebar
+                                    .expanded_projects
+                                    .iter()
+                                    .any(|g| same_project_group(g, key)),
                             );
                         }
                     }
@@ -1559,7 +1567,7 @@ pub(crate) fn visible_history_for_group<'a>(
 ) -> (Vec<&'a crate::agent_history::AgentSession>, bool) {
     let matching: Vec<&crate::agent_history::AgentSession> = sessions
         .iter()
-        .filter(|s| s.group_key == group_key && !is_history_session_open(workspace, s))
+        .filter(|s| same_project_group(&s.group_key, group_key) && !is_history_session_open(workspace, s))
         .collect();
     let has_more = matching.len() > 5;
     let shown = if show_all {
@@ -1574,7 +1582,7 @@ pub(crate) fn project_group_key(project_key: &str) -> String {
     if project_key.is_empty() || project_key == "(no project)" {
         return "C:".into();
     }
-    let path = Path::new(project_key);
+    let path = crate::persist::normalize_project_path(Path::new(project_key));
     if let Some(name) = path.file_name() {
         return name.to_string_lossy().into_owned();
     }
@@ -1582,6 +1590,44 @@ pub(crate) fn project_group_key(project_key: &str) -> String {
         Some(std::path::Component::Prefix(p)) => p.as_os_str().to_string_lossy().into_owned(),
         _ => "C:".into(),
     }
+}
+
+pub(crate) fn project_group_id(group_key: &str) -> String {
+    #[cfg(windows)]
+    {
+        group_key.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        group_key.to_string()
+    }
+}
+
+pub(crate) fn same_project_group(a: &str, b: &str) -> bool {
+    project_group_id(a) == project_group_id(b)
+}
+
+pub(crate) fn prefer_group_label(current: &mut String, candidate: &str) {
+    if !current.chars().any(char::is_uppercase) && candidate.chars().any(char::is_uppercase) {
+        *current = candidate.to_string();
+    }
+}
+
+pub(crate) fn group_project_tabs(
+    tabs: &[crate::layout::Tab],
+    indices: impl IntoIterator<Item = usize>,
+) -> BTreeMap<String, (String, Vec<usize>)> {
+    let mut groups: BTreeMap<String, (String, Vec<usize>)> = BTreeMap::new();
+    for i in indices {
+        let label = project_group_key(&tabs[i].project_key);
+        let id = project_group_id(&label);
+        let entry = groups
+            .entry(id)
+            .or_insert_with(|| (label.clone(), Vec::new()));
+        prefer_group_label(&mut entry.0, &label);
+        entry.1.push(i);
+    }
+    groups
 }
 
 fn filter_mark_span(kind: SessionFilter) -> f32 {
@@ -2690,5 +2736,61 @@ mod tests {
         let (vis, _) = visible_history_for_group(&list, &ws, "Ankar", true);
         assert_eq!(vis.len(), 1);
         assert_eq!(vis[0].id, "id-a");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_differing_in_case_or_slashes_merge_into_one_group_and_share_history() {
+        use crate::agent_history::{AgentSession, HistoryAgent};
+        let mut ws = crate::layout::tests::bare(&[("lower", false), ("upper", false)]);
+        ws.tabs[0].project_key = "c:/programacion/terminal/".into();
+        ws.tabs[1].project_key = r"C:\Programacion\Terminal".into();
+        ws.tabs[1].agent = Some("antigravity".into());
+        ws.tabs[1].resumed_session_id = Some("id-open".into());
+
+        let groups = group_project_tabs(&ws.tabs, [0, 1]);
+        assert_eq!(groups.len(), 1);
+        let (gid, (label, indices)) = groups.iter().next().unwrap();
+        assert_eq!(gid, "terminal");
+        assert_eq!(label, "Terminal");
+        assert_eq!(indices, &[0, 1]);
+
+        let mut sidebar = SidebarState::default();
+        set_project_expanded(&mut sidebar, &mut ws, "Terminal", true);
+        assert!(sidebar
+            .expanded_projects
+            .iter()
+            .any(|g| same_project_group(g, "terminal")));
+        set_project_expanded(&mut sidebar, &mut ws, "terminal", false);
+        assert!(sidebar.expanded_projects.is_empty());
+
+        let sessions = vec![
+            AgentSession {
+                agent: HistoryAgent::Antigravity,
+                id: "id-open".into(),
+                title: "Open".into(),
+                has_title: true,
+                cwd: PathBuf::from("c:/programacion/terminal"),
+                group_key: "terminal".into(),
+                updated_ms: 2000,
+                active_pids: vec![],
+            },
+            AgentSession {
+                agent: HistoryAgent::Antigravity,
+                id: "id-prev".into(),
+                title: "Previous".into(),
+                has_title: true,
+                cwd: PathBuf::from(r"C:\Programacion\Terminal"),
+                group_key: "Terminal".into(),
+                updated_ms: 1000,
+                active_pids: vec![],
+            },
+        ];
+        let (vis_lower, _) = visible_history_for_group(&sessions, &ws, "terminal", true);
+        let (vis_upper, _) = visible_history_for_group(&sessions, &ws, "Terminal", true);
+        assert_eq!(vis_lower.len(), 1);
+        assert_eq!(vis_lower[0].id, "id-prev");
+        assert_eq!(vis_upper.len(), 1);
+        assert_eq!(vis_upper[0].id, "id-prev");
     }
 }

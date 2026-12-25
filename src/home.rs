@@ -234,22 +234,11 @@ fn section_header(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
 }
 
-fn project_group_key(project_key: &str) -> String {
-    if project_key.is_empty() || project_key == "(no project)" {
-        return "C:".into();
-    }
-    let path = Path::new(project_key);
-    if let Some(name) = path.file_name() {
-        return name.to_string_lossy().into_owned();
-    }
-    match path.components().next() {
-        Some(std::path::Component::Prefix(p)) => p.as_os_str().to_string_lossy().into_owned(),
-        _ => "C:".into(),
-    }
-}
+use crate::sidebar::{prefer_group_label, project_group_id, project_group_key, same_project_group};
 
 #[derive(Clone)]
 struct ProjAgg {
+    label: String,
     repo_path: Option<String>,
     sessions: usize,
     needs_you: bool,
@@ -306,13 +295,16 @@ fn home_sections(
         if tab.pinned {
             continue;
         }
-        let name = project_group_key(&tab.project_key);
-        let e = by_name.entry(name).or_insert(ProjAgg {
+        let label = project_group_key(&tab.project_key);
+        let id = project_group_id(&label);
+        let e = by_name.entry(id).or_insert_with(|| ProjAgg {
+            label: label.clone(),
             repo_path: None,
             sessions: 0,
             needs_you: false,
             newest: tab.status_changed_at,
         });
+        prefer_group_label(&mut e.label, &label);
         e.sessions += 1;
         if tab.needs_you_now() {
             e.needs_you = true;
@@ -350,28 +342,29 @@ fn home_sections(
         });
     }
     for name in &config.pinned_projects {
-        let agg = by_name.get(name.as_str());
+        let agg = by_name.get(&project_group_id(name));
         let sessions = agg.map(|a| a.sessions).unwrap_or(0);
         // Pinned sessions were left out of `by_name`. Count them too.
         let pinned_here = workspace.tabs.iter().filter(|t| {
-            t.pinned && project_group_key(&t.project_key) == *name
+            t.pinned && same_project_group(&project_group_key(&t.project_key), name)
         }).count();
         let sessions = sessions + pinned_here;
         let needs_you = agg.is_some_and(|a| a.needs_you)
             || workspace.tabs.iter().any(|t| {
-                t.pinned && t.needs_you_now() && project_group_key(&t.project_key) == *name
+                t.pinned && t.needs_you_now() && same_project_group(&project_group_key(&t.project_key), name)
             });
         let age = workspace
             .tabs
             .iter()
-            .filter(|t| project_group_key(&t.project_key) == *name)
+            .filter(|t| same_project_group(&project_group_key(&t.project_key), name))
             .map(|t| t.status_changed_at)
             .max()
             .map(|at| now.saturating_duration_since(at))
             .unwrap_or(Duration::ZERO);
         let repo = agg.and_then(|a| a.repo_path.clone()).or_else(|| {
             workspace.tabs.iter().find_map(|t| {
-                (project_group_key(&t.project_key) == *name && t.project_key != "(no project)")
+                (same_project_group(&project_group_key(&t.project_key), name)
+                    && t.project_key != "(no project)")
                     .then(|| t.project_key.clone())
             })
         });
@@ -390,7 +383,7 @@ fn home_sections(
     let mut seen_groups = std::collections::HashSet::new();
     for tab in recent_tabs {
         let group = project_group_key(&tab.project_key);
-        if !seen_groups.insert(group.clone()) {
+        if !seen_groups.insert(project_group_id(&group)) {
             continue;
         }
         let repo = (tab.project_key != "(no project)").then(|| tab.project_key.clone());
@@ -409,15 +402,15 @@ fn home_sections(
     }
     let mut projects: Vec<_> = by_name
         .iter()
-        .filter(|(name, _)| !config.pinned_projects.iter().any(|p| p == *name))
+        .filter(|(id, _)| !config.pinned_projects.iter().any(|p| same_project_group(p, id)))
         .collect();
     projects.sort_by_key(|(_, agg)| std::cmp::Reverse(agg.newest));
-    for (name, agg) in projects {
-        if seen_groups.contains(name.as_str()) {
+    for (id, agg) in projects {
+        if seen_groups.contains(id.as_str()) {
             continue;
         }
         recent.push(ProjectCard {
-            name: name.clone(),
+            name: agg.label.clone(),
             subline: card_subtitle(
                 branch_of(agg.repo_path.as_deref()).as_deref(),
                 agg.sessions,
@@ -426,7 +419,7 @@ fn home_sections(
             ),
             needs: false,
             tab_id: None,
-            group: name.clone(),
+            group: agg.label.clone(),
         });
     }
     (pinned, recent)
@@ -467,7 +460,7 @@ fn card_grid(
                         workspace
                             .tabs
                             .iter()
-                            .position(|t| project_group_key(&t.project_key) == group)
+                            .position(|t| same_project_group(&project_group_key(&t.project_key), &group))
                     });
                 let tab_pinned = tab_index
                     .and_then(|idx| workspace.tabs.get(idx))
@@ -558,7 +551,7 @@ fn focus_project(workspace: &mut Workspace, group: &str) {
     if let Some(i) = workspace
         .tabs
         .iter()
-        .position(|t| project_group_key(&t.project_key) == group)
+        .position(|t| same_project_group(&project_group_key(&t.project_key), group))
     {
         workspace.active_tab = i;
         workspace.showing_home = false;

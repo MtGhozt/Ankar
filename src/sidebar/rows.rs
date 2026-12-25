@@ -204,11 +204,11 @@ pub(super) fn set_project_expanded(
     expanded: bool,
 ) {
     if expanded {
-        if !sidebar.expanded_projects.iter().any(|g| g == key) {
+        if !sidebar.expanded_projects.iter().any(|g| super::same_project_group(g, key)) {
             sidebar.expanded_projects.push(key.to_string());
         }
     } else {
-        sidebar.expanded_projects.retain(|g| g != key);
+        sidebar.expanded_projects.retain(|g| !super::same_project_group(g, key));
     }
     workspace.mark_dirty();
 }

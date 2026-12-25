@@ -153,7 +153,9 @@ pub fn resolve_pane_session(
     let same_agent_here = all_queries
         .iter()
         .filter(|q| {
-            q.agent == query.agent && (same_folder(&q.cwd, &query.cwd) || q.group_key == query.group_key)
+            q.agent == query.agent
+                && (same_folder(&q.cwd, &query.cwd)
+                    || sidebar::same_project_group(&q.group_key, &query.group_key))
         })
         .count();
     if same_agent_here != 1 {
@@ -1200,5 +1202,49 @@ mod tests {
         let picked = resolve_pane_session(&a_single, std::slice::from_ref(&a_single), &agy_sessions).unwrap();
         assert_eq!(picked.id, "agy-new");
         assert_eq!(picked.title.as_deref(), Some("New"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_pane_session_treats_case_and_slash_variants_as_same_group() {
+        let sessions = vec![AgentSession {
+            agent: HistoryAgent::Antigravity,
+            id: "agy-1".into(),
+            title: "One".into(),
+            has_title: true,
+            cwd: PathBuf::from("c:/programacion/terminal/"),
+            group_key: "terminal".into(),
+            updated_ms: 500,
+            active_pids: vec![],
+        }];
+        let q_upper = PaneSessionQuery {
+            tab_id: 1,
+            pane_id: 1,
+            agent: HistoryAgent::Antigravity,
+            group_key: "Terminal".into(),
+            cwd: PathBuf::from(r"C:\Programacion\Terminal"),
+            agent_pids: vec![10],
+            agent_started_ms: 200,
+            reported_id: None,
+            reported_title: None,
+        };
+        let q_lower = PaneSessionQuery {
+            tab_id: 2,
+            pane_id: 2,
+            agent: HistoryAgent::Antigravity,
+            group_key: "terminal".into(),
+            cwd: PathBuf::from(r"C:\Other\terminal"),
+            agent_pids: vec![20],
+            agent_started_ms: 200,
+            reported_id: None,
+            reported_title: None,
+        };
+        assert!(same_folder(
+            Path::new(r"C:\Programacion\Terminal"),
+            Path::new("c:/programacion/terminal/"),
+        ));
+        assert!(resolve_pane_session(&q_upper, &[q_upper.clone(), q_lower], &sessions).is_none());
+        let picked = resolve_pane_session(&q_upper, std::slice::from_ref(&q_upper), &sessions).unwrap();
+        assert_eq!(picked.id, "agy-1");
     }
 }

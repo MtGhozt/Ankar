@@ -378,13 +378,15 @@ impl AnkarApp {
         }
         let mut sidebar_expanded_projects = expanded_projects;
         if shot_sidebar_projects_expanded {
-            let mut keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut keys: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
             for tab in workspace.tabs.iter() {
                 if !tab.pinned {
-                    keys.insert(sidebar::project_group_key(&tab.project_key));
+                    let label = sidebar::project_group_key(&tab.project_key);
+                    keys.entry(sidebar::project_group_id(&label))
+                        .or_insert(label);
                 }
             }
-            sidebar_expanded_projects = keys.into_iter().collect();
+            sidebar_expanded_projects = keys.into_values().collect();
         }
         let mut files = FileViewer::default();
         if shot_open_viewer {
@@ -426,11 +428,16 @@ impl AnkarApp {
                 tab.session_name = "OpenCode".into();
                 tab.title = "OpenCode".into();
                 let gkey = sidebar::project_group_key(&tab.project_key);
+                let gid = sidebar::project_group_id(&gkey);
                 let cwd = tab.cwd.clone().unwrap_or_else(|| PathBuf::from(r"C:\work"));
-                if !sidebar_state.expanded_projects.iter().any(|g| g == &gkey) {
+                if !sidebar_state
+                    .expanded_projects
+                    .iter()
+                    .any(|g| sidebar::same_project_group(g, &gkey))
+                {
                     sidebar_state.expanded_projects.push(gkey.clone());
                 }
-                sidebar_state.history_open.insert(gkey.clone());
+                sidebar_state.history_open.insert(gid);
                 sidebar_state.history_demo = true;
                 sidebar_state.history.load_sample(&gkey, cwd);
             }
@@ -1519,7 +1526,10 @@ impl eframe::App for AnkarApp {
         });
         let mut open_keys: Vec<String> = self.workspace.tabs.iter().map(|t| t.project_key.clone()).collect();
         if let Some(key) = &project_key {
-            if !open_keys.iter().any(|k| k == key) {
+            if !open_keys
+                .iter()
+                .any(|k| persist::same_path_ci(std::path::Path::new(k), std::path::Path::new(key)))
+            {
                 open_keys.push(key.clone());
             }
         }

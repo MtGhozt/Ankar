@@ -464,6 +464,53 @@ fn spawn_panes(
     }
 }
 
+/// Normalize Windows separators, strip verbatim prefixes (`\\?\`, `\\?\UNC\`),
+/// uppercase ASCII drive letters, and trim trailing `\` while keeping `C:\`.
+pub fn normalize_project_path(path: &Path) -> PathBuf {
+    let mut s = path.to_string_lossy().replace('/', "\\");
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        s = format!(r"\\{rest}");
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let up = (bytes[0] as char).to_ascii_uppercase();
+        s.replace_range(0..1, &up.to_string());
+    }
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    PathBuf::from(s)
+}
+
+/// Compare two paths after normalization (case-insensitive on Windows).
+pub fn same_path_ci(a: &Path, b: &Path) -> bool {
+    let na = normalize_project_path(a);
+    let nb = normalize_project_path(b);
+    #[cfg(windows)]
+    {
+        na.to_string_lossy().to_lowercase() == nb.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        na == nb
+    }
+}
+
+fn canonical_local_path(path: &Path) -> PathBuf {
+    let norm = normalize_project_path(path);
+    #[cfg(windows)]
+    {
+        if !norm.to_string_lossy().starts_with(r"\\") {
+            return fs::canonicalize(&norm)
+                .map(|p| normalize_project_path(&p))
+                .unwrap_or(norm);
+        }
+    }
+    norm
+}
+
 /// The project a session belongs to, as a path: the git repo root above `cwd` (folders are
 /// walked up looking for `.git`), else `cwd` itself. The home folder never counts as a repo
 /// root, so a stray `~/.git` cannot turn every session into one project.
@@ -471,12 +518,13 @@ pub fn project_key_for(cwd: Option<&PathBuf>) -> String {
     let Some(cwd) = cwd else {
         return "(no project)".into();
     };
-    let home = dirs::home_dir();
-    let root = cwd
+    let resolved = canonical_local_path(cwd);
+    let home = dirs::home_dir().map(|h| canonical_local_path(&h));
+    let root = resolved
         .ancestors()
-        .take_while(|p| Some(*p) != home.as_deref())
+        .take_while(|p| home.as_deref().is_none_or(|h| !same_path_ci(p, h)))
         .find(|p| p.join(".git").exists())
-        .unwrap_or(cwd);
+        .unwrap_or(resolved.as_path());
     root.display().to_string()
 }
 
@@ -687,6 +735,27 @@ mod tests {
         assert_eq!(project_key_for(Some(&repo)), repo.display().to_string());
         assert_eq!(project_key_for(Some(&plain)), plain.display().to_string());
         assert_eq!(project_key_for(None), "(no project)");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_project_key_normalizes_case_slashes_and_trailing_sep() {
+        let base = std::env::temp_dir().join(format!("ankar-proj-ci-{}", std::process::id()));
+        let real = base.join("Terminal");
+        fs::create_dir_all(&real).unwrap();
+        let canonical = project_key_for(Some(&real));
+        let lower_slashes = PathBuf::from(
+            format!("{}/", real.display())
+                .to_lowercase()
+                .replace('\\', "/"),
+        );
+        assert_eq!(project_key_for(Some(&lower_slashes)), canonical);
+        assert!(canonical.ends_with(r"\Terminal"), "got {canonical}");
+        assert!(same_path_ci(
+            Path::new(r"C:\Programacion\Terminal"),
+            Path::new("c:/programacion/terminal/"),
+        ));
         let _ = fs::remove_dir_all(&base);
     }
 
