@@ -130,6 +130,7 @@ pub struct FileViewer {
     /// A file was picked in the tree this frame: the pane moves to the active tab.
     pub just_opened: bool,
     focus_id: Option<egui::Id>,
+    scroll_id: Option<egui::Id>,
     /// 1-based line to scroll to once the text is ready.
     jump_line: Option<u32>,
     /// 1-based line tinted while this file stays open.
@@ -161,6 +162,7 @@ impl Default for FileViewer {
             pane_focused: false,
             just_opened: false,
             focus_id: None,
+            scroll_id: None,
             jump_line: None,
             highlight_line: None,
             highlight_deadline: 0.0,
@@ -250,6 +252,7 @@ impl FileViewer {
         self.content = FileContent::Loading;
         self.open_file = Some(path.clone());
         self.document_title = None;
+        self.scroll_id = None;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let content = match read_file_capped(&path) {
@@ -414,7 +417,7 @@ impl FileViewer {
         self.pane_open = true;
         self.just_opened = true;
         let line = line.filter(|n| *n >= 1);
-        self.jump_line = line;
+        self.jump_line = Some(line.unwrap_or(1));
         self.highlight_line = line;
         self.highlight_deadline = line
             .map(|_| ctx.input(|i| i.time) + 1.5)
@@ -428,6 +431,7 @@ impl FileViewer {
         self.cancel_load();
         self.open_file = None;
         self.document_title = Some(title);
+        self.scroll_id = None;
         self.highlight_line = None;
         self.highlight_deadline = 0.0;
         self.content = FileContent::Loading;
@@ -553,35 +557,30 @@ impl FileViewer {
                 // show_rows pitches by row_h + item_spacing.y. Zero the gap so jump_offset's row_h is the real pitch.
                 child.spacing_mut().item_spacing.y = 0.0;
                 let view_h = child.available_height();
-                let scroll_salt = egui::IdSalt::new(("file_content", &title));
-                let scroll_id = child.make_persistent_id(scroll_salt);
-                let mut scroll_y = egui::scroll_area::State::load(child.ctx(), scroll_id)
-                    .map(|s| s.clamped_offset().y)
-                    .unwrap_or(0.0);
+                let mut key_delta = 0.0_f32;
                 if self.pane_focused && ui.memory(|m| m.has_focus(pane_id)) {
                     child.input_mut(|i| {
                         if i.key_pressed(EKey::ArrowDown) {
-                            scroll_y += row_h;
+                            key_delta += row_h;
                             i.consume_key(Modifiers::NONE, EKey::ArrowDown);
                         }
                         if i.key_pressed(EKey::ArrowUp) {
-                            scroll_y = (scroll_y - row_h).max(0.0);
+                            key_delta -= row_h;
                             i.consume_key(Modifiers::NONE, EKey::ArrowUp);
                         }
                         if i.key_pressed(EKey::PageDown) {
-                            scroll_y += view_h * 0.9;
+                            key_delta += view_h * 0.9;
                             i.consume_key(Modifiers::NONE, EKey::PageDown);
                         }
                         if i.key_pressed(EKey::PageUp) {
-                            scroll_y = (scroll_y - view_h * 0.9).max(0.0);
+                            key_delta -= view_h * 0.9;
                             i.consume_key(Modifiers::NONE, EKey::PageUp);
                         }
                     });
                 }
                 let mut scroll = egui::ScrollArea::both()
-                    .id_salt(scroll_salt)
-                    .auto_shrink([false, false])
-                    .vertical_scroll_offset(scroll_y);
+                    .id_salt(("file_content", &title))
+                    .auto_shrink([false, false]);
                 if let Some(line) = pending_jump.filter(|_| view_h > 0.0) {
                     let row = (line as usize)
                         .saturating_sub(1)
@@ -593,8 +592,16 @@ impl FileViewer {
                         text.lines.len(),
                     ));
                     self.jump_line = None;
+                } else if key_delta != 0.0 && view_h > 0.0 {
+                    let current_y = self
+                        .scroll_id
+                        .and_then(|id| egui::scroll_area::State::load(child.ctx(), id))
+                        .map(|s| s.clamped_offset().y)
+                        .unwrap_or(0.0);
+                    let max_off = (text.lines.len() as f32 * row_h - view_h).max(0.0);
+                    scroll = scroll.vertical_scroll_offset((current_y + key_delta).clamp(0.0, max_off));
                 }
-                scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
+                let out = scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
                         ui.set_min_width(width);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (n, line) in text.lines[rows.clone()].iter().enumerate() {
@@ -630,6 +637,7 @@ impl FileViewer {
                             .add(egui::Label::new(line.clone()).extend());
                         }
                     });
+                self.scroll_id = Some(out.id);
             }
         }
         if self.pane_focused {
@@ -646,6 +654,7 @@ impl FileViewer {
         self.pane_focused = false;
         self.just_opened = false;
         self.focus_id = None;
+        self.scroll_id = None;
         self.open_file = None;
         self.document_title = None;
         self.jump_line = None;
@@ -1365,6 +1374,203 @@ mod tests {
         let y = draw_until_last_line(&ctx, &mut viewer, rect, "line-499")
             .expect("reopened scrollback should return to the last line");
         assert!(y > rect.bottom() - 50.0, "reopened last line should sit at the bottom, y={y}");
+    }
+
+    fn run_viewer_frame(
+        ctx: &egui::Context,
+        viewer: &mut FileViewer,
+        rect: Rect,
+        events: Vec<egui::Event>,
+    ) -> Vec<String> {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                viewer.draw_pane(ui, rect);
+            },
+        );
+        let texts = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect();
+        out.textures_delta.clear();
+        texts
+    }
+
+    fn long_test_content(lines: usize) -> HighlightedText {
+        let text = (0..lines)
+            .map(|line| format!("line-{line:03}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        plain_scrollback_content(&text)
+    }
+
+    #[test]
+    fn viewer_scrolls_with_wheel_and_stays_put() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 280.0));
+        let mut viewer = FileViewer {
+            pane_open: true,
+            pane_focused: true,
+            document_title: Some("wheel test".into()),
+            content: FileContent::Ready(long_test_content(500)),
+            ..Default::default()
+        };
+
+        // Initial frames settle at the top.
+        let initial = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        assert!(initial.iter().any(|t| t.contains("line-000")));
+
+        // Hover inside the viewer body and send a downward wheel event.
+        let inside = egui::pos2(rect.center().x, rect.center().y + 20.0);
+        let scroll_id = viewer.scroll_id.expect("scroll_id saved");
+        let offset = || {
+            egui::scroll_area::State::load(&ctx, scroll_id)
+                .map(|s| s.clamped_offset().y)
+                .unwrap_or(0.0)
+        };
+        assert_eq!(offset(), 0.0);
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![egui::Event::PointerMoved(inside)]);
+        let _ = run_viewer_frame(
+            &ctx,
+            &mut viewer,
+            rect,
+            vec![
+                egui::Event::PointerMoved(inside),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -240.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ],
+        );
+        let after_wheel_y = offset();
+        assert!(after_wheel_y > 0.0, "wheel should advance scroll offset, got {after_wheel_y}");
+
+        // Later idle frames must keep (or finish smoothing) the scrolled position, never snapping back to 0.
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        let settled_y = offset();
+        assert!(
+            settled_y >= after_wheel_y,
+            "idle frame after wheel must stay scrolled (was {after_wheel_y}, now {settled_y})"
+        );
+        for _ in 0..8 {
+            let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        }
+        let final_lines = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        assert!(
+            !final_lines.iter().any(|t| t.contains("line-000")),
+            "after smooth scroll settles, line-000 should be scrolled out of view"
+        );
+    }
+
+    fn key_event(key: EKey) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn viewer_pagedown_and_arrows_move_from_current_offset() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 280.0));
+        let mut viewer = FileViewer {
+            pane_open: true,
+            pane_focused: true,
+            document_title: Some("keys test".into()),
+            content: FileContent::Ready(long_test_content(500)),
+            ..Default::default()
+        };
+
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        let scroll_id = viewer.scroll_id.expect("scroll_id saved");
+        let offset = || {
+            egui::scroll_area::State::load(&ctx, scroll_id)
+                .map(|s| s.clamped_offset().y)
+                .unwrap_or(0.0)
+        };
+        assert_eq!(offset(), 0.0);
+
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![key_event(EKey::PageDown)]);
+        let after_pgdn = offset();
+        assert!(after_pgdn > 100.0, "PageDown should scroll down, got {after_pgdn}");
+
+        // Idle frame keeps position.
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        assert!((offset() - after_pgdn).abs() < 1e-2);
+
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![key_event(EKey::ArrowDown)]);
+        let after_down = offset();
+        assert!(after_down > after_pgdn, "ArrowDown should move down from {after_pgdn}, got {after_down}");
+
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![key_event(EKey::ArrowUp)]);
+        let after_up = offset();
+        assert!((after_up - after_pgdn).abs() < 1.0, "ArrowUp should return near {after_pgdn}, got {after_up}");
+    }
+
+    #[test]
+    fn viewer_line_jump_lands_without_pinning_and_normal_open_starts_at_top() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 280.0));
+        let mut viewer = FileViewer {
+            pane_open: true,
+            pane_focused: true,
+            document_title: Some("jump test".into()),
+            content: FileContent::Ready(long_test_content(500)),
+            jump_line: Some(200),
+            ..Default::default()
+        };
+
+        let landed = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        assert!(landed.iter().any(|t| t.contains("line-199")), "jump should show line 200");
+        assert!(viewer.jump_line.is_none());
+
+        let scroll_id = viewer.scroll_id.expect("scroll_id saved");
+        let jumped_y = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().clamped_offset().y;
+
+        // Wheel after jump moves away and stays moved.
+        let inside = egui::pos2(rect.center().x, rect.center().y + 20.0);
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![egui::Event::PointerMoved(inside)]);
+        let _ = run_viewer_frame(
+            &ctx,
+            &mut viewer,
+            rect,
+            vec![
+                egui::Event::PointerMoved(inside),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -240.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ],
+        );
+        let moved_y = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().clamped_offset().y;
+        assert!(moved_y > jumped_y + 20.0, "wheel after jump should move past {jumped_y}, got {moved_y}");
+        let _ = run_viewer_frame(&ctx, &mut viewer, rect, vec![]);
+        let settled_y = egui::scroll_area::State::load(&ctx, scroll_id).unwrap().clamped_offset().y;
+        assert!(settled_y >= moved_y, "idle frame must stay past {moved_y} (never snap back to jump), got {settled_y}");
+
+        // Opening a normal file (line = None) sets jump_line to 1 (top) without highlight.
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        viewer.open_in_pane(&ctx, path, None);
+        assert_eq!(viewer.jump_line, Some(1));
+        assert_eq!(viewer.highlight_line, None);
+        assert!(viewer.scroll_id.is_none());
     }
 
     #[test]

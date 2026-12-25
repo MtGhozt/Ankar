@@ -223,3 +223,7 @@ Test: `child_environment_keeps_windows_logon_variables_and_inherited_username`.
 ## Ctrl+Shift+Space freezes the UI
 
 `handle_shortcuts` re-entered egui Context under `ui.input_mut`; collect shortcuts under the lock, then dispatch only after it is released.
+
+## File viewer pinned at top (would not scroll)
+
+Commit `95f0a99` computed `scroll_id = child.make_persistent_id(IdSalt::new(...))` and passed that `IdSalt` to `ScrollArea::id_salt`, which hashes it a second time in egui 0.37. `State::load` always returned `None`, so calling `.vertical_scroll_offset(0.0)` every frame pinned the view to 0. Now `ScrollArea` owns its offset, we save `out.id`, and set `.vertical_scroll_offset` only on a jump or arrow/Page key. Tests: `viewer_scrolls_with_wheel_and_stays_put`, `viewer_pagedown_and_arrows_move_from_current_offset`, `viewer_line_jump_lands_without_pinning_and_normal_open_starts_at_top`.
