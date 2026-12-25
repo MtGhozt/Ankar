@@ -197,13 +197,21 @@ impl TerminalView {
         } else {
             hover_link(ui, &response, session, content)
         };
+        let over_search_bar = focused
+            && search_open
+            && ui.input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .is_some_and(|p| search_bar_layout(response.rect).rect.contains(p))
+            });
         handle_input(
             ui,
             &response,
             session,
             font_size,
             focused && response.has_focus() && !block_keys,
-            hints_open || close_confirm_open,
+            hints_open || close_confirm_open || external_url_open,
+            over_search_bar,
             content,
             hover.as_ref(),
             config,
@@ -1113,6 +1121,32 @@ fn text_event_modifiers(
         .unwrap_or(fallback)
 }
 
+fn should_scroll_pane(response: &egui::Response, over_search_bar: bool) -> bool {
+    response.dragged() || (response.hovered() && !over_search_bar)
+}
+
+fn wheel_lines(
+    unit: egui::MouseWheelUnit,
+    delta: Vec2,
+    font_size: f32,
+    scroll_speed: u8,
+) -> i32 {
+    let lines = match unit {
+        egui::MouseWheelUnit::Line => delta.y.round() as i32,
+        egui::MouseWheelUnit::Point => (delta.y / font_size).round() as i32,
+        egui::MouseWheelUnit::Page => {
+            if delta.y > 0.0 {
+                10
+            } else if delta.y < 0.0 {
+                -10
+            } else {
+                0
+            }
+        }
+    };
+    crate::settings_logic::scroll_wheel_lines(lines, scroll_speed)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_input(
     ui: &Ui,
@@ -1121,6 +1155,7 @@ fn handle_input(
     font_size: f32,
     keyboard_focus: bool,
     block_pointer: bool,
+    over_search_bar: bool,
     content: Rect,
     link: Option<&HoverLink>,
     config: &crate::config::Config,
@@ -1137,23 +1172,49 @@ fn handle_input(
         config.mouse_reporting && mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;
     let link_click = link.is_some() && response.clicked();
 
+    let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
+
     // Pointer always when this pane is the interaction target, unless paste confirm or hints are up.
     if !paste_open && !block_pointer {
         if mouse_reporting {
             handle_mouse_report(ui, response, session, content, link);
-        } else if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
-            handle_selection_pointer(
-                ui,
-                response,
-                session,
-                font_size,
-                content,
-                confirm_multiline,
-            );
+        } else {
+            if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
+                handle_selection_pointer(
+                    ui,
+                    response,
+                    session,
+                    font_size,
+                    content,
+                    confirm_multiline,
+                );
+            }
+            if should_scroll_pane(response, over_search_bar) {
+                for event in &events {
+                    if let egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } = event
+                    {
+                        if !modifiers.command {
+                            handle_wheel(
+                                session,
+                                mode,
+                                *unit,
+                                *delta,
+                                font_size,
+                                config.scroll_speed,
+                                config.alternate_scroll,
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
-    let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
     let focus_restored = events
         .iter()
         .any(|event| matches!(event, egui::Event::WindowFocused(true)));
@@ -1311,14 +1372,6 @@ fn handle_input(
                     KeyAction::None => {}
                 }
             }
-            egui::Event::MouseWheel {
-                unit,
-                delta,
-                modifiers,
-                ..
-            } if !mouse_reporting && !modifiers.command => {
-                handle_wheel(session, mode, unit, delta, font_size, config.scroll_speed, config.alternate_scroll);
-            }
             _ => {}
         }
     }
@@ -1333,20 +1386,7 @@ fn handle_wheel(
     scroll_speed: u8,
     alternate_scroll: bool,
 ) {
-    let mut lines = match unit {
-        egui::MouseWheelUnit::Line => delta.y.round() as i32,
-        egui::MouseWheelUnit::Point => (delta.y / font_size).round() as i32,
-        egui::MouseWheelUnit::Page => {
-            if delta.y > 0.0 {
-                10
-            } else if delta.y < 0.0 {
-                -10
-            } else {
-                0
-            }
-        }
-    };
-    lines = crate::settings_logic::scroll_wheel_lines(lines, scroll_speed);
+    let lines = wheel_lines(unit, delta, font_size, scroll_speed);
     if lines == 0 {
         return;
     }
@@ -3283,6 +3323,185 @@ mod tests {
         assert_eq!(row0.len(), 2);
         assert!((row0[0].max.x - row0[1].min.x).abs() < 1e-4, "columns share an edge");
         assert!((row0[0].max.y - row1[0].min.y).abs() < 1e-4, "rows share an edge");
+    }
+
+    fn pane_wheel_scroll_lines(
+        ui: &Ui,
+        response: &egui::Response,
+        over_search_bar: bool,
+        font_size: f32,
+        scroll_speed: u8,
+    ) -> i32 {
+        if !should_scroll_pane(response, over_search_bar) {
+            return 0;
+        }
+        ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } if !modifiers.command => {
+                        Some(wheel_lines(*unit, *delta, font_size, scroll_speed))
+                    }
+                    _ => None,
+                })
+                .sum()
+        })
+    }
+
+    fn wheel_event(delta_y: f32, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, delta_y),
+            phase: egui::TouchPhase::Move,
+            modifiers,
+            source: egui::MouseWheelSource::Wheel,
+        }
+    }
+
+    #[test]
+    fn wheel_scrolls_only_pane_under_pointer() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
+        let sidebar = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 400.0));
+        let pane1 = Rect::from_min_size(Pos2::new(200.0, 0.0), Vec2::new(300.0, 400.0));
+        let pane2 = Rect::from_min_size(Pos2::new(500.0, 0.0), Vec2::new(300.0, 400.0));
+
+        let run = |events: Vec<egui::Event>, show_popover: bool| {
+            let mut s1 = 0;
+            let mut s2 = 0;
+            let mut r2_focused = false;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.interact(sidebar, egui::Id::unique("test_sidebar"), Sense::click_and_drag());
+                    let r1 = ui.interact(pane1, egui::Id::unique("test_pane1"), Sense::click_and_drag());
+                    let r2 = ui.interact(pane2, egui::Id::unique("test_pane2"), Sense::click_and_drag());
+                    if show_popover {
+                        egui::Area::new(egui::Id::unique("test_popover"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(pane1.min + Vec2::new(20.0, 20.0))
+                            .show(ui.ctx(), |ui| {
+                                let (pr, _) = ui.allocate_exact_size(Vec2::new(160.0, 120.0), Sense::click());
+                                ui.painter().rect_filled(pr, CornerRadius::ZERO, Color32::BLACK);
+                            });
+                    }
+                    s1 = pane_wheel_scroll_lines(ui, &r1, false, 14.0, 3);
+                    s2 = pane_wheel_scroll_lines(ui, &r2, false, 14.0, 3);
+                    r2_focused = r2.has_focus();
+                },
+            );
+            out.textures_delta.clear();
+            (s1, s2, r2_focused)
+        };
+
+        // 1. Warm up and scroll over sidebar -> neither pane scrolls.
+        let _ = run(vec![egui::Event::PointerMoved(sidebar.center())], false);
+        let (s1, s2, _) = run(
+            vec![
+                egui::Event::PointerMoved(sidebar.center()),
+                wheel_event(1.0, egui::Modifiers::NONE),
+            ],
+            false,
+        );
+        assert_eq!((s1, s2), (0, 0), "wheel over sidebar must not scroll terminals");
+
+        // 2. Scroll over pane 1 -> only pane 1 scrolls.
+        let _ = run(vec![egui::Event::PointerMoved(pane1.center())], false);
+        let (s1, s2, _) = run(
+            vec![
+                egui::Event::PointerMoved(pane1.center()),
+                wheel_event(1.0, egui::Modifiers::NONE),
+            ],
+            false,
+        );
+        assert!(s1 > 0 && s2 == 0, "expected only pane1 to scroll, got ({s1}, {s2})");
+
+        // 3. Scroll over pane 2 (unfocused) -> only pane 2 scrolls, focus stays off pane 2.
+        let _ = run(vec![egui::Event::PointerMoved(pane2.center())], false);
+        let (s1, s2, r2_focused) = run(
+            vec![
+                egui::Event::PointerMoved(pane2.center()),
+                wheel_event(1.0, egui::Modifiers::NONE),
+            ],
+            false,
+        );
+        assert!(s1 == 0 && s2 > 0, "expected only pane2 to scroll, got ({s1}, {s2})");
+        assert!(!r2_focused, "wheel over unfocused pane must not move focus");
+
+        // 4. Foreground popover over pane 1 blocks wheel (two warm-up frames for Area sizing pass).
+        let over_pop = pane1.min + Vec2::new(60.0, 60.0);
+        let _ = run(vec![egui::Event::PointerMoved(over_pop)], true);
+        let _ = run(vec![egui::Event::PointerMoved(over_pop)], true);
+        let (s1, s2, _) = run(
+            vec![
+                egui::Event::PointerMoved(over_pop),
+                wheel_event(1.0, egui::Modifiers::NONE),
+            ],
+            true,
+        );
+        assert_eq!((s1, s2), (0, 0), "popover on top must block terminal wheel");
+
+        // 5. Ctrl+wheel over pane -> 0 (reserved for zoom).
+        let _ = run(vec![egui::Event::PointerMoved(pane1.center())], false);
+        let (s1, s2, _) = run(
+            vec![
+                egui::Event::PointerMoved(pane1.center()),
+                wheel_event(1.0, egui::Modifiers::COMMAND),
+            ],
+            false,
+        );
+        assert_eq!((s1, s2), (0, 0), "Ctrl+wheel is reserved for zoom");
+    }
+
+    #[test]
+    fn wheel_continues_during_selection_drag() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0));
+        let pane = Rect::from_min_size(Pos2::new(100.0, 0.0), Vec2::new(300.0, 400.0));
+        let run = |events: Vec<egui::Event>| {
+            let mut lines = 0;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let r = ui.interact(pane, egui::Id::unique("drag_pane"), Sense::click_and_drag());
+                    lines = pane_wheel_scroll_lines(ui, &r, false, 14.0, 3);
+                },
+            );
+            out.textures_delta.clear();
+            lines
+        };
+
+        let start = pane.center();
+        let _ = run(vec![egui::Event::PointerMoved(start)]);
+        let _ = run(vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        // Drag pointer outside pane, then send wheel.
+        let outside = Pos2::new(20.0, 200.0);
+        let lines = run(vec![
+            egui::Event::PointerMoved(outside),
+            wheel_event(1.0, egui::Modifiers::NONE),
+        ]);
+        assert!(lines > 0, "selection drag started in pane must keep receiving wheel, got {lines}");
     }
 
 

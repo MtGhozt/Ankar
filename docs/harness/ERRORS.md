@@ -227,3 +227,7 @@ Test: `child_environment_keeps_windows_logon_variables_and_inherited_username`.
 ## File viewer pinned at top (would not scroll)
 
 Commit `95f0a99` computed `scroll_id = child.make_persistent_id(IdSalt::new(...))` and passed that `IdSalt` to `ScrollArea::id_salt`, which hashes it a second time in egui 0.37. `State::load` always returned `None`, so calling `.vertical_scroll_offset(0.0)` every frame pinned the view to 0. Now `ScrollArea` owns its offset, we save `out.id`, and set `.vertical_scroll_offset` only on a jump or arrow/Page key. Tests: `viewer_scrolls_with_wheel_and_stays_put`, `viewer_pagedown_and_arrows_move_from_current_offset`, `viewer_line_jump_lands_without_pinning_and_normal_open_starts_at_top`.
+
+## Mouse wheel scrolled the focused terminal from anywhere
+
+The non-mouse-reporting `Event::MouseWheel` arm in `terminal::view::handle_input` lived inside the keyboard loop (gated only on `keyboard_focus`) and never checked whether the pointer was over the pane. Wheel events over the sidebar, viewer, changes pane, chrome, or popovers also scrolled the focused terminal. Now wheel handling runs before the keyboard gate, guarded by `response.dragged() || (response.hovered() && !over_search_bar)` (and `!modifiers.command`), so only the pane under the pointer (or actively being dragged) scrolls without stealing focus. Tests: `wheel_scrolls_only_pane_under_pointer`, `wheel_continues_during_selection_drag`.
