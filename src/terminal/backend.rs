@@ -525,8 +525,18 @@ pub struct TerminalSession {
     /// Set on the first PTY wakeup (the child printed something).
     pty_byte: Arc<AtomicBool>,
     spawned_at: Instant,
+    /// Unix epoch ms when this pane spawned (fallback for `agent_started_ms`).
+    spawned_ms: i64,
     /// Agent name while the launch loader should run. Cleared on first output or after 10 s.
     launch_label: Option<String>,
+}
+
+pub(crate) fn is_submit_bytes(bytes: &[u8]) -> bool {
+    const WIN32_ENTER_PRESS: &[u8] = b"\x1b[13;28;13;1;0;1_";
+    bytes.contains(&b'\r')
+        || bytes
+            .windows(WIN32_ENTER_PRESS.len())
+            .any(|w| w == WIN32_ENTER_PRESS)
 }
 
 impl TerminalSession {
@@ -829,6 +839,7 @@ impl TerminalSession {
             suppress_enter: false,
             pty_byte,
             spawned_at: started_at,
+            spawned_ms: jiff::Timestamp::now().as_millisecond(),
             launch_label: None,
         })
     }
@@ -892,6 +903,10 @@ impl TerminalSession {
 
     pub fn last_submit(&self) -> Option<Instant> {
         self.last_submit
+    }
+
+    pub fn spawned_ms(&self) -> i64 {
+        self.spawned_ms
     }
 
     pub fn shell_pid(&self) -> Option<u32> {
@@ -1084,7 +1099,7 @@ impl TerminalSession {
             return;
         }
         self.last_input = Instant::now();
-        if bytes.contains(&b'\r') {
+        if is_submit_bytes(&bytes) {
             self.last_submit = Some(Instant::now());
         }
         self.notifier.notify(bytes);
@@ -2472,5 +2487,16 @@ mod tests {
         let capped = scan_term(&big, "a", false, true);
         assert!(capped.capped);
         assert_eq!(capped.matches.len(), REGEX_MATCH_CAP);
+    }
+
+    #[test]
+    fn is_submit_bytes_detects_legacy_and_win32_plain_enter() {
+        assert!(is_submit_bytes(b"\r"));
+        assert!(is_submit_bytes(b"hello\r"));
+        assert!(is_submit_bytes(b"\x1b[13;28;13;1;0;1_"));
+        assert!(!is_submit_bytes(b"\x1b[13;28;13;0;0;1_"), "key release");
+        assert!(!is_submit_bytes(b"\x1b[13;28;13;1;16;1_"), "Shift+Enter");
+        assert!(!is_submit_bytes(b"\x1b[13;28;13;1;2;1_"), "Alt+Enter");
+        assert!(!is_submit_bytes(b"hello"));
     }
 }

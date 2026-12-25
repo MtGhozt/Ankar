@@ -207,6 +207,8 @@ fn toast_should_fire(notify_only_unfocused: bool, window_focused: bool, tab_acti
 pub struct TurnEvents {
     pub started: Vec<crate::agent_history::HistoryAgent>,
     pub ended: Vec<crate::agent_history::HistoryAgent>,
+    /// Earliest quiet-timeout remaining for an active guess-busy tab (`None` when idle).
+    pub next_timeout_in: Option<Duration>,
 }
 
 impl StatusTracker {
@@ -302,6 +304,14 @@ impl StatusTracker {
             }
 
             let new_status = next_status(tab.status, s);
+            if new_status == SessionStatus::Active && s.reported != Some(true) {
+                let left = timeout.saturating_sub(quiet);
+                events.next_timeout_in = Some(
+                    events
+                        .next_timeout_in
+                        .map_or(left, |prev| prev.min(left)),
+                );
+            }
             let working = agent_working(s.reported, named, new_status);
             if working {
                 if tab.status != SessionStatus::Active {
@@ -698,5 +708,40 @@ mod tests {
         assert_eq!(format_turn_duration(Duration::from_secs(240)).as_deref(), Some("4m"));
         assert_eq!(format_turn_duration(Duration::from_secs(252)).as_deref(), Some("4m 12s"));
         assert_eq!(format_turn_duration(Duration::from_secs(3900)).as_deref(), Some("1h 05m"));
+    }
+
+    #[test]
+    fn active_guess_busy_timeout_is_some_only_while_active() {
+        let mut tracker = StatusTracker::default();
+        let mut t = tab();
+        t.detected = Some("antigravity".into());
+        t.set_status(Active);
+        let mut ws = crate::layout::tests::bare(&[("Antigravity", false)]);
+        ws.tabs[0] = t;
+        let cfg = Config::default();
+        let mut inbox = Inbox::default();
+        let ev = tracker.tick(&mut ws, &cfg, true, Language::En, &mut inbox);
+        assert_eq!(ev.next_timeout_in, None);
+    }
+
+    #[test]
+    fn antigravity_osc_working_to_idle_emits_turn_events() {
+        let started = next_status(
+            Idle,
+            Signals {
+                reported: Some(true),
+                ..Signals::default()
+            },
+        );
+        assert_eq!(started, Active);
+        let ended = next_status(
+            Active,
+            Signals {
+                reported: Some(false),
+                ..Signals::default()
+            },
+        );
+        assert_eq!(ended, Waiting);
+        assert!(waiting_event(Active, Waiting, false, None).is_some());
     }
 }

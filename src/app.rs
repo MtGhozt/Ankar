@@ -86,6 +86,8 @@ pub struct AnkarApp {
     pending_cd: Option<(u64, u64, PathBuf, PathBuf, std::time::Instant)>,
     /// Project key per cwd, so cwd changes and the per-frame footer lookup skip the `.git` walk.
     project_keys: std::collections::HashMap<PathBuf, String>,
+    /// One-shot deferred session history re-checks after a turn ends (empty when idle).
+    session_rechecks: crate::agent_history::SessionRechecks,
     /// Debug colour check in flight: swatch origin, and the flag the screenshot callback sets.
     color_check: Option<(egui::Pos2, Option<Arc<std::sync::atomic::AtomicBool>>)>,
     /// Hidden tabs' consoles, started on the frame after the window is up.
@@ -500,6 +502,7 @@ impl AnkarApp {
             last_footer_shown: false,
             pending_cd: None,
             project_keys: Default::default(),
+            session_rechecks: Default::default(),
             color_check: None,
             deferred_spawns,
             restore_rx: None,
@@ -1060,10 +1063,26 @@ impl AnkarApp {
                 .as_deref()
                 .or(tab.agent.as_deref())
                 .or(tab.detected.as_deref())
-                .and_then(HistoryAgent::from_name);
+                .and_then(HistoryAgent::from_name)
+                .or_else(|| crate::usage_limits::history_agent_for_tab(tab));
             let Some(agent) = agent else {
                 continue;
             };
+            let mut cleared_stale = false;
+            if tab.custom_title.is_some() {
+                if let Some(old_id) = tab.resumed_session_id.as_deref() {
+                    if old_id != reported {
+                        let old_title = self
+                            .sidebar
+                            .history
+                            .sessions()
+                            .iter()
+                            .find(|s| s.agent == agent && s.id == old_id && s.has_title)
+                            .map(|s| s.title.as_str());
+                        cleared_stale = tab.clear_stale_resumed_custom_title(old_title);
+                    }
+                }
+            }
             let prev_id = tab.resumed_session_id.clone();
             let prev_title = tab.session_title.clone();
             let switched = tab.apply_session_update(agent, reported.to_string(), info.title.clone());
@@ -1073,12 +1092,19 @@ impl AnkarApp {
                     osc_switched_agents.push(agent);
                 }
             }
-            if tab.resumed_session_id != prev_id || tab.session_title != prev_title {
+            if tab.resumed_session_id != prev_id
+                || tab.session_title != prev_title
+                || cleared_stale
+            {
                 self.workspace.dirty = true;
             }
         }
 
         // 2. Request off-thread per-agent history checks on turn start/end or OSC session switch.
+        let now = std::time::Instant::now();
+        for &agent in turn_events.ended.iter().chain(osc_switched_agents.iter()) {
+            self.session_rechecks.schedule_after_turn_end(agent, now);
+        }
         for agent in turn_events
             .started
             .iter()
@@ -1086,6 +1112,12 @@ impl AnkarApp {
             .chain(osc_switched_agents.iter())
         {
             self.sidebar.history.request_agent_check(ctx, *agent);
+        }
+        for agent in self.session_rechecks.take_due(now) {
+            self.sidebar.history.request_agent_check(ctx, agent);
+        }
+        if let Some(wait) = self.session_rechecks.next_wakeup(now) {
+            ctx.request_repaint_after(wait);
         }
 
         // 3. Poll completed checks and resolve panes against fresh metadata.
@@ -1098,12 +1130,12 @@ impl AnkarApp {
             let group_key = crate::sidebar::project_group_key(&tab.project_key);
             for (&pane_id, session) in &tab.sessions {
                 let info = session.agent();
-                let agent_name = info
+                let Some(agent) = info
                     .agent_name
                     .as_deref()
-                    .or(tab.agent.as_deref())
-                    .or(tab.detected.as_deref());
-                let Some(agent) = agent_name.and_then(HistoryAgent::from_name) else {
+                    .and_then(HistoryAgent::from_name)
+                    .or_else(|| crate::usage_limits::history_agent_for_tab(tab))
+                else {
                     continue;
                 };
                 let Some(cwd) = session.cwd().or_else(|| tab.cwd.clone()) else {
@@ -1116,7 +1148,7 @@ impl AnkarApp {
                     group_key: group_key.clone(),
                     cwd,
                     agent_pids: info.subtree_pids.clone(),
-                    agent_started_ms: info.agent_started_ms.unwrap_or(i64::MAX),
+                    agent_started_ms: info.agent_started_ms.unwrap_or_else(|| session.spawned_ms()),
                     reported_id: info.session_id.clone(),
                     reported_title: info.title.clone(),
                 });
@@ -1124,6 +1156,9 @@ impl AnkarApp {
         }
         for (agent, fresh) in ready {
             let mut any_switched = false;
+            let mut any_changed = false;
+            let mut resolved_primary_count = 0usize;
+            let mut titled_primary_count = 0usize;
             for q in queries.iter().filter(|q| q.agent == agent) {
                 let Some(resolved) = resolve_pane_session(q, &queries, &fresh) else {
                     continue;
@@ -1137,6 +1172,20 @@ impl AnkarApp {
                     session.set_resolved_session_id(Some(resolved.id.clone()));
                 }
                 if is_primary {
+                    resolved_primary_count += 1;
+                    let mut cleared_stale = false;
+                    if tab.custom_title.is_some() {
+                        if let Some(old_id) = tab.resumed_session_id.as_deref() {
+                            if old_id != resolved.id {
+                                let old_title = fresh
+                                    .iter()
+                                    .chain(self.sidebar.history.sessions().iter())
+                                    .find(|s| s.agent == agent && s.id == old_id && s.has_title)
+                                    .map(|s| s.title.as_str());
+                                cleared_stale = tab.clear_stale_resumed_custom_title(old_title);
+                            }
+                        }
+                    }
                     let prev_id = tab.resumed_session_id.clone();
                     let prev_title = tab.session_title.clone();
                     let switched = tab.apply_session_update(agent, resolved.id, resolved.title);
@@ -1144,13 +1193,26 @@ impl AnkarApp {
                         self.status.reset_tab_turn(tab.id);
                         any_switched = true;
                     }
-                    if tab.resumed_session_id != prev_id || tab.session_title != prev_title {
+                    if tab.session_title.as_deref().is_some_and(|s| !s.is_empty()) {
+                        titled_primary_count += 1;
+                    }
+                    if tab.resumed_session_id != prev_id
+                        || tab.session_title != prev_title
+                        || cleared_stale
+                    {
+                        any_changed = true;
                         self.workspace.dirty = true;
                     }
                 }
             }
-            if any_switched {
+            if any_changed || self.sidebar.history.has_loaded() {
                 self.sidebar.history.merge_agent(agent, fresh);
+            }
+            if (any_switched || any_changed)
+                && resolved_primary_count > 0
+                && titled_primary_count == resolved_primary_count
+            {
+                self.session_rechecks.cancel(agent);
             }
         }
     }
@@ -1263,6 +1325,10 @@ impl eframe::App for AnkarApp {
             self.config.language,
             &mut self.inbox,
         );
+        if let Some(delay) = turn_events.next_timeout_in {
+            ui.ctx()
+                .request_repaint_after(delay.max(Duration::from_millis(100)));
+        }
         self.sync_agent_sessions(ui.ctx(), &turn_events);
         self.usage.poll();
         let running_usage = self.usage.active_agents(&self.workspace);

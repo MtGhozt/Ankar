@@ -187,6 +187,55 @@ struct RawSession {
 }
 
 #[derive(Default)]
+pub(crate) struct SessionRechecks {
+    pending: HashMap<HistoryAgent, std::collections::VecDeque<std::time::Instant>>,
+}
+
+impl SessionRechecks {
+    /// Schedule two one-shot deferred re-checks (+2 s, +5 s) for late DB writes/title updates.
+    pub fn schedule_after_turn_end(&mut self, agent: HistoryAgent, now: std::time::Instant) {
+        let mut slots = std::collections::VecDeque::with_capacity(2);
+        slots.push_back(now + std::time::Duration::from_secs(2));
+        slots.push_back(now + std::time::Duration::from_secs(5));
+        self.pending.insert(agent, slots);
+    }
+
+    pub fn take_due(&mut self, now: std::time::Instant) -> Vec<HistoryAgent> {
+        let mut due = Vec::new();
+        let mut empty = Vec::new();
+        for (&agent, slots) in &mut self.pending {
+            let mut fired = false;
+            while slots.front().is_some_and(|&at| at <= now) {
+                slots.pop_front();
+                fired = true;
+            }
+            if fired {
+                due.push(agent);
+            }
+            if slots.is_empty() {
+                empty.push(agent);
+            }
+        }
+        for agent in empty {
+            self.pending.remove(&agent);
+        }
+        due
+    }
+
+    pub fn cancel(&mut self, agent: HistoryAgent) {
+        self.pending.remove(&agent);
+    }
+
+    pub fn next_wakeup(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.pending
+            .values()
+            .filter_map(|slots| slots.front().copied())
+            .min()
+            .map(|at| at.saturating_duration_since(now))
+    }
+}
+
+#[derive(Default)]
 pub struct AgentHistoryLoader {
     sessions: Vec<AgentSession>,
     rx: Option<Receiver<Vec<AgentSession>>>,
@@ -737,8 +786,10 @@ fn value_ref_to_ms(v: ValueRef<'_>) -> Option<i64> {
 fn normalize_epoch_to_ms(n: i64) -> i64 {
     if n <= 0 {
         0
-    } else if n > 100_000_000_000_000 {
+    } else if n >= 100_000_000_000_000_000 {
         n / 1_000_000 // nanoseconds -> ms
+    } else if n >= 100_000_000_000_000 {
+        n / 1_000 // microseconds -> ms
     } else if n < 10_000_000_000 {
         n * 1000 // seconds -> ms
     } else {
@@ -754,9 +805,20 @@ fn parse_timestamp_ms(s: &str) -> Option<i64> {
     if let Ok(n) = s.parse::<i64>() {
         return Some(normalize_epoch_to_ms(n));
     }
-    s.parse::<jiff::Timestamp>()
-        .ok()
-        .map(|ts| ts.as_millisecond())
+    if let Ok(ts) = s.parse::<jiff::Timestamp>() {
+        return Some(ts.as_millisecond());
+    }
+    if s.len() >= 19
+        && s.as_bytes().get(10) == Some(&b' ')
+        && !s.ends_with('Z')
+        && !s[11..].contains(['+', '-'])
+    {
+        return format!("{}T{}Z", &s[..10], &s[11..])
+            .parse::<jiff::Timestamp>()
+            .ok()
+            .map(|ts| ts.as_millisecond());
+    }
+    None
 }
 
 fn percent_decode(s: &str) -> String {
@@ -1246,5 +1308,42 @@ mod tests {
         assert!(resolve_pane_session(&q_upper, &[q_upper.clone(), q_lower], &sessions).is_none());
         let picked = resolve_pane_session(&q_upper, std::slice::from_ref(&q_upper), &sessions).unwrap();
         assert_eq!(picked.id, "agy-1");
+    }
+
+    #[test]
+    fn normalize_epoch_and_sqlite_timestamp_formats() {
+        assert_eq!(normalize_epoch_to_ms(0), 0);
+        assert_eq!(normalize_epoch_to_ms(1_700_000_000), 1_700_000_000_000);
+        assert_eq!(normalize_epoch_to_ms(1_700_000_000_123), 1_700_000_000_123);
+        assert_eq!(normalize_epoch_to_ms(1_700_000_000_123_456), 1_700_000_000_123);
+        assert_eq!(normalize_epoch_to_ms(1_700_000_000_123_456_789), 1_700_000_000_123);
+
+        let rfc = parse_timestamp_ms("2026-12-24T10:00:00Z").unwrap();
+        let sql = parse_timestamp_ms("2026-12-24 10:00:00").unwrap();
+        assert_eq!(sql, rfc);
+    }
+
+    #[test]
+    fn session_rechecks_fire_twice_and_stop_at_idle() {
+        use std::time::{Duration, Instant};
+        let mut r = SessionRechecks::default();
+        let t0 = Instant::now();
+        assert_eq!(r.next_wakeup(t0), None);
+
+        r.schedule_after_turn_end(HistoryAgent::Antigravity, t0);
+        assert_eq!(r.next_wakeup(t0), Some(Duration::from_secs(2)));
+        assert!(r.take_due(t0 + Duration::from_secs(1)).is_empty());
+
+        assert_eq!(r.take_due(t0 + Duration::from_secs(2)), vec![HistoryAgent::Antigravity]);
+        assert_eq!(
+            r.next_wakeup(t0 + Duration::from_secs(2)),
+            Some(Duration::from_secs(3))
+        );
+        assert_eq!(r.take_due(t0 + Duration::from_secs(5)), vec![HistoryAgent::Antigravity]);
+        assert_eq!(r.next_wakeup(t0 + Duration::from_secs(5)), None);
+
+        r.schedule_after_turn_end(HistoryAgent::Antigravity, t0);
+        r.cancel(HistoryAgent::Antigravity);
+        assert_eq!(r.next_wakeup(t0), None);
     }
 }

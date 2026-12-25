@@ -200,6 +200,29 @@ impl Tab {
         switched
     }
 
+    /// Clear a stale `custom_title` created by pre-prompt-95 resumed tabs when it still
+    /// equals the old session's title. Genuine hand-typed renames are left untouched.
+    pub fn clear_stale_resumed_custom_title(&mut self, old_session_title: Option<&str>) -> bool {
+        if self.resumed_session_id.is_none() {
+            return false;
+        }
+        let Some(ct) = self.custom_title.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let Some(ot) = old_session_title.map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        if ct != ot {
+            return false;
+        }
+        let kept = ct.to_string();
+        if self.session_title.as_deref().filter(|s| !s.is_empty()).is_none() {
+            self.session_title = Some(kept);
+        }
+        self.custom_title = None;
+        true
+    }
+
     pub fn toggle_pane_zoom(&mut self) {
         let pane_count = collect_leaves(&self.layout).len();
         self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane, pane_count);
@@ -1404,5 +1427,29 @@ pub(crate) mod tests {
         ));
         assert_eq!(tab.shown_name(), "My Tab");
         assert_eq!(tab.bar_title(), "My Tab");
+    }
+
+    #[test]
+    fn clear_stale_resumed_custom_title_handles_old_bug_and_keeps_hand_rename() {
+        let mut ws = bare(&[("Old session", false)]);
+        let tab = &mut ws.tabs[0];
+        tab.resumed_session_id = Some("id-a".into());
+        tab.custom_title = Some("Old session".into());
+
+        // Different old title (hand-typed rename): keep it.
+        assert!(!tab.clear_stale_resumed_custom_title(Some("Something else")));
+        assert_eq!(tab.custom_title.as_deref(), Some("Old session"));
+
+        // Matching old title (pre-prompt-95 resume bug): clear so /new can rename live.
+        assert!(tab.clear_stale_resumed_custom_title(Some("Old session")));
+        assert!(tab.custom_title.is_none());
+        assert_eq!(tab.session_title.as_deref(), Some("Old session"));
+        assert!(tab.apply_session_update(
+            crate::agent_history::HistoryAgent::Antigravity,
+            "id-b".into(),
+            Some("New session".into()),
+        ));
+        assert_eq!(tab.shown_name(), "New session");
+        assert_eq!(tab.bar_title(), "New session");
     }
 }
