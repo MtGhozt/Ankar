@@ -731,9 +731,11 @@ mod tests {
         fs::create_dir_all(&deep).unwrap();
         fs::create_dir_all(repo.join(".git")).unwrap();
         fs::create_dir_all(&plain).unwrap();
-        assert_eq!(project_key_for(Some(&deep)), repo.display().to_string());
-        assert_eq!(project_key_for(Some(&repo)), repo.display().to_string());
-        assert_eq!(project_key_for(Some(&plain)), plain.display().to_string());
+        let repo_key = canonical_local_path(&repo).display().to_string();
+        let plain_key = canonical_local_path(&plain).display().to_string();
+        assert_eq!(project_key_for(Some(&deep)), repo_key);
+        assert_eq!(project_key_for(Some(&repo)), repo_key);
+        assert_eq!(project_key_for(Some(&plain)), plain_key);
         assert_eq!(project_key_for(None), "(no project)");
         let _ = fs::remove_dir_all(&base);
     }
