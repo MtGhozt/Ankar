@@ -406,6 +406,10 @@ pub enum Key {
     UpdateScreenTitle,
     UpdateVersionsLine,
     UpdateInstallRestart,
+    StatsAgentCountOne,
+    StatsAgentCountMany,
+    StatsTasksTip,
+    StatsAgentTimeTip,
 }
 
 #[cfg(test)]
@@ -773,6 +777,10 @@ const ALL: &[Key] = &[
     Key::UpdateScreenTitle,
     Key::UpdateVersionsLine,
     Key::UpdateInstallRestart,
+    Key::StatsAgentCountOne,
+    Key::StatsAgentCountMany,
+    Key::StatsTasksTip,
+    Key::StatsAgentTimeTip,
 ];
 
 impl Key {
@@ -1262,6 +1270,16 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::UpdateScreenTitle => ("Update available", "Actualización disponible"),
         Key::UpdateVersionsLine => ("Current {current} · New {new}", "Actual {current} · Nueva {new}"),
         Key::UpdateInstallRestart => ("Install & restart", "Instalar y reiniciar"),
+        Key::StatsAgentCountOne => ("1 agent", "1 agente"),
+        Key::StatsAgentCountMany => ("{n} agents", "{n} agentes"),
+        Key::StatsTasksTip => (
+            "Sessions {sessions} · Ankar starts {starts}",
+            "Sesiones {sessions} · Inicios Ankar {starts}",
+        ),
+        Key::StatsAgentTimeTip => (
+            "Ankar busy {ankar} · OpenCode {opencode} h · cursor-agent {cursor} h",
+            "Ankar activo {ankar} · OpenCode {opencode} h · cursor-agent {cursor} h",
+        ),
     }
 }
 

@@ -990,6 +990,13 @@ impl TerminalSession {
         }
     }
 
+    /// Track the live Windows agent PID for this pane, clearing stale state on exit/change.
+    pub fn sync_agent_pid(&self, current_pid: Option<u32>) {
+        if let Ok(mut g) = self.agent.lock() {
+            super::osc::sync_agent_pid(&mut g, current_pid);
+        }
+    }
+
     /// OSC 9 / 777 body, once. Already stripped of control characters.
     pub fn take_notice(&self) -> Option<String> {
         self.agent.lock().ok().and_then(|mut g| g.notice.take())

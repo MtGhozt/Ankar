@@ -50,6 +50,7 @@ pub struct StatsPanel {
     ram_consoles: u32,
     ram_last: Instant,
     ram_rx: Option<mpsc::Receiver<(u32, u32)>>,
+    pub shot_scroll_y: f32,
 }
 
 impl StatsPanel {
@@ -67,6 +68,7 @@ impl StatsPanel {
             ram_consoles: 0,
             ram_last: Instant::now(),
             ram_rx: None,
+            shot_scroll_y: 0.0,
         }
     }
 
@@ -189,12 +191,15 @@ impl StatsPanel {
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(22.0)));
         inner.set_clip_rect(rect.intersect(ui.clip_rect()));
         let mut close = false;
-        egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt("stats_page")
-            .auto_shrink([false, false])
-            .show(&mut inner, |ui| {
-                close = self.draw_contents(ui, config, logos);
-            });
+            .auto_shrink([false, false]);
+        if self.shot_scroll_y > 0.0 {
+            scroll = scroll.vertical_scroll_offset(self.shot_scroll_y);
+        }
+        scroll.show(&mut inner, |ui| {
+            close = self.draw_contents(ui, config, logos);
+        });
         if close {
             self.close();
         }
@@ -813,9 +818,13 @@ fn draw_metric(
                 "{n}",
                 &format_with_commas(snap.steps),
             ),
-            format!(
-                "Sessions {} · Ankar starts {}",
-                snap.sessions, snap.ankar_starts
+            i18n::fill_many(
+                lang,
+                Key::StatsTasksTip,
+                &[
+                    ("{sessions}", &snap.sessions.to_string()),
+                    ("{starts}", &snap.ankar_starts.to_string()),
+                ],
             ),
             false,
             0,
@@ -827,15 +836,15 @@ fn draw_metric(
                 t(lang, Key::AgentTime),
                 format_active_time_dm(secs),
                 snap.delta_hours_pct,
-                match snap.agents.len() {
-                    1 => "1 agent".to_string(),
-                    n => format!("{n} agents"),
-                },
-                format!(
-                    "Ankar busy {} · OpenCode {:.1} h · cursor-agent {:.1} h",
-                    format_hours_short(snap.ankar_busy_secs),
-                    snap.opencode_hours,
-                    snap.cursor_hours
+                agent_count_label(lang, snap.agents.len()),
+                i18n::fill_many(
+                    lang,
+                    Key::StatsAgentTimeTip,
+                    &[
+                        ("{ankar}", &format_hours_short(snap.ankar_busy_secs)),
+                        ("{opencode}", &format!("{:.1}", snap.opencode_hours)),
+                        ("{cursor}", &format!("{:.1}", snap.cursor_hours)),
+                    ],
                 ),
                 true,
                 ((secs / 60) % 60) as u32,
@@ -1071,6 +1080,14 @@ fn delta_badge_colors(pct: Option<f64>) -> Option<(Color32, Color32)> {
     }
 }
 
+fn agent_count_label(lang: Language, n: usize) -> String {
+    if n == 1 {
+        t(lang, Key::StatsAgentCountOne).to_string()
+    } else {
+        i18n::fill(lang, Key::StatsAgentCountMany, "{n}", &n.to_string())
+    }
+}
+
 fn cache_subtext(snap: &StatsSnapshot, lang: Language) -> String {
     let total = snap.tokens.input.saturating_add(snap.tokens.cache_read);
     if total == 0 {
@@ -1274,6 +1291,14 @@ fn sample_snapshot() -> StatsSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_count_label_localizes_singular_and_plural() {
+        assert_eq!(agent_count_label(Language::En, 1), "1 agent");
+        assert_eq!(agent_count_label(Language::Es, 1), "1 agente");
+        assert_eq!(agent_count_label(Language::En, 5), "5 agents");
+        assert_eq!(agent_count_label(Language::Es, 5), "5 agentes");
+    }
 
     #[test]
     fn delta_badge_colors_signed() {

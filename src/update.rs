@@ -233,7 +233,7 @@ impl UpdateState {
         let galley = ui.painter().layout_no_wrap(
             label,
             egui::FontId::proportional(crate::ui_theme::SIZE_UI_SMALL),
-            crate::ui_theme::ACCENT,
+            crate::ui_theme::TEXT,
         );
         galley.size().x + 16.0 + 6.0
     }
@@ -248,22 +248,28 @@ impl UpdateState {
         let galley = ui.painter().layout_no_wrap(
             label,
             egui::FontId::proportional(crate::ui_theme::SIZE_UI_SMALL),
-            crate::ui_theme::ACCENT,
+            crate::ui_theme::TEXT,
         );
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(galley.size().x + 16.0, 22.0),
             Sense::click(),
         );
         let bg = if resp.hovered() || self.popover {
-            crate::ui_theme::ACCENT.gamma_multiply(0.28)
+            crate::ui_theme::HOVER
         } else {
-            crate::ui_theme::ACCENT.gamma_multiply(0.16)
+            crate::ui_theme::BG
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(crate::ui_theme::RADIUS_PILL), bg);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(crate::ui_theme::RADIUS_PILL),
+            bg,
+            egui::Stroke::new(crate::ui_theme::STROKE, crate::ui_theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
         ui.painter().galley(
             egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
             galley,
-            crate::ui_theme::ACCENT,
+            crate::ui_theme::TEXT,
         );
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

@@ -70,8 +70,21 @@ impl Family {
     }
 
     fn color(self) -> Color32 {
-        let _ = self;
-        ui_theme::TEXT
+        match self {
+            Self::OpenCodeZenFree => Color32::from_rgb(0xF0, 0xF0, 0xF0),
+            Self::Google => Color32::from_rgb(0x30, 0x80, 0xF0),
+            Self::OpenAi => Color32::from_rgb(0x10, 0xA3, 0x7F),
+            Self::Anthropic => Color32::from_rgb(0xD9, 0x77, 0x57),
+            Self::DeepSeek => Color32::from_rgb(0x6B, 0x7C, 0xFF),
+            Self::Xai => Color32::from_rgb(0xA8, 0xA8, 0xA8),
+            Self::Moonshot => Color32::from_rgb(0x8B, 0x5C, 0xF6),
+            Self::Qwen => Color32::from_rgb(0xC0, 0x84, 0xFC),
+            Self::MiniMax => Color32::from_rgb(0xE8, 0x79, 0xB9),
+            Self::Mistral => Color32::from_rgb(0xF5, 0xA5, 0x24),
+            Self::Meta => Color32::from_rgb(0x22, 0xB8, 0xCF),
+            Self::Zai => Color32::from_rgb(0xC5, 0xD9, 0x4A),
+            Self::Other => Color32::from_rgb(0x5A, 0x5A, 0x5A),
+        }
     }
 }
 
@@ -149,6 +162,25 @@ fn family_of(provider: &str, model: &str) -> Family {
     }
 
     family_from_tokens(&m, model_has_token).unwrap_or(Family::Other)
+}
+
+/// Wrap every provider family legend entry onto 16 px rows within `width`.
+fn layout_legend_rows(shares: &[(Family, u64)], total: u64, width: f32) -> (Vec<(Family, String, f32, usize)>, usize) {
+    let mut out = Vec::with_capacity(shares.len());
+    let mut x = 0.0_f32;
+    let mut row = 0usize;
+    for &(fam, n) in shares {
+        let pct = n as f64 / total.max(1) as f64 * 100.0;
+        let label = format!("{} {pct:.0}%", fam.label());
+        let need = 12.0 + label.chars().count() as f32 * 6.2 + 10.0;
+        if x > 0.0 && x + need > width {
+            x = 0.0;
+            row += 1;
+        }
+        out.push((fam, label, x, row));
+        x += need;
+    }
+    (out, row + 1)
 }
 
 /// Models by tokens: the first `n` rows plus one summed `N more` row for the rest.
@@ -435,44 +467,39 @@ pub(super) fn draw_models(
     );
     table_title(ui, i18n::t(lang, Key::StatsModels), &right, width);
 
-    // Stacked provider bar (4 px, radius 2) and its legend.
+    // Stacked provider bar (6 px, radius 3) and wrapping legend for every family.
     let shares = family_shares(&snap.models);
     let total: u64 = shares.iter().map(|s| s.1).sum();
-    let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
-    ui.painter().rect_filled(bar, CornerRadius::same(2), ui_theme::BORDER);
+    let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
+    ui.painter().rect_filled(bar, CornerRadius::same(3), ui_theme::BORDER);
     let mut x = bar.left();
     for (i, (fam, n)) in shares.iter().enumerate() {
         let last = i + 1 == shares.len();
         let w = if last { bar.right() - x } else { (*n as f32 / total as f32 * bar.width()).max(1.0) };
         let round = CornerRadius {
-            nw: if i == 0 { 2 } else { 0 },
-            sw: if i == 0 { 2 } else { 0 },
-            ne: if last { 2 } else { 0 },
-            se: if last { 2 } else { 0 },
+            nw: if i == 0 { 3 } else { 0 },
+            sw: if i == 0 { 3 } else { 0 },
+            ne: if last { 3 } else { 0 },
+            se: if last { 3 } else { 0 },
         };
         let r = Rect::from_min_size(pos2(x, bar.top()), Vec2::new(w, bar.height()));
         ui.painter().rect_filled(r, round, fam.color());
         x += w;
     }
     ui.add_space(4.0);
-    let (legend, _) = ui.allocate_exact_size(Vec2::new(width, 16.0), Sense::hover());
-    let mut x = legend.left();
-    for (fam, n) in shares.iter().take(4) {
-        let pct = *n as f64 / total.max(1) as f64 * 100.0;
-        let label = format!("{} {pct:.0}%", fam.label());
-        let need = 12.0 + label.chars().count() as f32 * 6.2 + 10.0;
-        if x > legend.left() && x + need > legend.right() {
-            break;
-        }
-        ui.painter().circle_filled(pos2(x + 4.0, legend.center().y), 3.5, fam.color());
+    let (items, rows_count) = layout_legend_rows(&shares, total, width);
+    let (legend, _) = ui.allocate_exact_size(Vec2::new(width, rows_count as f32 * 16.0), Sense::hover());
+    for (fam, label, dx, row_i) in items {
+        let lx = legend.left() + dx;
+        let ly = legend.top() + row_i as f32 * 16.0 + 8.0;
+        ui.painter().circle_filled(pos2(lx + 4.0, ly), 3.5, fam.color());
         ui.painter().text(
-            pos2(x + 12.0, legend.center().y),
+            pos2(lx + 12.0, ly),
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(11.0),
             MUTED,
         );
-        x += need;
     }
     ui.add_space(6.0);
 
@@ -807,5 +834,31 @@ mod tests {
         assert_eq!(segment_dot_counts(5, &[99, 1]), vec![4, 1]);
         assert_eq!(segment_dot_counts(1, &[99, 1]), vec![1, 0]);
         assert_eq!(segment_dot_counts(0, &[50, 50]), vec![0, 0]);
+    }
+
+    #[test]
+    fn all_family_colors_are_distinct_and_never_needs_red() {
+        let all = [
+            Family::OpenCodeZenFree,
+            Family::Google,
+            Family::OpenAi,
+            Family::Anthropic,
+            Family::DeepSeek,
+            Family::Xai,
+            Family::Moonshot,
+            Family::Qwen,
+            Family::MiniMax,
+            Family::Mistral,
+            Family::Meta,
+            Family::Zai,
+            Family::Other,
+        ];
+        let mut seen = Vec::new();
+        for fam in all {
+            let c = fam.color();
+            assert_ne!(c, ui_theme::NEEDS, "{fam:?} must not use NEEDS red");
+            assert!(!seen.contains(&c), "duplicate color {c:?} for {fam:?}");
+            seen.push(c);
+        }
     }
 }

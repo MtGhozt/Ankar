@@ -304,6 +304,9 @@ impl AnkarApp {
             }
             if job.scroll_y > 0.0 {
                 settings.shot_scroll_y = job.scroll_y;
+                if job.open_menu == Some(ShotOpenMenu::Stats) {
+                    shot_open_stats = true;
+                }
             }
             shot_sidebar_projects_expanded = job.sidebar_projects_expanded;
             shot_hover_project_row = job.shot_hover_project_row;
@@ -337,6 +340,9 @@ impl AnkarApp {
         let mut stats = StatsPanel::new(ankar_stats.clone());
         if shot_open_stats {
             stats.load_sample_snapshot();
+            if let Some(y) = shot.as_ref().map(|j| j.scroll_y).filter(|&y| y > 0.0) {
+                stats.shot_scroll_y = y;
+            }
         }
         let mut inbox = Inbox::default();
         if shot_open_inbox {

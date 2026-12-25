@@ -136,6 +136,7 @@ pub struct PaneProbe {
     pub agent_state: Option<AgentState>,
     pub agent_updated_recent: bool,
     pub agent_saw_working: bool,
+    pub agent_pid: Option<u32>,
     pub agent_progress: Option<Progress>,
 }
 
@@ -190,10 +191,20 @@ pub fn detect_running_pane(probe: &PaneProbe, procs: &[ProcEntry]) -> Option<Run
     if !procs::has_foreground_child(pid, procs) {
         return None;
     }
-    let agent = procs::agent_under(pid, procs)
-        .or_else(|| probe.tab_detected.as_deref().filter(|s| !s.is_empty()));
-    if let Some(raw) = agent {
-        return classify_agent(display_agent_name(raw), probe);
+    let live_agent = procs::agent_pid_under(pid, procs);
+    if let Some((raw, live_pid)) = live_agent {
+        let name = display_agent_name(raw);
+        if probe.agent_pid.is_some() && probe.agent_pid != Some(live_pid) {
+            return Some(RunningWhat::AgentUnknown(name));
+        }
+        return classify_agent(name, probe);
+    }
+    if let Some(raw) = probe.tab_detected.as_deref().filter(|s| !s.is_empty()) {
+        let name = display_agent_name(raw);
+        if probe.agent_pid.is_some() {
+            return Some(RunningWhat::AgentUnknown(name));
+        }
+        return classify_agent(name, probe);
     }
     procs::foreground_child_exe(pid, procs).map(RunningWhat::Process)
 }
@@ -213,6 +224,7 @@ fn probe_session(tab: &Tab, pane_id: u64) -> Option<PaneProbe> {
         agent_state: agent.state,
         agent_updated_recent: agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE),
         agent_saw_working: agent.saw_working,
+        agent_pid: agent.agent_pid,
         agent_progress: agent.progress,
     })
 }
@@ -631,6 +643,7 @@ mod tests {
             agent_state: None,
             agent_updated_recent: false,
             agent_saw_working: false,
+            agent_pid: None,
             agent_progress: None,
         }
     }
@@ -701,6 +714,20 @@ mod tests {
         stale.agent_updated_recent = false;
         assert_eq!(
             detect_running_pane(&stale, &oc),
+            Some(RunningWhat::AgentUnknown("OpenCode".into()))
+        );
+
+        // Idle A (pid 12) still running stays idle (None).
+        let mut same_pid_idle = base_probe();
+        same_pid_idle.agent_state = Some(AgentState::Idle);
+        same_pid_idle.agent_pid = Some(12);
+        assert_eq!(detect_running_pane(&same_pid_idle, &oc), None);
+
+        // Idle A (pid 99) replaced by B (pid 12) is unknown, not idle.
+        let mut swapped_pid = same_pid_idle;
+        swapped_pid.agent_pid = Some(99);
+        assert_eq!(
+            detect_running_pane(&swapped_pid, &oc),
             Some(RunningWhat::AgentUnknown("OpenCode".into()))
         );
     }

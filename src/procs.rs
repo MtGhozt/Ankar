@@ -171,8 +171,8 @@ pub fn arm_child_job() {
 #[cfg(not(windows))]
 pub fn arm_child_job() {}
 
-/// Launcher name of the first known agent anywhere below `shell_pid`.
-pub fn agent_under(shell_pid: u32, procs: &[ProcEntry]) -> Option<&'static str> {
+/// Launcher name and PID of the first known agent anywhere below `shell_pid`.
+pub fn agent_pid_under(shell_pid: u32, procs: &[ProcEntry]) -> Option<(&'static str, u32)> {
     let mut seen = HashSet::from([shell_pid]);
     let mut queue = vec![shell_pid];
     while let Some(parent) = queue.pop() {
@@ -183,12 +183,17 @@ pub fn agent_under(shell_pid: u32, procs: &[ProcEntry]) -> Option<&'static str> 
             let lower = p.exe.to_ascii_lowercase();
             let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
             if let Some((_, name)) = KNOWN.iter().find(|(exe, _)| *exe == stem) {
-                return Some(name);
+                return Some((name, p.pid));
             }
             queue.push(p.pid);
         }
     }
     None
+}
+
+/// Launcher name of the first known agent anywhere below `shell_pid`.
+pub fn agent_under(shell_pid: u32, procs: &[ProcEntry]) -> Option<&'static str> {
+    agent_pid_under(shell_pid, procs).map(|(name, _)| name)
 }
 
 /// Direct `OpenConsole.exe` children of this process (ConPTY console hosts).
@@ -276,20 +281,16 @@ static HELPERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// Pids the once-a-second worker compares. The UI thread publishes; the worker never touches `Workspace`.
 pub fn publish_interest(workspace: &Workspace) {
-    let active = workspace.active_tab;
     let mut shells = Vec::new();
     let mut agents = Vec::new();
-    for (i, tab) in workspace.tabs.iter().enumerate() {
-        let plain = tab.command.is_none();
+    for tab in &workspace.tabs {
         for session in tab.sessions.values() {
             if session.is_exited() {
                 continue;
             }
             let Some(pid) = session.shell_pid() else { continue };
             shells.push(pid);
-            if i == active && plain {
-                agents.push(pid);
-            }
+            agents.push(pid);
         }
     }
     shells.sort_unstable();
@@ -517,7 +518,11 @@ fn fingerprint(interest: &Interest, procs: &[ProcEntry]) -> String {
     }
     fp.push(';');
     for pid in &interest.agents {
-        fp.push_str(agent_under(*pid, procs).unwrap_or(""));
+        if let Some((name, agent_pid)) = agent_pid_under(*pid, procs) {
+            fp.push_str(name);
+            fp.push(':');
+            fp.push_str(&agent_pid.to_string());
+        }
         fp.push(',');
     }
     fp
@@ -529,12 +534,19 @@ fn fingerprint(interest: &Interest, procs: &[ProcEntry]) -> String {
 pub fn probe(workspace: &mut Workspace) {
     let procs = snapshot();
     for tab in workspace.tabs.iter_mut() {
-        let pids: Vec<u32> = tab
-            .sessions
-            .values()
-            .filter(|s| !s.is_exited())
-            .filter_map(|s| s.shell_pid())
-            .collect();
+        let is_wsl_tab = tab.profile_id == "wsl" || tab.profile_id.starts_with("wsl:");
+        let mut pids = Vec::new();
+        for session in tab.sessions.values() {
+            if session.is_exited() {
+                continue;
+            }
+            let Some(pid) = session.shell_pid() else { continue };
+            pids.push(pid);
+            if !is_wsl_tab && !crate::shell::is_wsl_program(session.program()) {
+                let agent_pid = agent_pid_under(pid, &procs).map(|(_, p)| p);
+                session.sync_agent_pid(agent_pid);
+            }
+        }
         tab.busy_child = pids.iter().any(|&pid| has_foreground_child(pid, &procs));
         if tab.command.is_some() {
             continue;
@@ -597,6 +609,15 @@ mod tests {
     fn agy_under_a_shell_is_antigravity() {
         let procs = [p(10, 1, "pwsh.exe"), p(11, 10, "agy.exe")];
         assert_eq!(agent_under(10, &procs), Some("antigravity"));
+        assert_eq!(agent_pid_under(10, &procs), Some(("antigravity", 11)));
+    }
+
+    #[test]
+    fn fingerprint_changes_when_agent_pid_changes_for_same_name() {
+        let interest = Interest { shells: vec![10], agents: vec![10] };
+        let fp1 = fingerprint(&interest, &[p(10, 1, "pwsh.exe"), p(11, 10, "agy.exe")]);
+        let fp2 = fingerprint(&interest, &[p(10, 1, "pwsh.exe"), p(12, 10, "agy.exe")]);
+        assert_ne!(fp1, fp2);
     }
 
     #[test]

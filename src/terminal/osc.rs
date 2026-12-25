@@ -52,11 +52,41 @@ pub struct AgentInfo {
     pub updated: Option<Instant>,
     /// True once this pane has received a 7501 `state=working` report (preserved across `clear`).
     pub saw_working: bool,
+    /// PID of the Windows agent process associated with the current report state.
+    pub agent_pid: Option<u32>,
     /// OSC 9 / 777 text, already sanitized. Taken once by the status tick.
     pub notice: Option<String>,
     /// OSC `9;4` progress (Copilot CLI). Any program may send it, so status trusts it only in
     /// agent tabs.
     pub progress: Option<Progress>,
+}
+
+impl AgentInfo {
+    /// Reset agent report fields while keeping any pending `notice`.
+    pub fn clear_agent_state(&mut self) {
+        self.state = None;
+        self.blocked = None;
+        self.session_id = None;
+        self.title = None;
+        self.updated = None;
+        self.saw_working = false;
+        self.progress = None;
+    }
+}
+
+/// Reset report state when a tracked agent exits or is replaced by another PID.
+/// When an agent appears after `None`, keep whatever it already reported.
+pub fn sync_agent_pid(info: &mut AgentInfo, current_pid: Option<u32>) {
+    match (info.agent_pid, current_pid) {
+        (Some(prev), next) if next != Some(prev) => {
+            info.clear_agent_state();
+            info.agent_pid = next;
+        }
+        (None, Some(next)) => {
+            info.agent_pid = Some(next);
+        }
+        _ => {}
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -365,10 +395,12 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
         Some(AgentState::Clear) => {
             let notice = info.notice.take();
             let saw_working = info.saw_working;
+            let agent_pid = info.agent_pid;
             *info = AgentInfo {
                 state,
                 updated: Some(Instant::now()),
                 saw_working,
+                agent_pid,
                 notice,
                 ..AgentInfo::default()
             };
@@ -767,5 +799,44 @@ mod tests {
     #[test]
     fn plain_ptys_stay_none() {
         assert!(scan(&[b"hello\x1b[31mworld\x1b[0m\x1b]0;title\x07"]).state.is_none());
+    }
+
+    #[test]
+    fn sync_agent_pid_clears_on_exit_or_swap_and_keeps_notice() {
+        let mut info = AgentInfo {
+            state: Some(AgentState::Idle),
+            session_id: Some("ses_1".into()),
+            title: Some("t".into()),
+            saw_working: true,
+            progress: Some(Progress::Busy),
+            notice: Some("done".into()),
+            ..AgentInfo::default()
+        };
+        // First time seeing an agent: keep what it already reported.
+        sync_agent_pid(&mut info, Some(100));
+        assert_eq!(info.agent_pid, Some(100));
+        assert_eq!(info.state, Some(AgentState::Idle));
+        assert_eq!(info.session_id.as_deref(), Some("ses_1"));
+
+        // Same PID: unchanged.
+        sync_agent_pid(&mut info, Some(100));
+        assert_eq!(info.state, Some(AgentState::Idle));
+
+        // Replaced by another PID: clears state, keeps notice.
+        sync_agent_pid(&mut info, Some(200));
+        assert_eq!(info.agent_pid, Some(200));
+        assert_eq!(info.state, None);
+        assert_eq!(info.session_id, None);
+        assert_eq!(info.title, None);
+        assert!(!info.saw_working);
+        assert_eq!(info.progress, None);
+        assert_eq!(info.notice.as_deref(), Some("done"));
+
+        // Disappeared: clears again and keeps notice.
+        info.state = Some(AgentState::Working);
+        sync_agent_pid(&mut info, None);
+        assert_eq!(info.agent_pid, None);
+        assert_eq!(info.state, None);
+        assert_eq!(info.notice.as_deref(), Some("done"));
     }
 }
