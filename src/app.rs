@@ -800,8 +800,76 @@ impl AnkarApp {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 
+    fn apply_font_zoom(&mut self, ctx: &Context, size: f32) {
+        self.config.font_size = size;
+        self.hints = None;
+        self.zoom_toast = Some((size, std::time::Instant::now()));
+        resize_now(&mut self.workspace);
+        self.schedule_font_save(ctx);
+    }
+
     fn apply_palette_action(&mut self, ctx: &Context, action: PaletteAction) {
+        if let Some((tab_id, pane_id)) = self.palette.take_return_focus() {
+            if let Some(tab) = self.workspace.active_tab_mut() {
+                if tab.id == tab_id && tab.sessions.contains_key(&pane_id) {
+                    tab.focused_pane = pane_id;
+                }
+            }
+        }
+        ctx.request_repaint();
+
         match action {
+            PaletteAction::Shortcut(shortcut) => {
+                let non_term_pane_focused = self.viewer_focused_in_active_pane() || self.stats.focused;
+                let mut hints_opened = false;
+                let mut hints_active = self.hints.is_some();
+                let mut hint_requested = false;
+                let mut close_request = None;
+                let mut font_zoom = None;
+                let pinned = dispatch_shortcut_action(
+                    ctx,
+                    shortcut,
+                    Key::Space,
+                    &mut self.workspace,
+                    &mut self.show_profile_menu,
+                    &mut self.sidebar,
+                    &mut self.palette,
+                    &mut self.settings,
+                    &mut self.stats,
+                    &mut self.term_search,
+                    &mut self.hints,
+                    &mut hints_active,
+                    &mut hint_requested,
+                    &mut self.config,
+                    &mut self.tab_prev,
+                    &mut self.tab_seen,
+                    &mut close_request,
+                    &mut font_zoom,
+                );
+                if hint_requested {
+                    if let Some(next) = try_open_hints(
+                        ctx,
+                        &self.workspace,
+                        self.palette.open,
+                        self.settings.open,
+                        non_term_pane_focused,
+                        &mut self.term_search,
+                    ) {
+                        self.hints = Some(next);
+                        hints_opened = true;
+                    }
+                }
+                let _ = hints_opened;
+                if let Some(size) = font_zoom {
+                    self.apply_font_zoom(ctx, size);
+                }
+                if let Some(target) = close_request {
+                    self.request_close(ctx, target);
+                }
+                if pinned && !self.config_load_failed {
+                    let _ = self.config.save();
+                }
+            }
             PaletteAction::FocusTab(i) => {
                 if i < self.workspace.tabs.len() {
                     self.workspace.active_tab = i;
@@ -817,28 +885,6 @@ impl AnkarApp {
                 let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
                 let _ = launchers::run_launcher(ctx, &mut self.workspace, &launcher, cwd);
             }
-            PaletteAction::ToggleSidebar => {
-                self.sidebar.show = !self.sidebar.show;
-            }
-            PaletteAction::ToggleFiles => {
-                self.sidebar.view = SidebarView::Files;
-                self.sidebar.show = true;
-            }
-            PaletteAction::NewTab => {
-                let profile = self.workspace.profile_by_id(&self.config.default_shell);
-                let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
-                let _ = self.workspace.open_tab(ctx, &profile, cwd);
-            }
-            PaletteAction::PinActive => {
-                self.workspace
-                    .toggle_pin_active(&mut self.config.pinned_sessions);
-                if !self.config_load_failed {
-                    let _ = self.config.save();
-                }
-            }
-            PaletteAction::ToggleStats => {
-                self.stats.toggle();
-            }
             PaletteAction::OpenLogFolder => {
                 if let Ok(dir) = Config::config_dir() {
                     if let Err(e) = crate::procs::explorer().arg(&dir).spawn() {
@@ -848,36 +894,6 @@ impl AnkarApp {
             }
             PaletteAction::ColorCheck => {
                 self.color_check = Some((ctx.content_rect().center() - Vec2::new(48.0, 16.0), None));
-            }
-            PaletteAction::TogglePaneZoom => {
-                self.workspace.toggle_pane_zoom_active();
-            }
-            PaletteAction::JumpWaitingAgent => {
-                jump_waiting_agent(
-                    &mut self.workspace,
-                    &mut self.tab_prev,
-                    &mut self.tab_seen,
-                );
-            }
-            PaletteAction::HintMode => {
-                ctx.memory_mut(|m| {
-                    if let Some(id) = m.focused() {
-                        m.surrender_focus(id);
-                    }
-                });
-                if self.hints.is_some() {
-                    self.hints = None;
-                } else {
-                    self.hints = try_open_hints(
-                        ctx,
-                        &self.workspace,
-                        self.palette.open,
-                        self.settings.open,
-                        self.viewer_focused_in_active_pane() || self.stats.focused,
-                        &mut self.term_search,
-                    );
-                }
-                ctx.request_repaint();
             }
             PaletteAction::OpenScrollbackViewer => {
                 let lang = self.config.language;
@@ -1244,11 +1260,7 @@ impl eframe::App for AnkarApp {
                 let map = shortcuts::keymap(&self.config.shortcuts);
                 zoom_request(i, self.config.font_size, &map)
             }) {
-                self.config.font_size = size;
-                self.hints = None;
-                self.zoom_toast = Some((size, std::time::Instant::now()));
-                resize_now(&mut self.workspace);
-                self.schedule_font_save(ui.ctx());
+                self.apply_font_zoom(ui.ctx(), size);
             }
         }
         self.flush_font_save_if_due(ui.ctx());
@@ -1756,7 +1768,7 @@ impl eframe::App for AnkarApp {
                             &mut self.workspace.tabs[active],
                             self.config.font_size,
                             self.config.dim_inactive_panes,
-                            self.config.focus_pane_on_hover,
+                            self.config.focus_pane_on_hover && !self.palette.open,
                             &mut self.term_search,
                             &mut self.hints,
                             hints_active_this_frame,
@@ -2536,8 +2548,6 @@ fn handle_shortcuts(
         ui.input_mut(|i| settings.capture_rebind(config, i));
         return false;
     }
-    let default_shell = config.default_shell.clone();
-    let behavior = config.ctrl_tab_behavior;
     let map = shortcuts::keymap(&config.shortcuts);
     let ctx = ui.ctx().clone();
     let cs = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -2552,106 +2562,30 @@ fn handle_shortcuts(
         actions.extend(std::iter::from_fn(|| map.poll(i)));
     });
     let mut hint_requested = false;
+    let mut font_zoom = None;
     for (action, key) in actions {
-        if action != Action::HintMode && (hints.is_some() || hint_requested) {
-            *hints = None;
-            *hints_active_this_frame = true;
-            hint_requested = false;
-        }
-        match action {
-            Action::NewSession => {
-                log::debug!("new session");
-                let profile = workspace.profile_by_id(&default_shell);
-                workspace.new_session(&ctx, &profile, config);
-            }
-            Action::CloseTab => {
-                if !workspace.showing_home {
-                    if let Some(tab) = workspace.active_tab() {
-                        *close_request = Some(if crate::layout::collect_leaves(&tab.layout).len() > 1 {
-                            crate::close_confirm::CloseTarget::Pane {
-                                tab_id: tab.id,
-                                pane_id: tab.focused_pane,
-                            }
-                        } else {
-                            crate::close_confirm::CloseTarget::Tab(tab.id)
-                        });
-                    }
-                }
-            }
-            Action::CommandPalette => {
-                palette.open = !palette.open;
-                if palette.open {
-                    palette.focus_search = true;
-                    palette.selected = 0;
-                } else {
-                    palette.query.clear();
-                }
-            }
-            Action::Settings => settings.toggle(),
-            Action::ToggleSidebar => sidebar.show = !sidebar.show,
-            Action::ScrollbackSearch => search.toggle(),
-            Action::HintMode => {
-                *hints_active_this_frame = true;
-                if hints.is_some() {
-                    *hints = None;
-                    hint_requested = false;
-                } else {
-                    hint_requested = !hint_requested;
-                }
-            }
-            Action::FilesSidebar => {
-                sidebar.view = SidebarView::Files;
-                sidebar.show = true;
-            }
-            Action::FocusSessionSearch => {
-                sidebar.show = true;
-                sidebar.view = SidebarView::Sessions;
-                sidebar.search_focus = true;
-            }
-            Action::PinActive => {
-                workspace.toggle_pin_active(&mut config.pinned_sessions);
-                pinned = true;
-            }
-            Action::NewTabMenu => *show_menu = !*show_menu,
-            Action::SaveWorkspace => {
-                if let Err(e) = persist::save_workspace(
-                    workspace,
-                    &sidebar.archived,
-                    &sidebar.expanded_projects,
-                ) {
-                    log::warn!("manual save failed: {e}");
-                } else {
-                    workspace.dirty = false;
-                    workspace.skip_save_until_dirty = false;
-                    workspace.last_autosave = std::time::Instant::now();
-                }
-            }
-            Action::SplitRight => {
-                let _ = workspace.split_focused(&ctx, SplitDir::Vertical);
-            }
-            Action::SplitDown => {
-                let _ = workspace.split_focused(&ctx, SplitDir::Horizontal);
-            }
-            Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
-            Action::AgentStats => stats.toggle(),
-            Action::NextTab => step_tab(workspace, 1, behavior, tab_prev, tab_seen),
-            Action::PrevTab => step_tab(workspace, -1, behavior, tab_prev, tab_seen),
-            Action::NextPane => workspace.focus_next_pane(),
-            Action::PrevPane => workspace.focus_prev_pane(),
-            Action::JumpTab => {
-                if let Some(n) = shortcuts::digit(key) {
-                    let idx = (n as usize) - 1;
-                    if idx < workspace.tabs.len() {
-                        focus_tab(workspace, idx, tab_prev, tab_seen);
-                    }
-                }
-            }
-            Action::JumpWaitingAgent => {
-                jump_waiting_agent(workspace, tab_prev, tab_seen);
-            }
-            Action::ZoomIn | Action::ZoomOut | Action::ResetZoom | Action::OpenLink => {}
-        }
+        pinned |= dispatch_shortcut_action(
+            &ctx,
+            action,
+            key,
+            workspace,
+            show_menu,
+            sidebar,
+            palette,
+            settings,
+            stats,
+            search,
+            hints,
+            hints_active_this_frame,
+            &mut hint_requested,
+            config,
+            tab_prev,
+            tab_seen,
+            close_request,
+            &mut font_zoom,
+        );
     }
+    let _ = font_zoom;
     if hint_requested {
         if let Some(next) = try_open_hints(
             &ctx,
@@ -2664,6 +2598,133 @@ fn handle_shortcuts(
             *hints = Some(next);
             *hints_opened_this_frame = true;
         }
+    }
+    pinned
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_shortcut_action(
+    ctx: &Context,
+    action: Action,
+    key: Key,
+    workspace: &mut Workspace,
+    show_menu: &mut bool,
+    sidebar: &mut SidebarState,
+    palette: &mut CommandPalette,
+    settings: &mut SettingsModal,
+    stats: &mut StatsPanel,
+    search: &mut TermSearch,
+    hints: &mut Option<HintState>,
+    hints_active_this_frame: &mut bool,
+    hint_requested: &mut bool,
+    config: &mut crate::config::Config,
+    tab_prev: &mut Option<usize>,
+    tab_seen: &mut usize,
+    close_request: &mut Option<crate::close_confirm::CloseTarget>,
+    font_zoom: &mut Option<f32>,
+) -> bool {
+    let default_shell = config.default_shell.clone();
+    let behavior = config.ctrl_tab_behavior;
+    let mut pinned = false;
+    if action != Action::HintMode && (hints.is_some() || *hint_requested) {
+        *hints = None;
+        *hints_active_this_frame = true;
+        *hint_requested = false;
+    }
+    match action {
+        Action::NewSession => {
+            log::debug!("new session");
+            let profile = workspace.profile_by_id(&default_shell);
+            workspace.new_session(ctx, &profile, config);
+        }
+        Action::CloseTab => {
+            if !workspace.showing_home {
+                if let Some(tab) = workspace.active_tab() {
+                    *close_request = Some(if crate::layout::collect_leaves(&tab.layout).len() > 1 {
+                        crate::close_confirm::CloseTarget::Pane {
+                            tab_id: tab.id,
+                            pane_id: tab.focused_pane,
+                        }
+                    } else {
+                        crate::close_confirm::CloseTarget::Tab(tab.id)
+                    });
+                }
+            }
+        }
+        Action::CommandPalette => {
+            if palette.open {
+                palette.close(ctx);
+            } else {
+                let focus = workspace.active_tab().map(|t| (t.id, t.focused_pane));
+                palette.open_for(focus);
+            }
+        }
+        Action::Settings => settings.toggle(),
+        Action::ToggleSidebar => sidebar.show = !sidebar.show,
+        Action::ScrollbackSearch => search.toggle(),
+        Action::HintMode => {
+            *hints_active_this_frame = true;
+            if hints.is_some() {
+                *hints = None;
+                *hint_requested = false;
+            } else {
+                *hint_requested = !*hint_requested;
+            }
+        }
+        Action::FilesSidebar => {
+            sidebar.view = SidebarView::Files;
+            sidebar.show = true;
+        }
+        Action::FocusSessionSearch => {
+            sidebar.show = true;
+            sidebar.view = SidebarView::Sessions;
+            sidebar.search_focus = true;
+        }
+        Action::PinActive => {
+            workspace.toggle_pin_active(&mut config.pinned_sessions);
+            pinned = true;
+        }
+        Action::NewTabMenu => *show_menu = !*show_menu,
+        Action::SaveWorkspace => {
+            if let Err(e) = persist::save_workspace(
+                workspace,
+                &sidebar.archived,
+                &sidebar.expanded_projects,
+            ) {
+                log::warn!("manual save failed: {e}");
+            } else {
+                workspace.dirty = false;
+                workspace.skip_save_until_dirty = false;
+                workspace.last_autosave = std::time::Instant::now();
+            }
+        }
+        Action::SplitRight => {
+            let _ = workspace.split_focused(ctx, SplitDir::Vertical);
+        }
+        Action::SplitDown => {
+            let _ = workspace.split_focused(ctx, SplitDir::Horizontal);
+        }
+        Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
+        Action::AgentStats => stats.toggle(),
+        Action::NextTab => step_tab(workspace, 1, behavior, tab_prev, tab_seen),
+        Action::PrevTab => step_tab(workspace, -1, behavior, tab_prev, tab_seen),
+        Action::NextPane => workspace.focus_next_pane(),
+        Action::PrevPane => workspace.focus_prev_pane(),
+        Action::JumpTab => {
+            if let Some(n) = shortcuts::digit(key) {
+                let idx = (n as usize) - 1;
+                if idx < workspace.tabs.len() {
+                    focus_tab(workspace, idx, tab_prev, tab_seen);
+                }
+            }
+        }
+        Action::JumpWaitingAgent => {
+            jump_waiting_agent(workspace, tab_prev, tab_seen);
+        }
+        Action::ZoomIn => *font_zoom = Some(zoomed_font(config.font_size, 1.0)),
+        Action::ZoomOut => *font_zoom = Some(zoomed_font(config.font_size, -1.0)),
+        Action::ResetZoom => *font_zoom = Some(ui_theme::DEFAULT_TERM_FONT),
+        Action::OpenLink => {}
     }
     pinned
 }

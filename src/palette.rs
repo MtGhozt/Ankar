@@ -2,6 +2,7 @@ use crate::config::{Config, Launcher};
 use crate::i18n::{t, Key, Language};
 use crate::layout::Workspace;
 use crate::persist::ArchivedSession;
+use crate::shortcuts::{self, Action as ShortcutAction};
 use crate::ui_theme::{self, Icon};
 use egui::{
     Align2, CornerRadius, FontFamily, FontId, Key as EKey, Modifiers, Pos2, Rect, RichText, Sense,
@@ -13,30 +14,35 @@ const SEP_H: f32 = 1.0;
 const LIST_H: f32 = 380.0;
 const GROUP_H: f32 = 24.0;
 
+/// Actions intentionally omitted from the palette:
+/// - `CommandPalette`: opens this menu itself.
+/// - `JumpTab`: requires a 1-9 digit; sessions are listed directly below Actions.
+/// - `OpenLink`: mouse Ctrl+Click gesture with no menu target.
+pub(crate) const EXCLUDED_ACTIONS: &[ShortcutAction] = &[
+    ShortcutAction::CommandPalette,
+    ShortcutAction::JumpTab,
+    ShortcutAction::OpenLink,
+];
+
 #[derive(Clone, Debug)]
 pub enum PaletteAction {
+    Shortcut(ShortcutAction),
+    OpenScrollbackViewer,
+    OpenLogFolder,
+    ColorCheck,
     FocusTab(usize),
     OpenProfile(String),
     RunLauncher(Launcher),
-    ToggleSidebar,
-    ToggleFiles,
-    ToggleStats,
-    NewTab,
-    PinActive,
-    OpenLogFolder,
-    ColorCheck,
     RestoreArchived(usize),
-    TogglePaneZoom,
-    JumpWaitingAgent,
-    HintMode,
-    OpenScrollbackViewer,
 }
 
 struct PaletteItem {
     label: String,
+    search_text: String,
     icon: Option<Icon>,
     shortcut: String,
     action: PaletteAction,
+    enabled: bool,
 }
 
 struct PaletteGroup {
@@ -53,6 +59,7 @@ pub struct CommandPalette {
     pub focus_search: bool,
     scroll_to_selected: bool,
     last_pointer: Option<Pos2>,
+    return_focus: Option<(u64, u64)>,
     #[cfg(test)]
     last_scroll_id: Option<egui::Id>,
 }
@@ -77,6 +84,19 @@ fn prime_palette_area_size(ctx: &egui::Context, area_id: egui::Id, size: Vec2) {
 }
 
 impl CommandPalette {
+    pub fn open_for(&mut self, focus: Option<(u64, u64)>) {
+        self.open = true;
+        self.focus_search = true;
+        self.selected = 0;
+        self.scroll_to_selected = false;
+        self.last_pointer = None;
+        self.return_focus = focus;
+    }
+
+    pub fn take_return_focus(&mut self) -> Option<(u64, u64)> {
+        self.return_focus.take()
+    }
+
     pub fn close(&mut self, ctx: &egui::Context) {
         self.open = false;
         self.query.clear();
@@ -209,8 +229,10 @@ impl CommandPalette {
                         .navigate(flat.len(), down, up, enter)
                         .and_then(|i| flat.get(i))
                     {
-                        action = Some(item.action.clone());
-                        close_now = true;
+                        if item.enabled {
+                            action = Some(item.action.clone());
+                            close_now = true;
+                        }
                     }
 
                     let scroll_to_selected = self.scroll_to_selected;
@@ -219,6 +241,7 @@ impl CommandPalette {
                     let icon_font =
                         FontId::new(ui_theme::MENU_ICON_PX, FontFamily::Name(ui_theme::FONT_ICONS.into()));
 
+                    #[cfg_attr(not(test), allow(unused_variables))]
                     let scroll_out = egui::ScrollArea::vertical()
                         .id_salt("command_palette_list")
                         .min_scrolled_height(list_height)
@@ -266,7 +289,7 @@ impl CommandPalette {
                                     if pointer_moved && resp.hovered() {
                                         self.selected = flat_i;
                                     }
-                                    if resp.hovered() {
+                                    if item.enabled && resp.hovered() {
                                         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
                                     let selected = flat_i == self.selected;
@@ -286,6 +309,16 @@ impl CommandPalette {
                                             ui.scroll_to_rect(rect, None);
                                         }
                                     }
+                                    let fg = if item.enabled {
+                                        ui_theme::TEXT
+                                    } else {
+                                        ui_theme::TEXT_FAINT
+                                    };
+                                    let shortcut_fg = if item.enabled {
+                                        ui_theme::TEXT_MUTED
+                                    } else {
+                                        ui_theme::TEXT_FAINT
+                                    };
                                     let mut label_x = rect.left() + 12.0;
                                     if let Some(ic) = item.icon {
                                         ui.painter().text(
@@ -296,7 +329,7 @@ impl CommandPalette {
                                             Align2::CENTER_CENTER,
                                             ic.codepoint().to_string(),
                                             icon_font.clone(),
-                                            ui_theme::TEXT,
+                                            fg,
                                         );
                                         label_x += ui_theme::MENU_ICON_PX + 8.0;
                                     }
@@ -305,7 +338,7 @@ impl CommandPalette {
                                         Align2::LEFT_CENTER,
                                         &item.label,
                                         text_font.clone(),
-                                        ui_theme::TEXT,
+                                        fg,
                                     );
                                     if !item.shortcut.is_empty() {
                                         ui.painter().text(
@@ -313,10 +346,10 @@ impl CommandPalette {
                                             Align2::RIGHT_CENTER,
                                             &item.shortcut,
                                             sub_font.clone(),
-                                            ui_theme::TEXT_MUTED,
+                                            shortcut_fg,
                                         );
                                     }
-                                    if resp.clicked() {
+                                    if item.enabled && resp.clicked() {
                                         action = Some(item.action.clone());
                                         close_now = true;
                                     }
@@ -366,6 +399,83 @@ impl CommandPalette {
     }
 }
 
+fn matches_query(query: &str, haystack_lower: &str) -> bool {
+    if query.trim().is_empty() {
+        return true;
+    }
+    query
+        .split_whitespace()
+        .all(|word| haystack_lower.contains(&word.to_lowercase()))
+}
+
+fn bilingual_search_key(key: Key) -> String {
+    format!("{} {}", t(Language::En, key), t(Language::Es, key)).to_lowercase()
+}
+
+fn action_icon(action: ShortcutAction) -> Option<Icon> {
+    match action {
+        ShortcutAction::NewSession => Some(Icon::Plus),
+        ShortcutAction::CloseTab => Some(Icon::X),
+        ShortcutAction::ToggleSidebar => Some(Icon::PanelLeft),
+        ShortcutAction::FilesSidebar => Some(Icon::Folder),
+        ShortcutAction::AgentStats => Some(Icon::ChartColumn),
+        ShortcutAction::PinActive => Some(Icon::Pin),
+        ShortcutAction::ScrollbackSearch | ShortcutAction::FocusSessionSearch => Some(Icon::Search),
+        _ => None,
+    }
+}
+
+fn action_enabled(action: ShortcutAction, workspace: &Workspace, config: &Config) -> bool {
+    match action {
+        ShortcutAction::NewSession
+        | ShortcutAction::AgentStats
+        | ShortcutAction::Settings
+        | ShortcutAction::FilesSidebar
+        | ShortcutAction::ToggleSidebar
+        | ShortcutAction::FocusSessionSearch
+        | ShortcutAction::NewTabMenu
+        | ShortcutAction::SaveWorkspace => true,
+        ShortcutAction::CloseTab => {
+            !workspace.showing_home
+                && workspace.active_tab().is_some_and(|tab| {
+                    crate::layout::collect_leaves(&tab.layout).len() > 1 || !tab.pinned
+                })
+        }
+        ShortcutAction::NextTab | ShortcutAction::PrevTab => {
+            workspace.tabs.len() > 1 || (workspace.showing_home && !workspace.tabs.is_empty())
+        }
+        ShortcutAction::JumpWaitingAgent => workspace.next_waiting_agent().is_some(),
+        ShortcutAction::SplitRight
+        | ShortcutAction::SplitDown
+        | ShortcutAction::ScrollbackSearch
+        | ShortcutAction::PinActive => !workspace.showing_home && workspace.active_tab().is_some(),
+        ShortcutAction::NextPane | ShortcutAction::PrevPane => {
+            !workspace.showing_home
+                && workspace
+                    .active_tab()
+                    .is_some_and(|tab| crate::layout::collect_leaves(&tab.layout).len() > 1)
+        }
+        ShortcutAction::TogglePaneZoom => {
+            !workspace.showing_home && workspace.active_tab().is_some_and(|tab| {
+                crate::layout::collect_leaves(&tab.layout).len() > 1 || tab.zoomed_pane.is_some()
+            })
+        }
+        ShortcutAction::HintMode => {
+            !workspace.showing_home
+                && workspace
+                    .active_tab()
+                    .and_then(|tab| tab.sessions.get(&tab.focused_pane))
+                    .is_some_and(|s| !s.is_exited())
+        }
+        ShortcutAction::ZoomIn => config.font_size < ui_theme::MAX_TERM_FONT,
+        ShortcutAction::ZoomOut => config.font_size > ui_theme::MIN_TERM_FONT,
+        ShortcutAction::ResetZoom => {
+            (config.font_size - ui_theme::DEFAULT_TERM_FONT).abs() > f32::EPSILON
+        }
+        ShortcutAction::CommandPalette | ShortcutAction::JumpTab | ShortcutAction::OpenLink => false,
+    }
+}
+
 fn build_groups(
     workspace: &Workspace,
     config: &Config,
@@ -374,76 +484,57 @@ fn build_groups(
     lang: Language,
 ) -> Vec<PaletteGroup> {
     let mut groups = Vec::new();
+    let map = shortcuts::keymap(&config.shortcuts);
 
-    let mut actions = vec![
-        PaletteItem {
-            label: t(lang, Key::NewTab).into(),
-            icon: Some(Icon::Plus),
-            shortcut: "Ctrl+Shift+T".into(),
-            action: PaletteAction::NewTab,
-        },
-        PaletteItem {
-            label: t(lang, Key::JumpWaitingAgent).into(),
-            icon: None,
-            shortcut: "Ctrl+Shift+U".into(),
-            action: PaletteAction::JumpWaitingAgent,
-        },
-        PaletteItem {
-            label: t(lang, Key::HintMode).into(),
-            icon: None,
-            shortcut: "Ctrl+Shift+Space".into(),
-            action: PaletteAction::HintMode,
-        },
-        PaletteItem {
-            label: t(lang, Key::OpenScrollbackViewer).into(),
-            icon: None,
-            shortcut: String::new(),
-            action: PaletteAction::OpenScrollbackViewer,
-        },
-        PaletteItem {
-            label: t(lang, Key::ToggleSidebar).into(),
-            icon: Some(Icon::PanelLeft),
-            shortcut: "Ctrl+Shift+B".into(),
-            action: PaletteAction::ToggleSidebar,
-        },
-        PaletteItem {
-            label: t(lang, Key::ToggleFiles).into(),
-            icon: Some(Icon::Folder),
-            shortcut: "Ctrl+Shift+O".into(),
-            action: PaletteAction::ToggleFiles,
-        },
-        PaletteItem {
-            label: t(lang, Key::AgentUsage).into(),
-            icon: Some(Icon::ChartColumn),
-            shortcut: "Ctrl+Shift+I".into(),
-            action: PaletteAction::ToggleStats,
-        },
-        PaletteItem {
-            label: t(lang, Key::PinActive).into(),
-            icon: Some(Icon::Pin),
-            shortcut: "Ctrl+Shift+P".into(),
-            action: PaletteAction::PinActive,
-        },
-        PaletteItem {
-            label: t(lang, Key::TogglePaneZoom).into(),
-            icon: None,
-            shortcut: "Ctrl+Shift+Z".into(),
-            action: PaletteAction::TogglePaneZoom,
-        },
-        PaletteItem {
-            label: t(lang, Key::OpenLogFolder).into(),
-            icon: Some(Icon::Folder),
-            shortcut: String::new(),
-            action: PaletteAction::OpenLogFolder,
-        },
-        PaletteItem {
-            label: t(lang, Key::DebugColors).into(),
-            icon: None,
-            shortcut: String::new(),
-            action: PaletteAction::ColorCheck,
-        },
-    ];
-    actions.retain(|i| q.is_empty() || i.label.to_lowercase().contains(q));
+    let mut actions: Vec<PaletteItem> = map
+        .rows()
+        .iter()
+        .filter(|row| !EXCLUDED_ACTIONS.contains(&row.action))
+        .map(|row| PaletteItem {
+            label: shortcuts::label(row.action, lang),
+            search_text: format!(
+                "{} {}",
+                shortcuts::label(row.action, Language::En),
+                shortcuts::label(row.action, Language::Es)
+            )
+            .to_lowercase(),
+            icon: action_icon(row.action),
+            shortcut: row.shortcut_label(),
+            action: PaletteAction::Shortcut(row.action),
+            enabled: action_enabled(row.action, workspace, config),
+        })
+        .collect();
+
+    actions.push(PaletteItem {
+        label: t(lang, Key::OpenScrollbackViewer).into(),
+        search_text: bilingual_search_key(Key::OpenScrollbackViewer),
+        icon: None,
+        shortcut: String::new(),
+        action: PaletteAction::OpenScrollbackViewer,
+        enabled: !workspace.showing_home
+            && workspace
+                .active_tab()
+                .and_then(|tab| tab.sessions.get(&tab.focused_pane))
+                .is_some(),
+    });
+    actions.push(PaletteItem {
+        label: t(lang, Key::OpenLogFolder).into(),
+        search_text: bilingual_search_key(Key::OpenLogFolder),
+        icon: Some(Icon::Folder),
+        shortcut: String::new(),
+        action: PaletteAction::OpenLogFolder,
+        enabled: true,
+    });
+    actions.push(PaletteItem {
+        label: t(lang, Key::DebugColors).into(),
+        search_text: bilingual_search_key(Key::DebugColors),
+        icon: None,
+        shortcut: String::new(),
+        action: PaletteAction::ColorCheck,
+        enabled: true,
+    });
+
+    actions.retain(|i| matches_query(q, &i.search_text));
     if !actions.is_empty() {
         groups.push(PaletteGroup {
             heading: t(lang, Key::Actions),
@@ -458,12 +549,15 @@ fn build_groups(
             tab.session_name,
             tab.command.as_deref().unwrap_or(&tab.profile_id)
         );
-        if q.is_empty() || label.to_lowercase().contains(q) {
+        let search_text = label.to_lowercase();
+        if matches_query(q, &search_text) {
             sessions.push(PaletteItem {
                 label,
+                search_text,
                 icon: Some(Icon::Terminal),
                 shortcut: String::new(),
                 action: PaletteAction::FocusTab(i),
+                enabled: true,
             });
         }
     }
@@ -476,12 +570,15 @@ fn build_groups(
 
     let mut profiles = Vec::new();
     for p in &workspace.profiles {
-        if q.is_empty() || p.name.to_lowercase().contains(q) {
+        let search_text = p.name.to_lowercase();
+        if matches_query(q, &search_text) {
             profiles.push(PaletteItem {
                 label: p.name.clone(),
+                search_text,
                 icon: Some(Icon::Terminal),
                 shortcut: String::new(),
                 action: PaletteAction::OpenProfile(p.id.clone()),
+                enabled: true,
             });
         }
     }
@@ -494,12 +591,15 @@ fn build_groups(
 
     let mut launchers = Vec::new();
     for l in &config.launchers {
-        if q.is_empty() || l.name.to_lowercase().contains(q) {
+        let search_text = l.name.to_lowercase();
+        if matches_query(q, &search_text) {
             launchers.push(PaletteItem {
                 label: l.name.clone(),
+                search_text,
                 icon: Some(Icon::from_name(&l.icon).unwrap_or(Icon::Bot)),
                 shortcut: String::new(),
                 action: PaletteAction::RunLauncher(l.clone()),
+                enabled: true,
             });
         }
     }
@@ -512,12 +612,15 @@ fn build_groups(
 
     let mut arch = Vec::new();
     for (i, a) in archived.iter().enumerate() {
-        if q.is_empty() || a.name.to_lowercase().contains(q) {
+        let search_text = a.name.to_lowercase();
+        if matches_query(q, &search_text) {
             arch.push(PaletteItem {
                 label: a.name.clone(),
+                search_text,
                 icon: Some(Icon::Archive),
                 shortcut: String::new(),
                 action: PaletteAction::RestoreArchived(i),
+                enabled: true,
             });
         }
     }
@@ -569,14 +672,19 @@ mod tests {
         let item = groups
             .iter()
             .flat_map(|group| &group.items)
-            .find(|item| matches!(item.action, PaletteAction::JumpWaitingAgent))
+            .find(|item| {
+                matches!(
+                    item.action,
+                    PaletteAction::Shortcut(ShortcutAction::JumpWaitingAgent)
+                )
+            })
             .unwrap();
         assert_eq!(item.label, "Jump to next waiting agent");
         assert_eq!(item.shortcut, "Ctrl+Shift+U");
         let hint = groups
             .iter()
             .flat_map(|group| &group.items)
-            .find(|item| matches!(item.action, PaletteAction::HintMode))
+            .find(|item| matches!(item.action, PaletteAction::Shortcut(ShortcutAction::HintMode)))
             .unwrap();
         assert_eq!(hint.label, "Hint mode");
         assert_eq!(hint.shortcut, "Ctrl+Shift+Space");
@@ -698,7 +806,10 @@ mod tests {
                 },
             ],
         );
-        assert!(matches!(act, Some(PaletteAction::NewTab)), "got {act:?}");
+        assert!(
+            matches!(act, Some(PaletteAction::Shortcut(ShortcutAction::NewSession))),
+            "got {act:?}"
+        );
         assert!(!p.open);
     }
 
@@ -800,5 +911,136 @@ mod tests {
             vec![egui::Event::PointerMoved(row4)],
         );
         assert_eq!(p.selected, 4);
+    }
+
+    #[test]
+    fn every_shortcut_action_is_in_palette_or_excluded() {
+        let ws = crate::layout::tests::bare(&[("shell", false)]);
+        let config = Config::default();
+        let map = shortcuts::keymap(&config.shortcuts);
+        let groups = build_groups(&ws, &config, &[], "", Language::En);
+        let present: Vec<ShortcutAction> = groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .filter_map(|item| match item.action {
+                PaletteAction::Shortcut(a) => Some(a),
+                _ => None,
+            })
+            .collect();
+        for row in map.rows() {
+            let in_menu = present.contains(&row.action);
+            let excluded = EXCLUDED_ACTIONS.contains(&row.action);
+            assert!(
+                in_menu ^ excluded,
+                "action {:?}: in_menu={in_menu}, excluded={excluded}",
+                row.action
+            );
+        }
+    }
+
+    #[test]
+    fn custom_rebound_shortcut_is_displayed() {
+        let ws = crate::layout::tests::bare(&[("shell", false)]);
+        let mut config = Config::default();
+        config
+            .shortcuts
+            .insert("split_right".into(), vec!["Ctrl+Alt+R".into()]);
+        let groups = build_groups(&ws, &config, &[], "", Language::En);
+        let item = groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .find(|i| matches!(i.action, PaletteAction::Shortcut(ShortcutAction::SplitRight)))
+            .unwrap();
+        assert_eq!(item.shortcut, "Ctrl+Alt+R");
+    }
+
+    #[test]
+    fn search_matches_words_in_any_order_and_both_languages() {
+        let ws = crate::layout::tests::bare(&[("shell", false)]);
+        let config = Config::default();
+        for lang in [Language::En, Language::Es] {
+            for q in ["split", "dividir", "right split", "derecha dividir"] {
+                let groups = build_groups(&ws, &config, &[], q, lang);
+                let found = groups.iter().flat_map(|g| &g.items).any(|i| {
+                    matches!(i.action, PaletteAction::Shortcut(ShortcutAction::SplitRight))
+                });
+                assert!(found, "lang={lang:?} query={q:?} did not find SplitRight");
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_action_does_nothing_on_click_or_enter() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = crate::layout::tests::bare(&[("shell", false)]);
+        let config = Config::default();
+        let screen = Vec2::new(1280.0, 720.0);
+
+        let groups = build_groups(&ws, &config, &[], "toggle pane zoom", Language::En);
+        assert!(!groups[0].items[0].enabled, "single pane should disable zoom");
+
+        let mut p = CommandPalette {
+            open: true,
+            query: "toggle pane zoom".into(),
+            ..Default::default()
+        };
+        let (pos, _, _) = palette_geom(Rect::from_min_size(Pos2::ZERO, screen));
+        let click_pos = Pos2::new(
+            pos.x + ui_theme::POPUP_INNER_PAD + 80.0,
+            pos.y + ui_theme::POPUP_INNER_PAD + SEARCH_H + SEP_H + GROUP_H + ui_theme::MENU_ROW_H * 0.5,
+        );
+        let _ = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+        let (enter_act, _) = run_palette(
+            &ctx,
+            &mut p,
+            &ws,
+            &config,
+            screen,
+            vec![egui::Event::Key {
+                key: EKey::Enter,
+                physical_key: Some(EKey::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(enter_act.is_none());
+        assert!(p.open);
+
+        let (click_act, _) = run_palette(
+            &ctx,
+            &mut p,
+            &ws,
+            &config,
+            screen,
+            vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(click_act.is_none());
+        assert!(p.open);
+
+        // With two panes, TogglePaneZoom is enabled.
+        ws.tabs[0].layout = crate::layout::LayoutNode::Split {
+            direction: crate::layout::SplitDir::Vertical,
+            ratio: 0.5,
+            first: Box::new(crate::layout::LayoutNode::Leaf(1)),
+            second: Box::new(crate::layout::LayoutNode::Leaf(2)),
+        };
+        let two_pane_groups = build_groups(&ws, &config, &[], "toggle pane zoom", Language::En);
+        assert!(two_pane_groups[0].items[0].enabled);
     }
 }

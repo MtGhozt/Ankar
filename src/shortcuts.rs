@@ -302,6 +302,14 @@ impl Keymap {
 }
 
 impl Binding {
+    pub fn shortcut_label(&self) -> String {
+        self.chips
+            .iter()
+            .map(|c| c.join("+"))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+
     fn hit(&self, modifiers: Modifiers, key: Key) -> bool {
         match self.kind {
             Kind::Mouse => false,
