@@ -1,8 +1,6 @@
 //! Pure settings helpers (paths, thresholds, reset, startup Run value).
 
-use crate::config::{
-    AutoArchiveIdle, Config, Launcher, NewTabDirectory, StartupDirectory,
-};
+use crate::config::{Config, Launcher, NewTabDirectory, StartupDirectory};
 use std::path::{Path, PathBuf};
 
 pub const SYNTAX_THEMES: &[&str] = &[
@@ -92,19 +90,6 @@ pub fn resolve_new_tab_cwd(
     }
 }
 
-pub fn auto_archive_after_secs(idle: AutoArchiveIdle) -> Option<u64> {
-    match idle {
-        AutoArchiveIdle::Never => None,
-        AutoArchiveIdle::Day1 => Some(86_400),
-        AutoArchiveIdle::Day7 => Some(7 * 86_400),
-        AutoArchiveIdle::Day30 => Some(30 * 86_400),
-    }
-}
-
-pub fn should_auto_archive(idle_secs: u64, threshold: Option<u64>) -> bool {
-    threshold.is_some_and(|t| t > 0 && idle_secs >= t)
-}
-
 pub fn viewer_font_size_px(viewer_font_size: f32, terminal_font_size: f32) -> f32 {
     if viewer_font_size <= 0.0 {
         terminal_font_size
@@ -180,7 +165,7 @@ pub fn launcher_enabled(launchers: &[Launcher], index: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{AutoArchiveIdle, NewTabDirectory, StartupDirectory};
+    use crate::config::{NewTabDirectory, StartupDirectory};
 
     #[test]
     fn startup_cwd_respects_mode_and_fallbacks() {
@@ -215,14 +200,6 @@ mod tests {
             resolve_new_tab_cwd(NewTabDirectory::Home, Some(&cur), Some(&home), ""),
             home
         );
-    }
-
-    #[test]
-    fn auto_archive_thresholds() {
-        assert_eq!(auto_archive_after_secs(AutoArchiveIdle::Never), None);
-        assert_eq!(auto_archive_after_secs(AutoArchiveIdle::Day7), Some(7 * 86_400));
-        assert!(should_auto_archive(7 * 86_400, auto_archive_after_secs(AutoArchiveIdle::Day7)));
-        assert!(!should_auto_archive(100, auto_archive_after_secs(AutoArchiveIdle::Day7)));
     }
 
     #[test]

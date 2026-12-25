@@ -126,7 +126,6 @@ pub struct SettingsModal {
     query: String,
     query_applied: String,
     shortcut_query: String,
-    files_ignore: String,
     dirty: bool,
     appearance_refresh: bool,
     reset_confirm: bool,
@@ -148,7 +147,6 @@ impl Default for SettingsModal {
             query: String::new(),
             query_applied: String::new(),
             shortcut_query: String::new(),
-            files_ignore: String::new(),
             dirty: false,
             appearance_refresh: false,
             reset_confirm: false,
@@ -481,7 +479,6 @@ impl SettingsModal {
             }
             Section::Files => {
                 config.osc52_write = true;
-                self.files_ignore.clear();
                 self.dirty = true;
             }
             Section::Updates => {
@@ -867,7 +864,6 @@ fn catalog(lang: Language) -> Vec<(Section, String)> {
         (Section::Sessions, t(lang, Key::SetPinnedSessions).into()),
         (Section::Sessions, t(lang, Key::SetPinsHint).into()),
         (Section::Notifications, t(lang, Key::SetDesktopNotifications).into()),
-        (Section::Files, t(lang, Key::SetIgnorePattern).into()),
         (Section::Files, t(lang, Key::SetOsc52ClipboardWrite).into()),
         (Section::Updates, t(lang, Key::CheckUpdatesStartup).into()),
         (Section::Updates, t(lang, Key::ConfigFile).into()),
@@ -1275,6 +1271,45 @@ mod tests {
             };
             assert!(!has_label(crate::config::OpenFilesIn::AnkarViewer));
             assert!(has_label(crate::config::OpenFilesIn::CustomEditor));
+        }
+    }
+
+    #[test]
+    fn custom_new_tab_path_row_shows_only_for_custom_mode_and_stays_clean_without_edits() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut updates = crate::update::UpdateState::load();
+        for lang in [Language::En, Language::Es] {
+            let mut has_label = |mode: crate::config::NewTabDirectory| -> (bool, bool) {
+                let mut cfg = Config {
+                    language: lang,
+                    new_tab_directory: mode,
+                    new_tab_custom_path: r"C:\Projects".into(),
+                    ..Config::default()
+                };
+                let mut m = SettingsModal {
+                    open: true,
+                    section: Section::Terminal,
+                    ..SettingsModal::default()
+                };
+                let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 900.0));
+                let raw = egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    m.draw_pane(ui, rect, &mut cfg, &[], std::path::Path::new(""), true, &mut updates, false);
+                });
+                let target = t(lang, Key::SetCustomNewTabPath);
+                let found = out.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(txt) if txt.galley.job.text == target)
+                });
+                out.textures_delta.clear();
+                (found, m.dirty)
+            };
+            assert_eq!(has_label(crate::config::NewTabDirectory::SameAsCurrent), (false, false));
+            assert_eq!(has_label(crate::config::NewTabDirectory::Home), (false, false));
+            assert_eq!(has_label(crate::config::NewTabDirectory::Custom), (true, false));
         }
     }
 }

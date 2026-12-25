@@ -3,12 +3,12 @@
 use super::{SettingsAction, SettingsModal};
 use crate::settings_controls as ctl;
 use crate::config::{
-    AutoArchiveIdle, BellMode, Config, NewTabDirectory, NewTabPlacement, OpenFilesIn, RightClickMode,
+    BellMode, Config, NewTabDirectory, NewTabPlacement, OpenFilesIn, RightClickMode,
     SidebarDefaultView, StartupDirectory,
 };
 use crate::i18n::{self, t, Key};
 use crate::settings_logic::{
-    auto_archive_after_secs, clamp_long_job_threshold, clamp_scroll_speed, clamp_scrollback,
+    clamp_long_job_threshold, clamp_scroll_speed, clamp_scrollback,
     clamp_toast_duration, clamp_waiting_timeout, log_level_from_ui_index, log_level_ui_index,
     syntax_theme_index, SYNTAX_THEMES,
 };
@@ -85,6 +85,13 @@ impl SettingsModal {
                     self.dirty = true;
                 }
             });
+            if config.new_tab_directory == NewTabDirectory::Custom {
+                ctl::row(ui, t(lang, Key::SetCustomNewTabPath), "", |ui| {
+                    if ctl::underline_text(ui, &mut config.new_tab_custom_path, t(lang, Key::SetHintPath)).changed() {
+                        self.dirty = true;
+                    }
+                });
+            }
         }
         if show(t(lang, Key::SetScrollbackLines)) {
             let mut lines = config.scrollback_lines as f32;
@@ -291,20 +298,6 @@ impl SettingsModal {
                 }
             });
         }
-        if show(t(lang, Key::SetAutoArchiveIdle)) {
-            let opts = [t(lang, Key::SetAutoArchiveNever), t(lang, Key::SetAutoArchive1Day), t(lang, Key::SetAutoArchive7Days), t(lang, Key::SetAutoArchive30Days)];
-            let thresh = auto_archive_after_secs(config.auto_archive_idle);
-            let hint = thresh
-                .map(|s| i18n::fill(lang, Key::SetAutoArchiveHint, "{s}", &s.to_string()))
-                .unwrap_or_else(|| t(lang, Key::SetAutoArchiveManual).into());
-            let _ = thresh.is_some_and(|t| crate::settings_logic::should_auto_archive(t, Some(t)));
-            ctl::row(ui, t(lang, Key::SetAutoArchiveIdle), &hint, |ui| {
-                if let Some(i) = ctl::select(ui, "auto_arch", opts[config.auto_archive_idle.select_index()], &opts.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false) {
-                    config.auto_archive_idle = AutoArchiveIdle::from_index(i);
-                    self.dirty = true;
-                }
-            });
-        }
         if show(t(lang, Key::SetShowHomeTab)) {
             ctl::row(ui, t(lang, Key::SetShowHomeTab), "", |ui| {
                 if ctl::toggle(ui, &mut config.show_home_tab) {
@@ -487,11 +480,6 @@ impl SettingsModal {
                     config.viewer_font_size = if (px - config.font_size).abs() < 0.5 { 0.0 } else { px };
                     self.dirty = true;
                 }
-            });
-        }
-        if show(t(lang, Key::SetIgnorePattern)) {
-            ctl::row(ui, t(lang, Key::SetIgnorePattern), t(lang, Key::SetIgnorePatternSub), |ui| {
-                ctl::underline_text(ui, &mut self.files_ignore, t(lang, Key::SetHintGlob));
             });
         }
         None

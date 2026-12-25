@@ -760,18 +760,6 @@ mod tests {
     }
 
     #[test]
-    fn auto_archive_idle_threshold_from_config() {
-        use crate::config::{AutoArchiveIdle, Config};
-        let cfg = Config {
-            auto_archive_idle: AutoArchiveIdle::Day7,
-            ..Config::default()
-        };
-        let threshold = crate::settings_logic::auto_archive_after_secs(cfg.auto_archive_idle);
-        assert!(crate::settings_logic::should_auto_archive(7 * 86_400, threshold));
-        assert!(!crate::settings_logic::should_auto_archive(60, threshold));
-    }
-
-    #[test]
     fn only_the_active_tab_spawns_before_the_first_frame() {
         let (now, later) = restore_spawn_plan(1, 4);
         assert_eq!(now, vec![1]);

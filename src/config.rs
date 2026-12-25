@@ -196,26 +196,6 @@ pub enum AutoArchiveIdle {
     Day30,
 }
 
-impl AutoArchiveIdle {
-    pub fn select_index(self) -> usize {
-        match self {
-            Self::Never => 0,
-            Self::Day1 => 1,
-            Self::Day7 => 2,
-            Self::Day30 => 3,
-        }
-    }
-
-    pub fn from_index(i: usize) -> Self {
-        match i {
-            1 => Self::Day1,
-            2 => Self::Day7,
-            3 => Self::Day30,
-            _ => Self::Never,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BellMode {
@@ -1101,5 +1081,21 @@ mod tests {
         assert!(decoded.copy_on_select);
         assert_eq!(decoded.right_click, RightClickMode::Paste);
         assert_eq!(decoded.word_separators, "-/ ");
+    }
+
+    #[test]
+    fn old_auto_archive_idle_loads_and_custom_new_tab_path_round_trips() {
+        let old: Config = toml::from_str("auto_archive_idle = \"day7\"\n").unwrap();
+        assert_eq!(old.auto_archive_idle, AutoArchiveIdle::Day7);
+
+        let custom = Config {
+            new_tab_directory: NewTabDirectory::Custom,
+            new_tab_custom_path: r"C:\Projects".into(),
+            ..Config::default()
+        };
+        let encoded = toml::to_string(&custom).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.new_tab_directory, NewTabDirectory::Custom);
+        assert_eq!(decoded.new_tab_custom_path, r"C:\Projects");
     }
 }
