@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Sessions:** Follow each agent's current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or unambiguous single-tab folder history) and persist the active id in `sessions.json`.
+- **Sidebar:** Update tab and row titles to the new session (keeping hand-typed names), reset turn status markers, and move the old session to "Previous" where clicking opens it in a new tab.
+- **Terminal:** Make `ChildExitWatcher` the single owner of the ConPTY child process handle (blocking `UnregisterWaitEx` before `CloseHandle`) and close the leaked `hThread`, fixing `0xc0000008` (`STATUS_INVALID_HANDLE`).
 - **Palette:** Fixed Ctrl+K opening tiny/jumping size, aligned the search icon and text, made whole rows clickable without text-selection cursors, kept arrow selection scrolled into view, and stopped a still mouse from overriding arrows.
 - **Palette:** Ctrl+K now lists every shortcut command from `shortcuts.rs` (showing user overrides), runs them through the shared dispatcher with pane focus restored, dims disabled items, and searches words in any order in English or Spanish.
 - **Usage:** Moved agent limit icons from the bottom shell footer to the right side of the top tab bar so they stay visible when an agent fills the terminal, Home, or Settings; clicking them opens the detail popover below without dragging/maximizing the window.

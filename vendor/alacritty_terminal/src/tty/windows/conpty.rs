@@ -234,10 +234,14 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
         }
     }
 
+    if !proc_info.hThread.is_null() {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(proc_info.hThread) };
+    }
+
     let conin = UnblockedWriter::new(conin, PIPE_CAPACITY);
     let conout = UnblockedReader::new(conout, PIPE_CAPACITY);
 
-    let child_watcher = ChildExitWatcher::new(proc_info.hProcess)?;
+    let child_watcher = ChildExitWatcher::new_owned(proc_info.hProcess)?;
     let conpty = Conpty { handle: pty_handle as HPCON, api };
 
     Ok(Pty::new(conpty, conout, conin, child_watcher))

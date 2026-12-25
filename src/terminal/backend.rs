@@ -506,8 +506,6 @@ pub struct TerminalSession {
     last_motion: Option<(u16, u16, u8)>,
     /// Process id of the shell (ConPTY child), root of the tree `procs` walks.
     shell_pid: Option<u32>,
-    /// Shell process handle. alacritty's watcher never closes it.
-    child_handle: isize,
     id: u64,
     pty_thread: Option<PtyThread>,
     /// When the user last sent Enter: work starts with a submitted command or prompt.
@@ -608,12 +606,9 @@ impl TerminalSession {
         let cwd_state = Arc::new(Mutex::new(cwd.clone()));
         let cwd_flag = cwd_state.clone();
         #[cfg(windows)]
-        let (shell_pid, child_handle) = {
-            let watcher = pty.child_watcher();
-            (watcher.pid().map(|p| p.get()), watcher.raw_handle() as isize)
-        };
+        let shell_pid = pty.child_watcher().pid().map(|p| p.get());
         #[cfg(not(windows))]
-        let (shell_pid, child_handle) = (None, 0isize);
+        let shell_pid = None;
         let (event_sender, event_receiver) = mpsc::channel();
         // Queries alacritty_terminal ignores are answered from the raw-byte scanner, through
         // the same PtyWrite path as its own replies.
@@ -781,7 +776,6 @@ impl TerminalSession {
                 shell_pid,
                 notifier.0.clone(),
                 pty_thread,
-                child_handle,
                 false,
             );
             return Err(e.into());
@@ -820,7 +814,6 @@ impl TerminalSession {
             pressed_keys: Default::default(),
             last_motion: None,
             shell_pid,
-            child_handle,
             id,
             pty_thread: Some(pty_thread),
             last_submit: None,
@@ -1633,14 +1626,12 @@ impl Drop for TerminalSession {
         let id = self.id;
         let shell_pid = self.shell_pid.take();
         let shutdown = self.notifier.0.clone();
-        let child_handle = self.child_handle;
         if let Some(pty_thread) = self.pty_thread.take() {
             handoff_conpty_teardown(
                 id,
                 shell_pid,
                 shutdown,
                 pty_thread,
-                child_handle,
                 true,
             );
         }
@@ -1667,7 +1658,6 @@ fn handoff_conpty_teardown(
     shell_pid: Option<u32>,
     shutdown: EventLoopSender,
     pty_thread: PtyThread,
-    child_handle: isize,
     decrement_live: bool,
 ) {
     let worker = std::thread::spawn(move || {
@@ -1676,7 +1666,6 @@ fn handoff_conpty_teardown(
             shell_pid,
             shutdown,
             pty_thread,
-            child_handle,
             decrement_live,
         );
     });
@@ -1691,7 +1680,6 @@ fn conpty_teardown_worker(
     shell_pid: Option<u32>,
     shutdown: EventLoopSender,
     pty_thread: PtyThread,
-    child_handle: isize,
     decrement_live: bool,
 ) {
     // A live client makes ClosePseudoConsole wait forever. This pid is the shell we spawned,
@@ -1704,7 +1692,6 @@ fn conpty_teardown_worker(
         },
         pty_thread,
     );
-    close_child_handle(child_handle);
     if decrement_live {
         let live = LIVE_CONPTY.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
         log::debug!("conpty drop id={id} live={live}");
@@ -1782,21 +1769,6 @@ fn terminate_pid(pid: u32) -> bool {
     {
         let _ = pid;
         true
-    }
-}
-
-fn close_child_handle(handle: isize) {
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-        let handle = handle as HANDLE;
-        if !handle.is_null() {
-            CloseHandle(handle);
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = handle;
     }
 }
 

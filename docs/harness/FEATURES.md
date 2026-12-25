@@ -85,7 +85,10 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   in that project. Rows: status dot, 14 px agent logo (plain shells keep no gap), title, `2m · working`, hover pin/archive, right-click
   menu (rename, pin, archive, close). Expanded projects include a collapsed **Previous** / **Anteriores**
   list (OpenCode, Copilot, Junie, Antigravity metadata only, loaded off-thread on open, 5 then View all,
-  hides open sessions) that resumes validated session ids on click. Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
+  hides open sessions) that resumes validated session ids on click. Running tabs follow their agent's
+  current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or
+  unambiguous single-tab folder match), update titles unless hand-renamed, and move the old session
+  back to **Previous**. Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
   drops to counts when narrow. Launcher pills wrap; opening one shows a loader until output or
   10 s.
 - Files: follows the active tab's cwd, can navigate up, Home and current-folder buttons,

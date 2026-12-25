@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use polling::os::iocp::{CompletionPacket, PollerIocpExt};
 use polling::{Event, Poller};
 
-use windows_sys::Win32::Foundation::{BOOLEAN, FALSE, HANDLE};
+use windows_sys::Win32::Foundation::{BOOLEAN, CloseHandle, FALSE, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, GetProcessId, INFINITE, RegisterWaitForSingleObject, UnregisterWait,
+    GetExitCodeProcess, GetProcessId, INFINITE, RegisterWaitForSingleObject, UnregisterWaitEx,
     WT_EXECUTEINWAITTHREAD, WT_EXECUTEONLYONCE,
 };
 
@@ -55,10 +55,19 @@ pub struct ChildExitWatcher {
     interest: Arc<Mutex<Option<Interest>>>,
     child_handle: AtomicPtr<c_void>,
     pid: Option<NonZeroU32>,
+    owns_handle: bool,
 }
 
 impl ChildExitWatcher {
     pub fn new(child_handle: HANDLE) -> Result<ChildExitWatcher, Error> {
+        Self::new_inner(child_handle, false)
+    }
+
+    pub(crate) fn new_owned(child_handle: HANDLE) -> Result<ChildExitWatcher, Error> {
+        Self::new_inner(child_handle, true)
+    }
+
+    fn new_inner(child_handle: HANDLE, owns_handle: bool) -> Result<ChildExitWatcher, Error> {
         let (event_tx, event_rx) = mpsc::channel();
 
         let mut wait_handle: HANDLE = ptr::null_mut();
@@ -81,7 +90,11 @@ impl ChildExitWatcher {
         };
 
         if success == 0 {
-            Err(Error::last_os_error())
+            let err = Error::last_os_error();
+            if owns_handle && !child_handle.is_null() {
+                unsafe { CloseHandle(child_handle) };
+            }
+            Err(err)
         } else {
             let pid = unsafe { NonZeroU32::new(GetProcessId(child_handle)) };
             Ok(ChildExitWatcher {
@@ -90,6 +103,7 @@ impl ChildExitWatcher {
                 pid,
                 child_handle: AtomicPtr::from(child_handle),
                 wait_handle: AtomicPtr::from(wait_handle),
+                owns_handle,
             })
         }
     }
@@ -127,7 +141,17 @@ impl ChildExitWatcher {
 impl Drop for ChildExitWatcher {
     fn drop(&mut self) {
         unsafe {
-            UnregisterWait(self.wait_handle.load(Ordering::Relaxed) as HANDLE);
+            let wait = self.wait_handle.swap(ptr::null_mut(), Ordering::AcqRel) as HANDLE;
+            if !wait.is_null() {
+                // Block until any in-flight child_exit_callback finishes and releases child_handle.
+                UnregisterWaitEx(wait, INVALID_HANDLE_VALUE);
+            }
+            if self.owns_handle {
+                let h = self.child_handle.swap(ptr::null_mut(), Ordering::AcqRel) as HANDLE;
+                if !h.is_null() {
+                    CloseHandle(h);
+                }
+            }
         }
     }
 }
