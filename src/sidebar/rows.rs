@@ -603,7 +603,9 @@ pub(super) fn draw_session_row(
     let selected = idx == workspace.active_tab;
     let (agent_icon, agent_color, logo_key) = crate::logos::agent_visual(tab, config);
     let tree_has_agent = tree_row
-        && (tab.detected.is_some() || (tab.command.is_some() && logo_key.is_some()));
+        && (tab.agent.is_some()
+            || tab.detected.is_some()
+            || (tab.command.is_some() && logo_key.is_some()));
     let logo_tex = if tree_row {
         if tree_has_agent {
             logo_key.and_then(|k| logos.get(ui.ctx(), k, 14.0))

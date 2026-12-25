@@ -52,6 +52,7 @@ pub const DIVIDER_ACTIVE: Color32 = TEXT_FAINT;
 /// Waiting agent, error, unsaved/pinned marker, update pill. Nothing else uses this hue.
 pub const NEEDS: Color32 = Color32::from_rgb(0xE5, 0x31, 0x2B);
 /// Same as [`NEEDS`]. Not a general highlight.
+#[allow(dead_code)]
 pub const ACCENT: Color32 = NEEDS;
 /// Success is white.
 pub const STATUS_DOT_OK: Color32 = TEXT;

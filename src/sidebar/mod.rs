@@ -525,6 +525,7 @@ pub fn draw(
     let mut forget = None;
     let mut start_rename: Option<usize> = None;
     let mut new_terminal_in_project: Option<PathBuf> = None;
+    let mut resume_session: Option<crate::agent_history::AgentSession> = None;
 
     let (title_rect, _) =
         ui.allocate_exact_size(Vec2::new(sidebar_rect.width(), title_row_h()), Sense::hover());
@@ -950,8 +951,6 @@ pub fn draw(
                         0
                     } else if !hist_open {
                         1
-                    } else if hist_loading && hist_rows.is_empty() {
-                        2
                     } else if hist_rows.is_empty() {
                         2
                     } else {
@@ -1004,14 +1003,17 @@ pub fn draw(
                                     );
                                 } else {
                                     for s in &hist_rows {
-                                        let _ = draw_history_session_row(
+                                        if draw_history_session_row(
                                             ui,
                                             config,
                                             logos,
                                             s,
                                             now_ms,
                                             PROJECT_TREE_INDENT,
-                                        );
+                                        ) && !sidebar.history_demo
+                                        {
+                                            resume_session = Some(s.clone());
+                                        }
                                     }
                                     if hist_has_more {
                                         let label = t(
@@ -1264,6 +1266,9 @@ pub fn draw(
         let profile = workspace.profile_by_id(&config.default_shell);
         workspace.new_session_in(ui.ctx(), cwd, &profile);
     }
+    if let Some(session) = resume_session {
+        launchers::resume_agent_session(ui.ctx(), workspace, logos, config, &session);
+    }
     if toggle_session_folder_picker {
         sidebar.new_session_picker.toggle_new_session();
     }
@@ -1497,23 +1502,37 @@ fn matches_filter(status: SessionStatus, filter: SessionFilter) -> bool {
 
 /// Sidebar group of a session: the last folder of its project path (git root, else cwd);
 /// a drive root is its drive (`C:\` -> `C:`).
-/// True when `s` is already open in a tab (matching agent and OSC 7501 `session_id`).
-pub(crate) fn is_history_session_open(
+/// Index of the open tab matching `s` (by real agent and resumed id or OSC 7501 `session_id`).
+pub(crate) fn find_open_history_tab(
     workspace: &Workspace,
     s: &crate::agent_history::AgentSession,
-) -> bool {
-    workspace.tabs.iter().any(|tab| {
-        let same_agent = tab
-            .detected
-            .as_deref()
-            .is_some_and(|a| s.agent.matches_name(a))
-            || s.agent.matches_name(tab.shown_name());
-        same_agent
-            && tab
+) -> Option<usize> {
+    workspace.tabs.iter().position(|tab| {
+        let same_agent = if let Some(agent) = tab.agent.as_deref().filter(|a| !a.is_empty()) {
+            s.agent.matches_name(agent)
+        } else {
+            tab.detected
+                .as_deref()
+                .is_some_and(|a| s.agent.matches_name(a))
+                || s.agent.matches_name(tab.shown_name())
+        };
+        if !same_agent {
+            return false;
+        }
+        tab.resumed_session_id.as_deref() == Some(s.id.as_str())
+            || tab
                 .sessions
                 .values()
                 .any(|sess| sess.agent().session_id.as_deref() == Some(s.id.as_str()))
     })
+}
+
+/// True when `s` is already open in a tab.
+pub(crate) fn is_history_session_open(
+    workspace: &Workspace,
+    s: &crate::agent_history::AgentSession,
+) -> bool {
+    find_open_history_tab(workspace, s).is_some()
 }
 
 /// Filter saved sessions for `group_key`, hiding already-open ones. Returns `(visible, has_more)`.
@@ -2288,6 +2307,8 @@ mod tests {
             exit_code: None,
             status_changed_at: Instant::now(),
             prev_status: SessionStatus::Idle,
+            agent: None,
+            resumed_session_id: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -2461,5 +2482,36 @@ mod tests {
         assert_eq!(t(Language::Es, Key::LoadingEllipsis), "Cargando…");
         assert_eq!(t(Language::En, Key::NoPreviousSessions), "No previous sessions");
         assert_eq!(t(Language::Es, Key::NoPreviousSessions), "Sin sesiones anteriores");
+    }
+
+    #[test]
+    fn open_history_session_is_hidden_and_double_click_guard_finds_it() {
+        use crate::agent_history::{AgentSession, HistoryAgent};
+        let mut ws = crate::layout::tests::bare(&[("fix claude parser", false)]);
+        ws.tabs[0].agent = Some("opencode".into());
+        ws.tabs[0].resumed_session_id = Some("ses_1234567890abcdefghijklmnop".into());
+
+        let same = AgentSession {
+            agent: HistoryAgent::OpenCode,
+            id: "ses_1234567890abcdefghijklmnop".into(),
+            title: "fix claude parser".into(),
+            cwd: PathBuf::from(r"C:\dev\Ankar"),
+            group_key: "Ankar".into(),
+            updated_ms: 1000,
+        };
+        let other_agent = AgentSession {
+            agent: HistoryAgent::Copilot,
+            id: "ses_1234567890abcdefghijklmnop".into(),
+            title: "Other".into(),
+            cwd: PathBuf::from(r"C:\dev\Ankar"),
+            group_key: "Ankar".into(),
+            updated_ms: 900,
+        };
+        assert_eq!(find_open_history_tab(&ws, &same), Some(0));
+        assert_eq!(find_open_history_tab(&ws, &other_agent), None);
+        let list = [same, other_agent];
+        let (vis, _) = visible_history_for_group(&list, &ws, "Ankar", true);
+        assert_eq!(vis.len(), 1);
+        assert_eq!(vis[0].agent, HistoryAgent::Copilot);
     }
 }

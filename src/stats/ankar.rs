@@ -87,6 +87,7 @@ impl AnkarStatsStore {
         for tab in &workspace.tabs {
             let Some(key) = launcher_key(
                 &tab.profile_id,
+                tab.agent.as_deref(),
                 tab.command.as_deref(),
                 &tab.args,
                 tab.detected.as_deref(),
@@ -259,10 +260,14 @@ fn take_whole_secs(pending: &mut f64, dt: f64) -> u64 {
 /// only when `detected` is a known tool. Tab titles are not keys.
 fn launcher_key(
     profile_id: &str,
+    agent: Option<&str>,
     command: Option<&str>,
     args: &[String],
     detected: Option<&str>,
 ) -> Option<String> {
+    if let Some(a) = agent.filter(|s| !s.is_empty()) {
+        return Some(super::canonical_tool(a).name.to_string());
+    }
     if profile_id == "command" {
         let mut hay = String::new();
         if let Some(c) = command {
@@ -455,13 +460,14 @@ mod tests {
     fn command_tabs_key_by_tool_and_plain_shells_only_when_detected() {
         let args = Vec::<String>::new();
         assert_eq!(
-            launcher_key("command", Some("powershell.exe -NoLogo -Command opencode"), &args, None).as_deref(),
+            launcher_key("command", None, Some("powershell.exe -NoLogo -Command opencode"), &args, None).as_deref(),
             Some("OpenCode")
         );
-        assert_eq!(launcher_key("command", Some("matias"), &args, None).as_deref(), Some("Shell"));
-        assert_eq!(launcher_key("powershell", None, &args, None), None);
-        assert_eq!(launcher_key("powershell", None, &args, Some("claude")).as_deref(), Some("Claude"));
-        assert_eq!(launcher_key("powershell", Some("matias"), &args, Some("notepad")), None);
+        assert_eq!(launcher_key("command", None, Some("matias"), &args, None).as_deref(), Some("Shell"));
+        assert_eq!(launcher_key("powershell", None, None, &args, None), None);
+        assert_eq!(launcher_key("powershell", None, None, &args, Some("claude")).as_deref(), Some("Claude"));
+        assert_eq!(launcher_key("powershell", None, Some("matias"), &args, Some("notepad")), None);
+        assert_eq!(launcher_key("command", Some("opencode"), Some("fix claude"), &args, None).as_deref(), Some("OpenCode"));
     }
 
     #[test]

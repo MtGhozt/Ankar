@@ -34,6 +34,12 @@ pub struct SavedTab {
     /// User rename. Missing on older sessions.json.
     #[serde(default)]
     pub custom_title: Option<String>,
+    /// Real agent id/name (e.g. `opencode`), kept separate from the tab title.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Saved session id passed when resuming from sidebar history.
+    #[serde(default)]
+    pub resumed_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -267,6 +273,8 @@ fn tab_to_saved(tab: &Tab) -> SavedTab {
         session_name: tab.session_name.clone(),
         pinned: tab.pinned,
         custom_title: tab.custom_title.clone(),
+        agent: tab.agent.clone(),
+        resumed_session_id: tab.resumed_session_id.clone(),
     }
 }
 
@@ -330,6 +338,8 @@ fn restore_tab(
         exit_code: None,
         status_changed_at: std::time::Instant::now(),
         prev_status: crate::layout::SessionStatus::Idle,
+        agent: saved.agent.clone().filter(|s| !s.is_empty()),
+        resumed_session_id: saved.resumed_session_id.clone().filter(|s| !s.is_empty()),
         detected: None,
         busy_child: false,
         zoomed_pane: None,
@@ -741,6 +751,8 @@ mod tests {
             exit_code: None,
             status_changed_at: std::time::Instant::now(),
             prev_status: crate::layout::SessionStatus::Idle,
+            agent: None,
+            resumed_session_id: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -814,6 +826,8 @@ mod tests {
             session_name: "auto".into(),
             pinned: false,
             custom_title: Some("Mine".into()),
+            agent: Some("opencode".into()),
+            resumed_session_id: Some("ses_1234567890abcdefghijklmnop".into()),
         };
         let ws = SavedWorkspace {
             active_tab: 0,
@@ -824,17 +838,33 @@ mod tests {
         let json = serde_json::to_string(&ws).unwrap();
         let back: SavedWorkspace = serde_json::from_str(&json).unwrap();
         assert_eq!(back.tabs[0].custom_title.as_deref(), Some("Mine"));
+        assert_eq!(back.tabs[0].agent.as_deref(), Some("opencode"));
+        assert_eq!(
+            back.tabs[0].resumed_session_id.as_deref(),
+            Some("ses_1234567890abcdefghijklmnop")
+        );
         let mut next = 1u64;
         let (tab, _) = restore_tab(&back.tabs[0], &[], &mut next);
         assert_eq!(tab.custom_title.as_deref(), Some("Mine"));
+        assert_eq!(tab.agent.as_deref(), Some("opencode"));
+        assert_eq!(
+            tab.resumed_session_id.as_deref(),
+            Some("ses_1234567890abcdefghijklmnop")
+        );
         assert_eq!(tab.bar_title(), "Mine");
 
         let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
         value["tabs"][0].as_object_mut().unwrap().remove("custom_title");
+        value["tabs"][0].as_object_mut().unwrap().remove("agent");
+        value["tabs"][0].as_object_mut().unwrap().remove("resumed_session_id");
         let old: SavedWorkspace = serde_json::from_value(value).unwrap();
         assert!(old.tabs[0].custom_title.is_none());
+        assert!(old.tabs[0].agent.is_none());
+        assert!(old.tabs[0].resumed_session_id.is_none());
         let (tab, _) = restore_tab(&old.tabs[0], &[], &mut next);
         assert!(tab.custom_title.is_none());
+        assert!(tab.agent.is_none());
+        assert!(tab.resumed_session_id.is_none());
         assert_eq!(tab.bar_title(), "auto");
     }
 

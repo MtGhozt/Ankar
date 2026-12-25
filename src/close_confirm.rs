@@ -132,6 +132,7 @@ pub struct PaneProbe {
     pub is_wsl: bool,
     pub shell_pid: Option<u32>,
     pub tab_status: SessionStatus,
+    pub tab_agent: Option<String>,
     pub tab_detected: Option<String>,
     pub agent_state: Option<AgentState>,
     pub agent_updated_recent: bool,
@@ -178,7 +179,12 @@ pub fn detect_running_pane(probe: &PaneProbe, procs: &[ProcEntry]) -> Option<Run
         return None;
     }
     if probe.is_wsl {
-        if let Some(raw) = probe.tab_detected.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(raw) = probe
+            .tab_agent
+            .as_deref()
+            .or(probe.tab_detected.as_deref())
+            .filter(|s| !s.is_empty())
+        {
             return classify_agent(display_agent_name(raw), probe);
         }
         let working = (probe.agent_state == Some(AgentState::Working) && probe.agent_updated_recent)
@@ -199,7 +205,12 @@ pub fn detect_running_pane(probe: &PaneProbe, procs: &[ProcEntry]) -> Option<Run
         }
         return classify_agent(name, probe);
     }
-    if let Some(raw) = probe.tab_detected.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(raw) = probe
+        .tab_agent
+        .as_deref()
+        .or(probe.tab_detected.as_deref())
+        .filter(|s| !s.is_empty())
+    {
         let name = display_agent_name(raw);
         if probe.agent_pid.is_some() {
             return Some(RunningWhat::AgentUnknown(name));
@@ -220,6 +231,7 @@ fn probe_session(tab: &Tab, pane_id: u64) -> Option<PaneProbe> {
         is_wsl,
         shell_pid: session.shell_pid(),
         tab_status: tab.status,
+        tab_agent: tab.agent.clone(),
         tab_detected: tab.detected.clone(),
         agent_state: agent.state,
         agent_updated_recent: agent.updated.is_some_and(|t| t.elapsed() < AGENT_STALE),
@@ -639,6 +651,7 @@ mod tests {
             is_wsl: false,
             shell_pid: Some(10),
             tab_status: SessionStatus::Idle,
+            tab_agent: None,
             tab_detected: None,
             agent_state: None,
             agent_updated_recent: false,

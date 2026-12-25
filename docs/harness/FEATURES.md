@@ -82,8 +82,10 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   Sessions/Files switch, hide/show slide (terminal resizes once at the end). Width 220..420,
   draggable, saved.
 - Sessions: pinned rows, then **Projects** (git root else cwd), expandable (saved), **+** spawns
-  in that project. Rows: logo, title, `2m · working`, status, hover pin/archive, right-click
-  menu (rename, pin, archive, close). Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
+  in that project. Rows: status dot, 14 px agent logo (plain shells keep no gap), title, `2m · working`, hover pin/archive, right-click
+  menu (rename, pin, archive, close). Expanded projects include a collapsed **Previous** / **Anteriores**
+  list (OpenCode, Copilot, Junie, Antigravity metadata only, loaded off-thread on open, 5 then View all,
+  hides open sessions) that resumes validated session ids on click. Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
   drops to counts when narrow. Launcher pills wrap; opening one shows a loader until output or
   10 s.
 - Files: follows the active tab's cwd, can navigate up, Home and current-folder buttons,

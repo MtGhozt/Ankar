@@ -171,6 +171,9 @@ fn load_texture(ctx: &Context, name: &str, bytes: &[u8], px: u32) -> Option<Text
 
 /// Lucide fallback icon, its color, and the embedded logo key for a tab.
 pub fn agent_visual(tab: &Tab, config: &Config) -> (Icon, Color32, Option<&'static str>) {
+    if let Some(agent) = tab.agent.as_deref().filter(|s| !s.is_empty()) {
+        return agent_visual_named(agent, config);
+    }
     let name = tab.shown_name().to_lowercase();
     let cmd = tab.command.as_deref().unwrap_or("").to_lowercase();
     let hay = format!("{name} {cmd} {}", tab.profile_id);
@@ -282,5 +285,14 @@ mod tests {
         assert!(!on_path("scriptonly", &path, ext), "no extension, not runnable");
         assert!(!on_path("missing", &path, ext));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explicit_tab_agent_wins_over_title_for_logo() {
+        let mut ws = crate::layout::tests::bare(&[("fix claude parser", false)]);
+        ws.tabs[0].agent = Some("opencode".into());
+        let cfg = Config::default();
+        let (_, _, key) = agent_visual(&ws.tabs[0], &cfg);
+        assert_eq!(key, Some("opencode"));
     }
 }

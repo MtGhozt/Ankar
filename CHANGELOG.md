@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Sidebar:** Open project-tree sessions show their agent logo between the status dot and title; each expanded project adds a lazy "Previous" / "Anteriores" list (OpenCode, Copilot, Junie, Antigravity) with 5-then-all expansion and one-click resume using validated ids and explicit `Tab::agent` metadata.
+- **Stats:** Models provider bar uses distinct fixed colours per family (6 px) with a wrapping legend for every family, remaining agent-count and tooltip strings are localized EN/ES, the update pill is neutral black with a `#262626` border, and agent report state resets when the Windows agent PID exits or changes.
 - **Stats:** Day chart and model rows show agent colours and origin logos (stacked/segmented), model "N more" expands in place, leftover English strings are localized, and agents with zero calls in range are not falsely listed as excluded.
 - **Close:** Warns when an agent is working or waiting for you (and softer text when unknown), closes directly when an agent reports idle, and answers the `OSC 7501;?` probe with `AGY_CLI_OSC7501=on`.
 - **Update:** Clicking the update pill opens a centered release-notes screen with plain markdown rendering (cutting `## Instalar`), progress bar, and Install & restart.

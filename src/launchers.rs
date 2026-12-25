@@ -30,6 +30,73 @@ pub fn run_launcher(
     Ok(())
 }
 
+/// Resume a saved agent session in a new tab (or focus it if already open).
+/// Returns `true` when a new tab was spawned.
+pub fn resume_agent_session(
+    ctx: &egui::Context,
+    workspace: &mut Workspace,
+    logos: &mut crate::logos::LogoAtlas,
+    config: &crate::config::Config,
+    session: &crate::agent_history::AgentSession,
+) -> bool {
+    if !crate::agent_history::is_valid_session_id(session.agent, &session.id) {
+        return false;
+    }
+    if let Some(idx) = crate::sidebar::find_open_history_tab(workspace, session) {
+        workspace.active_tab = idx;
+        workspace.showing_home = false;
+        return false;
+    }
+    let Some((cmd, script)) =
+        crate::agent_history::resume_powershell_script(session.agent, &session.id, config)
+    else {
+        return false;
+    };
+    let ps = crate::shell::ShellProfile::powershell();
+    if !(logos.is_installed(&cmd) || logos.recheck(&cmd)) {
+        let cmd_quoted = ShellKind::quote_powershell_literal(&cmd);
+        let msg = format!(
+            "Write-Host '{name} is not installed.' -ForegroundColor Yellow; Write-Host ('Command: ' + {cmd_quoted}) -ForegroundColor Cyan",
+            name = session.agent.display_name().replace('\'', "''"),
+        );
+        let args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), msg];
+        let _ = workspace.open_command_tab(
+            ctx,
+            &crate::i18n::fill(
+                config.language,
+                crate::i18n::Key::MissingName,
+                "{name}",
+                session.agent.display_name(),
+            ),
+            &ps.program,
+            &args,
+            Some(session.cwd.clone()),
+        );
+        return false;
+    }
+    let args = vec!["-NoLogo".into(), "-Command".into(), script];
+    if workspace
+        .open_command_tab(
+            ctx,
+            &session.title,
+            &ps.program,
+            &args,
+            Some(session.cwd.clone()),
+        )
+        .is_ok()
+    {
+        if let Some(tab) = workspace.active_tab_mut() {
+            tab.agent = Some(session.agent.as_str().to_string());
+            tab.resumed_session_id = Some(session.id.clone());
+            tab.custom_title = Some(session.title.clone());
+        }
+        workspace.mark_dirty();
+        true
+    } else {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::launcher_powershell_script;

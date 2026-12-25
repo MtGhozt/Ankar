@@ -414,6 +414,7 @@ impl AnkarApp {
         sidebar_state.shot_hover_project_row = shot_hover_project_row;
         if shot.as_ref().is_some_and(|job| job.open_menu == Some(ShotOpenMenu::History)) {
             if let Some(tab) = workspace.active_tab_mut() {
+                tab.agent = Some("opencode".into());
                 tab.detected = Some("opencode".into());
                 tab.session_name = "OpenCode".into();
                 tab.title = "OpenCode".into();

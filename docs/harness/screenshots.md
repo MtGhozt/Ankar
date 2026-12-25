@@ -21,6 +21,7 @@ ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--si
   - `viewer` — opens `Cargo.toml` in the focused terminal pane's viewer.
   - `close-confirm` — centered close-confirmation dialog with sample data (`OpenCode` working).
   - `update` — centered update screen with sample release notes (`## Instalar` stripped).
+  - `history` — sidebar project tree with an open OpenCode row and expanded sample **Previous** / **Anteriores** list.
 - `--sidebar-projects expanded|collapsed` expands or collapses project groups for the capture.
 - `--sidebar-view sessions|files` forces the sidebar column title/switch (default sessions).
 - `--demo-tabs N` opens `N` shell tabs (default 1). Used for tab-strip and RAM baselines. Does not restore or save `sessions.json`.

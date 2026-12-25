@@ -955,6 +955,8 @@ mod tests {
             exit_code: None,
             status_changed_at: Instant::now(),
             prev_status: SessionStatus::Idle,
+            agent: None,
+            resumed_session_id: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,

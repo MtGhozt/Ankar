@@ -74,20 +74,11 @@ struct RawSession {
     updated_ms: i64,
 }
 
+#[derive(Default)]
 pub struct AgentHistoryLoader {
     sessions: Vec<AgentSession>,
     rx: Option<Receiver<Vec<AgentSession>>>,
     loaded_once: bool,
-}
-
-impl Default for AgentHistoryLoader {
-    fn default() -> Self {
-        Self {
-            sessions: Vec::new(),
-            rx: None,
-            loaded_once: false,
-        }
-    }
 }
 
 impl AgentHistoryLoader {
@@ -151,7 +142,7 @@ impl AgentHistoryLoader {
         self.sessions = vec![
             AgentSession {
                 agent: HistoryAgent::OpenCode,
-                id: "ses_1234567890abcdefghijklmn".into(),
+                id: "ses_1234567890abcdefghijklmnop".into(),
                 title: "Refactorear barras del panel Stats".into(),
                 cwd: cwd.clone(),
                 group_key: group_key.to_string(),
@@ -252,7 +243,7 @@ fn finalize_sessions(raw: Vec<RawSession>, require_existing_dir: bool) -> Vec<Ag
             updated_ms: r.updated_ms,
         });
     }
-    out.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    out.sort_by_key(|a| std::cmp::Reverse(a.updated_ms));
     out
 }
 
@@ -628,6 +619,98 @@ fn clean_title(raw: &str, agent: HistoryAgent, updated_ms: i64) -> String {
     agent.display_name().to_string()
 }
 
+/// Strict ID validation before passing a saved session id to a PowerShell resume command.
+pub fn is_valid_session_id(agent: HistoryAgent, id: &str) -> bool {
+    match agent {
+        HistoryAgent::OpenCode => {
+            id.len() == 30
+                && id
+                    .strip_prefix("ses_")
+                    .is_some_and(|rest| rest.len() == 26 && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
+        }
+        HistoryAgent::Copilot | HistoryAgent::Antigravity => {
+            let b = id.as_bytes();
+            b.len() == 36
+                && b[8] == b'-'
+                && b[13] == b'-'
+                && b[18] == b'-'
+                && b[23] == b'-'
+                && b.iter().enumerate().all(|(i, ch)| {
+                    matches!(i, 8 | 13 | 18 | 23) || ch.is_ascii_hexdigit()
+                })
+        }
+        HistoryAgent::Junie => {
+            let Some(rest) = id.strip_prefix("session-") else {
+                return false;
+            };
+            let b = rest.as_bytes();
+            b.len() == 18
+                && b[6] == b'-'
+                && b[13] == b'-'
+                && b[0..6].iter().all(|c| c.is_ascii_digit())
+                && b[7..13].iter().all(|c| c.is_ascii_digit())
+                && b[14..18]
+                    .iter()
+                    .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+        }
+    }
+}
+
+/// Resolve the CLI command used to resume a session. Copilot always runs `copilot` directly.
+pub fn resolve_resume_command(agent: HistoryAgent, config: &crate::config::Config) -> String {
+    match agent {
+        HistoryAgent::Copilot => "copilot".to_string(),
+        HistoryAgent::OpenCode => config
+            .launchers
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case("opencode"))
+            .map(|l| l.command.clone())
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| "opencode".to_string()),
+        HistoryAgent::Junie => config
+            .launchers
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case("junie"))
+            .map(|l| l.command.clone())
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| "junie".to_string()),
+        HistoryAgent::Antigravity => config
+            .launchers
+            .iter()
+            .find(|l| {
+                l.name.eq_ignore_ascii_case("antigravity") || l.name.eq_ignore_ascii_case("agy")
+            })
+            .map(|l| l.command.clone())
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| "agy".to_string()),
+    }
+}
+
+/// Argument list for resuming a validated session id.
+pub fn resume_args(agent: HistoryAgent, id: &str) -> Option<Vec<String>> {
+    if !is_valid_session_id(agent, id) {
+        return None;
+    }
+    Some(match agent {
+        HistoryAgent::OpenCode => vec!["--session".into(), id.to_string()],
+        HistoryAgent::Copilot => vec![format!("--resume={id}")],
+        HistoryAgent::Junie => vec!["--resume".into(), "--session-id".into(), id.to_string()],
+        HistoryAgent::Antigravity => vec!["--conversation".into(), id.to_string()],
+    })
+}
+
+/// Returns `(command, powershell_script)` or `None` if `id` fails validation.
+pub fn resume_powershell_script(
+    agent: HistoryAgent,
+    id: &str,
+    config: &crate::config::Config,
+) -> Option<(String, String)> {
+    let args = resume_args(agent, id)?;
+    let cmd = resolve_resume_command(agent, config);
+    let script = crate::launchers::launcher_powershell_script(&cmd, &args);
+    Some((cmd, script))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -790,5 +873,46 @@ mod tests {
             sidebar::project_group_key(&persist::project_key_for(Some(&real_folder)))
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_id_validation_rejects_hostile_inputs() {
+        let oc_ok = "ses_1234567890abcdefghijklmnop";
+        let uuid_ok = "11111111-2222-3333-4444-555555555555";
+        let junie_ok = "session-261224-120000-ab12";
+        assert!(is_valid_session_id(HistoryAgent::OpenCode, oc_ok));
+        assert!(is_valid_session_id(HistoryAgent::Copilot, uuid_ok));
+        assert!(is_valid_session_id(HistoryAgent::Antigravity, uuid_ok));
+        assert!(is_valid_session_id(HistoryAgent::Junie, junie_ok));
+
+        for bad in ["", " ", "ses_123;rm", "a'b", "a&b", "a|b", "..", "ses_short", "SESSION-261224-120000-ab12", "session-261224-120000-AB12"] {
+            assert!(!is_valid_session_id(HistoryAgent::OpenCode, bad), "oc {bad:?}");
+            assert!(!is_valid_session_id(HistoryAgent::Copilot, bad), "cop {bad:?}");
+            assert!(!is_valid_session_id(HistoryAgent::Antigravity, bad), "agy {bad:?}");
+            assert!(!is_valid_session_id(HistoryAgent::Junie, bad), "junie {bad:?}");
+        }
+    }
+
+    #[test]
+    fn resume_powershell_scripts_match_each_agent() {
+        let cfg = crate::config::Config::default();
+        let (c, s) = resume_powershell_script(HistoryAgent::OpenCode, "ses_1234567890abcdefghijklmnop", &cfg).unwrap();
+        assert_eq!(c, "opencode");
+        assert_eq!(s, "& 'opencode' '--session' 'ses_1234567890abcdefghijklmnop'");
+
+        // Default Copilot launcher is `gh copilot`; resume must use `copilot` directly.
+        let (c, s) = resume_powershell_script(HistoryAgent::Copilot, "11111111-2222-3333-4444-555555555555", &cfg).unwrap();
+        assert_eq!(c, "copilot");
+        assert_eq!(s, "& 'copilot' '--resume=11111111-2222-3333-4444-555555555555'");
+
+        let (c, s) = resume_powershell_script(HistoryAgent::Junie, "session-261224-120000-ab12", &cfg).unwrap();
+        assert_eq!(c, "junie");
+        assert_eq!(s, "& 'junie' '--resume' '--session-id' 'session-261224-120000-ab12'");
+
+        let (c, s) = resume_powershell_script(HistoryAgent::Antigravity, "11111111-2222-3333-4444-555555555555", &cfg).unwrap();
+        assert_eq!(c, "agy");
+        assert_eq!(s, "& 'agy' '--conversation' '11111111-2222-3333-4444-555555555555'");
+
+        assert!(resume_powershell_script(HistoryAgent::OpenCode, "bad;id", &cfg).is_none());
     }
 }

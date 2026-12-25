@@ -62,6 +62,10 @@ pub struct Tab {
     pub status_changed_at: Instant,
     /// Status before the last change; drives the status-dot and footer morphs.
     pub prev_status: SessionStatus,
+    /// Real agent id/name (e.g. `opencode`), kept separate from the tab title.
+    pub agent: Option<String>,
+    /// Saved session id passed when resuming from sidebar history.
+    pub resumed_session_id: Option<String>,
     /// Launcher name of the agent a plain terminal is running right now (see `procs`). Not saved.
     pub detected: Option<String>,
     /// A shell in this tab is running a command (child process), from the last `procs` probe.
@@ -394,6 +398,8 @@ impl Workspace {
             exit_code: None,
             status_changed_at: Instant::now(),
             prev_status: SessionStatus::Idle,
+            agent: None,
+            resumed_session_id: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -472,6 +478,8 @@ impl Workspace {
             exit_code: None,
             status_changed_at: Instant::now(),
             prev_status: SessionStatus::Idle,
+            agent: None,
+            resumed_session_id: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -1094,6 +1102,8 @@ pub(crate) mod tests {
                 exit_code: None,
                 status_changed_at: Instant::now(),
                 prev_status: SessionStatus::Idle,
+                agent: None,
+                resumed_session_id: None,
                 detected: None,
                 busy_child: false,
                 zoomed_pane: None,
