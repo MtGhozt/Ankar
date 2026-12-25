@@ -1327,7 +1327,7 @@ mod tests {
                 if last_line_y.is_some() {
                     return last_line_y;
                 }
-                std::thread::yield_now();
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             None
         }

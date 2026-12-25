@@ -764,7 +764,7 @@ mod tests {
 
         let (_, _, short_list_h) =
             palette_geom(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 360.0)));
-        assert!(short_list_h < 380.0 && short_list_h >= 80.0);
+        assert!((80.0..380.0).contains(&short_list_h));
     }
 
     #[test]

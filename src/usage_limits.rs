@@ -755,11 +755,7 @@ impl UsageLimits {
                     ui_theme::apply_popup_open_anim(ui, area_id);
                     ui.set_width(pop_w);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    egui::ScrollArea::vertical()
-                        .id_salt("bar_usage_popover_scroll")
-                        .max_height(max_scroll_h)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
+                    let draw_body = |ui: &mut egui::Ui| {
                             ui.set_width(pop_w);
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
 
@@ -995,7 +991,16 @@ impl UsageLimits {
                                 .color(ui_theme::TEXT_MUTED),
                         );
                     }
-                        });
+                    };
+                    if max_scroll_h < 360.0 {
+                        egui::ScrollArea::vertical()
+                            .id_salt("bar_usage_popover_scroll")
+                            .max_height(max_scroll_h)
+                            .auto_shrink([false, true])
+                            .show(ui, draw_body);
+                    } else {
+                        draw_body(ui);
+                    }
                 });
             });
 
