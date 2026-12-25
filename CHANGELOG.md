@@ -2,56 +2,27 @@
 
 ## [Unreleased]
 
-- **Settings:** Wired all 10 previously unread settings — terminal `copy_on_select`, `right_click` (context menu with Copy/Paste or smart paste), and `word_separators`; files/viewer `show_hidden_files`, `show_line_numbers`, `word_wrap`, `open_files_in` (plus a `files_custom_editor` input when Custom is selected), and dark-only `syntax_theme` choices; and notifications `in_app_toasts` and `toast_duration_secs` (1–30 s).
+## 0.3.0 — 2026-12-25
 
-- **Projects:** Group Windows project paths case-insensitively (normalizing `/` vs `\` and trailing `\`, preserving on-disk casing for display) so lowercase `cd` keeps tabs and Previous history in one project.
-- **Sessions:** Update tab titles and Previous live after `/new` (win32-input-mode Enter submit detection, short +2 s/+5 s deferred re-checks on turn end, microsecond/SQLite timestamp parsing, and clearing stale pre-prompt-95 resumed `custom_title`).
-- **Palette:** Label `Ctrl+Shift+W` as "Close pane" / "Cerrar panel" in Ctrl+K when the active tab is split, and match it when searching `split`, `unsplit`, or `dividir`.
-- **Sessions:** Follow each agent's current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or unambiguous single-tab folder history) and persist the active id in `sessions.json`.
-- **Sidebar:** Update tab and row titles to the new session (keeping hand-typed names), reset turn status markers, and move the old session to "Previous" where clicking opens it in a new tab.
-- **Terminal:** Make `ChildExitWatcher` the single owner of the ConPTY child process handle (blocking `UnregisterWaitEx` before `CloseHandle`) and close the leaked `hThread`, fixing `0xc0000008` (`STATUS_INVALID_HANDLE`).
-- **Palette:** Fixed Ctrl+K opening tiny/jumping size, aligned the search icon and text, made whole rows clickable without text-selection cursors, kept arrow selection scrolled into view, and stopped a still mouse from overriding arrows.
-- **Palette:** Ctrl+K now lists every shortcut command from `shortcuts.rs` (showing user overrides), runs them through the shared dispatcher with pane focus restored, dims disabled items, and searches words in any order in English or Spanish.
-- **Usage:** Moved agent limit icons from the bottom shell footer to the right side of the top tab bar so they stay visible when an agent fills the terminal, Home, or Settings; clicking them opens the detail popover below without dragging/maximizing the window.
-- **Viewer:** Fixed file scrolling (stopped pinning the scroll offset to 0 every frame); wheel, scrollbar drag, arrows, Page keys, and line jumps now work naturally.
+- **Settings:** Wired terminal (`copy_on_select`, `right_click`, `word_separators`), files/viewer (`show_hidden_files`, `show_line_numbers`, `word_wrap`, `open_files_in` with `files_custom_editor`, dark-only `syntax_theme`), and notification (`in_app_toasts`, `toast_duration_secs`) options; removed dead `auto_archive_idle` and `Ignore pattern` controls and added `new_tab_custom_path` input when `new_tab_directory = custom`.
+- **Projects:** Group Windows project paths case-insensitively (normalizing `/` vs `\` and trailing `\`, keeping on-disk casing for display) so lowercase `cd` keeps tabs and Previous history in one project.
+- **Sessions:** Follow each agent's current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or unambiguous single-tab folder history), persist the active id in `sessions.json`, update tab/row titles live (keeping hand-typed names), reset turn markers, and move old sessions back to **Previous**. Added win32-input-mode Enter submit detection, +2 s/+5 s post-turn re-checks, microsecond/SQLite timestamp parsing, and cleanup for stale pre-prompt-95 resumed `custom_title`.
+- **Sidebar:** Open project-tree sessions show their agent logo between the status dot and title; expanded projects add a lazy **Previous** / **Anteriores** list (OpenCode, Copilot, Junie, Antigravity) with 5-then-all expansion and one-click resume using validated ids and explicit `Tab::agent` metadata. Working dots animate with a gentle 1.2 s wave while visible, focused, not minimized, and motion is allowed (0% idle CPU otherwise).
+- **Palette:** Fixed Ctrl+K opening tiny/jumping size, aligned search icon and text, made whole rows clickable without text-selection cursors, kept arrow selection scrolled into view, and stopped a still mouse from overriding arrows. Lists every command from `shortcuts.rs` (with user overrides), runs through the shared dispatcher with pane focus restored, dims disabled items, searches words in any order in EN/ES, and labels `Ctrl+Shift+W` as "Close pane" / "Cerrar panel" (matching `split`, `unsplit`, `dividir`) when the active tab is split.
+- **Usage:** Moved running-agent limit icons to the right side of the top tab bar (coloured green/yellow/red from `agy usage --json` and `copilot --headless --stdio` `account.getQuota`), with a click popover below showing buckets and local 7-day models.
+- **Stats:** Reads local metadata tokens from Antigravity, Copilot CLI, Claude Code, and Junie alongside OpenCode; colours day/model/AGENTS bars per agent with origin logos and a wrapping provider legend; expands model "N more" in place; localizes remaining strings EN/ES; and resets agent report state when the Windows agent PID exits or changes.
+- **Terminal:** Fixed `0xc0000008` (`STATUS_INVALID_HANDLE`) during ConPTY teardown by giving `ChildExitWatcher` sole ownership of the child handle and closing the leaked `hThread`.
 - **Terminal:** Mouse wheel now scrolls only the pane under the pointer (or actively being dragged for selection), without scrolling from the sidebar/viewer/popovers or stealing focus.
-- **Sidebar:** Working dots now animate with a gentle 1.2 s wave while visible, focused, not minimized, and motion is allowed (0% idle CPU otherwise).
-- **Search:** Toggling `Aa` or `.*` now keeps the current match (or picks the nearest), and `"0 matches"` is localized (`"0 resultados"`).
-- **Usage:** The terminal footer shows one icon per running agent coloured by its remaining limit (`>40%` green, `<=40%` yellow, `<=15%` red) queried from each agent's own CLI (`agy usage --json` and `copilot --headless --stdio` `account.getQuota`), with a click popover showing buckets and local 7-day models.
-- **Sidebar:** Open project-tree sessions show their agent logo between the status dot and title; each expanded project adds a lazy "Previous" / "Anteriores" list (OpenCode, Copilot, Junie, Antigravity) with 5-then-all expansion and one-click resume using validated ids and explicit `Tab::agent` metadata.
-- **Stats:** Models provider bar uses distinct fixed colours per family (6 px) with a wrapping legend for every family, remaining agent-count and tooltip strings are localized EN/ES, the update pill is neutral black with a `#262626` border, and agent report state resets when the Windows agent PID exits or changes.
-- **Stats:** Day chart and model rows show agent colours and origin logos (stacked/segmented), model "N more" expands in place, leftover English strings are localized, and agents with zero calls in range are not falsely listed as excluded.
-- **Close:** Warns when an agent is working or waiting for you (and softer text when unknown), closes directly when an agent reports idle, and answers the `OSC 7501;?` probe with `AGY_CLI_OSC7501=on`.
-- **Update:** Clicking the update pill opens a centered release-notes screen with plain markdown rendering (cutting `## Instalar`), progress bar, and Install & restart.
-- **Stats:** Reads local tokens from Antigravity, Copilot CLI, Claude Code and Junie alongside OpenCode, shows "Tokens not available" honestly for agents without token data, and colours the AGENTS bars per agent.
-- **Tabs:** Closing or archiving a running pane/tab, or quitting Ankar with running sessions, now asks for confirmation (honours `confirm_close_running` and `warn_quit_running`).
-- **Viewer:** Splits only its focused terminal pane (stacked below when narrow) and stays independent of Changes, Stats, and Settings.
-- **Viewer:** Ctrl+K scrollback opens at the newest line and returns to the end when reopened.
-- **Terminal:** OSC 8 hyperlinks open on Ctrl+click and appear in hint mode (HTTP(S) and local files); Ctrl+K opens focused-pane scrollback in the read-only viewer.
-- **Terminal:** Hint mode ignores numeric/version-like tokens and bare relative word pairs; labels use contrasting text/background colours.
-- **Terminal:** Search bar controls align with the query in a compact 28 px layout; `--open-menu term-search` captures it with regex enabled.
-- **Terminal:** Hint shortcuts run after egui's input lock is released, preventing Ctrl+Shift+Space UI freezes.
-- **Terminal:** Ctrl+Shift+Space labels visible URLs, paths (`path:line[:col]`), git hashes and
-  IPv4s; type a label to copy, Shift+label to open. Scrollback search has a regex toggle (`.*`);
-  literal stays the default.
-- **Launchers:** Antigravity runs and is detected as `agy` (its real CLI command); saved configs
-  with the old `antigravity` command move to `agy` once.
-- **Terminal:** the grid starts flush with the top of its pane again; first-row pills (Copilot
-  CLI, OpenCode) stay one cell tall.
-- **Agents:** Copilot CLI, OpenCode and Junie blocked on permission, a question or authentication
-  now show red "Needs you" with a specific EN/ES toast. Finished turns show neutral "Done";
-  Junie's OSC `9;4;4` approval pause is treated as needs-you.
-- **Agents:** Ctrl+Shift+U and the Ctrl+K palette action jump to the next agent that needs you.
-  Unseen turns stay highlighted until viewed; the inbox and sidebar show the agent's last-turn duration.
-- **Terminal:** Ctrl+C no longer sends `^C` after copying; Escape, Tab, and Ctrl keys work in
-  Win32 input-mode TUIs. Alt+Tab is kept out of the PTY, with raw Alt-event trace logging.
-- **Terminal:** Pressing Ctrl alone no longer clears the selection, and Alt alone no longer types
-  `@`. Key releases reach the shell only after their own press.
-- **Shortcuts:** Holding a shortcut that opens, closes, splits or toggles runs it once; tab/pane
-  cycling and font zoom still repeat.
-- **Shells:** New tabs read the current System/User Windows registry environment, including PATH,
-  and keep Windows logon variables (ProgramData, ProgramFiles, PATHEXT, ...) so `cargo`/`cl.exe`
-  builds work inside Ankar.
+- **Terminal:** OSC 8 hyperlinks open on Ctrl+Click and appear in hint mode (HTTP(S) and local files). Hint mode (`Ctrl+Shift+Space`) labels visible URLs, paths (`path:line[:col]`), git hashes, and IPv4s; ignores numeric/version-like tokens and bare relative word pairs; uses high-contrast labels; and dispatches after egui's input lock is released to prevent UI freezes.
+- **Terminal:** Scrollback search (`Ctrl+Shift+F`) adds a regex toggle (`.*`, literal default), aligns controls in a compact 28 px bar, keeps the current match (or nearest) when toggling `Aa` / `.*`, and localizes `"0 matches"` (`"0 resultados"`).
+- **Terminal:** The grid starts flush with the top of its pane again (first-row pills stay one cell tall). Ctrl+C no longer sends `^C` after copying; Escape, Tab, and Ctrl keys work in Win32 input-mode TUIs; Alt+Tab stays out of the PTY; lone Ctrl/Alt never clear selection or type `@`; and key releases follow their own press.
+- **Viewer:** Fixed file scrolling (stopped pinning scroll offset to 0 every frame). Viewer splits only its focused terminal pane (stacked below when narrow), stays independent of Changes/Stats/Settings, and Ctrl+K scrollback opens at the newest line and returns to the end on reopen.
+- **Agents:** Copilot CLI, OpenCode, and Junie blocked on permission, question, or auth show red "Needs you" with a specific EN/ES toast; finished turns show neutral "Done"; Junie's OSC `9;4;4` approval pause counts as needs-you. `Ctrl+Shift+U` and Ctrl+K jump to the next waiting agent; unseen turns stay highlighted and show last-turn duration.
+- **Close:** Closing or archiving a running pane/tab, or quitting Ankar with running sessions, asks for confirmation (`confirm_close_running`, `warn_quit_running`) with distinct wording for working/needs-you/unknown agents; reported-idle agents close directly; answers `OSC 7501;?` probe with `AGY_CLI_OSC7501=on`.
+- **Update:** Clicking the update pill opens a centered release-notes screen with plain markdown rendering, progress bar, and Install & restart. The pill uses neutral black with a `#262626` border.
+- **Launchers:** Antigravity runs and is detected as `agy` (existing configs migrate once).
+- **Shortcuts:** Holding a shortcut that opens, closes, splits, or toggles runs it once; tab/pane cycling and font zoom still repeat.
+- **Shells:** New tabs read the current System/User Windows registry environment, including PATH, and preserve Windows logon variables so `cargo`/`cl.exe` builds work inside Ankar.
 
 ## 0.2.3 — 2026-12-22
 

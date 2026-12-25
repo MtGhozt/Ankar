@@ -11,7 +11,7 @@ cargo test
 Run all three before every code commit. `cargo test` is a debug build: egui/epaint debug
 asserts only fire there, so a release-only check is not enough.
 
-As of v0.1.2 the crate ships **218** unit tests (`cargo test -- --list`).
+As of v0.3.0 the crate ships **488** unit tests (`cargo test -- --list`).
 
 ## What to test, and how
 

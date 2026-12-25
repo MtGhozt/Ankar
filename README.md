@@ -17,7 +17,7 @@ Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini
 - Command palette (`Ctrl+K` or `Ctrl+Shift+K`); settings modal (title-bar gear or `Ctrl+,`)
 - Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path
 - Tab bar: double-click to rename; drag to reorder within pinned or unpinned groups
-- Safe paste: multiline paste asks first; control characters stripped before the shell sees text
+- Safe paste: optional multiline-paste confirmation (off by default); control characters stripped before the shell sees text
 - Optional **Update & Restart** when a newer release is on GitHub (SHA-256–verified installer; Settings can disable update checks)
 - Fonts: Inter (UI) + Lucide subset (icons) — see `assets/fonts/LICENSES.md`
 
@@ -27,7 +27,7 @@ Coding agents working on this repo start at [`AGENTS.md`](AGENTS.md).
 
 ## Install
 
-Download `Ankar-Setup-0.2.3.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. With **Check for updates** on in Settings (default), Ankar can notice a newer release and install it via **Update & Restart** from the tab-bar pill; you can still install from Releases anytime.
+Download `Ankar-Setup-0.3.0.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. With **Check for updates** on in Settings (default), Ankar can notice a newer release and install it via **Update & Restart** from the tab-bar pill; you can still install from Releases anytime.
 
 The setup wizard (English or Español) installs per-user to `%LOCALAPPDATA%\Ankar` by default. **Core** is required (`ankar.exe`, bundled ConPTY, Start menu shortcut). Optional components: add the install folder to your user **PATH**, a **desktop** shortcut, and an Explorer folder context entry **Open in Ankar**. Finish can launch Ankar. Silent install: `Ankar-Setup-<version>.exe /S`. Uninstall removes the install folder only; settings and sessions under `%APPDATA%\ankar` are kept.
 
@@ -136,8 +136,8 @@ default_shell = "powershell"
 # Seconds without PTY output before a live session is "waiting"
 waiting_timeout_secs = 30
 
-font_size = 13.0
-accent = "#4D9FFB"
+font_size = 12.0
+accent = "#EDEDED"
 
 # Scrollback lines per terminal (default 2000; hard cap 50000)
 scrollback_lines = 2000

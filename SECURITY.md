@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---|---|
-| 0.1.2 | yes |
+| 0.3.0 | yes |
 | earlier | no |
 
 Security fixes go into the latest release. Older installers are not patched in place.
@@ -19,7 +19,7 @@ Ankar is a local Windows terminal. It has no accounts and sends no telemetry.
 
 The only network use is an optional check for a newer release on GitHub (`check_updates` in Settings, default on). Turning it off avoids outbound traffic except when you run **Check for updates now** or **Update & Restart**.
 
-Usage stats read local agent metadata only (OpenCode, Cursor, Junie, and Ankar's own launcher timings). They are read-only. They never open credential files (`auth.json`, `cli-config.json`, Cursor's `store.db`) and never read prompt or message text.
+Usage stats read local agent metadata only (OpenCode, Antigravity, Copilot CLI, Claude Code, Junie, Cursor, and Ankar's own launcher timings). They are read-only. They never open credential files (`auth.json`, `cli-config.json`), OpenCode's `log/` or `snapshot/`, or Cursor's `store.db`, and never read prompt or message text.
 
 Paste, OSC 52, and Ctrl+Click are filtered. OSC 52 cannot read the clipboard, and writes are capped. Pasted text drops escape and other control characters. Ctrl+Click opens only `http`/`https` links and existing local files. The multiline-paste confirmation is opt-in (`confirm_multiline_paste`, off by default); sanitizing and bracketed paste work the same either way.
 
