@@ -32,10 +32,12 @@ fn term_config(
     scrollback_lines: usize,
     shape: CursorShape,
     blinking: bool,
+    word_separators: &str,
 ) -> term::Config {
     term::Config {
         scrolling_history: scrollback_lines,
         default_cursor_style: CursorStyle { shape, blinking },
+        semantic_escape_chars: word_separators.to_owned(),
         ..term::Config::default()
     }
 }
@@ -165,14 +167,16 @@ fn log_session_child_exit(
     log::info!("{msg}");
 }
 
-fn apply_history_limit<T: EventListener>(term: &mut Term<T>, limit: usize) {
+fn apply_history_limit<T: EventListener>(
+    term: &mut Term<T>,
+    limit: usize,
+    shape: CursorShape,
+    blinking: bool,
+    word_separators: &str,
+) {
     // Caps primary scrollback (inactive on the alt screen) and the visible grid.
     // Dropped lines stay dropped; a higher limit only admits new output.
-    term.set_options(term_config(
-        limit,
-        CursorShape::Block,
-        true,
-    ));
+    term.set_options(term_config(limit, shape, blinking, word_separators));
     term.grid_mut().update_history(limit);
 }
 
@@ -514,6 +518,7 @@ pub struct TerminalSession {
     pub colors: TermColors,
     spawn_cursor_shape: crate::config::CursorShapePref,
     spawn_cursor_blink: bool,
+    word_separators: String,
     spawn_accent: String,
     scrollback_lines: usize,
     history_capped: bool,
@@ -603,7 +608,8 @@ impl TerminalSession {
 
         let history = scrollback_lines.min(MAX_SCROLLBACK);
         let shape = cursor_shape_from_config(cursor_shape);
-        let config = term_config(history, shape, cursor_blink);
+        let word_separators = alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS.to_owned();
+        let config = term_config(history, shape, cursor_blink, &word_separators);
         let terminal_size = TerminalSize::default();
         let pty = tty::new(&pty_config, terminal_size.into(), id)
             .map_err(|e| anyhow::anyhow!("failed to open PTY for {program}: {e}"))?;
@@ -831,6 +837,7 @@ impl TerminalSession {
             colors,
             spawn_cursor_shape: cursor_shape,
             spawn_cursor_blink: cursor_blink,
+            word_separators,
             spawn_accent: accent.to_string(),
             scrollback_lines: history,
             history_capped: false,
@@ -950,7 +957,13 @@ impl TerminalSession {
                 cap
             );
         }
-        apply_history_limit(&mut term, cap);
+        apply_history_limit(
+            &mut term,
+            cap,
+            cursor_shape_from_config(self.spawn_cursor_shape),
+            self.spawn_cursor_blink,
+            &self.word_separators,
+        );
     }
 
     /// Configured scrollback for new output. Lines the hidden cap already dropped stay dropped.
@@ -959,7 +972,32 @@ impl TerminalSession {
             return;
         }
         self.history_capped = false;
-        apply_history_limit(&mut self.term.lock(), self.scrollback_lines);
+        apply_history_limit(
+            &mut self.term.lock(),
+            self.scrollback_lines,
+            cursor_shape_from_config(self.spawn_cursor_shape),
+            self.spawn_cursor_blink,
+            &self.word_separators,
+        );
+    }
+
+    pub fn sync_word_separators(&mut self, separators: &str) {
+        if self.word_separators == separators {
+            return;
+        }
+        self.word_separators = separators.to_owned();
+        let limit = if self.history_capped {
+            hidden_history_limit(self.size.num_lines as usize, self.scrollback_lines)
+        } else {
+            self.scrollback_lines
+        };
+        let shape = cursor_shape_from_config(self.spawn_cursor_shape);
+        self.term.lock().set_options(term_config(
+            limit,
+            shape,
+            self.spawn_cursor_blink,
+            &self.word_separators,
+        ));
     }
 
     pub fn is_exited(&self) -> bool {
@@ -1948,7 +1986,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(10, CursorShape::Block, true),
+            term_config(10, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(5, 3),
             EventProxy(tx),
         );
@@ -1979,7 +2017,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(20, CursorShape::Block, true),
+            term_config(20, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(8, 5),
             EventProxy(tx),
         );
@@ -1998,7 +2036,7 @@ mod tests {
         const SCREEN: usize = 8;
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(2_000, CursorShape::Block, true),
+            term_config(2_000, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(20, SCREEN),
             EventProxy(tx),
         );
@@ -2021,7 +2059,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(20, CursorShape::Block, true),
+            term_config(20, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(8, 3),
             EventProxy(tx),
         );
@@ -2261,7 +2299,7 @@ mod tests {
         let cap = hidden_history_limit(SCREEN, CONFIGURED);
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(CONFIGURED, CursorShape::Block, true),
+            term_config(CONFIGURED, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(20, SCREEN),
             EventProxy(tx),
         );
@@ -2278,7 +2316,7 @@ mod tests {
             "last screen should still hold the newest line"
         );
 
-        apply_history_limit(&mut term, cap);
+        apply_history_limit(&mut term, cap, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS);
 
         let capped = term.grid().total_lines() - term.grid().screen_lines();
         assert_eq!(capped, cap, "hidden scrollback drops to the cap");
@@ -2289,7 +2327,7 @@ mod tests {
         );
 
         // Showing the tab again raises the cap for new output; dropped lines stay dropped.
-        apply_history_limit(&mut term, CONFIGURED);
+        apply_history_limit(&mut term, CONFIGURED, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS);
         assert!(
             !grid_text(&term).contains("M0000"),
             "dropped lines stay dropped"
@@ -2309,7 +2347,7 @@ mod tests {
         let cap = hidden_history_limit(SCREEN, 2_000);
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(2_000, CursorShape::Block, true),
+            term_config(2_000, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(COLS, SCREEN),
             EventProxy(tx),
         );
@@ -2319,7 +2357,7 @@ mod tests {
         }
         assert_eq!(term.grid().screen_lines(), SCREEN);
         assert_eq!(term.grid().columns(), COLS);
-        apply_history_limit(&mut term, cap);
+        apply_history_limit(&mut term, cap, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS);
         assert_eq!(term.grid().screen_lines(), SCREEN);
         assert_eq!(term.grid().columns(), COLS);
     }
@@ -2364,7 +2402,7 @@ mod tests {
 
         let (tx, _rx) = mpsc::channel();
         let mut term = Term::new(
-            term_config(200, CursorShape::Block, true),
+            term_config(200, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
             &TermSize::new(10, 3),
             EventProxy(tx),
         );
@@ -2397,7 +2435,7 @@ mod tests {
         let make = |cols: usize, lines: usize, scrollback: usize, text: &[u8]| {
             let (tx, _rx) = mpsc::channel();
             let mut term = Term::new(
-                term_config(scrollback, CursorShape::Block, true),
+                term_config(scrollback, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
                 &TermSize::new(cols, lines),
                 EventProxy(tx),
             );
@@ -2498,5 +2536,38 @@ mod tests {
         assert!(!is_submit_bytes(b"\x1b[13;28;13;1;16;1_"), "Shift+Enter");
         assert!(!is_submit_bytes(b"\x1b[13;28;13;1;2;1_"), "Alt+Enter");
         assert!(!is_submit_bytes(b"hello"));
+    }
+
+    #[test]
+    fn word_separators_controls_semantic_selection() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(
+                100,
+                CursorShape::Block,
+                true,
+                alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS,
+            ),
+            &TermSize::new(40, 4),
+            EventProxy(tx),
+        );
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"foo-bar/baz qux");
+
+        let select_at = |term: &mut Term<EventProxy>, col: usize| {
+            term.selection = Some(Selection::new(
+                SelectionType::Semantic,
+                Point::new(Line(0), Column(col)),
+                Side::Left,
+            ));
+            term.selection_to_string().unwrap_or_default()
+        };
+
+        assert_eq!(select_at(&mut term, 1), "foo-bar/baz");
+        term.set_options(term_config(100, CursorShape::Block, true, "-/ "));
+        assert_eq!(select_at(&mut term, 1), "foo");
+        assert_eq!(select_at(&mut term, 5), "bar");
     }
 }

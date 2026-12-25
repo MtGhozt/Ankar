@@ -1082,4 +1082,24 @@ mod tests {
         assert!(!old.migrate(), "only once");
         assert_eq!(old.launchers[0].command, "antigravity");
     }
+
+    #[test]
+    fn terminal_settings_round_trip_and_default_when_missing() {
+        let missing: Config = toml::from_str("").unwrap();
+        assert!(!missing.copy_on_select);
+        assert_eq!(missing.right_click, RightClickMode::ContextMenu);
+        assert_eq!(missing.word_separators, default_word_separators());
+
+        let custom = Config {
+            copy_on_select: true,
+            right_click: RightClickMode::Paste,
+            word_separators: "-/ ".into(),
+            ..Config::default()
+        };
+        let encoded = toml::to_string(&custom).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert!(decoded.copy_on_select);
+        assert_eq!(decoded.right_click, RightClickMode::Paste);
+        assert_eq!(decoded.word_separators, "-/ ");
+    }
 }

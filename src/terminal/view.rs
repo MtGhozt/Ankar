@@ -204,6 +204,7 @@ impl TerminalView {
                     .hover_pos()
                     .is_some_and(|p| search_bar_layout(response.rect).rect.contains(p))
             });
+        session.sync_word_separators(&config.word_separators);
         handle_input(
             ui,
             &response,
@@ -214,6 +215,7 @@ impl TerminalView {
             over_search_bar,
             content,
             hover.as_ref(),
+            lang,
             config,
         );
         finish_paste_confirm(ui, session, lang, config);
@@ -1147,6 +1149,39 @@ fn wheel_lines(
     crate::settings_logic::scroll_wheel_lines(lines, scroll_speed)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RightClickAction {
+    None,
+    ContextMenu,
+    CopySelection,
+    Paste,
+}
+
+fn right_click_action(
+    mode: crate::config::RightClickMode,
+    mouse_reporting: bool,
+    has_selection: bool,
+) -> RightClickAction {
+    if mouse_reporting {
+        return RightClickAction::None;
+    }
+    match mode {
+        crate::config::RightClickMode::ContextMenu => RightClickAction::ContextMenu,
+        crate::config::RightClickMode::Paste if has_selection => RightClickAction::CopySelection,
+        crate::config::RightClickMode::Paste => RightClickAction::Paste,
+    }
+}
+
+fn copy_on_select_text(enabled: bool, selected: &str) -> Option<&str> {
+    (enabled && !selected.is_empty()).then_some(selected)
+}
+
+fn maybe_copy_on_select(ctx: &egui::Context, enabled: bool, selected: &str) {
+    if let Some(text) = copy_on_select_text(enabled, selected) {
+        ctx.copy_text(text.to_owned());
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_input(
     ui: &Ui,
@@ -1158,6 +1193,7 @@ fn handle_input(
     over_search_bar: bool,
     content: Rect,
     link: Option<&HoverLink>,
+    lang: Language,
     config: &crate::config::Config,
 ) {
     let confirm_multiline = config.confirm_multiline_paste;
@@ -1179,7 +1215,47 @@ fn handle_input(
         if mouse_reporting {
             handle_mouse_report(ui, response, session, content, link);
         } else {
-            if !link_click && (keyboard_focus || response.clicked() || response.dragged()) {
+            if config.right_click == crate::config::RightClickMode::ContextMenu {
+                ui_theme::show_context_menu(response, |ui| {
+                    let has_sel = session.has_selection();
+                    let copy_color = if has_sel {
+                        ui_theme::TEXT
+                    } else {
+                        ui_theme::TEXT_FAINT
+                    };
+                    if ui_theme::menu_row(
+                        ui,
+                        Some(ui_theme::Icon::Copy),
+                        t(lang, Key::Copy),
+                        None,
+                        copy_color,
+                    )
+                    .clicked()
+                    {
+                        if has_sel {
+                            let text = session.selected_text();
+                            if !text.is_empty() {
+                                ui.ctx().copy_text(text);
+                                session.clear_selection();
+                            }
+                        }
+                        ui.close();
+                    }
+                    if ui_theme::menu_row(ui, None, t(lang, Key::Paste), None, ui_theme::TEXT)
+                        .clicked()
+                    {
+                        apply_user_paste(ui, session, mode, confirm_multiline);
+                        ui.close();
+                    }
+                });
+            }
+            if !link_click
+                && (keyboard_focus
+                    || response.clicked()
+                    || response.dragged()
+                    || response.drag_stopped()
+                    || response.secondary_clicked())
+            {
                 handle_selection_pointer(
                     ui,
                     response,
@@ -1187,6 +1263,8 @@ fn handle_input(
                     font_size,
                     content,
                     confirm_multiline,
+                    config.copy_on_select,
+                    config.right_click,
                 );
             }
             if should_scroll_pane(response, over_search_bar) {
@@ -1501,6 +1579,7 @@ fn handle_mouse_report(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_selection_pointer(
     ui: &Ui,
     response: &egui::Response,
@@ -1508,17 +1587,25 @@ fn handle_selection_pointer(
     font_size: f32,
     content: Rect,
     confirm_multiline: bool,
+    copy_on_select: bool,
+    right_click: crate::config::RightClickMode,
 ) {
     let modifiers = ui.input(|i| i.modifiers);
 
     if response.secondary_clicked() {
-        let text = session.selected_text();
-        if !text.is_empty() {
-            ui.ctx().copy_text(text);
-            session.clear_selection();
-        } else {
-            let mode = session.snapshot().mode;
-            apply_user_paste(ui, session, mode, confirm_multiline);
+        match right_click_action(right_click, false, session.has_selection()) {
+            RightClickAction::CopySelection => {
+                let text = session.selected_text();
+                if !text.is_empty() {
+                    ui.ctx().copy_text(text);
+                    session.clear_selection();
+                }
+            }
+            RightClickAction::Paste => {
+                let mode = session.snapshot().mode;
+                apply_user_paste(ui, session, mode, confirm_multiline);
+            }
+            RightClickAction::ContextMenu | RightClickAction::None => {}
         }
         return;
     }
@@ -1527,6 +1614,8 @@ fn handle_selection_pointer(
         if let Some(pos) = response.interact_pointer_pos() {
             let local = to_content_local(pos, content);
             session.start_selection(local.x, local.y, SelectionType::Lines);
+            let selected = session.selected_text();
+            maybe_copy_on_select(ui.ctx(), copy_on_select, &selected);
         }
         return;
     }
@@ -1534,6 +1623,8 @@ fn handle_selection_pointer(
         if let Some(pos) = response.interact_pointer_pos() {
             let local = to_content_local(pos, content);
             session.start_selection(local.x, local.y, SelectionType::Semantic);
+            let selected = session.selected_text();
+            maybe_copy_on_select(ui.ctx(), copy_on_select, &selected);
         }
         return;
     }
@@ -1560,6 +1651,15 @@ fn handle_selection_pointer(
             }
             session.update_selection(local.x, local.y);
         }
+    } else if response.drag_stopped_by(egui::PointerButton::Primary) {
+        if let Some(pos) = response.interact_pointer_pos() {
+            if session.has_selection() {
+                let local = to_content_local(pos, content);
+                session.update_selection(local.x, local.y);
+            }
+        }
+        let selected = session.selected_text();
+        maybe_copy_on_select(ui.ctx(), copy_on_select, &selected);
     } else if response.clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
             let local = to_content_local(pos, content);
@@ -1569,6 +1669,8 @@ fn handle_selection_pointer(
                 } else {
                     session.start_selection(local.x, local.y, SelectionType::Simple);
                 }
+                let selected = session.selected_text();
+                maybe_copy_on_select(ui.ctx(), copy_on_select, &selected);
             } else {
                 session.clear_selection();
             }
@@ -3504,6 +3606,84 @@ mod tests {
         assert!(lines > 0, "selection drag started in pane must keep receiving wheel, got {lines}");
     }
 
+    #[test]
+    fn copy_on_select_enabled_and_disabled() {
+        assert_eq!(copy_on_select_text(true, "hello"), Some("hello"));
+        assert_eq!(copy_on_select_text(true, ""), None);
+        assert_eq!(copy_on_select_text(false, "hello"), None);
 
+        let check_release = |enabled: bool, selected: &str| -> Vec<String> {
+            let ctx = egui::Context::default();
+            let content = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0));
+            let mut copied = Vec::new();
+            for events in [
+                vec![egui::Event::PointerMoved(Pos2::new(5.0, 10.0))],
+                vec![egui::Event::PointerButton {
+                    pos: Pos2::new(5.0, 10.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                vec![egui::Event::PointerMoved(Pos2::new(55.0, 10.0))],
+                vec![egui::Event::PointerButton {
+                    pos: Pos2::new(55.0, 10.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ] {
+                let raw = egui::RawInput {
+                    screen_rect: Some(content),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let resp = ui.allocate_rect(content, Sense::click_and_drag());
+                    if resp.drag_stopped_by(egui::PointerButton::Primary) {
+                        maybe_copy_on_select(ui.ctx(), enabled, selected);
+                    }
+                });
+                for cmd in out.platform_output.commands {
+                    if let egui::OutputCommand::CopyText(text) = cmd {
+                        copied.push(text);
+                    }
+                }
+                out.textures_delta.clear();
+            }
+            copied
+        };
 
+        assert_eq!(check_release(true, "hello"), vec!["hello".to_string()]);
+        assert!(check_release(true, "").is_empty());
+        assert!(check_release(false, "hello").is_empty());
+    }
+
+    #[test]
+    fn right_click_action_covers_all_modes_and_mouse_reporting() {
+        use crate::config::RightClickMode;
+        assert_eq!(
+            right_click_action(RightClickMode::ContextMenu, false, false),
+            RightClickAction::ContextMenu
+        );
+        assert_eq!(
+            right_click_action(RightClickMode::ContextMenu, false, true),
+            RightClickAction::ContextMenu
+        );
+        assert_eq!(
+            right_click_action(RightClickMode::Paste, false, false),
+            RightClickAction::Paste
+        );
+        assert_eq!(
+            right_click_action(RightClickMode::Paste, false, true),
+            RightClickAction::CopySelection
+        );
+        assert_eq!(
+            right_click_action(RightClickMode::ContextMenu, true, false),
+            RightClickAction::None
+        );
+        assert_eq!(
+            right_click_action(RightClickMode::Paste, true, true),
+            RightClickAction::None
+        );
+    }
 }

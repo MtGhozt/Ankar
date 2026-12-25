@@ -163,8 +163,9 @@ impl SettingsModal {
         }
         if show(t(lang, Key::SetWordSeparators)) {
             ctl::row(ui, t(lang, Key::SetWordSeparators), t(lang, Key::SetWordSeparatorsSub), |ui| {
-                let _ = ctl::underline_text(ui, &mut config.word_separators, t(lang, Key::SetHintChars));
-                self.dirty = true;
+                if ctl::underline_text(ui, &mut config.word_separators, t(lang, Key::SetHintChars)).changed() {
+                    self.dirty = true;
+                }
             });
         }
         if show(t(lang, Key::SetBell)) {
