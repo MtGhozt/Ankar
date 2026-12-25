@@ -240,6 +240,53 @@ pub fn command_installed(command: &str) -> bool {
         || where_exe(command)
 }
 
+/// Resolve the full executable path for `command` without spawning a shell.
+pub(crate) fn resolve_command_path(command: &str) -> Option<std::path::PathBuf> {
+    let p = std::path::Path::new(command);
+    if p.is_absolute() && p.is_file() {
+        return Some(p.to_path_buf());
+    }
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    if let Some(path) = std::env::var_os("PATH") {
+        let with_ext = p.extension().is_some_and(|own| {
+            pathext
+                .split(';')
+                .any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&own.to_string_lossy()))
+        });
+        for dir in std::env::split_paths(&path) {
+            if with_ext {
+                let candidate = dir.join(command);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            for ext in pathext.split(';').filter(|e| !e.is_empty()) {
+                let candidate = dir.join(format!("{command}{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let mut cmd = Command::new("where.exe");
+    cmd.arg(command)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Windows runs a bare name through PATHEXT, so an extension-less file does not count: only
 /// `<name><ext>` for each PATHEXT entry, or the name itself when it already carries one.
 fn on_path(command: &str, path: &std::ffi::OsStr, pathext: &str) -> bool {

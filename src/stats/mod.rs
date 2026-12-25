@@ -9,7 +9,7 @@ pub(crate) mod copilot;
 mod cursor_agent;
 mod format;
 pub(crate) mod junie;
-mod loader;
+pub(crate) mod loader;
 pub(crate) mod opencode;
 mod panel;
 mod tables;

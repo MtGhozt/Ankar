@@ -27,6 +27,9 @@ pub fn run_launcher(
     let script = launcher_powershell_script(&launcher.command, &launcher.args);
     let args = vec!["-NoLogo".into(), "-Command".into(), script];
     workspace.open_command_tab(ctx, &launcher.name, &ps.program, &args, cwd)?;
+    if let Some(tab) = workspace.active_tab_mut() {
+        tab.agent = Some(launcher.name.clone());
+    }
     Ok(())
 }
 

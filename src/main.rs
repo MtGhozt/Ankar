@@ -42,6 +42,7 @@ mod sysinfo;
 mod terminal;
 mod ui_theme;
 mod update;
+mod usage_limits;
 mod window_watch;
 #[cfg(windows)]
 mod win_effect;
