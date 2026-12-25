@@ -28,6 +28,11 @@ pub fn clamp_toast_duration(secs: u8) -> u8 {
     secs.clamp(2, 15)
 }
 
+/// Runtime duration for in-app toasts (honors 1..=30 s if edited in `config.toml`).
+pub fn toast_duration(secs: u8) -> std::time::Duration {
+    std::time::Duration::from_secs(u64::from(secs.clamp(1, 30)))
+}
+
 pub fn clamp_scrollback(lines: usize) -> usize {
     lines.min(50_000)
 }
@@ -246,5 +251,15 @@ mod tests {
         assert_eq!(out.pinned_sessions, vec![String::from("alpha")]);
         assert_eq!(out.collapsed_groups, vec![String::from("proj")]);
         assert!(out.launchers.iter().any(|l| l.name == name));
+    }
+
+    #[test]
+    fn toast_duration_clamps_to_sane_range() {
+        use std::time::Duration;
+        assert_eq!(toast_duration(0), Duration::from_secs(1));
+        assert_eq!(toast_duration(1), Duration::from_secs(1));
+        assert_eq!(toast_duration(5), Duration::from_secs(5));
+        assert_eq!(toast_duration(30), Duration::from_secs(30));
+        assert_eq!(toast_duration(99), Duration::from_secs(30));
     }
 }

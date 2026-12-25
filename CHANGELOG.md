@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Settings:** Wired all 10 previously unread settings — terminal `copy_on_select`, `right_click` (context menu with Copy/Paste or smart paste), and `word_separators`; files/viewer `show_hidden_files`, `show_line_numbers`, `word_wrap`, `open_files_in` (plus a `files_custom_editor` input when Custom is selected), and dark-only `syntax_theme` choices; and notifications `in_app_toasts` and `toast_duration_secs` (1–30 s).
+
 - **Projects:** Group Windows project paths case-insensitively (normalizing `/` vs `\` and trailing `\`, preserving on-disk casing for display) so lowercase `cd` keeps tabs and Previous history in one project.
 - **Sessions:** Update tab titles and Previous live after `/new` (win32-input-mode Enter submit detection, short +2 s/+5 s deferred re-checks on turn end, microsecond/SQLite timestamp parsing, and clearing stale pre-prompt-95 resumed `custom_title`).
 - **Palette:** Label `Ctrl+Shift+W` as "Close pane" / "Cerrar panel" in Ctrl+K when the active tab is split, and match it when searching `split`, `unsplit`, or `dividir`.

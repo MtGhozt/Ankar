@@ -19,7 +19,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   filtering leaked parent-terminal markers and preserving essential session variables.
 - Row 0 is flush with the pane top (no top padding); side padding copies the edge cell.
 - SGR and X10 mouse: clicks, drag, motion, wheel, modifiers.
-- Clipboard: OSC 52 writes on (1 MB cap), reads refused; Ctrl+Shift+C/V. Multiline paste asks
+- Clipboard: OSC 52 writes on (1 MB cap), reads refused; Ctrl+Shift+C/V; optional `copy_on_select`, `right_click` (context menu with Copy/Paste or copy-else-paste, bypassed under mouse reporting without Shift), and configurable `word_separators` for double-click selection. Multiline paste asks
   only when `confirm_multiline_paste` is on (default off). Paste drops C0 controls except tab and
   newlines; bracketed paste honoured. No text on the clipboard: Explorer files paste as (quoted)
   paths, drag-and-drop onto a pane too (with a drop overlay). Image-only paste inserts a temporary
@@ -63,7 +63,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   blocked/paused agents distinct without changing `Waiting`. Junie and Antigravity report via
   `JUNIE_PROGRAM_STATUS=on` and `AGY_CLI_OSC7501=on` (without overriding user values, passed into WSL); agent turns of 1 s+ post localized NeedsYou or Done inbox items and
   toasts follow notification settings; an unfocused toast flashes the taskbar until focus returns.
-  Unseen Waiting tabs stay bright until viewed; the inbox and sidebar show the last turn duration.
+  Unseen Waiting tabs stay bright until viewed; the inbox and sidebar show the last turn duration. In-app overlay toasts (zoom, config errors, inbox events) respect `in_app_toasts` and `toast_duration_secs` (1–30 s) independently of OS notifications.
 - Exited pane: dimmed, "Process exited (code N) - Enter to restart".
 - Inbox (bell icon): needs-you, done and non-zero exits, newest first, All tabs / This tab, click
   jumps to the tab and marks read; 100 max, memory only. Needs-you dots are red, done/error dots
@@ -92,7 +92,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   drops to counts when narrow. Launcher pills wrap; opening one shows a loader until output or
   10 s.
 - Files: follows the active tab's cwd, can navigate up, Home and current-folder buttons,
-  browse-only, gitignored dimmed; right-click: new terminal / launcher here, Reveal, Copy path,
+  browse-only, gitignored dimmed, `show_hidden_files` hides dot-prefixed and Windows hidden entries; `open_files_in` opens in Ankar, Windows default app, or `files_custom_editor`; right-click: new terminal / launcher here, Reveal, Copy path,
   Open (files).
 - Footer: Archived (count), expands inline; restore or delete on hover; Esc closes.
 
@@ -105,7 +105,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   in the right column and coexist with the viewer.
 - Takes keyboard focus on click; Esc closes; arrows / Page keys scroll.
 - Reads and syntect off the UI thread; 256 KB / 5000 lines cap; `file:line` lands a third down
-  with a fading highlight. Syntax set dropped after colouring.
+  with a fading highlight. Syntax set dropped after colouring. Honours `show_line_numbers`, `word_wrap`, and dark bundled `syntax_theme` choices (legacy light/unknown values fall back to `base16-ocean.dark`).
 - Ctrl+K can open the focused pane's scrollback as a read-only, plain-text snapshot held only in
   viewer memory; opens at the newest line, reopening returns to the end, newest 256 KB / 5000 lines
   are kept, and closing frees the snapshot.

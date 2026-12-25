@@ -70,6 +70,8 @@ pub struct AnkarApp {
     font_save_due: Option<std::time::Instant>,
     /// Parse error for config.toml, shown once at startup. The file is left as the user wrote it.
     config_toast: Option<(String, std::time::Instant)>,
+    /// In-app notification toast (needs-you, done, non-zero exit).
+    notif_toast: Option<(crate::status::InAppToast, std::time::Instant)>,
     /// Scrollback search for the focused pane (Ctrl+Shift+F).
     term_search: TermSearch,
     /// Keyboard hint mode for the focused pane (Ctrl+Shift+Space). `None` when closed.
@@ -494,6 +496,7 @@ impl AnkarApp {
             zoom_toast: None,
             font_save_due: None,
             config_toast,
+            notif_toast: None,
             term_search,
             hints: None,
             pane_tab: None,
@@ -832,7 +835,9 @@ impl AnkarApp {
     fn apply_font_zoom(&mut self, ctx: &Context, size: f32) {
         self.config.font_size = size;
         self.hints = None;
-        self.zoom_toast = Some((size, std::time::Instant::now()));
+        if self.config.in_app_toasts {
+            self.zoom_toast = Some((size, std::time::Instant::now()));
+        }
         resize_now(&mut self.workspace);
         self.schedule_font_save(ctx);
     }
@@ -1318,13 +1323,16 @@ impl eframe::App for AnkarApp {
             resize_now(&mut self.workspace);
         }
         let focused = ui.input(|i| i.focused);
-        let turn_events = self.status.tick(
+        let mut turn_events = self.status.tick(
             &mut self.workspace,
             &self.config,
             focused,
             self.config.language,
             &mut self.inbox,
         );
+        if let Some(toast) = turn_events.in_app_toast.take() {
+            self.notif_toast = Some((toast, std::time::Instant::now()));
+        }
         if let Some(delay) = turn_events.next_timeout_in {
             ui.ctx()
                 .request_repaint_after(delay.max(Duration::from_millis(100)));
@@ -2138,8 +2146,24 @@ impl eframe::App for AnkarApp {
 
         paint_window_outline(&ctx);
         window_edge_resize(ui.ctx());
-        paint_zoom_toast(&ctx, &mut self.zoom_toast);
-        paint_config_toast(&ctx, &mut self.config_toast);
+        paint_zoom_toast(
+            &ctx,
+            &mut self.zoom_toast,
+            self.config.in_app_toasts,
+            self.config.toast_duration_secs,
+        );
+        paint_config_toast(
+            &ctx,
+            &mut self.config_toast,
+            self.config.in_app_toasts,
+            self.config.toast_duration_secs,
+        );
+        paint_notif_toast(
+            &ctx,
+            &mut self.notif_toast,
+            self.config.in_app_toasts,
+            self.config.toast_duration_secs,
+        );
         self.run_color_check(&ctx);
         self.capture_shot(&ctx);
     }
@@ -2569,16 +2593,29 @@ fn zoom_toast_text(size: f32) -> String {
     format!("{size} px")
 }
 
-const ZOOM_TOAST: Duration = Duration::from_secs(1);
-const CONFIG_TOAST: Duration = Duration::from_secs(8);
+fn toast_frame_motion(
+    enabled: bool,
+    age: Duration,
+    duration_secs: u8,
+) -> Option<ui_theme::motion::ToastMotion> {
+    if !enabled {
+        return None;
+    }
+    let total = crate::settings_logic::toast_duration(duration_secs).as_secs_f32();
+    ui_theme::motion::toast_motion(age.as_secs_f32(), total, 0.18)
+}
 
-/// "12 px" centred over the terminal area for a second after a zoom.
-fn paint_zoom_toast(ctx: &Context, toast: &mut Option<(f32, std::time::Instant)>) {
+/// "12 px" centred over the terminal area for the configured toast duration.
+fn paint_zoom_toast(
+    ctx: &Context,
+    toast: &mut Option<(f32, std::time::Instant)>,
+    enabled: bool,
+    duration_secs: u8,
+) {
     let Some((size, at)) = *toast else {
         return;
     };
-    let age = at.elapsed().as_secs_f32();
-    let Some(motion) = ui_theme::motion::toast_motion(age, ZOOM_TOAST.as_secs_f32(), 0.18) else {
+    let Some(motion) = toast_frame_motion(enabled, at.elapsed(), duration_secs) else {
         *toast = None;
         return;
     };
@@ -2606,13 +2643,17 @@ fn paint_zoom_toast(ctx: &Context, toast: &mut Option<(f32, std::time::Instant)>
     }
 }
 
-/// The config.toml parse error, centred for a few seconds. The file itself is not rewritten.
-fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Instant)>) {
+/// The config.toml parse error, centred for the configured toast duration. The file itself is not rewritten.
+fn paint_config_toast(
+    ctx: &Context,
+    toast: &mut Option<(String, std::time::Instant)>,
+    enabled: bool,
+    duration_secs: u8,
+) {
     let Some((text, at)) = toast.clone() else {
         return;
     };
-    let age = at.elapsed().as_secs_f32();
-    let Some(motion) = ui_theme::motion::toast_motion(age, CONFIG_TOAST.as_secs_f32(), 0.18) else {
+    let Some(motion) = toast_frame_motion(enabled, at.elapsed(), duration_secs) else {
         *toast = None;
         return;
     };
@@ -2642,6 +2683,65 @@ fn paint_config_toast(ctx: &Context, toast: &mut Option<(String, std::time::Inst
     );
     painter.galley(
         rect.center() - galley.size() / 2.0,
+        galley,
+        ui_theme::TEXT.gamma_multiply(motion.alpha),
+    );
+    if motion.animating {
+        ctx.request_repaint();
+    } else if motion.hold_for > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f32(motion.hold_for));
+    }
+}
+
+/// Bottom-right in-app toast for agent needs-you / done / non-zero exit events.
+fn paint_notif_toast(
+    ctx: &Context,
+    toast: &mut Option<(crate::status::InAppToast, std::time::Instant)>,
+    enabled: bool,
+    duration_secs: u8,
+) {
+    let Some((item, at)) = toast.clone() else {
+        return;
+    };
+    let Some(motion) = toast_frame_motion(enabled, at.elapsed(), duration_secs) else {
+        *toast = None;
+        return;
+    };
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("notif_toast"),
+    ));
+    let max_w = (ctx.content_rect().width() - 64.0).clamp(180.0, 420.0);
+    let galley = painter.layout(
+        item.text,
+        FontId::proportional(ui_theme::SIZE_UI),
+        ui_theme::TEXT.gamma_multiply(motion.alpha),
+        max_w,
+    );
+    let size = Vec2::new(galley.size().x + 36.0, galley.size().y.max(16.0) + 16.0);
+    let anchor = ctx.content_rect().right_bottom() - Vec2::new(16.0, 36.0);
+    let mut rect = egui::Rect::from_min_size(anchor - size, size);
+    let shift = (1.0 - motion.slide) * (ctx.content_rect().right() - rect.left() + 8.0);
+    rect = rect.translate(egui::vec2(shift, 0.0));
+    painter.rect(
+        rect,
+        CornerRadius::same(ui_theme::RADIUS_CARD),
+        ui_theme::BG.gamma_multiply(motion.alpha),
+        Stroke::new(1.0, ui_theme::BORDER.gamma_multiply(motion.alpha)),
+        egui::StrokeKind::Inside,
+    );
+    let dot_color = if item.needs_you {
+        ui_theme::NEEDS
+    } else {
+        ui_theme::TEXT_MUTED
+    };
+    painter.circle_filled(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        3.0,
+        dot_color.gamma_multiply(motion.alpha),
+    );
+    painter.galley(
+        egui::pos2(rect.left() + 24.0, rect.center().y - galley.size().y * 0.5),
         galley,
         ui_theme::TEXT.gamma_multiply(motion.alpha),
     );
@@ -3417,5 +3517,26 @@ mod tests {
         assert_eq!(at(797.0, 597.0), Some(SouthEast));
         assert_eq!(at(400.0, 300.0), None);
         assert_eq!(at(400.0, 16.0), None, "the bar below the top edge only drags");
+    }
+
+    #[test]
+    fn in_app_toast_settings_control_suppression_and_expiry() {
+        assert!(toast_frame_motion(false, Duration::from_millis(100), 5).is_none());
+        assert!(toast_frame_motion(true, Duration::from_secs(2), 5).is_some());
+        assert!(toast_frame_motion(true, Duration::from_secs(5), 5).is_none());
+
+        let ctx = Context::default();
+        let mut zoom = Some((12.0, std::time::Instant::now()));
+        let mut notif = Some((
+            crate::status::InAppToast {
+                needs_you: true,
+                text: "waiting".into(),
+            },
+            std::time::Instant::now(),
+        ));
+        paint_zoom_toast(&ctx, &mut zoom, false, 5);
+        paint_notif_toast(&ctx, &mut notif, false, 5);
+        assert!(zoom.is_none());
+        assert!(notif.is_none());
     }
 }

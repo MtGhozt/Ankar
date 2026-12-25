@@ -203,12 +203,24 @@ fn toast_should_fire(notify_only_unfocused: bool, window_focused: bool, tab_acti
     !window_focused || !tab_active
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InAppToast {
+    pub needs_you: bool,
+    pub text: String,
+}
+
+pub(crate) fn should_show_in_app_toast(in_app_toasts: bool, push_inbox: bool) -> bool {
+    in_app_toasts && push_inbox
+}
+
 #[derive(Default, Debug)]
 pub struct TurnEvents {
     pub started: Vec<crate::agent_history::HistoryAgent>,
     pub ended: Vec<crate::agent_history::HistoryAgent>,
     /// Earliest quiet-timeout remaining for an active guess-busy tab (`None` when idle).
     pub next_timeout_in: Option<Duration>,
+    /// Latest in-app toast emitted this tick when `in_app_toasts` is enabled.
+    pub in_app_toast: Option<InAppToast>,
 }
 
 impl StatusTracker {
@@ -361,7 +373,7 @@ impl StatusTracker {
                     notify_only_unfocused: config.notify_only_unfocused,
                 });
                 if push_inbox {
-                    if let Some(blocked_kind) = needs {
+                    let msg = if let Some(blocked_kind) = needs {
                         let (_, body) = notify::toast_text(
                             &tab.session_name,
                             SessionStatus::Waiting,
@@ -369,15 +381,16 @@ impl StatusTracker {
                             lang,
                         )
                         .expect("needs-you waiting state has localized text");
-                        inbox.push_turn(kind, tab.id, &tab.session_name, body, tab.last_turn);
+                        body
                     } else {
-                        inbox.push_turn(
-                            kind,
-                            tab.id,
-                            &tab.session_name,
-                            i18n::fill(lang, Key::FinishedWorking, "{name}", &tab.session_name),
-                            tab.last_turn,
-                        );
+                        i18n::fill(lang, Key::FinishedWorking, "{name}", &tab.session_name)
+                    };
+                    inbox.push_turn(kind, tab.id, &tab.session_name, msg.clone(), tab.last_turn);
+                    if should_show_in_app_toast(config.in_app_toasts, push_inbox) {
+                        events.in_app_toast = Some(InAppToast {
+                            needs_you: needs.is_some(),
+                            text: msg,
+                        });
                     }
                 }
                 if push_toast {
@@ -392,7 +405,14 @@ impl StatusTracker {
             }
             if notify_ok && new_status == SessionStatus::Finished && tab.status != SessionStatus::Finished {
                 if let Some(code) = tab.exit_code.filter(|&c| c != 0) {
-                    inbox.push(Kind::Error, tab.id, &tab.session_name, format!("{} exited with code {code}", tab.session_name));
+                    let msg = format!("{} exited with code {code}", tab.session_name);
+                    inbox.push(Kind::Error, tab.id, &tab.session_name, msg.clone());
+                    if should_show_in_app_toast(config.in_app_toasts, true) {
+                        events.in_app_toast = Some(InAppToast {
+                            needs_you: false,
+                            text: msg,
+                        });
+                    }
                 }
             }
             if agent_left {
@@ -743,5 +763,26 @@ mod tests {
         );
         assert_eq!(ended, Waiting);
         assert!(waiting_event(Active, Waiting, false, None).is_some());
+    }
+
+    #[test]
+    fn in_app_toasts_setting_controls_overlay_independently_of_os_notifications() {
+        assert!(!should_show_in_app_toast(false, true));
+        assert!(!should_show_in_app_toast(true, false));
+        assert!(should_show_in_app_toast(true, true));
+        let (inbox, os_toast) = agent_finish_notify(FinishNotify {
+            waiting: true,
+            notify_ok: true,
+            real_turn: true,
+            long_enough: true,
+            notify_agent_waiting: true,
+            notify_long_job_finished: true,
+            notifications: true,
+            window_focused: false,
+            tab_active: true,
+            notify_only_unfocused: true,
+        });
+        assert!(inbox);
+        assert!(os_toast, "OS toast stays governed by notification settings");
     }
 }
