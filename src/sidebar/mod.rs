@@ -1334,8 +1334,10 @@ pub fn draw(
         if commit {
             if let Some(tab) = workspace.tabs.get_mut(i) {
                 if !sidebar.rename_buf.trim().is_empty() {
-                    tab.session_name = sidebar.rename_buf.trim().to_string();
-                    tab.title = tab.session_name.clone();
+                    let trimmed = sidebar.rename_buf.trim().to_string();
+                    tab.custom_title = Some(trimmed.clone());
+                    tab.session_name = trimmed.clone();
+                    tab.title = trimmed;
                     workspace.mark_dirty();
                 }
             }
@@ -2680,9 +2682,13 @@ mod tests {
         assert_eq!(find_open_history_tab(&ws, &sess_a), Some(0));
         assert_eq!(find_open_history_tab(&ws, &sess_b), None);
 
-        // After /new confirms B, tab moves to B and A is no longer matched.
+        // After /new confirms B, tab moves to B and A is no longer matched (appears in Previous).
         ws.tabs[0].resumed_session_id = Some("id-b".into());
         assert_eq!(find_open_history_tab(&ws, &sess_a), None);
         assert_eq!(find_open_history_tab(&ws, &sess_b), Some(0));
+        let list = [sess_a, sess_b];
+        let (vis, _) = visible_history_for_group(&list, &ws, "Ankar", true);
+        assert_eq!(vis.len(), 1);
+        assert_eq!(vis[0].id, "id-a");
     }
 }

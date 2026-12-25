@@ -131,8 +131,15 @@ impl Tab {
         }
     }
 
-    /// Name for the tab and the sidebar row: detected agent, session name, profile, then Terminal.
+    /// Name for the tab and the sidebar row: hand-typed title, current session title,
+    /// detected agent, session name, profile, then Terminal.
     pub fn shown_name(&self) -> &str {
+        if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.is_empty()) {
+            return custom;
+        }
+        if let Some(st) = self.session_title.as_deref().filter(|s| !s.is_empty()) {
+            return st;
+        }
         if let Some(d) = self.detected.as_deref().filter(|s| !s.is_empty()) {
             return d;
         }
@@ -147,10 +154,50 @@ impl Tab {
 
     /// Tab-bar label. A custom title wins; otherwise the automatic name.
     pub fn bar_title(&self) -> &str {
-        if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.is_empty()) {
-            return custom;
-        }
         self.shown_name()
+    }
+
+    /// Apply a confirmed session id (and optional real title) to this tab.
+    /// Returns `true` when the tab switched from a previous session id to a different one.
+    pub fn apply_session_update(
+        &mut self,
+        agent: crate::agent_history::HistoryAgent,
+        new_id: String,
+        new_title: Option<String>,
+    ) -> bool {
+        let switched = self
+            .resumed_session_id
+            .as_deref()
+            .is_some_and(|old| old != new_id);
+        self.resumed_session_id = Some(new_id);
+        let clean_title = new_title.and_then(|t| {
+            let trimmed = t.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+        if switched || clean_title.is_some() {
+            self.session_title = clean_title;
+        }
+        if self.custom_title.as_deref().filter(|s| !s.is_empty()).is_none() {
+            let label = self
+                .session_title
+                .clone()
+                .unwrap_or_else(|| agent.display_name().to_string());
+            self.session_name = label.clone();
+            self.title = label;
+        }
+        if switched {
+            self.unseen = false;
+            self.last_turn = None;
+            self.needs_you = false;
+            self.blocked_kind = BlockedKind::Other;
+            self.activity = None;
+            self.status_changed_at = Instant::now();
+            if self.status == SessionStatus::Waiting {
+                self.status = SessionStatus::Idle;
+                self.prev_status = SessionStatus::Idle;
+            }
+        }
+        switched
     }
 
     pub fn toggle_pane_zoom(&mut self) {
@@ -1309,5 +1356,53 @@ pub(crate) mod tests {
         assert_eq!(tab.shown_name(), "PowerShell");
         tab.title.clear();
         assert_eq!(tab.shown_name(), "Terminal");
+    }
+
+    #[test]
+    fn apply_session_update_switches_title_keeps_custom_and_resets_turn_markers() {
+        let mut ws = bare(&[("Old work", false)]);
+        let tab = &mut ws.tabs[0];
+        tab.agent = Some("antigravity".into());
+        tab.resumed_session_id = Some("id-a".into());
+        tab.session_title = Some("Old work".into());
+        tab.status = SessionStatus::Waiting;
+        tab.unseen = true;
+        tab.needs_you = true;
+        tab.last_turn = Some(std::time::Duration::from_secs(42));
+        tab.activity = Some("thinking".into());
+
+        // Switch to unnamed session B: shows agent name, not old title, and resets status/turn markers.
+        assert!(tab.apply_session_update(
+            crate::agent_history::HistoryAgent::Antigravity,
+            "id-b".into(),
+            None,
+        ));
+        assert_eq!(tab.resumed_session_id.as_deref(), Some("id-b"));
+        assert_eq!(tab.shown_name(), "Antigravity");
+        assert_eq!(tab.bar_title(), "Antigravity");
+        assert_eq!(tab.status, SessionStatus::Idle);
+        assert!(!tab.unseen);
+        assert!(!tab.needs_you);
+        assert!(tab.last_turn.is_none());
+        assert!(tab.activity.is_none());
+
+        // Same session acquires a real title -> both shown_name and bar_title update.
+        assert!(!tab.apply_session_update(
+            crate::agent_history::HistoryAgent::Antigravity,
+            "id-b".into(),
+            Some("New work".into()),
+        ));
+        assert_eq!(tab.shown_name(), "New work");
+        assert_eq!(tab.bar_title(), "New work");
+
+        // Hand-typed custom_title always stays across session switches.
+        tab.custom_title = Some("My Tab".into());
+        assert!(tab.apply_session_update(
+            crate::agent_history::HistoryAgent::Antigravity,
+            "id-c".into(),
+            Some("Ignored title".into()),
+        ));
+        assert_eq!(tab.shown_name(), "My Tab");
+        assert_eq!(tab.bar_title(), "My Tab");
     }
 }

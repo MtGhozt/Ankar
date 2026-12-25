@@ -1034,7 +1034,8 @@ impl AnkarApp {
     fn sync_agent_sessions(&mut self, ctx: &Context, turn_events: &crate::status::TurnEvents) {
         use crate::agent_history::{resolve_pane_session, HistoryAgent, PaneSessionQuery};
 
-        // 1. Apply any direct OSC 7501 session_id updates immediately (no I/O).
+        // 1. Apply any direct OSC 7501 session_id / title updates immediately (no I/O).
+        let mut osc_switched_agents: Vec<HistoryAgent> = Vec::new();
         for tab in &mut self.workspace.tabs {
             let focused_id = tab.focused_pane;
             let sole = tab.sessions.len() == 1;
@@ -1044,17 +1045,40 @@ impl AnkarApp {
                 continue;
             };
             let info = session.agent();
-            if let Some(reported) = info.session_id.as_deref().filter(|s| !s.is_empty()) {
-                if tab.resumed_session_id.as_deref() != Some(reported) {
-                    tab.resumed_session_id = Some(reported.to_string());
-                    self.workspace.dirty = true;
+            let Some(reported) = info.session_id.as_deref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let agent = info
+                .agent_name
+                .as_deref()
+                .or(tab.agent.as_deref())
+                .or(tab.detected.as_deref())
+                .and_then(HistoryAgent::from_name);
+            let Some(agent) = agent else {
+                continue;
+            };
+            let prev_id = tab.resumed_session_id.clone();
+            let prev_title = tab.session_title.clone();
+            let switched = tab.apply_session_update(agent, reported.to_string(), info.title.clone());
+            if switched {
+                self.status.reset_tab_turn(tab.id);
+                if !osc_switched_agents.contains(&agent) {
+                    osc_switched_agents.push(agent);
                 }
+            }
+            if tab.resumed_session_id != prev_id || tab.session_title != prev_title {
+                self.workspace.dirty = true;
             }
         }
 
-        // 2. Request off-thread per-agent history checks on turn start / end.
-        for &agent in turn_events.started.iter().chain(turn_events.ended.iter()) {
-            self.sidebar.history.request_agent_check(ctx, agent);
+        // 2. Request off-thread per-agent history checks on turn start/end or OSC session switch.
+        for agent in turn_events
+            .started
+            .iter()
+            .chain(turn_events.ended.iter())
+            .chain(osc_switched_agents.iter())
+        {
+            self.sidebar.history.request_agent_check(ctx, *agent);
         }
 
         // 3. Poll completed checks and resolve panes against fresh metadata.
@@ -1092,6 +1116,7 @@ impl AnkarApp {
             }
         }
         for (agent, fresh) in ready {
+            let mut any_switched = false;
             for q in queries.iter().filter(|q| q.agent == agent) {
                 let Some(resolved) = resolve_pane_session(q, &queries, &fresh) else {
                     continue;
@@ -1104,10 +1129,21 @@ impl AnkarApp {
                 if let Some(session) = tab.sessions.get(&q.pane_id) {
                     session.set_resolved_session_id(Some(resolved.id.clone()));
                 }
-                if is_primary && tab.resumed_session_id.as_deref() != Some(resolved.id.as_str()) {
-                    tab.resumed_session_id = Some(resolved.id);
-                    self.workspace.dirty = true;
+                if is_primary {
+                    let prev_id = tab.resumed_session_id.clone();
+                    let prev_title = tab.session_title.clone();
+                    let switched = tab.apply_session_update(agent, resolved.id, resolved.title);
+                    if switched {
+                        self.status.reset_tab_turn(tab.id);
+                        any_switched = true;
+                    }
+                    if tab.resumed_session_id != prev_id || tab.session_title != prev_title {
+                        self.workspace.dirty = true;
+                    }
                 }
+            }
+            if any_switched {
+                self.sidebar.history.merge_agent(agent, fresh);
             }
         }
     }

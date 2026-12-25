@@ -210,6 +210,11 @@ pub struct TurnEvents {
 }
 
 impl StatusTracker {
+    /// Reset turn-duration tracking for `tab_id` when its agent starts a new session.
+    pub fn reset_tab_turn(&mut self, tab_id: u64) {
+        self.working_since.remove(&tab_id);
+    }
+
     pub fn tick(
         &mut self,
         workspace: &mut Workspace,
@@ -555,6 +560,14 @@ mod tests {
         assert!(!agent_child_left(true, true, true, true), "still running");
         assert!(!agent_child_left(true, false, false, true), "shell exited too");
         assert!(!agent_child_left(true, false, true, false), "plain shell command");
+    }
+
+    #[test]
+    fn reset_tab_turn_clears_working_since() {
+        let mut tracker = StatusTracker::default();
+        tracker.working_since.insert(7, Instant::now());
+        tracker.reset_tab_turn(7);
+        assert!(!tracker.working_since.contains_key(&7));
     }
 
     #[test]

@@ -78,10 +78,15 @@ pub fn resume_agent_session(
         return false;
     }
     let args = vec!["-NoLogo".into(), "-Command".into(), script];
+    let label = if session.has_title {
+        session.title.clone()
+    } else {
+        session.agent.display_name().to_string()
+    };
     if workspace
         .open_command_tab(
             ctx,
-            &session.title,
+            &label,
             &ps.program,
             &args,
             Some(session.cwd.clone()),
@@ -91,7 +96,10 @@ pub fn resume_agent_session(
         if let Some(tab) = workspace.active_tab_mut() {
             tab.agent = Some(session.agent.as_str().to_string());
             tab.resumed_session_id = Some(session.id.clone());
-            tab.custom_title = Some(session.title.clone());
+            tab.session_title = session.has_title.then(|| session.title.clone());
+            if let Some(sess) = tab.sessions.get(&tab.focused_pane) {
+                sess.set_resolved_session_id(Some(session.id.clone()));
+            }
         }
         workspace.mark_dirty();
         true
