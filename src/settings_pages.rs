@@ -432,6 +432,13 @@ impl SettingsModal {
                     self.dirty = true;
                 }
             });
+            if config.open_files_in == OpenFilesIn::CustomEditor {
+                ctl::row(ui, t(lang, Key::SetCustomEditor), t(lang, Key::SetCustomEditorSub), |ui| {
+                    if ctl::underline_text(ui, &mut config.files_custom_editor, t(lang, Key::SetHintEditor)).changed() {
+                        self.dirty = true;
+                    }
+                });
+            }
         }
         if show(t(lang, Key::SetSyntaxTheme)) {
             let themes: Vec<String> = SYNTAX_THEMES.iter().map(|s| (*s).to_string()).collect();

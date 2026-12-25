@@ -10,7 +10,6 @@ pub const SYNTAX_THEMES: &[&str] = &[
     "base16-eighties.dark",
     "base16-mocha.dark",
     "Solarized (dark)",
-    "InspiredGitHub",
 ];
 
 pub fn clamp_waiting_timeout(secs: u64) -> u64 {
@@ -145,6 +144,10 @@ pub fn syntax_theme_index(name: &str) -> usize {
         .iter()
         .position(|t| t.eq_ignore_ascii_case(name))
         .unwrap_or(0)
+}
+
+pub fn resolve_syntax_theme(name: &str) -> &'static str {
+    SYNTAX_THEMES[syntax_theme_index(name)]
 }
 
 /// Reset to defaults while keeping pins, archive collapse state, and launchers.

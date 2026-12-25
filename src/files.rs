@@ -22,6 +22,8 @@ struct DirEntryInfo {
     path: PathBuf,
     name: String,
     is_dir: bool,
+    /// Dot-prefixed or Windows FILE_ATTRIBUTE_HIDDEN.
+    hidden: bool,
     /// Gitignored or conventionally ignored: still listed, painted italic and muted.
     ignored: bool,
 }
@@ -139,6 +141,12 @@ pub struct FileViewer {
     highlight_deadline: f64,
     /// Resolved viewer font size (0 → use terminal size from [`sync_viewer_font`]).
     viewer_font_px: f32,
+    show_hidden_files: bool,
+    show_line_numbers: bool,
+    word_wrap: bool,
+    open_files_in: crate::config::OpenFilesIn,
+    files_custom_editor: String,
+    syntax_theme: String,
 }
 
 impl Default for FileViewer {
@@ -167,6 +175,12 @@ impl Default for FileViewer {
             highlight_line: None,
             highlight_deadline: 0.0,
             viewer_font_px: 0.0,
+            show_hidden_files: true,
+            show_line_numbers: true,
+            word_wrap: false,
+            open_files_in: crate::config::OpenFilesIn::AnkarViewer,
+            files_custom_editor: String::new(),
+            syntax_theme: "base16-ocean.dark".into(),
         }
     }
 }
@@ -180,6 +194,25 @@ impl FileViewer {
 }
 
 impl FileViewer {
+    pub fn sync_config(&mut self, ctx: &egui::Context, config: &crate::config::Config) {
+        self.sync_viewer_font(config.viewer_font_size, config.font_size);
+        self.show_hidden_files = config.show_hidden_files;
+        self.show_line_numbers = config.show_line_numbers;
+        self.word_wrap = config.word_wrap;
+        self.open_files_in = config.open_files_in;
+        if self.files_custom_editor != config.files_custom_editor {
+            self.files_custom_editor.clone_from(&config.files_custom_editor);
+        }
+        if self.syntax_theme != config.syntax_theme {
+            self.syntax_theme.clone_from(&config.syntax_theme);
+            if self.pane_open {
+                if let Some(path) = self.open_file.clone() {
+                    self.open_path(ctx, path);
+                }
+            }
+        }
+    }
+
     pub fn sync_viewer_font(&mut self, viewer_font_size: f32, terminal_font_size: f32) {
         self.viewer_font_px =
             crate::settings_logic::viewer_font_size_px(viewer_font_size, terminal_font_size);
@@ -254,10 +287,11 @@ impl FileViewer {
         self.document_title = None;
         self.scroll_id = None;
         let ctx = ctx.clone();
+        let theme_name = self.syntax_theme.clone();
         std::thread::spawn(move || {
             let content = match read_file_capped(&path) {
                 Ok((text, truncated)) => {
-                    FileContent::Ready(highlight_lines(&path, &text, truncated))
+                    FileContent::Ready(highlight_lines(&path, &text, truncated, &theme_name))
                 }
                 Err(e) => FileContent::Error(format!("Failed to read file: {e}")),
             };
@@ -400,15 +434,40 @@ impl FileViewer {
                         launcher_names,
                         &mut self.dir_cache,
                         &mut self.expanded,
+                        self.show_hidden_files,
                         lang,
                     );
                 });
             });
 
         if let Some(path) = clicked {
-            self.open_in_pane(ui.ctx(), path, None);
+            self.open_clicked_file(ui.ctx(), path);
         }
         spawn
+    }
+
+    fn open_clicked_file(&mut self, ctx: &egui::Context, path: PathBuf) {
+        match plan_file_open(self.open_files_in, &self.files_custom_editor, &path) {
+            FileOpenTarget::AnkarViewer(p) => self.open_in_pane(ctx, p, None),
+            FileOpenTarget::DefaultApp(p) => {
+                if let Err(e) = crate::procs::explorer().arg(&p).spawn() {
+                    log::warn!("open default app {}: {e}", p.display());
+                }
+            }
+            FileOpenTarget::CustomEditor {
+                program,
+                args,
+                path: p,
+            } => {
+                if let Err(e) = std::process::Command::new(&program)
+                    .args(&args)
+                    .arg(&p)
+                    .spawn()
+                {
+                    log::warn!("open custom editor {program} {}: {e}", p.display());
+                }
+            }
+        }
     }
 
     /// Shows `path` in the viewer pane (tree click, changes pane, or a Ctrl+Click file link).
@@ -538,7 +597,8 @@ impl FileViewer {
             FileContent::Ready(text) => {
                 let font = FontId::monospace(self.content_font_size());
                 let (row_h, char_w) = child.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
-                let gutter = gutter_digits(text.lines.len()) as f32 * char_w + 14.0;
+                let show_line_numbers = self.show_line_numbers;
+                let gutter = gutter_width(text.lines.len(), char_w, show_line_numbers);
                 let width = gutter + text.max_cols as f32 * char_w;
                 let now = ui.input(|i| i.time);
                 let highlight_line = highlight.filter(|_| {
@@ -578,30 +638,115 @@ impl FileViewer {
                         }
                     });
                 }
-                let mut scroll = egui::ScrollArea::both()
-                    .id_salt(("file_content", &title))
-                    .auto_shrink([false, false]);
-                if let Some(line) = pending_jump.filter(|_| view_h > 0.0) {
-                    let row = (line as usize)
-                        .saturating_sub(1)
-                        .min(text.lines.len().saturating_sub(1));
-                    scroll = scroll.vertical_scroll_offset(jump_offset(
-                        row,
-                        row_h,
-                        view_h,
-                        text.lines.len(),
-                    ));
-                    self.jump_line = None;
-                } else if key_delta != 0.0 && view_h > 0.0 {
-                    let current_y = self
-                        .scroll_id
-                        .and_then(|id| egui::scroll_area::State::load(child.ctx(), id))
-                        .map(|s| s.clamped_offset().y)
-                        .unwrap_or(0.0);
-                    let max_off = (text.lines.len() as f32 * row_h - view_h).max(0.0);
-                    scroll = scroll.vertical_scroll_offset((current_y + key_delta).clamp(0.0, max_off));
-                }
-                let out = scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
+                if self.word_wrap {
+                    let avail_w = child.available_width().max(40.0);
+                    let wrap_w = (avail_w - gutter).max(40.0);
+                    let mut scroll = egui::ScrollArea::vertical()
+                        .id_salt(("file_content", &title))
+                        .auto_shrink([false, false]);
+                    if key_delta != 0.0 && view_h > 0.0 {
+                        let current_y = self
+                            .scroll_id
+                            .and_then(|id| egui::scroll_area::State::load(child.ctx(), id))
+                            .map(|s| s.clamped_offset().y)
+                            .unwrap_or(0.0);
+                        scroll = scroll.vertical_scroll_offset((current_y + key_delta).max(0.0));
+                    }
+                    let line_count = text.lines.len();
+                    let out = scroll.show(&mut child, |ui| {
+                        ui.set_min_width(avail_w);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (idx, line) in text.lines.iter().enumerate() {
+                            let line_no = (idx + 1) as u32;
+                            let is_short = (line.text.len() as f32) * char_w <= wrap_w;
+                            let (row_rect, galley) = if is_short {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::hover());
+                                let galley = ui
+                                    .is_rect_visible(rect)
+                                    .then(|| ui.fonts_mut(|f| f.layout_job((**line).clone())));
+                                (rect, galley)
+                            } else {
+                                let mut job = (**line).clone();
+                                job.wrap = egui::text::TextWrapping::wrap_at_width(wrap_w);
+                                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                                let h = galley.size().y.max(row_h);
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(avail_w, h), Sense::hover());
+                                (rect, ui.is_rect_visible(rect).then_some(galley))
+                            };
+                            if let Some(galley) = galley {
+                                if highlight_line == Some(line_no) {
+                                    if let Some(alpha) = highlight_alpha {
+                                        ui.painter().rect_filled(
+                                            row_rect,
+                                            0.0,
+                                            ui_theme::ROW_HOVER.gamma_multiply(0.85 * alpha),
+                                        );
+                                    }
+                                }
+                                if show_line_numbers {
+                                    ui.painter().text(
+                                        egui::pos2(
+                                            row_rect.left() + gutter - 10.0,
+                                            row_rect.top() + row_h * 0.5,
+                                        ),
+                                        egui::Align2::RIGHT_CENTER,
+                                        line_no.to_string(),
+                                        font.clone(),
+                                        ui_theme::TEXT_FAINT,
+                                    );
+                                }
+                                ui.painter().galley(
+                                    egui::pos2(row_rect.left() + gutter, row_rect.top()),
+                                    galley,
+                                    ui_theme::TEXT,
+                                );
+                            }
+                            if let Some(jump) = pending_jump {
+                                let is_target = (jump == u32::MAX && idx + 1 == line_count)
+                                    || jump == line_no;
+                                if is_target {
+                                    let align = if jump == u32::MAX {
+                                        egui::Align::BOTTOM
+                                    } else if line_no == 1 {
+                                        egui::Align::TOP
+                                    } else {
+                                        egui::Align::Center
+                                    };
+                                    ui.scroll_to_rect(row_rect, Some(align));
+                                    self.jump_line = None;
+                                }
+                            }
+                        }
+                    });
+                    self.scroll_id = Some(out.id);
+                } else {
+                    let mut scroll = egui::ScrollArea::both()
+                        .id_salt(("file_content", &title))
+                        .auto_shrink([false, false]);
+                    if let Some(line) = pending_jump.filter(|_| view_h > 0.0) {
+                        let row = (line as usize)
+                            .saturating_sub(1)
+                            .min(text.lines.len().saturating_sub(1));
+                        scroll = scroll.vertical_scroll_offset(jump_offset(
+                            row,
+                            row_h,
+                            view_h,
+                            text.lines.len(),
+                        ));
+                        self.jump_line = None;
+                    } else if key_delta != 0.0 && view_h > 0.0 {
+                        let current_y = self
+                            .scroll_id
+                            .and_then(|id| egui::scroll_area::State::load(child.ctx(), id))
+                            .map(|s| s.clamped_offset().y)
+                            .unwrap_or(0.0);
+                        let max_off = (text.lines.len() as f32 * row_h - view_h).max(0.0);
+                        scroll = scroll
+                            .vertical_scroll_offset((current_y + key_delta).clamp(0.0, max_off));
+                    }
+                    let out = scroll.show_rows(&mut child, row_h, text.lines.len(), |ui, rows| {
                         ui.set_min_width(width);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for (n, line) in text.lines[rows.clone()].iter().enumerate() {
@@ -618,13 +763,15 @@ impl FileViewer {
                                     );
                                 }
                             }
-                            ui.painter().text(
-                                egui::pos2(row_rect.left() + gutter - 10.0, row_rect.center().y),
-                                egui::Align2::RIGHT_CENTER,
-                                line_no.to_string(),
-                                font.clone(),
-                                ui_theme::TEXT_FAINT,
-                            );
+                            if show_line_numbers {
+                                ui.painter().text(
+                                    egui::pos2(row_rect.left() + gutter - 10.0, row_rect.center().y),
+                                    egui::Align2::RIGHT_CENTER,
+                                    line_no.to_string(),
+                                    font.clone(),
+                                    ui_theme::TEXT_FAINT,
+                                );
+                            }
                             let text_rect = Rect::from_min_max(
                                 egui::pos2(row_rect.left() + gutter, row_rect.top()),
                                 row_rect.right_bottom(),
@@ -637,7 +784,8 @@ impl FileViewer {
                             .add(egui::Label::new(line.clone()).extend());
                         }
                     });
-                self.scroll_id = Some(out.id);
+                    self.scroll_id = Some(out.id);
+                }
             }
         }
         if self.pane_focused {
@@ -781,6 +929,86 @@ fn gutter_digits(lines: usize) -> usize {
     lines.max(1).to_string().len()
 }
 
+pub(crate) fn gutter_width(line_count: usize, char_w: f32, show_line_numbers: bool) -> f32 {
+    if show_line_numbers {
+        gutter_digits(line_count) as f32 * char_w + 14.0
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn is_hidden_entry(name: &str, file_attributes: u32) -> bool {
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    name.starts_with('.') || (file_attributes & FILE_ATTRIBUTE_HIDDEN) != 0
+}
+
+fn visible_dir_entries(items: &[DirEntryInfo], show_hidden: bool) -> impl Iterator<Item = &DirEntryInfo> {
+    items.iter().filter(move |entry| show_hidden || !entry.hidden)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FileOpenTarget {
+    AnkarViewer(PathBuf),
+    DefaultApp(PathBuf),
+    CustomEditor {
+        program: String,
+        args: Vec<String>,
+        path: PathBuf,
+    },
+}
+
+pub(crate) fn parse_custom_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['\0', '\r', '\n']) {
+        return None;
+    }
+    if !trimmed.contains('"') && Path::new(trimmed).is_file() {
+        return Some((trimmed.to_owned(), Vec::new()));
+    }
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in trimmed.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_ascii_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    let mut it = tokens.into_iter();
+    let program = it.next()?;
+    Some((program, it.collect()))
+}
+
+pub(crate) fn plan_file_open(
+    mode: crate::config::OpenFilesIn,
+    custom_editor: &str,
+    path: &Path,
+) -> FileOpenTarget {
+    match mode {
+        crate::config::OpenFilesIn::AnkarViewer => FileOpenTarget::AnkarViewer(path.to_path_buf()),
+        crate::config::OpenFilesIn::DefaultApp => FileOpenTarget::DefaultApp(path.to_path_buf()),
+        crate::config::OpenFilesIn::CustomEditor => {
+            if let Some((program, args)) = parse_custom_editor_command(custom_editor) {
+                FileOpenTarget::CustomEditor {
+                    program,
+                    args,
+                    path: path.to_path_buf(),
+                }
+            } else {
+                FileOpenTarget::AnkarViewer(path.to_path_buf())
+            }
+        }
+    }
+}
+
 /// What the viewer pane asks the app to do this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneAction {
@@ -890,8 +1118,16 @@ fn list_dir(dir: &Path) -> Vec<DirEntryInfo> {
             let is_dir = entry
                 .file_type()
                 .is_ok_and(|t| t.is_dir() || (t.is_symlink() && path.is_dir()));
-            let ignored = name.starts_with('.') || is_dir_ignored(&rules, &name);
-            items.push(DirEntryInfo { path, name, is_dir, ignored });
+            #[cfg(windows)]
+            let attrs = {
+                use std::os::windows::fs::MetadataExt;
+                entry.metadata().map(|m| m.file_attributes()).unwrap_or(0)
+            };
+            #[cfg(not(windows))]
+            let attrs = 0;
+            let hidden = is_hidden_entry(&name, attrs);
+            let ignored = hidden || is_dir_ignored(&rules, &name);
+            items.push(DirEntryInfo { path, name, is_dir, hidden, ignored });
         }
         items.sort_by_key(|e| (!e.is_dir, e.name.to_lowercase()));
     }
@@ -1032,6 +1268,7 @@ fn draw_tree(
     launcher_names: &[&str],
     cache: &mut DirCache,
     expanded: &mut HashSet<PathBuf>,
+    show_hidden_files: bool,
     lang: Language,
 ) {
     let Some(items) = cache.get(dir, ui.ctx()) else {
@@ -1039,7 +1276,7 @@ fn draw_tree(
         return;
     };
 
-    for entry in items {
+    for entry in visible_dir_entries(&items, show_hidden_files) {
         if entry.is_dir {
             let open = expanded.contains(&entry.path);
             let chevron = if open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -1065,6 +1302,7 @@ fn draw_tree(
                         launcher_names,
                         cache,
                         expanded,
+                        show_hidden_files,
                         lang,
                     );
                 });
@@ -1076,19 +1314,21 @@ fn draw_tree(
                 tree_context_menu(ui, &entry.path, false, launcher_names, clicked, spawn, lang);
             });
             if resp.clicked() {
-                *clicked = Some(entry.path);
+                *clicked = Some(entry.path.clone());
             }
         }
     }
 }
 
-fn highlight_lines(path: &Path, text: &str, truncated: bool) -> HighlightedText {
+fn highlight_lines(path: &Path, text: &str, truncated: bool, theme_name: &str) -> HighlightedText {
     // The full syntax set is only needed while colouring. Drop it before the lines are kept.
     let ss = SyntaxSet::load_defaults_newlines();
+    let resolved = crate::settings_logic::resolve_syntax_theme(theme_name);
     let theme = {
         let mut ts = ThemeSet::load_defaults();
         ts.themes
-            .remove("base16-ocean.dark")
+            .remove(resolved)
+            .or_else(|| ts.themes.remove("base16-ocean.dark"))
             .or_else(|| ts.themes.into_values().next())
             .unwrap_or_default()
     };
@@ -1682,5 +1922,168 @@ mod tests {
         assert!((mid + view_h / 3.0 - 10.0 * row_h).abs() < 1e-3);
         let end = jump_offset(99, row_h, view_h, 100);
         assert!((end - (100.0 * row_h - view_h)).abs() < 1e-3, "{end}");
+    }
+
+    #[test]
+    fn hidden_file_filtering_hides_dots_and_windows_hidden_attr() {
+        assert!(is_hidden_entry(".env", 0));
+        assert!(is_hidden_entry("secret.txt", 0x2));
+        assert!(!is_hidden_entry("main.rs", 0));
+
+        let items = vec![
+            DirEntryInfo { path: PathBuf::from(".env"), name: ".env".into(), is_dir: false, hidden: true, ignored: true },
+            DirEntryInfo { path: PathBuf::from("secret.txt"), name: "secret.txt".into(), is_dir: false, hidden: true, ignored: true },
+            DirEntryInfo { path: PathBuf::from("main.rs"), name: "main.rs".into(), is_dir: false, hidden: false, ignored: false },
+        ];
+        let shown: Vec<_> = visible_dir_entries(&items, true).map(|e| e.name.as_str()).collect();
+        let filtered: Vec<_> = visible_dir_entries(&items, false).map(|e| e.name.as_str()).collect();
+        assert_eq!(shown, vec![".env", "secret.txt", "main.rs"]);
+        assert_eq!(filtered, vec!["main.rs"]);
+    }
+
+    #[test]
+    fn line_numbers_toggle_controls_gutter_width_and_painting() {
+        assert!(gutter_width(500, 8.0, true) > 0.0);
+        assert_eq!(gutter_width(500, 8.0, false), 0.0);
+
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 200.0));
+        let draw_with = |show_line_numbers: bool| -> Vec<String> {
+            let mut viewer = FileViewer {
+                pane_open: true,
+                document_title: Some("sample.rs".into()),
+                show_line_numbers,
+                content: FileContent::Ready(plain_scrollback_content("alpha\nbeta\ngamma")),
+                ..FileViewer::default()
+            };
+            let mut texts = Vec::new();
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                viewer.draw_pane(ui, rect);
+            });
+            for s in out.shapes {
+                if let egui::Shape::Text(t) = s.shape {
+                    texts.push(t.galley.job.text.clone());
+                }
+            }
+            out.textures_delta.clear();
+            texts
+        };
+
+        let on = draw_with(true);
+        let off = draw_with(false);
+        assert!(on.iter().any(|t| t == "1"), "line number 1 should paint when enabled: {on:?}");
+        assert!(off.iter().all(|t| t != "1"), "line number 1 must not paint when disabled: {off:?}");
+    }
+
+    #[test]
+    fn word_wrap_wraps_long_lines_without_horizontal_overflow() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(220.0, 260.0));
+        let long_line = "x".repeat(200);
+        let measure = |word_wrap: bool| -> f32 {
+            let mut viewer = FileViewer {
+                pane_open: true,
+                document_title: Some("long.txt".into()),
+                word_wrap,
+                content: FileContent::Ready(plain_scrollback_content(&long_line)),
+                ..FileViewer::default()
+            };
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                viewer.draw_pane(ui, rect);
+            });
+            let mut h = 0.0_f32;
+            for s in out.shapes {
+                if let egui::Shape::Text(t) = s.shape {
+                    if t.galley.job.text.contains("xxx") {
+                        h = h.max(t.galley.size().y);
+                    }
+                }
+            }
+            out.textures_delta.clear();
+            h
+        };
+        let unwrapped_h = measure(false);
+        let wrapped_h = measure(true);
+        assert!(
+            wrapped_h > unwrapped_h,
+            "wrapped height ({wrapped_h}) must exceed single-line height ({unwrapped_h})"
+        );
+    }
+
+    #[test]
+    fn open_files_in_dispatches_all_modes_safely() {
+        use crate::config::OpenFilesIn;
+        let path = Path::new(r"C:\proj\main.rs");
+        assert_eq!(
+            plan_file_open(OpenFilesIn::AnkarViewer, "", path),
+            FileOpenTarget::AnkarViewer(path.to_path_buf())
+        );
+        assert_eq!(
+            plan_file_open(OpenFilesIn::DefaultApp, "", path),
+            FileOpenTarget::DefaultApp(path.to_path_buf())
+        );
+        assert_eq!(
+            plan_file_open(OpenFilesIn::CustomEditor, "", path),
+            FileOpenTarget::AnkarViewer(path.to_path_buf())
+        );
+        assert_eq!(
+            plan_file_open(OpenFilesIn::CustomEditor, "code.exe\n--bad", path),
+            FileOpenTarget::AnkarViewer(path.to_path_buf())
+        );
+        assert_eq!(
+            plan_file_open(OpenFilesIn::CustomEditor, "code.exe --reuse-window", path),
+            FileOpenTarget::CustomEditor {
+                program: "code.exe".into(),
+                args: vec!["--reuse-window".into()],
+                path: path.to_path_buf(),
+            }
+        );
+        assert_eq!(
+            plan_file_open(
+                OpenFilesIn::CustomEditor,
+                "\"C:\\Program Files\\Ed\\ed.exe\" -n",
+                path
+            ),
+            FileOpenTarget::CustomEditor {
+                program: r"C:\Program Files\Ed\ed.exe".into(),
+                args: vec!["-n".into()],
+                path: path.to_path_buf(),
+            }
+        );
+    }
+
+    #[test]
+    fn syntax_themes_exist_stay_readable_on_black_and_change_colors() {
+        let ts = ThemeSet::load_defaults();
+        for name in crate::settings_logic::SYNTAX_THEMES {
+            let theme = ts.themes.get(*name).unwrap_or_else(|| panic!("missing theme {name}"));
+            let fg = theme.settings.foreground.expect("theme foreground");
+            let ratio = ui_theme::contrast_ratio(
+                Color32::from_rgb(fg.r, fg.g, fg.b),
+                ui_theme::BG,
+            );
+            assert!(ratio >= 4.5, "theme {name} contrast on #000000 too low: {ratio:.2}");
+        }
+        assert_eq!(
+            crate::settings_logic::resolve_syntax_theme("InspiredGitHub"),
+            "base16-ocean.dark"
+        );
+        let code = "fn main() { let x = 42; println!(\"{x}\"); }\n";
+        let ocean = highlight_lines(Path::new("a.rs"), code, false, "base16-ocean.dark");
+        let solar = highlight_lines(Path::new("a.rs"), code, false, "Solarized (dark)");
+        let colors_of = |h: &HighlightedText| -> Vec<Color32> {
+            h.lines[0].sections.iter().map(|s| s.format.color).collect()
+        };
+        assert_ne!(colors_of(&ocean), colors_of(&solar));
     }
 }

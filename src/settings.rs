@@ -1240,4 +1240,41 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn custom_editor_row_shows_only_for_custom_editor_mode() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut updates = crate::update::UpdateState::load();
+        for lang in [Language::En, Language::Es] {
+            let mut has_label = |mode: crate::config::OpenFilesIn| -> bool {
+                let mut cfg = Config {
+                    language: lang,
+                    open_files_in: mode,
+                    ..Config::default()
+                };
+                let mut m = SettingsModal {
+                    open: true,
+                    section: Section::Files,
+                    ..SettingsModal::default()
+                };
+                let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
+                let raw = egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    m.draw_pane(ui, rect, &mut cfg, &[], std::path::Path::new(""), true, &mut updates, false);
+                });
+                let target = t(lang, Key::SetCustomEditor);
+                let found = out.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(txt) if txt.galley.job.text == target)
+                });
+                out.textures_delta.clear();
+                found
+            };
+            assert!(!has_label(crate::config::OpenFilesIn::AnkarViewer));
+            assert!(has_label(crate::config::OpenFilesIn::CustomEditor));
+        }
+    }
 }

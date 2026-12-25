@@ -1487,8 +1487,7 @@ impl eframe::App for AnkarApp {
         }
         self.workspace.term_spawn = crate::config::TermSpawnOpts::from(&self.config);
         self.workspace.new_tab_placement = self.config.new_tab_placement;
-        self.files
-            .sync_viewer_font(self.config.viewer_font_size, self.config.font_size);
+        self.files.sync_config(ui.ctx(), &self.config);
 
         let mut hints_opened_this_frame = false;
         let mut hints_active_this_frame = self.hints.is_some();
