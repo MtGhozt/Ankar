@@ -142,6 +142,7 @@ pub enum ShotOpenMenu {
     Update,
     History,
     Usage,
+    Palette,
 }
 
 impl ShotOpenMenu {
@@ -159,6 +160,7 @@ impl ShotOpenMenu {
             "update" => Some(Self::Update),
             "history" => Some(Self::History),
             "usage" => Some(Self::Usage),
+            "palette" => Some(Self::Palette),
             _ => None,
         }
     }
@@ -305,7 +307,8 @@ impl AnkarApp {
                 Some(ShotOpenMenu::CloseConfirm)
                 | Some(ShotOpenMenu::Update)
                 | Some(ShotOpenMenu::History)
-                | Some(ShotOpenMenu::Usage) => {
+                | Some(ShotOpenMenu::Usage)
+                | Some(ShotOpenMenu::Palette) => {
                     workspace.showing_home = false;
                 }
                 None | Some(ShotOpenMenu::TermSearch) => {}
@@ -432,6 +435,22 @@ impl AnkarApp {
                 sidebar_state.history.load_sample(&gkey, cwd);
             }
         }
+        let mut palette = CommandPalette::default();
+        if shot.as_ref().is_some_and(|job| job.open_menu == Some(ShotOpenMenu::Palette)) {
+            palette.open = true;
+            palette.focus_search = false;
+            palette.selected = 0;
+            if sidebar_state.archived.is_empty() {
+                sidebar_state.archived.push(crate::persist::ArchivedSession {
+                    name: "deploy-notes".into(),
+                    profile_id: config.default_shell.clone(),
+                    command: None,
+                    program: None,
+                    args: Vec::new(),
+                    cwd: Some(PathBuf::from(r"C:\work\ankar")),
+                });
+            }
+        }
         Ok(Self {
             workspace,
             config,
@@ -442,7 +461,7 @@ impl AnkarApp {
             sidebar_px: None,
             sidebar_slide: None,
             status: StatusTracker::default(),
-            palette: CommandPalette::default(),
+            palette,
             settings,
             files,
             logos,
@@ -1412,6 +1431,8 @@ impl eframe::App for AnkarApp {
                         inbox_unread: self.inbox.has_items(),
                         inbox_needs: self.inbox.has_needs_you(),
                         updates: &mut self.updates,
+                        usage: &mut self.usage,
+                        running_usage: &running_usage,
                     },
                 );
                 if clicks.reopen_sidebar {
@@ -1444,6 +1465,7 @@ impl eframe::App for AnkarApp {
                 }
             });
         self.updates.draw_popover(ui, self.config.language, running_terminals(&self.workspace));
+        self.usage.draw_popover(ui.ctx(), &self.config, &mut self.logos);
 
         // Manual panel widths — egui's built-in SidePanel resize fought PanelState
         // and bounced on release. We own the width via exact_size + drag handles.
@@ -1631,10 +1653,6 @@ impl eframe::App for AnkarApp {
                         self.config.language,
                         shell_status,
                         shell_needs_you,
-                        &mut self.usage,
-                        &running_usage,
-                        &self.config,
-                        &mut self.logos,
                     ) {
                         Some(FooterAction::Cd(dir)) if accept_cd => {
                             let here = self.workspace.active_tab().map(|t| (t.id, t.focused_pane, t.cwd.clone()));
@@ -1647,7 +1665,6 @@ impl eframe::App for AnkarApp {
                         Some(FooterAction::OpenChanges) => self.toggle_changes(changes_shown),
                         _ => {}
                     }
-                    self.usage.draw_popover(ui.ctx(), &self.config, &mut self.logos);
                 });
         }
 

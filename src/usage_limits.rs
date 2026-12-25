@@ -503,6 +503,10 @@ impl UsageLimits {
         }
         let current: HashSet<HistoryAgent> = running.iter().copied().collect();
         self.seen_running.retain(|a| current.contains(a));
+        if self.open_agent.is_some_and(|a| !current.contains(&a)) {
+            self.open_agent = None;
+            set_open(ctx, false);
+        }
         for &agent in running {
             if self.seen_running.insert(agent) {
                 self.request(ctx, agent, config, false);
@@ -718,16 +722,18 @@ impl UsageLimits {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         let lang = config.language;
+        let screen = ctx.content_rect();
         let anchor_rect = if self.open_anchor.is_positive() {
             self.open_anchor
         } else {
-            let sr = ctx.content_rect();
-            Rect::from_min_size(egui::pos2(sr.right() - 160.0, sr.bottom() - 40.0), Vec2::splat(22.0))
+            Rect::from_min_size(
+                egui::pos2(screen.right() - 280.0, screen.top() + 8.0),
+                Vec2::splat(22.0),
+            )
         };
-        let anchor = crate::dir_picker::clamp_footer_popup_anchor(
-            ctx,
-            egui::pos2(anchor_rect.right(), anchor_rect.top() - 6.0),
-        );
+        let (pos, pop_w) = popover_layout(anchor_rect, screen);
+        let frame_pad = (ui_theme::POPUP_INNER_PAD + ui_theme::STROKE) * 2.0;
+        let max_scroll_h = (screen.bottom() - pos.y - 8.0 - frame_pad).max(80.0);
         let entry = self.entries.get(&agent).cloned();
         let inflight = self.inflight.contains(&agent);
         let models = self
@@ -739,17 +745,23 @@ impl UsageLimits {
 
         let mut close = false;
         let mut refresh = false;
-        let pop_w = 296.0_f32;
-        let area_id = egui::Id::unique("footer_usage_popover");
+        let area_id = egui::Id::unique("bar_usage_popover");
         let area = egui::Area::new(area_id)
             .order(egui::Order::Foreground)
-            .pivot(Align2::RIGHT_BOTTOM)
-            .fixed_pos(anchor)
+            .pivot(Align2::LEFT_TOP)
+            .fixed_pos(pos)
             .show(ctx, |ui| {
                 ui_theme::popup_chrome_frame().show(ui, |ui| {
-                    ui_theme::apply_popup_open_anim_up(ui, area_id);
+                    ui_theme::apply_popup_open_anim(ui, area_id);
                     ui.set_width(pop_w);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    egui::ScrollArea::vertical()
+                        .id_salt("bar_usage_popover_scroll")
+                        .max_height(max_scroll_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(pop_w);
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
 
                     // Header: logo, agent name, data age, refresh button.
                     ui.horizontal(|ui| {
@@ -983,6 +995,7 @@ impl UsageLimits {
                                 .color(ui_theme::TEXT_MUTED),
                         );
                     }
+                        });
                 });
             });
 
@@ -1013,6 +1026,45 @@ impl UsageLimits {
             });
         }
     }
+}
+
+pub(crate) fn usage_tooltip(
+    agent: HistoryAgent,
+    entry: Option<&AgentLimits>,
+    lang: Language,
+) -> String {
+    let name = agent.display_name();
+    match entry {
+        Some(e) => {
+            if let Some(low) = e.lowest_remaining() {
+                let pct = (low.clamp(0.0, 1.0) * 100.0).round() as i32;
+                i18n::fill_many(
+                    lang,
+                    I18nKey::UsageTipLeft,
+                    &[("{agent}", name), ("{pct}", &pct.to_string())],
+                )
+            } else if e.state == LimitState::Unlimited {
+                i18n::fill(lang, I18nKey::UsageTipUnlimited, "{agent}", name)
+            } else {
+                i18n::fill(lang, I18nKey::UsageTipNoData, "{agent}", name)
+            }
+        }
+        None => i18n::fill(lang, I18nKey::UsageTipNoData, "{agent}", name),
+    }
+}
+
+/// Top-left position and inner width for the usage popover anchored below a top-bar icon.
+pub(crate) fn popover_layout(anchor_rect: Rect, screen: Rect) -> (egui::Pos2, f32) {
+    let margin = 8.0;
+    let frame_pad = (ui_theme::POPUP_INNER_PAD + ui_theme::STROKE) * 2.0;
+    let max_outer_w = (screen.width() - margin * 2.0).max(160.0);
+    let inner_w = 296.0_f32.min((max_outer_w - frame_pad).max(120.0));
+    let outer_w = inner_w + frame_pad;
+    let min_x = screen.left() + margin;
+    let max_x = (screen.right() - outer_w - margin).max(min_x);
+    let x = (anchor_rect.right() - outer_w).clamp(min_x, max_x);
+    let y = anchor_rect.bottom() + 6.0;
+    (egui::pos2(x, y), inner_w)
 }
 
 fn open_flag_id() -> egui::Id {
@@ -1198,5 +1250,43 @@ mod tests {
             t(Language::Es, I18nKey::UsageNoShare),
             "Este agente no comparte su límite"
         );
+    }
+
+    #[test]
+    fn popover_stays_inside_narrow_window() {
+        let screen = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(320.0, 500.0));
+        for anchor_x in [10.0, 290.0] {
+            let anchor = Rect::from_min_size(egui::pos2(anchor_x, 8.0), Vec2::splat(22.0));
+            let (pos, inner_w) = popover_layout(anchor, screen);
+            let outer_w = inner_w + (ui_theme::POPUP_INNER_PAD + ui_theme::STROKE) * 2.0;
+            assert!(pos.x >= screen.left(), "left overflow at anchor_x={anchor_x}: {pos:?}");
+            assert!(pos.x + outer_w <= screen.right(), "right overflow at anchor_x={anchor_x}: {pos:?}");
+            assert!(pos.y >= anchor.bottom(), "should open below anchor: {pos:?}");
+
+            let ctx = egui::Context::default();
+            ui_theme::apply(&ctx);
+            let stats = Arc::new(Mutex::new(AnkarStatsStore::default()));
+            let mut usage = UsageLimits::new(stats);
+            usage.load_sample();
+            usage.open_anchor = anchor;
+            let config = Config::default();
+            let mut logos = logos::LogoAtlas::new(&ctx, Vec::new());
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                usage.draw_popover(ui.ctx(), &config, &mut logos);
+            });
+            out.textures_delta.clear();
+            let rect = egui::AreaState::load(&ctx, egui::Id::unique("bar_usage_popover"))
+                .expect("popover area")
+                .rect();
+            assert!(rect.left() >= screen.left() - 0.5, "got {rect:?}");
+            assert!(rect.right() <= screen.right() + 0.5, "got {rect:?}");
+            assert!(rect.top() >= anchor.bottom(), "got {rect:?}");
+            assert!(rect.bottom() <= screen.bottom() + 0.5, "got {rect:?}");
+        }
     }
 }

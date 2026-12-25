@@ -114,9 +114,6 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   A picker `cd` shows at once until the shell reports.
 - cwd chip opens the cd picker (search, parent, folders then greyed files; quoted per shell).
   Branch chip lists local branches and runs `git switch` off-thread. Files chip opens changes.
-- Running agents show one 14 px icon + limit dot left of the status word (queried via each agent's
-  own usage command: `agy usage --json`, `copilot --headless --stdio` `account.getQuota`; Junie and
-  OpenCode show no limit data). Clicking opens a popover with buckets, refresh and local 7-day models.
 
 ## Changes pane
 
@@ -128,7 +125,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 
 - Chromeless window, own caption buttons, full-width tab bar with dot-matrix **ANKAR**; long
   titles marquee on hover. Debug builds show **DEV** and use `%APPDATA%\Ankar-dev`.
-- Title-bar icons: settings, stats, inbox (red dot when unread), "± +N -N" in a repo.
+- Title-bar icons: running-agent usage limit icons (queried via each agent's own usage command: `agy usage --json`, `copilot --headless --stdio` `account.getQuota`; Junie and OpenCode show no limit data, click opens a popover below, hidden before window buttons when narrow), "± +N -N" in a repo, inbox (red dot when unread), stats, settings.
 - Icon-only controls have tooltips with their chord (EN/ES). Modals (Settings, palette, paste
   confirm, update popover): Tab moves focus, Enter activates, Esc closes.
 - Settings (gear or Ctrl+,): full page, search, seven categories (Appearance, Terminal, Sessions
@@ -136,10 +133,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   Highlights: live preview, font picker, window opacity 70–100 % and Mica/Acrylic, Start with
   Windows, 25 rebindable chords (`[shortcuts]`, rebound chords never reach the PTY), Reset all
   keeps pins/archive/launchers. English / Español. Checklist in `docs/settings.md`.
-- Command palette (Ctrl+Shift+K; Ctrl+K too): tabs, profiles, launchers, actions (including
-  "Jump to next waiting agent", "Open scrollback in viewer"), archived, "Open log folder",
-  "Debug: check colors". Chords are consumed before the PTY. Ctrl+Shift+U also jumps to the next
-  agent that needs you.
+- Command palette (Ctrl+Shift+K; Ctrl+K too): fixed-size popup, lists every app command from `shortcuts.rs` (with current overrides; disabled items dimmed), plus scrollback viewer, log folder, color check, tabs, profiles, launchers and archived. Bilingual EN/ES word-order search; runs through the shared shortcut dispatcher with pane focus restored.
 - Stats (Ctrl+Shift+I): read-only local usage in the right pane (OpenCode, Antigravity, Copilot CLI, Claude Code, Junie, cursor-agent, Ankar). Range Today/7/30/90/All, KPIs, tokens by day, 7×24 heatmap, MODELS, coloured BY AGENT bars (click filters; unknown agents say "Tokens not available" and add a muted exclusion note), 1/2/4 columns by width.
 - Thin floating scroll bars on UI lists (not the terminal).
 

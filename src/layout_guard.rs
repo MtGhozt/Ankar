@@ -116,6 +116,7 @@ mod tests {
         let mut files = crate::files::FileViewer::default();
         let mut logos = crate::logos::LogoAtlas::new(&ctx, Vec::new());
         let mut updates = UpdateState::load();
+        let mut usage = crate::usage_limits::UsageLimits::new(std::sync::Arc::new(std::sync::Mutex::new(crate::stats::AnkarStatsStore::default())));
         let mut show_menu = false;
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
@@ -141,6 +142,8 @@ mod tests {
                             inbox_unread: false,
                             inbox_needs: false,
                             updates: &mut updates,
+                            usage: &mut usage,
+                            running_usage: &[],
                         },
                     );
                 },

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Palette:** Fixed Ctrl+K opening tiny/jumping size, aligned the search icon and text, made whole rows clickable without text-selection cursors, kept arrow selection scrolled into view, and stopped a still mouse from overriding arrows.
+- **Palette:** Ctrl+K now lists every shortcut command from `shortcuts.rs` (showing user overrides), runs them through the shared dispatcher with pane focus restored, dims disabled items, and searches words in any order in English or Spanish.
+- **Usage:** Moved agent limit icons from the bottom shell footer to the right side of the top tab bar so they stay visible when an agent fills the terminal, Home, or Settings; clicking them opens the detail popover below without dragging/maximizing the window.
 - **Viewer:** Fixed file scrolling (stopped pinning the scroll offset to 0 every frame); wheel, scrollbar drag, arrows, Page keys, and line jumps now work naturally.
 - **Terminal:** Mouse wheel now scrolls only the pane under the pointer (or actively being dragged for selection), without scrolling from the sidebar/viewer/popovers or stealing focus.
 - **Sidebar:** Working dots now animate with a gentle 1.2 s wave while visible, focused, not minimized, and motion is allowed (0% idle CPU otherwise).

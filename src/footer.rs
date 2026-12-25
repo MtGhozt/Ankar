@@ -2,17 +2,13 @@
 //! branch chip, and a changed-files chip with +N/-N lines that opens the changes pane. The git
 //! facts come from the app's [`crate::changes::GitWatch`].
 
-use crate::agent_history::HistoryAgent;
 use crate::changes::{GitSnapshot, GitWatch};
-use crate::config::Config;
 use crate::dotmatrix;
-use crate::i18n::{self, t, Key as I18nKey, Language};
+use crate::i18n::{t, Key as I18nKey, Language};
 use crate::layout::{SessionStatus, StatusChange};
-use crate::logos::LogoAtlas;
 use crate::dir_picker::{self, DirPicker};
 use crate::gitinfo;
 use crate::ui_theme::{self, Icon};
-use crate::usage_limits::{LimitState, UsageLimits};
 use egui::text::LayoutJob;
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::path::{Path, PathBuf};
@@ -90,10 +86,6 @@ impl ShellFooter {
         lang: Language,
         session_status: Option<StatusChange>,
         needs_you: bool,
-        usage: &mut UsageLimits,
-        running_agents: &[HistoryAgent],
-        config: &Config,
-        logos: &mut LogoAtlas,
     ) -> Option<FooterAction> {
         let block_bottom = rect.bottom() - FOOTER_BOTTOM_MARGIN;
         let block_top = block_bottom - FOOTER_BLOCK_H;
@@ -163,115 +155,10 @@ impl ShellFooter {
                 action = Some(FooterAction::OpenChanges);
             }
         }
-        let status_left = if let Some(status) = session_status {
-            paint_shell_status(ui, rect, row, status, needs_you, lang)
-        } else {
-            rect.right() - FOOTER_EDGE_INSET
-        };
-        if !running_agents.is_empty() {
-            let right_edge = status_left - 10.0;
-            let avail_w = (right_edge - (x + 8.0)).max(0.0);
-            let show_n = fit_usage_icons(running_agents.len(), avail_w);
-            let shown = &running_agents[..show_n];
-            let mut ix = right_edge;
-            for &agent in shown.iter().rev() {
-                let slot = Rect::from_min_size(
-                    egui::pos2(ix - USAGE_ICON_SLOT, row.center().y - USAGE_ICON_SLOT * 0.5),
-                    Vec2::splat(USAGE_ICON_SLOT),
-                );
-                ix = slot.left() - USAGE_ICON_GAP;
-                let resp = ui.interact(
-                    slot,
-                    ui.scope_id().with(("usage_icon", agent.as_str())),
-                    Sense::click(),
-                );
-                let is_open = usage.open_agent == Some(agent);
-                if resp.hovered() || is_open {
-                    ui.painter().rect_filled(
-                        slot,
-                        CornerRadius::same(ui_theme::RADIUS_ROW),
-                        ui_theme::HOVER,
-                    );
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                }
-                let logo_rect = Rect::from_center_size(slot.center(), Vec2::splat(14.0));
-                let (icon, icon_color, key) =
-                    crate::logos::agent_visual_named(agent.as_str(), config);
-                match key.and_then(|k| logos.get(ui.ctx(), k, 14.0)) {
-                    Some(tex) => {
-                        ui.painter().image(
-                            tex.id(),
-                            logo_rect,
-                            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                    }
-                    None => {
-                        ui.painter().text(
-                            logo_rect.center(),
-                            Align2::CENTER_CENTER,
-                            icon.codepoint().to_string(),
-                            FontId::new(13.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-                            icon_color,
-                        );
-                    }
-                }
-                let entry = usage.get(agent);
-                let dot_color = entry
-                    .map(|e| e.dot_color())
-                    .unwrap_or(crate::usage_limits::COLOR_GREY);
-                let dot_center = egui::pos2(logo_rect.right() - 0.5, logo_rect.bottom() - 0.5);
-                ui.painter().circle_filled(dot_center, 3.5, ui_theme::BG);
-                ui.painter().circle_filled(dot_center, 2.5, dot_color);
-                let tip = usage_tooltip(agent, entry, lang);
-                resp.clone().on_hover_text(tip);
-                if resp.clicked() {
-                    usage.open_anchor = slot;
-                    usage.toggle_popover(ui.ctx(), agent, config);
-                }
-            }
+        if let Some(status) = session_status {
+            paint_shell_status(ui, rect, row, status, needs_you, lang);
         }
         action
-    }
-}
-
-const USAGE_ICON_SLOT: f32 = 22.0;
-const USAGE_ICON_GAP: f32 = 4.0;
-
-/// How many usage icons fit into `avail_w` without crowding left chips or the status word.
-pub(crate) fn fit_usage_icons(count: usize, avail_w: f32) -> usize {
-    if count == 0 || avail_w < USAGE_ICON_SLOT {
-        return 0;
-    }
-    let pitch = USAGE_ICON_SLOT + USAGE_ICON_GAP;
-    let fit = ((avail_w + USAGE_ICON_GAP) / pitch).floor() as usize;
-    fit.min(count)
-}
-
-fn usage_tooltip(
-    agent: HistoryAgent,
-    entry: Option<&crate::usage_limits::AgentLimits>,
-    lang: Language,
-) -> String {
-    let name = agent.display_name();
-    match entry {
-        Some(e) => {
-            if let Some(low) = e.lowest_remaining() {
-                let pct = (low.clamp(0.0, 1.0) * 100.0).round() as i32;
-                i18n::fill_many(
-                    lang,
-                    I18nKey::UsageTipLeft,
-                    &[("{agent}", name), ("{pct}", &pct.to_string())],
-                )
-            } else if e.state == LimitState::Unlimited {
-                i18n::fill(lang, I18nKey::UsageTipUnlimited, "{agent}", name)
-            } else {
-                i18n::fill(lang, I18nKey::UsageTipNoData, "{agent}", name)
-            }
-        }
-        None => i18n::fill(lang, I18nKey::UsageTipNoData, "{agent}", name),
     }
 }
 
@@ -622,14 +509,5 @@ mod tests {
         let live = Path::new(r"C:\repo\pkg");
         assert_eq!(footer_cwd(Some(live), launch), live);
         assert_eq!(footer_cwd(None, launch), launch);
-    }
-
-    #[test]
-    fn fit_usage_icons_hides_icons_that_do_not_fit() {
-        assert_eq!(fit_usage_icons(0, 200.0), 0);
-        assert_eq!(fit_usage_icons(3, 10.0), 0);
-        assert_eq!(fit_usage_icons(3, 22.0), 1);
-        assert_eq!(fit_usage_icons(3, 48.0), 2);
-        assert_eq!(fit_usage_icons(3, 200.0), 3);
     }
 }

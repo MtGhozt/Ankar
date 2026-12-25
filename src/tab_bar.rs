@@ -113,6 +113,16 @@ fn tab_rename_field(
     }
 }
 
+/// Right-hand tool icon pitch (22 px icon + 6 px gap).
+pub(crate) const USAGE_ICON_PITCH: f32 = BAR_ICON_HIT + 6.0;
+
+pub(crate) fn bar_usage_icon_count(count: usize, avail_w: f32) -> usize {
+    if count == 0 || avail_w < USAGE_ICON_PITCH {
+        return 0;
+    }
+    ((avail_w / USAGE_ICON_PITCH).floor() as usize).min(count)
+}
+
 pub(crate) fn draw_tab_bar(
     ui: &mut egui::Ui,
     workspace: &mut Workspace,
@@ -128,6 +138,8 @@ pub(crate) fn draw_tab_bar(
         inbox_unread,
         inbox_needs,
         updates,
+        usage,
+        running_usage,
     } = right;
     let bar_rect = ui.max_rect();
     // Registered first, so every control added later wins the pointer; what is left of the
@@ -150,10 +162,15 @@ pub(crate) fn draw_tab_bar(
     let changes_label = changes.map(|((added, removed), open)| (changes::bar_label(ui, added, removed), open));
     let changes_w = changes_label.as_ref().map_or(0.0, |(g, _)| g.size().x + 32.0 + 6.0);
     let pill_w = updates.pill_width(ui, config.language);
+    let dev_w = if cfg!(debug_assertions) { 36.0 } else { 0.0 };
+    let fixed_right_w = CAPTION_AND_TOOLS_W + changes_w + pill_w + dev_w;
+    let avail_for_usage = (content.right() - fixed_right_w - slots.tabs_left).max(0.0);
+    let usage_n = bar_usage_icon_count(running_usage.len(), avail_for_usage);
+    let usage_w = usage_n as f32 * USAGE_ICON_PITCH;
     // The right icons get their own slot; tabs shrink and are clipped to what is left, so
     // they can never slide under the icons and steal their hover.
     let right_rect = egui::Rect::from_min_max(
-        egui::pos2(content.right() - CAPTION_AND_TOOLS_W - changes_w - pill_w, content.top()),
+        egui::pos2(content.right() - fixed_right_w - usage_w, content.top()),
         content.max,
     );
     let chrome_rect = egui::Rect::from_min_max(content.min, egui::pos2(slots.tabs_left, content.bottom()));
@@ -585,6 +602,59 @@ pub(crate) fn draw_tab_bar(
                 ui.add_space(6.0);
                 clicks.changes = changes::bar_button(ui, galley, open).clicked();
             }
+            for &agent in running_usage[..usage_n].iter().rev() {
+                ui.add_space(6.0);
+                let (slot, resp) =
+                    ui.allocate_exact_size(Vec2::splat(BAR_ICON_HIT), Sense::click_and_drag());
+                let is_open = usage.open_agent == Some(agent);
+                if is_open {
+                    usage.open_anchor = slot;
+                }
+                if resp.hovered() || is_open {
+                    ui.painter().rect_filled(
+                        slot,
+                        CornerRadius::same(ui_theme::RADIUS_ROW),
+                        ui_theme::HOVER,
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                }
+                let logo_rect = egui::Rect::from_center_size(slot.center(), Vec2::splat(14.0));
+                let (icon, icon_color, key) = crate::logos::agent_visual_named(agent.as_str(), config);
+                match key.and_then(|k| logos.get(ui.ctx(), k, 14.0)) {
+                    Some(tex) => {
+                        ui.painter().image(
+                            tex.id(),
+                            logo_rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                    None => {
+                        ui.painter().text(
+                            logo_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            icon.codepoint().to_string(),
+                            egui::FontId::new(13.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                            icon_color,
+                        );
+                    }
+                }
+                let entry = usage.get(agent);
+                let dot_color = entry
+                    .map(|e| e.dot_color())
+                    .unwrap_or(crate::usage_limits::COLOR_GREY);
+                let dot_center = egui::pos2(logo_rect.right() - 0.5, logo_rect.bottom() - 0.5);
+                ui.painter().circle_filled(dot_center, 3.5, ui_theme::BG);
+                ui.painter().circle_filled(dot_center, 2.5, dot_color);
+                let tip = crate::usage_limits::usage_tooltip(agent, entry, config.language);
+                resp.clone().on_hover_text(tip);
+                if resp.clicked() {
+                    usage.open_anchor = slot;
+                    usage.toggle_popover(ui.ctx(), agent, config);
+                }
+            }
             #[cfg(debug_assertions)]
             {
                 ui.add_space(6.0);
@@ -624,6 +694,8 @@ pub(crate) struct BarRight<'a> {
     pub(crate) inbox_unread: bool,
     pub(crate) inbox_needs: bool,
     pub(crate) updates: &'a mut crate::update::UpdateState,
+    pub(crate) usage: &'a mut crate::usage_limits::UsageLimits,
+    pub(crate) running_usage: &'a [crate::agent_history::HistoryAgent],
 }
 
 /// Right-hand tab-bar buttons clicked this frame.
@@ -1376,5 +1448,142 @@ mod tests {
             assert!(off <= 0.0 && off >= -overflow - 0.01, "t={t} off={off}");
         }
         assert_eq!(marquee_offset(100.0, 40.0, 50.0), 0.0);
+    }
+
+    #[test]
+    fn bar_usage_icons_hide_before_window_buttons_when_narrow() {
+        assert_eq!(bar_usage_icon_count(0, 200.0), 0);
+        assert_eq!(bar_usage_icon_count(3, 10.0), 0);
+        assert_eq!(bar_usage_icon_count(3, USAGE_ICON_PITCH), 1);
+        assert_eq!(bar_usage_icon_count(3, USAGE_ICON_PITCH * 2.0), 2);
+        assert_eq!(bar_usage_icon_count(3, 200.0), 3);
+    }
+
+    #[test]
+    fn usage_icons_render_with_fullscreen_agent_and_leave_no_gap_without() {
+        use crate::agent_history::HistoryAgent;
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = crate::layout::tests::bare(&[("agy", false)]);
+        ws.tabs[0].command = Some("agy".into());
+        let config = Config::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+        let mut updates = crate::update::UpdateState::load();
+        let stats = std::sync::Arc::new(std::sync::Mutex::new(crate::stats::AnkarStatsStore::default()));
+        let mut usage = crate::usage_limits::UsageLimits::new(stats);
+        usage.load_sample();
+        let mut show_menu = false;
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1100.0, TAB_BAR_H));
+        let running = [HistoryAgent::Antigravity, HistoryAgent::Copilot];
+
+        let mut out_with = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bar),
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                    let _ = draw_tab_bar(
+                        ui,
+                        &mut ws,
+                        &mut show_menu,
+                        &config,
+                        &mut logos,
+                        true,
+                        BarRight {
+                            changes: Some(((0, 0), false)),
+                            inbox_open: false,
+                            inbox_unread: false,
+                            inbox_needs: false,
+                            updates: &mut updates,
+                            usage: &mut usage,
+                            running_usage: &running,
+                        },
+                    );
+                });
+            },
+        );
+        out_with.textures_delta.clear();
+        let anchor_with = usage.open_anchor;
+        assert!(anchor_with.is_positive(), "usage icon should be laid out with fullscreen agent");
+        assert!((anchor_with.center().y - bar.center().y).abs() < 1.0);
+
+        // Clicking and double-clicking the usage icon must not emit StartDrag or Maximized.
+        let click_pos = anchor_with.center();
+        let evs = vec![
+            egui::Event::PointerMoved(click_pos),
+            egui::Event::PointerButton { pos: click_pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            egui::Event::PointerButton { pos: click_pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+            egui::Event::PointerButton { pos: click_pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            egui::Event::PointerButton { pos: click_pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ];
+        let mut out_click = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bar),
+                events: evs,
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                    let _ = draw_tab_bar(
+                        ui,
+                        &mut ws,
+                        &mut show_menu,
+                        &config,
+                        &mut logos,
+                        true,
+                        BarRight {
+                            changes: Some(((0, 0), false)),
+                            inbox_open: false,
+                            inbox_unread: false,
+                            inbox_needs: false,
+                            updates: &mut updates,
+                            usage: &mut usage,
+                            running_usage: &running,
+                        },
+                    );
+                });
+            },
+        );
+        out_click.textures_delta.clear();
+        let cmds = out_click.viewport_output.values().flat_map(|v| &v.commands);
+        for cmd in cmds {
+            assert!(
+                !matches!(cmd, egui::ViewportCommand::StartDrag | egui::ViewportCommand::Maximized(_)),
+                "unexpected viewport command from usage icon click: {cmd:?}"
+            );
+        }
+
+        // Without running agents, usage icons reserve zero width (no gap).
+        usage.open_anchor = egui::Rect::NOTHING;
+        let mut out_empty = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bar),
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                    let _ = draw_tab_bar(
+                        ui,
+                        &mut ws,
+                        &mut show_menu,
+                        &config,
+                        &mut logos,
+                        true,
+                        BarRight {
+                            changes: Some(((0, 0), false)),
+                            inbox_open: false,
+                            inbox_unread: false,
+                            inbox_needs: false,
+                            updates: &mut updates,
+                            usage: &mut usage,
+                            running_usage: &[],
+                        },
+                    );
+                });
+            },
+        );
+        out_empty.textures_delta.clear();
+        assert!(!usage.open_anchor.is_positive(), "no icon should be laid out without agents");
     }
 }
