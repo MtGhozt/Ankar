@@ -5,12 +5,12 @@ mod ankar;
 mod antigravity;
 mod charts;
 mod claude;
-mod copilot;
+pub(crate) mod copilot;
 mod cursor_agent;
 mod format;
-mod junie;
+pub(crate) mod junie;
 mod loader;
-mod opencode;
+pub(crate) mod opencode;
 mod panel;
 mod tables;
 

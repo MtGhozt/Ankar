@@ -147,7 +147,7 @@ pub fn load_into(
     }
 }
 
-fn open_readonly(path: &Path) -> Result<Connection, rusqlite::Error> {
+pub(crate) fn open_readonly(path: &Path) -> Result<Connection, rusqlite::Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_URI;
@@ -220,7 +220,7 @@ const OPENCODE_SQL: [&str; 4] = [
     ",
 ];
 
-fn table_names(conn: &Connection) -> Vec<String> {
+pub(crate) fn table_names(conn: &Connection) -> Vec<String> {
     let mut out = Vec::new();
     let Ok(mut stmt) = conn.prepare(OPENCODE_SQL[0]) else {
         return out;
@@ -232,6 +232,20 @@ fn table_names(conn: &Connection) -> Vec<String> {
         out.push(row);
     }
     out
+}
+
+pub(crate) fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
+    if table.is_empty() || !table.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Vec::new();
+    }
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
 }
 
 /// Per-window accumulators for the v2 message loop.

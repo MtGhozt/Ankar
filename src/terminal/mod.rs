@@ -7,7 +7,7 @@ pub(crate) mod hints;
 mod links;
 mod osc;
 mod resize;
-mod safe;
+pub(crate) mod safe;
 mod search;
 pub mod theme;
 mod view;

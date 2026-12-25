@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_history;
 mod app;
 mod changes;
 mod close_confirm;

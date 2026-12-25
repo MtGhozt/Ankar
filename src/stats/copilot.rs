@@ -34,7 +34,7 @@ struct CachedJsonl {
 
 static FILE_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedJsonl>>> = OnceLock::new();
 
-pub(super) fn sessions_root() -> Option<PathBuf> {
+pub(crate) fn sessions_root() -> Option<PathBuf> {
     let p = dirs::home_dir()?.join(".copilot").join("session-state");
     p.is_dir().then_some(p)
 }

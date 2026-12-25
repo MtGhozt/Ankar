@@ -208,7 +208,7 @@ fn ankar_recorded_junie_busy(
     false
 }
 
-fn sessions_root() -> Option<PathBuf> {
+pub(crate) fn sessions_root() -> Option<PathBuf> {
     let p = dirs::home_dir()?.join(".junie").join("sessions");
     p.is_dir().then_some(p)
 }
