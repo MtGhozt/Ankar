@@ -3,7 +3,15 @@ use crate::i18n::{t, Key, Language};
 use crate::layout::Workspace;
 use crate::persist::ArchivedSession;
 use crate::ui_theme::{self, Icon};
-use egui::{CornerRadius, Key as EKey, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align2, CornerRadius, FontFamily, FontId, Key as EKey, Modifiers, Pos2, Rect, RichText, Sense,
+    Stroke, Ui, Vec2,
+};
+
+const SEARCH_H: f32 = 40.0;
+const SEP_H: f32 = 1.0;
+const LIST_H: f32 = 380.0;
+const GROUP_H: f32 = 24.0;
 
 #[derive(Clone, Debug)]
 pub enum PaletteAction {
@@ -43,9 +51,45 @@ pub struct CommandPalette {
     pub selected: usize,
     /// Request the query field once when the palette opens (not every frame).
     pub focus_search: bool,
+    scroll_to_selected: bool,
+    last_pointer: Option<Pos2>,
+    #[cfg(test)]
+    last_scroll_id: Option<egui::Id>,
+}
+
+fn palette_geom(screen: Rect) -> (Pos2, f32, f32) {
+    let inner_width = (screen.width() * 0.6).clamp(360.0, 620.0);
+    let top = screen.top() + 64.0;
+    let left = screen.center().x - inner_width * 0.5;
+    let frame_extra = (ui_theme::POPUP_INNER_PAD + ui_theme::STROKE) * 2.0;
+    let max_list_h = (screen.bottom() - top - SEARCH_H - SEP_H - frame_extra - 16.0).max(80.0);
+    let list_height = LIST_H.min(max_list_h);
+    (Pos2::new(left, top), inner_width, list_height)
+}
+
+fn prime_palette_area_size(ctx: &egui::Context, area_id: egui::Id, size: Vec2) {
+    let layer_id = egui::LayerId::new(egui::Order::Foreground, area_id);
+    let mut state = egui::AreaState::load(ctx, area_id).unwrap_or_default();
+    if state.size != Some(size) {
+        state.size = Some(size);
+        ctx.memory_mut(|m| m.areas_mut().set_state(layer_id, state));
+    }
 }
 
 impl CommandPalette {
+    pub fn close(&mut self, ctx: &egui::Context) {
+        self.open = false;
+        self.query.clear();
+        self.selected = 0;
+        self.scroll_to_selected = false;
+        self.last_pointer = None;
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+    }
+
     pub fn draw(
         &mut self,
         ui: &mut Ui,
@@ -57,155 +101,249 @@ impl CommandPalette {
             return None;
         }
 
+        let ctx = ui.ctx().clone();
+        let (down, up, enter, esc) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, EKey::ArrowDown),
+                i.consume_key(Modifiers::NONE, EKey::ArrowUp),
+                i.consume_key(Modifiers::NONE, EKey::Enter),
+                i.consume_key(Modifiers::NONE, EKey::Escape),
+            )
+        });
+        if esc {
+            self.close(&ctx);
+            return None;
+        }
+
+        let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
+        let pointer_moved = pointer_pos.is_some()
+            && self
+                .last_pointer
+                .is_some_and(|prev| prev != pointer_pos.unwrap());
+        self.last_pointer = pointer_pos;
+
+        let screen = ctx.viewport_rect();
+        let (pos, inner_width, list_height) = palette_geom(screen);
+        let frame_extra = (ui_theme::POPUP_INNER_PAD + ui_theme::STROKE) * 2.0;
+        let inner_size = Vec2::new(inner_width, SEARCH_H + SEP_H + list_height);
+        let outer_size = inner_size + Vec2::splat(frame_extra);
+        let area_id = egui::Id::unique("command_palette");
+        prime_palette_area_size(&ctx, area_id, outer_size);
+
         let mut action = None;
-        let screen = ui.ctx().viewport_rect();
-        let width = (screen.width() * 0.6).clamp(360.0, 620.0);
-        let top = screen.top() + 64.0;
-        let left = screen.center().x - width * 0.5;
+        let mut close_now = false;
+        let prev_query = self.query.clone();
 
-        let shown = egui::Area::new(egui::Id::unique("command_palette"))
+        let shown = egui::Area::new(area_id)
             .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(left, top))
-            .show(ui.ctx(), |ui| {
-                ui_theme::popup_chrome_frame()
-                    .show(ui, |ui| {
-                        ui_theme::apply_popup_open_anim(ui, egui::Id::unique("command_palette_anim"));
-                        ui.set_min_width(width);
-                        ui.set_max_width(width);
+            .fixed_pos(pos)
+            .default_size(outer_size)
+            .show(&ctx, |ui| {
+                ui_theme::popup_chrome_frame().show(ui, |ui| {
+                    ui_theme::apply_popup_open_anim(ui, egui::Id::unique("command_palette_anim"));
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.set_min_size(inner_size);
+                    ui.set_max_size(inner_size);
 
-                        ui.horizontal(|ui| {
-                            ui.set_min_height(40.0);
-                            ui.add_space(12.0);
-                            ui.label(ui_theme::icon(Icon::Search, 14.0, ui_theme::TEXT_MUTED));
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut self.query)
-                                    .frame(egui::Frame::NONE)
-                                    .desired_width(width - 48.0)
-                                    .hint_text(t(config.language, Key::SearchPlaceholder))
-                                    .text_color(ui_theme::TEXT),
-                            );
-                            if self.focus_search {
-                                resp.request_focus();
-                                self.focus_search = false;
+                    let (search_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(inner_width, SEARCH_H), Sense::hover());
+                    ui.painter().text(
+                        Pos2::new(search_rect.left() + 18.0, search_rect.center().y),
+                        Align2::CENTER_CENTER,
+                        Icon::Search.codepoint().to_string(),
+                        FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                        ui_theme::TEXT_MUTED,
+                    );
+                    let font = FontId::proportional(ui_theme::SIZE_UI);
+                    let row_h = ui.fonts_mut(|f| f.row_height(&font));
+                    let field_rect = Rect::from_x_y_ranges(
+                        (search_rect.left() + 34.0)..=(search_rect.right() - 12.0),
+                        (search_rect.center().y - row_h * 0.5)
+                            ..=(search_rect.center().y + row_h * 0.5),
+                    );
+                    let search_id = ui.scope_id().with("palette_search");
+                    let resp = {
+                        let mut child = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(search_id)
+                                .max_rect(field_rect)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        child.spacing_mut().interact_size.y = field_rect.height();
+                        child.add(
+                            egui::TextEdit::singleline(&mut self.query)
+                                .id(search_id)
+                                .frame(egui::Frame::NONE)
+                                .margin(egui::Margin::ZERO)
+                                .desired_width(field_rect.width())
+                                .font(font)
+                                .hint_text(
+                                    RichText::new(t(config.language, Key::SearchPlaceholder))
+                                        .color(ui_theme::TEXT_MUTED),
+                                )
+                                .text_color(ui_theme::TEXT),
+                        )
+                    };
+                    if self.focus_search {
+                        resp.request_focus();
+                        self.focus_search = false;
+                    }
+
+                    if self.query != prev_query {
+                        self.selected = 0;
+                        self.scroll_to_selected = true;
+                    }
+
+                    let (sep, _) =
+                        ui.allocate_exact_size(Vec2::new(inner_width, SEP_H), Sense::hover());
+                    ui.painter().rect_filled(sep, 0.0, ui_theme::BORDER);
+
+                    let q = self.query.to_lowercase();
+                    let groups = build_groups(workspace, config, archived, &q, config.language);
+                    let flat: Vec<&PaletteItem> =
+                        groups.iter().flat_map(|g| g.items.iter()).collect();
+                    if down || up {
+                        self.scroll_to_selected = true;
+                    }
+                    if let Some(item) = self
+                        .navigate(flat.len(), down, up, enter)
+                        .and_then(|i| flat.get(i))
+                    {
+                        action = Some(item.action.clone());
+                        close_now = true;
+                    }
+
+                    let scroll_to_selected = self.scroll_to_selected;
+                    let text_font = FontId::proportional(ui_theme::SIZE_UI);
+                    let sub_font = FontId::proportional(ui_theme::SIZE_UI_SMALL);
+                    let icon_font =
+                        FontId::new(ui_theme::MENU_ICON_PX, FontFamily::Name(ui_theme::FONT_ICONS.into()));
+
+                    let scroll_out = egui::ScrollArea::vertical()
+                        .id_salt("command_palette_list")
+                        .min_scrolled_height(list_height)
+                        .max_height(list_height)
+                        .max_width(inner_width)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let row_w = ui.available_width().min(inner_width);
+                            ui.set_min_height(list_height);
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+                            if groups.is_empty() {
+                                let (empty_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(row_w, list_height),
+                                    Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    empty_rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    t(config.language, Key::NoResults),
+                                    text_font.clone(),
+                                    ui_theme::TEXT_MUTED,
+                                );
+                                return;
                             }
-                        });
-                        let (sep, _) =
-                            ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
-                        ui.painter().rect_filled(sep, 0.0, ui_theme::BORDER);
 
-                        if ui.input(|i| i.key_pressed(EKey::Escape)) {
-                            self.open = false;
-                            self.query.clear();
-                            self.selected = 0;
-                        }
-
-                        let q = self.query.to_lowercase();
-                        let groups = build_groups(workspace, config, archived, &q, config.language);
-
-                        let flat: Vec<&PaletteItem> =
-                            groups.iter().flat_map(|g| g.items.iter()).collect();
-                        let (down, up, enter) = ui.input(|i| {
-                            (
-                                i.key_pressed(EKey::ArrowDown),
-                                i.key_pressed(EKey::ArrowUp),
-                                i.key_pressed(EKey::Enter),
-                            )
-                        });
-                        if let Some(item) = self
-                            .navigate(flat.len(), down, up, enter)
-                            .and_then(|i| flat.get(i))
-                        {
-                            action = Some(item.action.clone());
-                            self.open = false;
-                            self.query.clear();
-                            self.selected = 0;
-                        }
-
-                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                             let mut flat_i = 0usize;
                             for group in &groups {
-                                ui.add_space(10.0);
-                                ui.horizontal(|ui| {
-                                    ui.add_space(12.0);
-                                    ui.label(ui_theme::text_sub(group.heading.to_uppercase()));
-                                });
+                                let (heading_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(row_w, GROUP_H),
+                                    Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    Pos2::new(heading_rect.left() + 12.0, heading_rect.center().y + 2.0),
+                                    Align2::LEFT_CENTER,
+                                    group.heading.to_uppercase(),
+                                    sub_font.clone(),
+                                    ui_theme::TEXT_MUTED,
+                                );
                                 for item in &group.items {
-                                    let selected = flat_i == self.selected;
-                                    let fill = if selected {
-                                        ui_theme::SURFACE_SEL
-                                    } else {
-                                        egui::Color32::TRANSPARENT
-                                    };
-                                    let row = egui::Frame::NONE
-                                        .fill(fill)
-                                        .corner_radius(CornerRadius::same(ui_theme::RADIUS_ROW))
-                                        .inner_margin(egui::Margin::symmetric(8, 0))
-                                        .show(ui, |ui| {
-                                            ui.set_min_height(ui_theme::MENU_ROW_H);
-                                            ui.horizontal(|ui| {
-                                                if let Some(ic) = item.icon {
-                                                    ui.label(ui_theme::icon(
-                                                        ic,
-                                                        ui_theme::MENU_ICON_PX,
-                                                        ui_theme::TEXT,
-                                                    ));
-                                                    ui.add_space(8.0);
-                                                }
-                                                ui.label(
-                                                    RichText::new(item.label.clone())
-                                                        .size(ui_theme::SIZE_UI)
-                                                        .color(ui_theme::TEXT),
-                                                );
-                                                if !item.shortcut.is_empty() {
-                                                    ui.with_layout(
-                                                        egui::Layout::right_to_left(
-                                                            egui::Align::Center,
-                                                        ),
-                                                        |ui| {
-                                                            ui.label(ui_theme::text_sub(
-                                                                item.shortcut.clone(),
-                                                            ));
-                                                        },
-                                                    );
-                                                }
-                                            });
-                                        });
-                                    let resp = row.response.interact(Sense::click());
-                                    if resp.hovered() {
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        Vec2::new(row_w, ui_theme::MENU_ROW_H),
+                                        Sense::click(),
+                                    );
+                                    if pointer_moved && resp.hovered() {
                                         self.selected = flat_i;
                                     }
-                                    if flat_i == self.selected {
-                                        ui.painter().rect_stroke(
-                                            resp.rect,
+                                    if resp.hovered() {
+                                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    let selected = flat_i == self.selected;
+                                    if selected {
+                                        ui.painter().rect_filled(
+                                            rect,
                                             CornerRadius::same(ui_theme::RADIUS_ROW),
-                                            Stroke::new(ui_theme::STROKE, ui_theme::TEXT),
+                                            ui_theme::HOVER,
+                                        );
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            CornerRadius::same(ui_theme::RADIUS_ROW),
+                                            Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
                                             egui::StrokeKind::Inside,
                                         );
+                                        if scroll_to_selected {
+                                            ui.scroll_to_rect(rect, None);
+                                        }
                                     }
-                                    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
-                                    if resp.clicked()
-                                        || (ui_theme::keyboard_focused(&resp)
-                                            && ui.input(|i| i.key_pressed(EKey::Enter)))
-                                    {
+                                    let mut label_x = rect.left() + 12.0;
+                                    if let Some(ic) = item.icon {
+                                        ui.painter().text(
+                                            Pos2::new(
+                                                label_x + ui_theme::MENU_ICON_PX * 0.5,
+                                                rect.center().y,
+                                            ),
+                                            Align2::CENTER_CENTER,
+                                            ic.codepoint().to_string(),
+                                            icon_font.clone(),
+                                            ui_theme::TEXT,
+                                        );
+                                        label_x += ui_theme::MENU_ICON_PX + 8.0;
+                                    }
+                                    ui.painter().text(
+                                        Pos2::new(label_x, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        &item.label,
+                                        text_font.clone(),
+                                        ui_theme::TEXT,
+                                    );
+                                    if !item.shortcut.is_empty() {
+                                        ui.painter().text(
+                                            Pos2::new(rect.right() - 12.0, rect.center().y),
+                                            Align2::RIGHT_CENTER,
+                                            &item.shortcut,
+                                            sub_font.clone(),
+                                            ui_theme::TEXT_MUTED,
+                                        );
+                                    }
+                                    if resp.clicked() {
                                         action = Some(item.action.clone());
-                                        self.open = false;
-                                        self.query.clear();
-                                        self.selected = 0;
+                                        close_now = true;
                                     }
                                     flat_i += 1;
                                 }
                             }
                         });
-                    });
+                    #[cfg(test)]
+                    {
+                        self.last_scroll_id = Some(scroll_out.id);
+                    }
+                    self.scroll_to_selected = false;
+                });
             });
-        if shown.response.clicked_elsewhere() && ui.input(|i| i.pointer.any_click()) {
-            self.open = false;
-            self.query.clear();
+
+        if close_now {
+            self.close(&ctx);
+            return action;
         }
-        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if esc {
-            self.open = false;
-            self.query.clear();
+        let clicked_away = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !shown.response.rect.contains(p))
+        });
+        if clicked_away {
+            self.close(&ctx);
         }
 
         action
@@ -459,5 +597,208 @@ mod tests {
                 .unwrap();
             assert_eq!(action.label, label);
         }
+    }
+
+    fn run_palette(
+        ctx: &egui::Context,
+        palette: &mut CommandPalette,
+        ws: &Workspace,
+        config: &Config,
+        screen: Vec2,
+        events: Vec<egui::Event>,
+    ) -> (Option<PaletteAction>, Rect) {
+        let mut act = None;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            act = palette.draw(ui, ws, config, &[]);
+        });
+        out.textures_delta.clear();
+        let state = egui::AreaState::load(ctx, egui::Id::unique("command_palette"))
+            .expect("palette area state");
+        let rect = state.rect();
+        (act, rect)
+    }
+
+    #[test]
+    fn box_size_stays_fixed_with_many_one_and_no_results() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let ws = crate::layout::tests::bare(&[("shell", false), ("agent", false)]);
+        let config = Config::default();
+        let screen = Vec2::new(1280.0, 720.0);
+        let mut p = CommandPalette {
+            open: true,
+            ..Default::default()
+        };
+
+        let (_, rect_many) = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+        p.query = "debug".into();
+        let (_, rect_one) = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+        p.query = "zzzzzz".into();
+        let (_, rect_none) = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+
+        let (_, inner_w, list_h) = palette_geom(Rect::from_min_size(Pos2::ZERO, screen));
+        assert_eq!(list_h, 380.0);
+        let extra = (ui_theme::POPUP_INNER_PAD + ui_theme::STROKE) * 2.0;
+        let expected_w = inner_w + extra;
+        let expected_h = SEARCH_H + SEP_H + list_h + extra;
+        for r in [rect_many, rect_one, rect_none] {
+            assert!((r.width() - expected_w).abs() < 1.0, "got {r:?}, expected w={expected_w}");
+            assert!((r.height() - expected_h).abs() < 1.0, "got {r:?}, expected h={expected_h}");
+        }
+        assert_eq!(rect_many.size(), rect_one.size());
+        assert_eq!(rect_one.size(), rect_none.size());
+
+        let (_, _, short_list_h) =
+            palette_geom(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 360.0)));
+        assert!(short_list_h < 380.0 && short_list_h >= 80.0);
+    }
+
+    #[test]
+    fn click_on_row_label_text_runs_command() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let ws = crate::layout::tests::bare(&[("shell", false)]);
+        let config = Config::default();
+        let screen = Vec2::new(1280.0, 720.0);
+        let mut p = CommandPalette {
+            open: true,
+            ..Default::default()
+        };
+        let (pos, _, _) = palette_geom(Rect::from_min_size(Pos2::ZERO, screen));
+        let click_pos = Pos2::new(
+            pos.x + ui_theme::POPUP_INNER_PAD + 80.0,
+            pos.y + ui_theme::POPUP_INNER_PAD + SEARCH_H + SEP_H + GROUP_H + ui_theme::MENU_ROW_H * 0.5,
+        );
+        let _ = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+        let (act, _) = run_palette(
+            &ctx,
+            &mut p,
+            &ws,
+            &config,
+            screen,
+            vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(matches!(act, Some(PaletteAction::NewTab)), "got {act:?}");
+        assert!(!p.open);
+    }
+
+    #[test]
+    fn arrow_navigation_scrolls_selected_row_into_view() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let names: Vec<(&str, bool)> = (0..12).map(|_| ("tab", false)).collect();
+        let ws = crate::layout::tests::bare(&names);
+        let config = Config::default();
+        let screen = Vec2::new(1280.0, 720.0);
+        let mut p = CommandPalette {
+            open: true,
+            ..Default::default()
+        };
+        let _ = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+        for _ in 0..18 {
+            let _ = run_palette(
+                &ctx,
+                &mut p,
+                &ws,
+                &config,
+                screen,
+                vec![egui::Event::Key {
+                    key: EKey::ArrowDown,
+                    physical_key: Some(EKey::ArrowDown),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(p.selected, 18);
+        let scroll_id = p.last_scroll_id.expect("scroll id recorded");
+        let offset_y = egui::scroll_area::State::load(&ctx, scroll_id)
+            .map(|s| s.clamped_offset().y)
+            .unwrap_or(0.0);
+        assert!(offset_y > 0.0, "expected scroll offset > 0, got {offset_y}");
+    }
+
+    #[test]
+    fn stationary_mouse_does_not_override_arrow_selection() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let ws = crate::layout::tests::bare(&[("shell", false)]);
+        let config = Config::default();
+        let screen = Vec2::new(1280.0, 720.0);
+        let (pos, _, _) = palette_geom(Rect::from_min_size(Pos2::ZERO, screen));
+        let row_y = |idx: usize| {
+            pos.y
+                + ui_theme::POPUP_INNER_PAD
+                + SEARCH_H
+                + SEP_H
+                + GROUP_H
+                + ui_theme::MENU_ROW_H * (idx as f32 + 0.5)
+        };
+        let row2 = Pos2::new(pos.x + 120.0, row_y(2));
+        let row4 = Pos2::new(pos.x + 120.0, row_y(4));
+        let mut p = CommandPalette {
+            open: true,
+            ..Default::default()
+        };
+        // First frame initializes last_pointer without stealing row 0.
+        let _ = run_palette(
+            &ctx,
+            &mut p,
+            &ws,
+            &config,
+            screen,
+            vec![egui::Event::PointerMoved(row2)],
+        );
+        assert_eq!(p.selected, 0);
+        // ArrowDown with pointer still at row2 moves to row 1 and stays there.
+        let _ = run_palette(
+            &ctx,
+            &mut p,
+            &ws,
+            &config,
+            screen,
+            vec![egui::Event::Key {
+                key: EKey::ArrowDown,
+                physical_key: Some(EKey::ArrowDown),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(p.selected, 1);
+        // Another frame with pointer still at row2 must keep selected == 1.
+        let _ = run_palette(&ctx, &mut p, &ws, &config, screen, vec![]);
+        assert_eq!(p.selected, 1);
+        // Moving the pointer to row4 selects row 4.
+        let _ = run_palette(
+            &ctx,
+            &mut p,
+            &ws,
+            &config,
+            screen,
+            vec![egui::Event::PointerMoved(row4)],
+        );
+        assert_eq!(p.selected, 4);
     }
 }
