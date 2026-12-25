@@ -315,3 +315,16 @@ Notes:
 - 3 tabs **93.9 MB** Private at t+32 s (96.0 at t+42 s), under the **100 MB** goal; 1 tab 83.1 matches § Prompt 52's 83.3. No refactor needed.
 - One earlier reading on a reused config dir showed 134.9 MB with 1 shell; it did not repeat (same dir 82.5 at t+32 s, 84.2 at t+42 s; fresh dir 83.1). Treated as a first-run outlier, cause not found.
 - Idle CPU and suspects not re-measured; nothing over the goal to explain.
+
+## v0.3.0 (2026-12-25, prompt 99)
+
+No ~50 MB Rust-side regression exists. Prompt 98's **141.9 MB** Private (and Prompt 57's **134.9 MB** "first-run outlier") are **NVIDIA's OpenGL shader compiler (`nvgpucomp64.dll`)** retaining ~50 MB of private heap on a cold shader-cache miss (first launch of a new build/path, or a fresh sandbox session whose `%LOCALAPPDATA%` starts empty). Controlled isolated portable runs (`portable.txt`, `check_updates = false`, `config_version = 3`, identical 69 loaded modules):
+
+| Scenario | ankar Private | ankar WS | Idle CPU |
+|---|---:|---:|---:|
+| Cold launch #1 (1 tab) | 129.4–131.2 | 134.7–134.9 | 0% |
+| Cold launch #1 (3 tabs) | 145.4 | 142.3 | 0% |
+| Warm launch #2 (1 tab) | 80.0–80.4 | 80.4–80.6 | 0% |
+| Warm launch #3 (3 tabs) | **91.6** | **84.0** | **0%** |
+
+Warm 3-tab Private (**91.6 MB**) is **8.4 MB under the `<100 MB` target**, matching Prompt 48 (`91.1 MB`) and Prompt 52 (`92.3 MB`).

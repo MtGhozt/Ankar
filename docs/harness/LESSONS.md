@@ -56,3 +56,9 @@ reported symptom in the app before and after the fix.
 
 ConPTY itself sends DECSET 9001 at startup, so a plain PowerShell tab uses win32 key records, not
 only TUIs. An unmapped key (bare Ctrl/Alt) must never be written: VK=0 reads as a NUL keypress.
+
+## First-run RAM reads include NVIDIA's shader compiler
+
+On a newly built exe or fresh sandbox `%LOCALAPPDATA%`, the first OpenGL launch compiles shaders
+in `nvgpucomp64.dll` and retains ~50 MB of driver heap for that process lifetime. Warm the cache
+with one throwaway launch in the same session before reading steady-state RAM.
