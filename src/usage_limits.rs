@@ -593,6 +593,18 @@ impl UsageLimits {
         }
     }
 
+    pub fn toggle_popover(&mut self, ctx: &egui::Context, agent: HistoryAgent, config: &Config) {
+        if self.open_agent == Some(agent) {
+            self.open_agent = None;
+            return;
+        }
+        self.open_agent = Some(agent);
+        self.just_opened = true;
+        if !self.demo {
+            self.request(ctx, agent, config, false);
+        }
+    }
+
     #[allow(dead_code)]
     pub fn popover_open(&self) -> bool {
         self.open_agent.is_some()

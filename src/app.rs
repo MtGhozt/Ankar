@@ -52,6 +52,7 @@ pub struct AnkarApp {
     stats: StatsPanel,
     ankar_stats: Arc<Mutex<AnkarStatsStore>>,
     footer: ShellFooter,
+    usage: crate::usage_limits::UsageLimits,
     /// Git facts for the active tab's repo (footer chips, "± +N -N" button, changes pane).
     git: GitWatch,
     changes: ChangesPane,
@@ -443,8 +444,9 @@ impl AnkarApp {
             files,
             logos,
             stats,
-            ankar_stats,
+            ankar_stats: ankar_stats.clone(),
             footer: ShellFooter::default(),
+            usage: crate::usage_limits::UsageLimits::new(ankar_stats),
             git: GitWatch::default(),
             changes: ChangesPane::default(),
             inbox,
@@ -1086,13 +1088,19 @@ impl eframe::App for AnkarApp {
             resize_now(&mut self.workspace);
         }
         let focused = ui.input(|i| i.focused);
-        self.status.tick(
+        let ended_agents = self.status.tick(
             &mut self.workspace,
             &self.config,
             focused,
             self.config.language,
             &mut self.inbox,
         );
+        self.usage.poll();
+        let running_usage = self.usage.active_agents(&self.workspace);
+        self.usage.sync_running(ui.ctx(), &running_usage, &self.config);
+        for agent in ended_agents {
+            self.usage.on_turn_ended(ui.ctx(), agent, &self.config);
+        }
         if let Some(pending) = &self.pending_close {
             let alive = crate::close_confirm::target_exists_with_alive_pane(&self.workspace, pending);
             let only_wsl = !pending.demo
@@ -1602,6 +1610,10 @@ impl eframe::App for AnkarApp {
                         self.config.language,
                         shell_status,
                         shell_needs_you,
+                        &mut self.usage,
+                        &running_usage,
+                        &self.config,
+                        &mut self.logos,
                     ) {
                         Some(FooterAction::Cd(dir)) if accept_cd => {
                             let here = self.workspace.active_tab().map(|t| (t.id, t.focused_pane, t.cwd.clone()));

@@ -415,6 +415,9 @@ pub enum Key {
     ViewLess,
     LoadingEllipsis,
     NoPreviousSessions,
+    UsageTipLeft,
+    UsageTipUnlimited,
+    UsageTipNoData,
 }
 
 #[cfg(test)]
@@ -791,6 +794,9 @@ const ALL: &[Key] = &[
     Key::ViewLess,
     Key::LoadingEllipsis,
     Key::NoPreviousSessions,
+    Key::UsageTipLeft,
+    Key::UsageTipUnlimited,
+    Key::UsageTipNoData,
 ];
 
 impl Key {
@@ -1295,6 +1301,9 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::ViewLess => ("View less", "Ver menos"),
         Key::LoadingEllipsis => ("Loading…", "Cargando…"),
         Key::NoPreviousSessions => ("No previous sessions", "Sin sesiones anteriores"),
+        Key::UsageTipLeft => ("{agent}: {pct}% left", "{agent}: queda {pct}%"),
+        Key::UsageTipUnlimited => ("{agent}: Unlimited", "{agent}: Ilimitado"),
+        Key::UsageTipNoData => ("{agent}: no limit data", "{agent}: sin dato del límite"),
     }
 }
 
