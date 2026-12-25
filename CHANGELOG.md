@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Projects:** Group Windows project paths case-insensitively (normalizing `/` vs `\` and trailing `\`, preserving on-disk casing for display) so lowercase `cd` keeps tabs and Previous history in one project.
+- **Sessions:** Update tab titles and Previous live after `/new` (win32-input-mode Enter submit detection, short +2 s/+5 s deferred re-checks on turn end, microsecond/SQLite timestamp parsing, and clearing stale pre-prompt-95 resumed `custom_title`).
+- **Palette:** Label `Ctrl+Shift+W` as "Close pane" / "Cerrar panel" in Ctrl+K when the active tab is split, and match it when searching `split`, `unsplit`, or `dividir`.
 - **Sessions:** Follow each agent's current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or unambiguous single-tab folder history) and persist the active id in `sessions.json`.
 - **Sidebar:** Update tab and row titles to the new session (keeping hand-typed names), reset turn status markers, and move the old session to "Previous" where clicking opens it in a new tab.
 - **Terminal:** Make `ChildExitWatcher` the single owner of the ConPTY child process handle (blocking `UnregisterWaitEx` before `CloseHandle`) and close the leaked `hThread`, fixing `0xc0000008` (`STATUS_INVALID_HANDLE`).

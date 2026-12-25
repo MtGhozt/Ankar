@@ -81,13 +81,13 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - SESSIONS/FILES title and footer status dots glide, split and merge (snap under Reduced animations); Working dots play a gentle 1.2 s wave while visible, focused, and not minimized.
   Sessions/Files switch, hide/show slide (terminal resizes once at the end). Width 220..420,
   draggable, saved.
-- Sessions: pinned rows, then **Projects** (git root else cwd), expandable (saved), **+** spawns
+- Sessions: pinned rows, then **Projects** (git root else cwd; case-insensitive on Windows, keeping on-disk casing), expandable (saved), **+** spawns
   in that project. Rows: status dot, 14 px agent logo (plain shells keep no gap), title, `2m · working`, hover pin/archive, right-click
   menu (rename, pin, archive, close). Expanded projects include a collapsed **Previous** / **Anteriores**
   list (OpenCode, Copilot, Junie, Antigravity metadata only, loaded off-thread on open, 5 then View all,
   hides open sessions) that resumes validated session ids on click. Running tabs follow their agent's
   current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or
-  unambiguous single-tab folder match), update titles unless hand-renamed, and move the old session
+  unambiguous single-tab folder match, with short post-turn re-checks for late DB writes), update titles unless hand-renamed, and move the old session
   back to **Previous**. Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
   drops to counts when narrow. Launcher pills wrap; opening one shows a loader until output or
   10 s.
@@ -136,7 +136,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   Highlights: live preview, font picker, window opacity 70–100 % and Mica/Acrylic, Start with
   Windows, 25 rebindable chords (`[shortcuts]`, rebound chords never reach the PTY), Reset all
   keeps pins/archive/launchers. English / Español. Checklist in `docs/settings.md`.
-- Command palette (Ctrl+Shift+K; Ctrl+K too): fixed-size popup, lists every app command from `shortcuts.rs` (with current overrides; disabled items dimmed), plus scrollback viewer, log folder, color check, tabs, profiles, launchers and archived. Bilingual EN/ES word-order search; runs through the shared shortcut dispatcher with pane focus restored.
+- Command palette (Ctrl+Shift+K; Ctrl+K too): fixed-size popup, lists every app command from `shortcuts.rs` (with current overrides; disabled items dimmed; `Ctrl+Shift+W` labels as Close pane / Cerrar panel and matches `split`/`unsplit`/`dividir` when split), plus scrollback viewer, log folder, color check, tabs, profiles, launchers and archived. Bilingual EN/ES word-order search; runs through the shared shortcut dispatcher with pane focus restored.
 - Stats (Ctrl+Shift+I): read-only local usage in the right pane (OpenCode, Antigravity, Copilot CLI, Claude Code, Junie, cursor-agent, Ankar). Range Today/7/30/90/All, KPIs, tokens by day, 7×24 heatmap, MODELS, coloured BY AGENT bars (click filters; unknown agents say "Tokens not available" and add a muted exclusion note), 1/2/4 columns by width.
 - Thin floating scroll bars on UI lists (not the terminal).
 

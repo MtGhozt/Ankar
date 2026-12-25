@@ -486,22 +486,45 @@ fn build_groups(
     let mut groups = Vec::new();
     let map = shortcuts::keymap(&config.shortcuts);
 
+    let active_split = !workspace.showing_home
+        && workspace
+            .active_tab()
+            .is_some_and(|tab| crate::layout::collect_leaves(&tab.layout).len() > 1);
+
     let mut actions: Vec<PaletteItem> = map
         .rows()
         .iter()
         .filter(|row| !EXCLUDED_ACTIONS.contains(&row.action))
-        .map(|row| PaletteItem {
-            label: shortcuts::label(row.action, lang),
-            search_text: format!(
-                "{} {}",
-                shortcuts::label(row.action, Language::En),
-                shortcuts::label(row.action, Language::Es)
-            )
-            .to_lowercase(),
-            icon: action_icon(row.action),
-            shortcut: row.shortcut_label(),
-            action: PaletteAction::Shortcut(row.action),
-            enabled: action_enabled(row.action, workspace, config),
+        .map(|row| {
+            let (label, search_text) = if row.action == ShortcutAction::CloseTab && active_split {
+                (
+                    t(lang, Key::ClosePane).to_string(),
+                    format!(
+                        "{} {} split unsplit dividir",
+                        t(Language::En, Key::ClosePane),
+                        t(Language::Es, Key::ClosePane)
+                    )
+                    .to_lowercase(),
+                )
+            } else {
+                (
+                    shortcuts::label(row.action, lang),
+                    format!(
+                        "{} {}",
+                        shortcuts::label(row.action, Language::En),
+                        shortcuts::label(row.action, Language::Es)
+                    )
+                    .to_lowercase(),
+                )
+            };
+            PaletteItem {
+                label,
+                search_text,
+                icon: action_icon(row.action),
+                shortcut: row.shortcut_label(),
+                action: PaletteAction::Shortcut(row.action),
+                enabled: action_enabled(row.action, workspace, config),
+            }
         })
         .collect();
 
@@ -1042,5 +1065,50 @@ mod tests {
         };
         let two_pane_groups = build_groups(&ws, &config, &[], "toggle pane zoom", Language::En);
         assert!(two_pane_groups[0].items[0].enabled);
+    }
+
+    #[test]
+    fn close_tab_shows_close_pane_and_matches_split_when_split_en_and_es() {
+        let mut ws = crate::layout::tests::bare(&[("Shell", false)]);
+        let config = Config::default();
+
+        for (lang, tab_label, pane_label) in [
+            (Language::En, "Close tab", "Close pane"),
+            (Language::Es, "Cerrar pestaña", "Cerrar panel"),
+        ] {
+            // Single pane: Close tab / Cerrar pestaña, not matched by "split".
+            let one_all = build_groups(&ws, &config, &[], "", lang);
+            let close_one = one_all[0]
+                .items
+                .iter()
+                .find(|i| matches!(i.action, PaletteAction::Shortcut(ShortcutAction::CloseTab)))
+                .unwrap();
+            assert_eq!(close_one.label, tab_label);
+            assert_eq!(close_one.shortcut, "Ctrl+Shift+W");
+            let one_split = build_groups(&ws, &config, &[], "split", lang);
+            let has_close_one = one_split.iter().flat_map(|g| &g.items).any(|i| {
+                matches!(i.action, PaletteAction::Shortcut(ShortcutAction::CloseTab))
+            });
+            assert!(!has_close_one);
+
+            // Split pane: Close pane / Cerrar panel, matched by "split", "unsplit", and "dividir".
+            ws.tabs[0].layout = crate::layout::LayoutNode::Split {
+                direction: crate::layout::SplitDir::Vertical,
+                ratio: 0.5,
+                first: Box::new(crate::layout::LayoutNode::Leaf(1)),
+                second: Box::new(crate::layout::LayoutNode::Leaf(2)),
+            };
+            for q in ["split", "unsplit", "dividir"] {
+                let groups = build_groups(&ws, &config, &[], q, lang);
+                let close_split = groups
+                    .iter()
+                    .flat_map(|g| &g.items)
+                    .find(|i| matches!(i.action, PaletteAction::Shortcut(ShortcutAction::CloseTab)))
+                    .expect("Close pane should match split query");
+                assert_eq!(close_split.label, pane_label);
+                assert_eq!(close_split.shortcut, "Ctrl+Shift+W");
+            }
+            ws.tabs[0].layout = crate::layout::LayoutNode::Leaf(1);
+        }
     }
 }
