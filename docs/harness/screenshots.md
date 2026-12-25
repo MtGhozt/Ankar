@@ -22,6 +22,7 @@ ankar.exe --screenshot <out.png> --page <home|terminal|settings/<section>> [--si
   - `close-confirm` — centered close-confirmation dialog with sample data (`OpenCode` working).
   - `update` — centered update screen with sample release notes (`## Instalar` stripped).
   - `history` — sidebar project tree with an open OpenCode row and expanded sample **Previous** / **Anteriores** list.
+  - `usage` — shell footer with sample Antigravity (green), Copilot (yellow) and OpenCode (grey) usage icons and Antigravity's detail popover open.
 - `--sidebar-projects expanded|collapsed` expands or collapses project groups for the capture.
 - `--sidebar-view sessions|files` forces the sidebar column title/switch (default sessions).
 - `--demo-tabs N` opens `N` shell tabs (default 1). Used for tab-strip and RAM baselines. Does not restore or save `sessions.json`.

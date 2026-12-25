@@ -418,6 +418,17 @@ pub enum Key {
     UsageTipLeft,
     UsageTipUnlimited,
     UsageTipNoData,
+    UsageWin5h,
+    UsageWinWeek,
+    UsageWinMonth,
+    UsagePctLeft,
+    UsageResetsAt,
+    UsageUnlimited,
+    UsageNoShare,
+    UsageRefresh,
+    UsageModels7d,
+    UsageLocalPcNote,
+    UsageNoLocalModels,
 }
 
 #[cfg(test)]
@@ -797,6 +808,17 @@ const ALL: &[Key] = &[
     Key::UsageTipLeft,
     Key::UsageTipUnlimited,
     Key::UsageTipNoData,
+    Key::UsageWin5h,
+    Key::UsageWinWeek,
+    Key::UsageWinMonth,
+    Key::UsagePctLeft,
+    Key::UsageResetsAt,
+    Key::UsageUnlimited,
+    Key::UsageNoShare,
+    Key::UsageRefresh,
+    Key::UsageModels7d,
+    Key::UsageLocalPcNote,
+    Key::UsageNoLocalModels,
 ];
 
 impl Key {
@@ -1304,6 +1326,23 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::UsageTipLeft => ("{agent}: {pct}% left", "{agent}: queda {pct}%"),
         Key::UsageTipUnlimited => ("{agent}: Unlimited", "{agent}: Ilimitado"),
         Key::UsageTipNoData => ("{agent}: no limit data", "{agent}: sin dato del límite"),
+        Key::UsageWin5h => ("5 hours", "5 horas"),
+        Key::UsageWinWeek => ("Week", "Semana"),
+        Key::UsageWinMonth => ("Month", "Mes"),
+        Key::UsagePctLeft => ("{pct}% left", "queda {pct}%"),
+        Key::UsageResetsAt => ("Resets {time}", "Se reinicia {time}"),
+        Key::UsageUnlimited => ("Unlimited", "Ilimitado"),
+        Key::UsageNoShare => (
+            "This agent doesn't share its limit",
+            "Este agente no comparte su límite",
+        ),
+        Key::UsageRefresh => ("Refresh", "Actualizar"),
+        Key::UsageModels7d => ("Models · last 7 days", "Modelos · últimos 7 días"),
+        Key::UsageLocalPcNote => ("Local use on this PC", "Uso local en este equipo"),
+        Key::UsageNoLocalModels => (
+            "No local use in the last 7 days",
+            "Sin uso local en los últimos 7 días",
+        ),
     }
 }
 

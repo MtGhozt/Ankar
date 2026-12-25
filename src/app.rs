@@ -141,6 +141,7 @@ pub enum ShotOpenMenu {
     CloseConfirm,
     Update,
     History,
+    Usage,
 }
 
 impl ShotOpenMenu {
@@ -157,6 +158,7 @@ impl ShotOpenMenu {
             "close-confirm" => Some(Self::CloseConfirm),
             "update" => Some(Self::Update),
             "history" => Some(Self::History),
+            "usage" => Some(Self::Usage),
             _ => None,
         }
     }
@@ -302,7 +304,8 @@ impl AnkarApp {
                 }
                 Some(ShotOpenMenu::CloseConfirm)
                 | Some(ShotOpenMenu::Update)
-                | Some(ShotOpenMenu::History) => {
+                | Some(ShotOpenMenu::History)
+                | Some(ShotOpenMenu::Usage) => {
                     workspace.showing_home = false;
                 }
                 None | Some(ShotOpenMenu::TermSearch) => {}
@@ -446,7 +449,13 @@ impl AnkarApp {
             stats,
             ankar_stats: ankar_stats.clone(),
             footer: ShellFooter::default(),
-            usage: crate::usage_limits::UsageLimits::new(ankar_stats),
+            usage: {
+                let mut u = crate::usage_limits::UsageLimits::new(ankar_stats);
+                if shot.as_ref().is_some_and(|job| job.open_menu == Some(ShotOpenMenu::Usage)) {
+                    u.load_sample();
+                }
+                u
+            },
             git: GitWatch::default(),
             changes: ChangesPane::default(),
             inbox,
@@ -1626,6 +1635,7 @@ impl eframe::App for AnkarApp {
                         Some(FooterAction::OpenChanges) => self.toggle_changes(changes_shown),
                         _ => {}
                     }
+                    self.usage.draw_popover(ui.ctx(), &self.config, &mut self.logos);
                 });
         }
 
@@ -2251,6 +2261,7 @@ impl AnkarApp {
             || self.inbox.is_open()
             || self.sidebar.new_session_picker.is_open()
             || self.footer.popup_open()
+            || self.usage.popover_open()
             || self.updates.popover_open()
     }
 

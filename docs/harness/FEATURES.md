@@ -114,6 +114,9 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   A picker `cd` shows at once until the shell reports.
 - cwd chip opens the cd picker (search, parent, folders then greyed files; quoted per shell).
   Branch chip lists local branches and runs `git switch` off-thread. Files chip opens changes.
+- Running agents show one 14 px icon + limit dot left of the status word (queried via each agent's
+  own usage command: `agy usage --json`, `copilot --headless --stdio` `account.getQuota`; Junie and
+  OpenCode show no limit data). Clicking opens a popover with buckets, refresh and local 7-day models.
 
 ## Changes pane
 

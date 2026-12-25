@@ -13,10 +13,12 @@ use crate::agent_history::HistoryAgent;
 use crate::config::Config;
 use crate::layout::{Tab, Workspace};
 use crate::logos;
-use crate::stats::loader::StatsLoader;
-use crate::stats::{AnkarStatsStore, StatsSnapshot};
+use crate::i18n::{self, t, Key as I18nKey, Language};
+use crate::stats::format::format_tokens;
+use crate::stats::loader::{StatsLoader, StatsRange};
+use crate::stats::{AgentFilter, AnkarStatsStore, ModelRow, Source, StatsSnapshot, Tokens};
 use crate::ui_theme;
-use egui::Color32;
+use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Sense, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -59,6 +61,7 @@ pub struct Bucket {
 
 #[derive(Clone, Debug)]
 pub struct AgentLimits {
+    #[allow(dead_code)]
     pub agent: HistoryAgent,
     pub buckets: Vec<Bucket>,
     pub fetched_at: Option<Instant>,
@@ -494,10 +497,6 @@ impl UsageLimits {
         self.entries.get(&agent)
     }
 
-    pub fn is_inflight(&self, agent: HistoryAgent) -> bool {
-        self.inflight.contains(&agent)
-    }
-
     pub fn sync_running(&mut self, ctx: &egui::Context, running: &[HistoryAgent], config: &Config) {
         if self.demo {
             return;
@@ -596,18 +595,473 @@ impl UsageLimits {
     pub fn toggle_popover(&mut self, ctx: &egui::Context, agent: HistoryAgent, config: &Config) {
         if self.open_agent == Some(agent) {
             self.open_agent = None;
+            set_open(ctx, false);
             return;
         }
         self.open_agent = Some(agent);
         self.just_opened = true;
+        set_open(ctx, true);
         if !self.demo {
             self.request(ctx, agent, config, false);
+            self.models_snap = None;
+            self.models_loader.request(
+                StatsRange::Days7,
+                Some(AgentFilter {
+                    source: Source::Ankar,
+                    name: agent.display_name().to_string(),
+                }),
+                false,
+            );
         }
     }
 
-    #[allow(dead_code)]
     pub fn popover_open(&self) -> bool {
         self.open_agent.is_some()
+    }
+
+    /// Synthetic sample data for `--open-menu usage`. Never runs any agent CLI command.
+    pub(crate) fn load_sample(&mut self) {
+        self.demo = true;
+        self.demo_running = vec![
+            HistoryAgent::Antigravity,
+            HistoryAgent::Copilot,
+            HistoryAgent::OpenCode,
+        ];
+        let now = Instant::now();
+        self.entries.insert(
+            HistoryAgent::Antigravity,
+            AgentLimits {
+                agent: HistoryAgent::Antigravity,
+                buckets: vec![
+                    Bucket {
+                        group: "Gemini Models".into(),
+                        window: "5h".into(),
+                        remaining: 0.69,
+                        resets_at: Some("2026-12-25T04:14:26Z".into()),
+                    },
+                    Bucket {
+                        group: "Gemini Models".into(),
+                        window: "weekly".into(),
+                        remaining: 0.97,
+                        resets_at: Some("2026-12-31T16:39:30Z".into()),
+                    },
+                ],
+                fetched_at: Some(now - Duration::from_secs(12)),
+                state: LimitState::Ok,
+            },
+        );
+        self.entries.insert(
+            HistoryAgent::Copilot,
+            AgentLimits {
+                agent: HistoryAgent::Copilot,
+                buckets: vec![Bucket {
+                    group: "Premium".into(),
+                    window: "monthly".into(),
+                    remaining: 0.28,
+                    resets_at: Some("2027-01-01T00:00:00Z".into()),
+                }],
+                fetched_at: Some(now - Duration::from_secs(40)),
+                state: LimitState::Ok,
+            },
+        );
+        self.entries.insert(
+            HistoryAgent::OpenCode,
+            AgentLimits::empty(HistoryAgent::OpenCode, LimitState::NoData),
+        );
+        self.open_agent = Some(HistoryAgent::Antigravity);
+        self.just_opened = false;
+        let sample_models = StatsSnapshot {
+            range: StatsRange::Days7,
+            models: vec![
+                ModelRow {
+                    provider: "antigravity".into(),
+                    model: "gemini-3.8-flash-n".into(),
+                    steps: 64,
+                    tokens: Tokens {
+                        input: 1_420_000,
+                        output: 158_000,
+                        ..Tokens::default()
+                    },
+                    cost: 0.0,
+                    agents: vec![("Antigravity".into(), 1_578_000)],
+                },
+                ModelRow {
+                    provider: "antigravity".into(),
+                    model: "gemini-2.5-pro".into(),
+                    steps: 14,
+                    tokens: Tokens {
+                        input: 210_000,
+                        output: 28_000,
+                        ..Tokens::default()
+                    },
+                    cost: 0.0,
+                    agents: vec![("Antigravity".into(), 238_000)],
+                },
+            ],
+            ..StatsSnapshot::default()
+        };
+        self.models_snap = Some((HistoryAgent::Antigravity, sample_models));
+    }
+
+    pub fn draw_popover(
+        &mut self,
+        ctx: &egui::Context,
+        config: &Config,
+        logos: &mut logos::LogoAtlas,
+    ) {
+        let Some(agent) = self.open_agent else {
+            set_open(ctx, false);
+            return;
+        };
+        set_open(ctx, true);
+        if self.models_loader.is_loading() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let lang = config.language;
+        let anchor_rect = if self.open_anchor.is_positive() {
+            self.open_anchor
+        } else {
+            let sr = ctx.content_rect();
+            Rect::from_min_size(egui::pos2(sr.right() - 160.0, sr.bottom() - 40.0), Vec2::splat(22.0))
+        };
+        let anchor = crate::dir_picker::clamp_footer_popup_anchor(
+            ctx,
+            egui::pos2(anchor_rect.right(), anchor_rect.top() - 6.0),
+        );
+        let entry = self.entries.get(&agent).cloned();
+        let inflight = self.inflight.contains(&agent);
+        let models = self
+            .models_snap
+            .as_ref()
+            .filter(|(a, _)| *a == agent)
+            .map(|(_, s)| s.models.clone());
+        let models_loading = self.models_loader.is_loading() && models.is_none();
+
+        let mut close = false;
+        let mut refresh = false;
+        let pop_w = 296.0_f32;
+        let area_id = egui::Id::unique("footer_usage_popover");
+        let area = egui::Area::new(area_id)
+            .order(egui::Order::Foreground)
+            .pivot(Align2::RIGHT_BOTTOM)
+            .fixed_pos(anchor)
+            .show(ctx, |ui| {
+                ui_theme::popup_chrome_frame().show(ui, |ui| {
+                    ui_theme::apply_popup_open_anim_up(ui, area_id);
+                    ui.set_width(pop_w);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+                    // Header: logo, agent name, data age, refresh button.
+                    ui.horizontal(|ui| {
+                        let logo_rect = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover()).0;
+                        let (icon, icon_color, key) = logos::agent_visual_named(agent.as_str(), config);
+                        match key.and_then(|k| logos.get(ui.ctx(), k, 16.0)) {
+                            Some(tex) => {
+                                ui.painter().image(
+                                    tex.id(),
+                                    logo_rect,
+                                    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            }
+                            None => {
+                                ui.painter().text(
+                                    logo_rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    icon.codepoint().to_string(),
+                                    FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                                    icon_color,
+                                );
+                            }
+                        }
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(agent.display_name())
+                                .size(ui_theme::SIZE_UI)
+                                .color(ui_theme::TEXT),
+                        );
+                        if let Some(secs) = entry
+                            .as_ref()
+                            .and_then(|e| e.fetched_at)
+                            .map(|t| t.elapsed().as_secs())
+                        {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(format_age_short(secs))
+                                    .size(ui_theme::SIZE_UI_SMALL)
+                                    .color(ui_theme::TEXT_MUTED),
+                            );
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = t(lang, I18nKey::UsageRefresh);
+                            let font = FontId::proportional(ui_theme::SIZE_UI_SMALL);
+                            let sz = ui
+                                .painter()
+                                .layout_no_wrap(label.to_string(), font.clone(), ui_theme::TEXT_MUTED)
+                                .size();
+                            let (btn_r, btn_resp) = ui.allocate_exact_size(sz + Vec2::new(12.0, 6.0), Sense::click());
+                            let fill = if btn_resp.hovered() { ui_theme::HOVER } else { ui_theme::BG };
+                            ui.painter().rect(
+                                btn_r,
+                                CornerRadius::same(ui_theme::RADIUS_PILL),
+                                fill,
+                                Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                btn_r.center(),
+                                Align2::CENTER_CENTER,
+                                label,
+                                font,
+                                if inflight { ui_theme::TEXT_MUTED } else { ui_theme::TEXT },
+                            );
+                            if btn_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if btn_resp.clicked() && !inflight {
+                                refresh = true;
+                            }
+                        });
+                    });
+
+                    ui.add_space(8.0);
+                    let (d1, _) = ui.allocate_exact_size(Vec2::new(pop_w, 1.0), Sense::hover());
+                    ui.painter().rect_filled(d1, CornerRadius::ZERO, ui_theme::BORDER);
+                    ui.add_space(8.0);
+
+                    // Limit buckets.
+                    match entry.as_ref() {
+                        Some(e) if !e.buckets.is_empty() => {
+                            for (i, b) in e.buckets.iter().enumerate() {
+                                if i > 0 {
+                                    ui.add_space(8.0);
+                                }
+                                let win_label = localized_window(lang, &b.window);
+                                let title = if b.group.is_empty() {
+                                    win_label.to_string()
+                                } else {
+                                    format!("{} · {win_label}", b.group)
+                                };
+                                ui.label(
+                                    egui::RichText::new(title)
+                                        .size(ui_theme::SIZE_UI_SMALL)
+                                        .color(ui_theme::TEXT),
+                                );
+                                ui.add_space(3.0);
+                                let (bar, _) = ui.allocate_exact_size(Vec2::new(pop_w, 4.0), Sense::hover());
+                                ui.painter().rect_filled(bar, CornerRadius::same(2), ui_theme::BORDER);
+                                let frac = b.remaining.clamp(0.0, 1.0);
+                                if frac > 0.0 {
+                                    let fill_r = Rect::from_min_size(
+                                        bar.min,
+                                        Vec2::new((bar.width() * frac).max(2.0), bar.height()),
+                                    );
+                                    ui.painter().rect_filled(
+                                        fill_r,
+                                        CornerRadius::same(2),
+                                        limit_color_for_fraction(frac),
+                                    );
+                                }
+                                ui.add_space(3.0);
+                                let pct = (frac * 100.0).round() as i32;
+                                let left_text = i18n::fill(lang, I18nKey::UsagePctLeft, "{pct}", &pct.to_string());
+                                let right_text = b
+                                    .resets_at
+                                    .as_deref()
+                                    .and_then(format_reset_local)
+                                    .map(|r| i18n::fill(lang, I18nKey::UsageResetsAt, "{time}", &r))
+                                    .unwrap_or_default();
+                                let (meta_r, _) = ui.allocate_exact_size(Vec2::new(pop_w, 13.0), Sense::hover());
+                                ui.painter().text(
+                                    egui::pos2(meta_r.left(), meta_r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    left_text,
+                                    FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                                    ui_theme::TEXT_MUTED,
+                                );
+                                if !right_text.is_empty() {
+                                    ui.painter().text(
+                                        egui::pos2(meta_r.right(), meta_r.center().y),
+                                        Align2::RIGHT_CENTER,
+                                        right_text,
+                                        FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                                        ui_theme::TEXT_MUTED,
+                                    );
+                                }
+                            }
+                        }
+                        Some(e) if e.state == LimitState::Unlimited => {
+                            ui.label(
+                                egui::RichText::new(t(lang, I18nKey::UsageUnlimited))
+                                    .size(ui_theme::SIZE_UI)
+                                    .color(COLOR_GREEN),
+                            );
+                        }
+                        Some(e) if e.state == LimitState::Loading => {
+                            ui.label(
+                                egui::RichText::new(t(lang, I18nKey::LoadingEllipsis))
+                                    .size(ui_theme::SIZE_UI_SMALL)
+                                    .color(ui_theme::TEXT_MUTED),
+                            );
+                        }
+                        _ => {
+                            ui.label(
+                                egui::RichText::new(t(lang, I18nKey::UsageNoShare))
+                                    .size(ui_theme::SIZE_UI_SMALL)
+                                    .color(ui_theme::TEXT_MUTED),
+                            );
+                        }
+                    }
+
+                    // Divider + local 7-day models.
+                    ui.add_space(10.0);
+                    let (d2, _) = ui.allocate_exact_size(Vec2::new(pop_w, 1.0), Sense::hover());
+                    ui.painter().rect_filled(d2, CornerRadius::ZERO, ui_theme::BORDER);
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(t(lang, I18nKey::UsageModels7d))
+                            .size(ui_theme::SIZE_UI_SMALL)
+                            .color(ui_theme::TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(t(lang, I18nKey::UsageLocalPcNote))
+                            .size(10.0)
+                            .color(ui_theme::TEXT_MUTED),
+                    );
+                    ui.add_space(4.0);
+                    if models_loading {
+                        ui.label(
+                            egui::RichText::new(t(lang, I18nKey::LoadingEllipsis))
+                                .size(ui_theme::SIZE_UI_SMALL)
+                                .color(ui_theme::TEXT_MUTED),
+                        );
+                    } else if let Some(list) = models.filter(|l| !l.is_empty()) {
+                        for m in list.iter().take(5) {
+                            let (mr, _) = ui.allocate_exact_size(Vec2::new(pop_w, 18.0), Sense::hover());
+                            let right_txt = format!(
+                                "{} / {}",
+                                format_tokens(m.tokens.input),
+                                format_tokens(m.tokens.output),
+                            );
+                            ui.painter().text(
+                                egui::pos2(mr.right(), mr.center().y),
+                                Align2::RIGHT_CENTER,
+                                &right_txt,
+                                FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                                ui_theme::TEXT_MUTED,
+                            );
+                            let rw = ui
+                                .painter()
+                                .layout_no_wrap(
+                                    right_txt,
+                                    FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                                    ui_theme::TEXT_MUTED,
+                                )
+                                .size()
+                                .x;
+                            let name_max = (mr.width() - rw - 10.0).max(40.0);
+                            let max_chars = (name_max / 6.2).floor().max(4.0) as usize;
+                            let short_name = if m.model.chars().count() <= max_chars {
+                                m.model.clone()
+                            } else {
+                                let mut s: String = m.model.chars().take(max_chars - 1).collect();
+                                s.push('…');
+                                s
+                            };
+                            ui.painter().text(
+                                egui::pos2(mr.left(), mr.center().y),
+                                Align2::LEFT_CENTER,
+                                short_name,
+                                FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                                ui_theme::TEXT,
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new(t(lang, I18nKey::UsageNoLocalModels))
+                                .size(ui_theme::SIZE_UI_SMALL)
+                                .color(ui_theme::TEXT_MUTED),
+                        );
+                    }
+                });
+            });
+
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            close = true;
+        }
+        let outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer.interact_pos().is_some_and(|p| {
+                    !area.response.rect.contains(p) && !anchor_rect.contains(p)
+                })
+        });
+        if self.just_opened {
+            self.just_opened = false;
+        } else if outside {
+            close = true;
+        }
+        if refresh {
+            self.request(ctx, agent, config, true);
+        }
+        if close {
+            self.open_agent = None;
+            set_open(ctx, false);
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+    }
+}
+
+fn open_flag_id() -> egui::Id {
+    egui::Id::unique("ankar_usage_popover_open")
+}
+
+pub fn set_open(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| {
+        if open {
+            d.insert_temp(open_flag_id(), true);
+        } else {
+            d.remove::<bool>(open_flag_id());
+        }
+    });
+}
+
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(open_flag_id()).unwrap_or(false))
+}
+
+fn localized_window(lang: Language, window: &str) -> &'static str {
+    match window.trim().to_ascii_lowercase().as_str() {
+        "5h" | "5 hours" => t(lang, I18nKey::UsageWin5h),
+        "weekly" | "week" => t(lang, I18nKey::UsageWinWeek),
+        "monthly" | "month" => t(lang, I18nKey::UsageWinMonth),
+        _ => "",
+    }
+}
+
+fn format_age_short(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{}h", secs / 3600)
+    }
+}
+
+/// Format an RFC3339 UTC timestamp into the PC's local time (`HH:MM` today, else `dd/mm HH:MM`).
+pub(crate) fn format_reset_local(rfc3339: &str) -> Option<String> {
+    let ts: jiff::Timestamp = rfc3339.trim().parse().ok()?;
+    let tz = jiff::tz::TimeZone::system();
+    let z = ts.to_zoned_datetime(tz.clone());
+    let now = jiff::ZonedDateTime::now();
+    if z.date() == now.date() {
+        Some(z.strftime("%H:%M").to_string())
+    } else {
+        Some(z.strftime("%d/%m %H:%M").to_string())
     }
 }
 
@@ -726,5 +1180,23 @@ mod tests {
         let t0 = Instant::now();
         assert!(run_with_timeout(cmd, Duration::from_millis(250)).is_err());
         assert!(t0.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn reset_time_and_window_labels_format_cleanly() {
+        use crate::i18n::Language;
+        let out = format_reset_local("2026-12-31T16:39:30Z").unwrap();
+        assert!(out.contains(':'), "{out}");
+        assert!(format_reset_local("not-a-date").is_none());
+        assert_eq!(localized_window(Language::En, "5h"), "5 hours");
+        assert_eq!(localized_window(Language::Es, "5h"), "5 horas");
+        assert_eq!(localized_window(Language::En, "weekly"), "Week");
+        assert_eq!(localized_window(Language::Es, "weekly"), "Semana");
+        assert_eq!(localized_window(Language::En, "monthly"), "Month");
+        assert_eq!(localized_window(Language::Es, "monthly"), "Mes");
+        assert_eq!(
+            t(Language::Es, I18nKey::UsageNoShare),
+            "Este agente no comparte su límite"
+        );
     }
 }

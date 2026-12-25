@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Usage:** The terminal footer shows one icon per running agent coloured by its remaining limit (`>40%` green, `<=40%` yellow, `<=15%` red) queried from each agent's own CLI (`agy usage --json` and `copilot --headless --stdio` `account.getQuota`), with a click popover showing buckets and local 7-day models.
 - **Sidebar:** Open project-tree sessions show their agent logo between the status dot and title; each expanded project adds a lazy "Previous" / "Anteriores" list (OpenCode, Copilot, Junie, Antigravity) with 5-then-all expansion and one-click resume using validated ids and explicit `Tab::agent` metadata.
 - **Stats:** Models provider bar uses distinct fixed colours per family (6 px) with a wrapping legend for every family, remaining agent-count and tooltip strings are localized EN/ES, the update pill is neutral black with a `#262626` border, and agent report state resets when the Windows agent PID exits or changes.
 - **Stats:** Day chart and model rows show agent colours and origin logos (stacked/segmented), model "N more" expands in place, leftover English strings are localized, and agents with zero calls in range are not falsely listed as excluded.

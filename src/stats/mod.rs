@@ -7,7 +7,7 @@ mod charts;
 mod claude;
 pub(crate) mod copilot;
 mod cursor_agent;
-mod format;
+pub(crate) mod format;
 pub(crate) mod junie;
 pub(crate) mod loader;
 pub(crate) mod opencode;
