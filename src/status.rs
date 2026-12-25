@@ -203,6 +203,12 @@ fn toast_should_fire(notify_only_unfocused: bool, window_focused: bool, tab_acti
     !window_focused || !tab_active
 }
 
+#[derive(Default, Debug)]
+pub struct TurnEvents {
+    pub started: Vec<crate::agent_history::HistoryAgent>,
+    pub ended: Vec<crate::agent_history::HistoryAgent>,
+}
+
 impl StatusTracker {
     pub fn tick(
         &mut self,
@@ -211,13 +217,13 @@ impl StatusTracker {
         window_focused: bool,
         lang: Language,
         inbox: &mut Inbox,
-    ) -> Vec<crate::agent_history::HistoryAgent> {
+    ) -> TurnEvents {
         let timeout = Duration::from_secs(config.waiting_timeout_secs.max(1));
         let long_job = Duration::from_secs(clamp_long_job_threshold(config.long_job_threshold_secs).max(1));
         let notify_ok = self.started.elapsed() >= Duration::from_secs(3);
         let active_id = workspace.tabs.get(workspace.active_tab).map(|t| t.id);
         let mut toasted = false;
-        let mut ended_agents = Vec::new();
+        let mut events = TurnEvents::default();
         for tab in &mut workspace.tabs {
             let shell_alive = tab.sessions.values().any(|s| !s.is_exited());
             let named = tab.detected.is_some() || tab.command.is_some();
@@ -296,6 +302,11 @@ impl StatusTracker {
                 if tab.status != SessionStatus::Active {
                     self.working_since.insert(tab.id, Instant::now());
                     tab.last_turn = None;
+                    if let Some(agent) = crate::usage_limits::history_agent_for_tab(tab) {
+                        if !events.started.contains(&agent) {
+                            events.started.push(agent);
+                        }
+                    }
                 } else {
                     self.working_since.entry(tab.id).or_insert_with(Instant::now);
                 }
@@ -305,8 +316,8 @@ impl StatusTracker {
 
             if let Some((kind, needs)) = waiting_event(tab.status, new_status, tab.needs_you, blocked) {
                 if let Some(agent) = crate::usage_limits::history_agent_for_tab(tab) {
-                    if !ended_agents.contains(&agent) {
-                        ended_agents.push(agent);
+                    if !events.ended.contains(&agent) {
+                        events.ended.push(agent);
                     }
                 }
                 tab.needs_you = needs.is_some();
@@ -380,7 +391,7 @@ impl StatusTracker {
             self.flashing = flash == notify::Flash::Start;
             notify::flash_taskbar(flash);
         }
-        ended_agents
+        events
     }
 }
 
@@ -411,6 +422,11 @@ fn revert_tab_to_shell(tab: &mut crate::layout::Tab) {
     let launcher = tab.command.is_some();
     tab.detected = None;
     tab.activity = None;
+    tab.resumed_session_id = None;
+    tab.session_title = None;
+    for session in tab.sessions.values() {
+        session.set_resolved_session_id(None);
+    }
     tab.needs_you = false;
     tab.blocked_kind = BlockedKind::Other;
     tab.unseen = false;

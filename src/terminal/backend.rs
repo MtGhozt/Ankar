@@ -991,9 +991,35 @@ impl TerminalSession {
     }
 
     /// Track the live Windows agent PID for this pane, clearing stale state on exit/change.
-    pub fn sync_agent_pid(&self, current_pid: Option<u32>) {
+    /// Returns `true` when a previously tracked agent exited or swapped to another PID.
+    pub fn sync_agent_process(
+        &self,
+        agent: Option<(&str, u32)>,
+        started_ms: impl FnOnce(u32) -> Option<i64>,
+        subtree_pids: Vec<u32>,
+    ) -> bool {
+        let Ok(mut g) = self.agent.lock() else {
+            return false;
+        };
+        let prev = g.agent_pid;
+        let next = agent.map(|(_, pid)| pid);
+        let changed = prev.is_some() && next != prev;
+        super::osc::sync_agent_pid(&mut g, next);
+        if let Some((name, pid)) = agent {
+            if g.agent_name.as_deref() != Some(name) {
+                g.agent_name = Some(name.to_string());
+            }
+            if prev != Some(pid) || g.agent_started_ms.is_none() {
+                g.agent_started_ms = started_ms(pid);
+            }
+        }
+        g.subtree_pids = subtree_pids;
+        changed
+    }
+
+    pub fn set_resolved_session_id(&self, id: Option<String>) {
         if let Ok(mut g) = self.agent.lock() {
-            super::osc::sync_agent_pid(&mut g, current_pid);
+            g.resolved_session_id = id;
         }
     }
 

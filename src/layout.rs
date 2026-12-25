@@ -66,6 +66,8 @@ pub struct Tab {
     pub agent: Option<String>,
     /// Saved session id passed when resuming from sidebar history.
     pub resumed_session_id: Option<String>,
+    /// Current agent session's real title (not saved as `custom_title`).
+    pub session_title: Option<String>,
     /// Launcher name of the agent a plain terminal is running right now (see `procs`). Not saved.
     pub detected: Option<String>,
     /// A shell in this tab is running a command (child process), from the last `procs` probe.
@@ -400,6 +402,7 @@ impl Workspace {
             prev_status: SessionStatus::Idle,
             agent: None,
             resumed_session_id: None,
+            session_title: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -480,6 +483,7 @@ impl Workspace {
             prev_status: SessionStatus::Idle,
             agent: None,
             resumed_session_id: None,
+            session_title: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -1104,6 +1108,7 @@ pub(crate) mod tests {
                 prev_status: SessionStatus::Idle,
                 agent: None,
                 resumed_session_id: None,
+                session_title: None,
                 detected: None,
                 busy_child: false,
                 zoomed_pane: None,

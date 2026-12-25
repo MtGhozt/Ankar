@@ -44,14 +44,19 @@ impl HistoryAgent {
         }
     }
 
-    pub fn matches_name(self, raw: &str) -> bool {
+    pub fn from_name(raw: &str) -> Option<Self> {
         let low = raw.trim().to_ascii_lowercase();
-        match self {
-            Self::OpenCode => low == "opencode",
-            Self::Copilot => low == "copilot",
-            Self::Junie => low == "junie",
-            Self::Antigravity => low == "antigravity" || low == "agy",
+        match low.as_str() {
+            "opencode" => Some(Self::OpenCode),
+            "copilot" => Some(Self::Copilot),
+            "junie" => Some(Self::Junie),
+            "antigravity" | "agy" => Some(Self::Antigravity),
+            _ => None,
         }
+    }
+
+    pub fn matches_name(self, raw: &str) -> bool {
+        Self::from_name(raw) == Some(self)
     }
 }
 
@@ -60,9 +65,113 @@ pub struct AgentSession {
     pub agent: HistoryAgent,
     pub id: String,
     pub title: String,
+    pub has_title: bool,
     pub cwd: PathBuf,
     pub group_key: String,
     pub updated_ms: i64,
+    /// Live process IDs holding this session (Copilot `inuse.<pid>.lock`).
+    pub active_pids: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneSessionQuery {
+    pub tab_id: u64,
+    pub pane_id: u64,
+    pub agent: HistoryAgent,
+    pub group_key: String,
+    pub cwd: PathBuf,
+    pub agent_pids: Vec<u32>,
+    pub agent_started_ms: i64,
+    pub reported_id: Option<String>,
+    pub reported_title: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedSession {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+/// Compare two Windows paths case-insensitively after slash and trailing-separator normalization.
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\");
+        let trimmed = if s.len() > 3 {
+            s.trim_end_matches('\\')
+        } else {
+            s.as_str()
+        };
+        trimmed.to_ascii_lowercase()
+    };
+    let na = norm(a);
+    let nb = norm(b);
+    !na.is_empty() && na == nb
+}
+
+/// Resolve the current session for a running agent pane.
+/// Priority: (1) OSC 7501 `reported_id`, (2) PID-tied lock file (`active_pids`),
+/// (3) newest session in the same folder updated `>= agent_started_ms`, ONLY when exactly one
+/// pane runs that agent in that folder/group. Returns `None` when uncertain.
+pub fn resolve_pane_session(
+    query: &PaneSessionQuery,
+    all_queries: &[PaneSessionQuery],
+    sessions: &[AgentSession],
+) -> Option<ResolvedSession> {
+    if let Some(id) = query.reported_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        let title = query
+            .reported_title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                sessions
+                    .iter()
+                    .find(|s| s.agent == query.agent && s.id == id && s.has_title)
+                    .map(|s| s.title.clone())
+            });
+        return Some(ResolvedSession {
+            id: id.to_string(),
+            title,
+        });
+    }
+
+    if !query.agent_pids.is_empty() {
+        if let Some(s) = sessions
+            .iter()
+            .filter(|s| {
+                s.agent == query.agent && s.active_pids.iter().any(|p| query.agent_pids.contains(p))
+            })
+            .max_by_key(|s| s.updated_ms)
+        {
+            return Some(ResolvedSession {
+                id: s.id.clone(),
+                title: s.has_title.then(|| s.title.clone()),
+            });
+        }
+    }
+
+    let same_agent_here = all_queries
+        .iter()
+        .filter(|q| {
+            q.agent == query.agent && (same_folder(&q.cwd, &query.cwd) || q.group_key == query.group_key)
+        })
+        .count();
+    if same_agent_here != 1 {
+        return None;
+    }
+
+    sessions
+        .iter()
+        .filter(|s| {
+            s.agent == query.agent
+                && same_folder(&s.cwd, &query.cwd)
+                && s.updated_ms >= query.agent_started_ms
+        })
+        .max_by_key(|s| s.updated_ms)
+        .map(|s| ResolvedSession {
+            id: s.id.clone(),
+            title: s.has_title.then(|| s.title.clone()),
+        })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,12 +181,14 @@ struct RawSession {
     title: String,
     cwd: PathBuf,
     updated_ms: i64,
+    active_pids: Vec<u32>,
 }
 
 #[derive(Default)]
 pub struct AgentHistoryLoader {
     sessions: Vec<AgentSession>,
     rx: Option<Receiver<Vec<AgentSession>>>,
+    agent_rx: HashMap<HistoryAgent, Receiver<Vec<AgentSession>>>,
     loaded_once: bool,
 }
 
@@ -99,6 +210,53 @@ impl AgentHistoryLoader {
         if spawned.is_err() {
             self.rx = None;
         }
+    }
+
+    /// Check one agent's saved sessions off the UI thread. At most one read at a time per agent.
+    pub fn request_agent_check(&mut self, ctx: &egui::Context, agent: HistoryAgent) {
+        if self.agent_rx.contains_key(&agent) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.agent_rx.insert(agent, rx);
+        let ctx = ctx.clone();
+        let spawned = thread::Builder::new()
+            .name(format!("ankar-hist-{}", agent.as_str()))
+            .spawn(move || {
+                let sessions = load_for_agent(agent);
+                let _ = tx.send(sessions);
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            self.agent_rx.remove(&agent);
+        }
+    }
+
+    /// Non-blocking poll of any completed per-agent session checks.
+    pub fn poll_agent_checks(&mut self) -> Vec<(HistoryAgent, Vec<AgentSession>)> {
+        let mut ready = Vec::new();
+        let mut done = Vec::new();
+        for (&agent, rx) in &self.agent_rx {
+            match rx.try_recv() {
+                Ok(list) => {
+                    ready.push((agent, list));
+                    done.push(agent);
+                }
+                Err(TryRecvError::Disconnected) => done.push(agent),
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        for agent in done {
+            self.agent_rx.remove(&agent);
+        }
+        ready
+    }
+
+    /// Replace only `agent`'s rows in the cached history list and keep newest-first order.
+    pub fn merge_agent(&mut self, agent: HistoryAgent, fresh: Vec<AgentSession>) {
+        self.sessions.retain(|s| s.agent != agent);
+        self.sessions.extend(fresh);
+        self.sessions.sort_by_key(|a| std::cmp::Reverse(a.updated_ms));
     }
 
     pub fn poll(&mut self) -> bool {
@@ -144,49 +302,61 @@ impl AgentHistoryLoader {
                 agent: HistoryAgent::OpenCode,
                 id: "ses_1234567890abcdefghijklmnop".into(),
                 title: "Refactorear barras del panel Stats".into(),
+                has_title: true,
                 cwd: cwd.clone(),
                 group_key: group_key.to_string(),
                 updated_ms: now_ms - 12 * min,
+                active_pids: Vec::new(),
             },
             AgentSession {
                 agent: HistoryAgent::Antigravity,
                 id: "11111111-2222-3333-4444-555555555555".into(),
                 title: "Revisar probe OSC 7501 en ConPTY".into(),
+                has_title: true,
                 cwd: cwd.clone(),
                 group_key: group_key.to_string(),
                 updated_ms: now_ms - 2 * hr,
+                active_pids: Vec::new(),
             },
             AgentSession {
                 agent: HistoryAgent::Copilot,
                 id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
                 title: "Fix claude parser edge cases".into(),
+                has_title: true,
                 cwd: cwd.clone(),
                 group_key: group_key.to_string(),
                 updated_ms: now_ms - 5 * hr,
+                active_pids: Vec::new(),
             },
             AgentSession {
                 agent: HistoryAgent::Junie,
                 id: "session-261224-120000-ab12".into(),
                 title: "Tests de confirmación de cierre".into(),
+                has_title: true,
                 cwd: cwd.clone(),
                 group_key: group_key.to_string(),
                 updated_ms: now_ms - 26 * hr,
+                active_pids: Vec::new(),
             },
             AgentSession {
                 agent: HistoryAgent::OpenCode,
                 id: "ses_00000000000000000000000001".into(),
                 title: "Ajustar colores de modelos".into(),
+                has_title: true,
                 cwd: cwd.clone(),
                 group_key: group_key.to_string(),
                 updated_ms: now_ms - 3 * 24 * hr,
+                active_pids: Vec::new(),
             },
             AgentSession {
                 agent: HistoryAgent::Copilot,
                 id: "22222222-3333-4444-5555-666666666666".into(),
                 title: "Limpiar strings en español".into(),
+                has_title: true,
                 cwd,
                 group_key: group_key.to_string(),
                 updated_ms: now_ms - 7 * 24 * hr,
+                active_pids: Vec::new(),
             },
         ];
         self.loaded_once = true;
@@ -196,19 +366,36 @@ impl AgentHistoryLoader {
 
 fn load_all() -> Vec<AgentSession> {
     let mut raw = Vec::new();
-    if let Some(db) = opencode::db_path() {
-        raw.extend(read_opencode_from(&db));
-    }
-    if let Some(root) = copilot::sessions_root() {
-        raw.extend(read_copilot_from(&root));
-    }
-    if let Some(root) = junie::sessions_root() {
-        raw.extend(read_junie_from(&root));
-    }
-    if let Some(db) = antigravity_summaries_db() {
-        raw.extend(read_antigravity_from(&db));
+    for agent in [
+        HistoryAgent::OpenCode,
+        HistoryAgent::Copilot,
+        HistoryAgent::Junie,
+        HistoryAgent::Antigravity,
+    ] {
+        raw.extend(read_raw_for_agent(agent));
     }
     finalize_sessions(raw, true)
+}
+
+fn load_for_agent(agent: HistoryAgent) -> Vec<AgentSession> {
+    finalize_sessions(read_raw_for_agent(agent), true)
+}
+
+fn read_raw_for_agent(agent: HistoryAgent) -> Vec<RawSession> {
+    match agent {
+        HistoryAgent::OpenCode => opencode::db_path()
+            .map(|db| read_opencode_from(&db))
+            .unwrap_or_default(),
+        HistoryAgent::Copilot => copilot::sessions_root()
+            .map(|root| read_copilot_from(&root))
+            .unwrap_or_default(),
+        HistoryAgent::Junie => junie::sessions_root()
+            .map(|root| read_junie_from(&root))
+            .unwrap_or_default(),
+        HistoryAgent::Antigravity => antigravity_summaries_db()
+            .map(|db| read_antigravity_from(&db))
+            .unwrap_or_default(),
+    }
 }
 
 fn antigravity_summaries_db() -> Option<PathBuf> {
@@ -233,14 +420,16 @@ fn finalize_sessions(raw: Vec<RawSession>, require_existing_dir: bool) -> Vec<Ag
                 sidebar::project_group_key(&pk)
             })
             .clone();
-        let title = clean_title(&r.title, r.agent, r.updated_ms);
+        let (title, has_title) = clean_title_flagged(&r.title, r.agent, r.updated_ms);
         out.push(AgentSession {
             agent: r.agent,
             id: r.id,
             title,
+            has_title,
             cwd: r.cwd,
             group_key,
             updated_ms: r.updated_ms,
+            active_pids: r.active_pids,
         });
     }
     out.sort_by_key(|a| std::cmp::Reverse(a.updated_ms));
@@ -304,6 +493,7 @@ fn read_opencode_from(db: &Path) -> Vec<RawSession> {
             title: title.unwrap_or_default(),
             cwd,
             updated_ms: updated.unwrap_or(0),
+            active_pids: Vec::new(),
         });
     }
     out
@@ -345,15 +535,36 @@ fn read_copilot_from(root: &Path) -> Vec<RawSession> {
             .get("updated_at")
             .and_then(|s| parse_timestamp_ms(s))
             .unwrap_or(0);
+        let active_pids = copilot_inuse_pids(&dir);
         out.push(RawSession {
             agent: HistoryAgent::Copilot,
             id: id.clone(),
             title,
             cwd,
             updated_ms,
+            active_pids,
         });
     }
     out
+}
+
+fn copilot_inuse_pids(session_dir: &Path) -> Vec<u32> {
+    let Ok(entries) = fs::read_dir(session_dir) else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else { continue };
+        if let Some(pid_str) = s.strip_prefix("inuse.").and_then(|r| r.strip_suffix(".lock")) {
+            if let Ok(pid) = pid_str.parse::<u32>() {
+                if pid > 0 {
+                    pids.push(pid);
+                }
+            }
+        }
+    }
+    pids
 }
 
 /// Tiny top-level scalar YAML line parser (`key: value`). Ignores indented/nested blocks and lists.
@@ -434,6 +645,7 @@ fn read_junie_from(root: &Path) -> Vec<RawSession> {
             title: summary.task_name,
             cwd,
             updated_ms: summary.updated_at,
+            active_pids: Vec::new(),
         });
     }
     out
@@ -505,6 +717,7 @@ fn read_antigravity_from(db: &Path) -> Vec<RawSession> {
             title: title.unwrap_or_default(),
             cwd,
             updated_ms,
+            active_pids: Vec::new(),
         });
     }
     out
@@ -598,7 +811,7 @@ pub(crate) fn normalize_windows_path(raw: &str) -> Option<PathBuf> {
     Some(PathBuf::from(s))
 }
 
-fn clean_title(raw: &str, agent: HistoryAgent, updated_ms: i64) -> String {
+fn clean_title_flagged(raw: &str, agent: HistoryAgent, updated_ms: i64) -> (String, bool) {
     let collapsed = raw
         .replace(['\r', '\n', '\t'], " ")
         .split_whitespace()
@@ -606,17 +819,22 @@ fn clean_title(raw: &str, agent: HistoryAgent, updated_ms: i64) -> String {
         .join(" ");
     let sanitized = safe::sanitize_osc_text(&collapsed, MAX_TITLE_CHARS);
     if !sanitized.is_empty() {
-        return sanitized;
+        return (sanitized, true);
     }
     if updated_ms > 0 {
         if let Ok(ts) = jiff::Timestamp::from_millisecond(updated_ms) {
             let day = ts
                 .to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d");
-            return format!("{} {day}", agent.display_name());
+            return (format!("{} {day}", agent.display_name()), false);
         }
     }
-    agent.display_name().to_string()
+    (agent.display_name().to_string(), false)
+}
+
+#[cfg(test)]
+fn clean_title(raw: &str, agent: HistoryAgent, updated_ms: i64) -> String {
+    clean_title_flagged(raw, agent, updated_ms).0
 }
 
 /// Strict ID validation before passing a saved session id to a PowerShell resume command.
@@ -855,6 +1073,7 @@ mod tests {
                     title: "A".into(),
                     cwd: real_folder.clone(),
                     updated_ms: 10,
+                    active_pids: Vec::new(),
                 },
                 RawSession {
                     agent: HistoryAgent::Copilot,
@@ -862,6 +1081,7 @@ mod tests {
                     title: "B".into(),
                     cwd: dir.join("gone"),
                     updated_ms: 20,
+                    active_pids: Vec::new(),
                 },
             ],
             true,
@@ -914,5 +1134,71 @@ mod tests {
         assert_eq!(s, "& 'agy' '--conversation' '11111111-2222-3333-4444-555555555555'");
 
         assert!(resume_powershell_script(HistoryAgent::OpenCode, "bad;id", &cfg).is_none());
+    }
+
+    #[test]
+    fn resolve_pane_session_handles_osc_pid_locks_ambiguity_and_age() {
+        let sess = |agent, id: &str, title: &str, has_title, cwd: &str, updated_ms, active_pids| {
+            AgentSession {
+                agent,
+                id: id.into(),
+                title: title.into(),
+                has_title,
+                cwd: PathBuf::from(cwd),
+                group_key: "proj".into(),
+                updated_ms,
+                active_pids,
+            }
+        };
+        let q = |tab_id, pane_id, agent, agent_pids, agent_started_ms, reported_id: Option<&str>| {
+            PaneSessionQuery {
+                tab_id,
+                pane_id,
+                agent,
+                group_key: "proj".into(),
+                cwd: PathBuf::from(r"C:\dev\proj"),
+                agent_pids,
+                agent_started_ms,
+                reported_id: reported_id.map(str::to_string),
+                reported_title: None,
+            }
+        };
+
+        // 1. OSC 7501 id wins over everything else, even with two tabs in the same folder.
+        let sessions = vec![
+            sess(HistoryAgent::OpenCode, "ses_a", "Old", true, r"C:\dev\proj", 100, vec![]),
+            sess(HistoryAgent::OpenCode, "ses_b", "New", true, r"C:\dev\proj", 200, vec![]),
+        ];
+        let q1 = q(1, 1, HistoryAgent::OpenCode, vec![10], 50, Some("ses_b"));
+        let q2 = q(2, 2, HistoryAgent::OpenCode, vec![20], 50, Some("ses_a"));
+        let r1 = resolve_pane_session(&q1, &[q1.clone(), q2.clone()], &sessions).unwrap();
+        assert_eq!((r1.id.as_str(), r1.title.as_deref()), ("ses_b", Some("New")));
+
+        // 2. Two Copilot tabs in the same folder with PID locks each get their own session.
+        let cop_sessions = vec![
+            sess(HistoryAgent::Copilot, "id-1", "First", true, r"C:\dev\proj", 100, vec![111]),
+            sess(HistoryAgent::Copilot, "id-2", "Second", true, r"C:\dev\proj", 200, vec![222]),
+        ];
+        let c1 = q(1, 1, HistoryAgent::Copilot, vec![111], 50, None);
+        let c2 = q(2, 2, HistoryAgent::Copilot, vec![222], 50, None);
+        assert_eq!(resolve_pane_session(&c1, &[c1.clone(), c2.clone()], &cop_sessions).unwrap().id, "id-1");
+        assert_eq!(resolve_pane_session(&c2, &[c1, c2.clone()], &cop_sessions).unwrap().id, "id-2");
+
+        // 3. Two Antigravity tabs in the same folder with no PID/OSC source -> None (change nothing).
+        let agy_sessions = vec![
+            sess(HistoryAgent::Antigravity, "agy-old", "Old", true, r"C:\dev\proj", 100, vec![]),
+            sess(HistoryAgent::Antigravity, "agy-new", "New", true, r"C:\dev\proj", 500, vec![]),
+        ];
+        let a1 = q(1, 1, HistoryAgent::Antigravity, vec![10], 200, None);
+        let a2 = q(2, 2, HistoryAgent::Antigravity, vec![20], 200, None);
+        assert!(resolve_pane_session(&a1, &[a1.clone(), a2], &agy_sessions).is_none());
+
+        // 4. Single tab ignores sessions older than agent_started_ms, picks newer one.
+        let a_old_only = q(1, 1, HistoryAgent::Antigravity, vec![10], 900, None);
+        assert!(resolve_pane_session(&a_old_only, std::slice::from_ref(&a_old_only), &agy_sessions).is_none());
+        let a_single = q(1, 1, HistoryAgent::Antigravity, vec![10], 200, None);
+        let picked = resolve_pane_session(&a_single, std::slice::from_ref(&a_single), &agy_sessions).unwrap();
+        assert_eq!(picked.id, "agy-new");
+        assert_eq!(picked.title.as_deref(), Some("New"));
     }
 }

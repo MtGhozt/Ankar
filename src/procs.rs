@@ -528,6 +528,59 @@ fn fingerprint(interest: &Interest, procs: &[ProcEntry]) -> String {
     fp
 }
 
+/// All live descendant PIDs below `shell_pid` (excluding console hosts).
+pub fn subtree_pids_under(shell_pid: u32, procs: &[ProcEntry]) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut stack = vec![shell_pid];
+    while let Some(parent) = stack.pop() {
+        for p in procs {
+            if p.ppid == parent
+                && p.pid != parent
+                && !out.contains(&p.pid)
+                && !HOSTS.contains(&p.exe.to_ascii_lowercase().as_str())
+            {
+                out.push(p.pid);
+                stack.push(p.pid);
+            }
+        }
+    }
+    out
+}
+
+/// Process creation time in Unix epoch milliseconds (Windows only).
+#[cfg(windows)]
+pub fn process_start_ms(pid: u32) -> Option<i64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    const WINDOWS_TO_UNIX_EPOCH_100NS: i64 = 116_444_736_000_000_000;
+    // SAFETY: query-only handle closed immediately after GetProcessTimes.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+        CloseHandle(handle);
+        if ok == 0 {
+            return None;
+        }
+        let ticks = ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+        let unix_100ns = (ticks as i64).checked_sub(WINDOWS_TO_UNIX_EPOCH_100NS)?;
+        Some(unix_100ns / 10_000)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_start_ms(_pid: u32) -> Option<i64> {
+    None
+}
+
 /// One snapshot per probe. Every tab learns whether its shell runs a command (`busy_child`).
 /// A known agent under the shell sets `detected`. Clearing that name when the child exits
 /// happens in `status` (`agent_child_left`), including launcher tabs.
@@ -536,16 +589,26 @@ pub fn probe(workspace: &mut Workspace) {
     for tab in workspace.tabs.iter_mut() {
         let is_wsl_tab = tab.profile_id == "wsl" || tab.profile_id.starts_with("wsl:");
         let mut pids = Vec::new();
-        for session in tab.sessions.values() {
+        let mut focused_changed = false;
+        let pane_count = tab.sessions.len();
+        for (&pane_id, session) in tab.sessions.iter() {
             if session.is_exited() {
                 continue;
             }
             let Some(pid) = session.shell_pid() else { continue };
             pids.push(pid);
             if !is_wsl_tab && !crate::shell::is_wsl_program(session.program()) {
-                let agent_pid = agent_pid_under(pid, &procs).map(|(_, p)| p);
-                session.sync_agent_pid(agent_pid);
+                let agent = agent_pid_under(pid, &procs);
+                let subtree = subtree_pids_under(pid, &procs);
+                let changed = session.sync_agent_process(agent, process_start_ms, subtree);
+                if changed && (pane_id == tab.focused_pane || pane_count == 1) {
+                    focused_changed = true;
+                }
             }
+        }
+        if focused_changed {
+            tab.resumed_session_id = None;
+            tab.session_title = None;
         }
         tab.busy_child = pids.iter().any(|&pid| has_foreground_child(pid, &procs));
         if tab.command.is_some() {

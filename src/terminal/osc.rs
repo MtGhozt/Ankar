@@ -47,6 +47,8 @@ pub struct AgentInfo {
     pub state: Option<AgentState>,
     pub blocked: Option<BlockedKind>,
     pub session_id: Option<String>,
+    /// Confirmed session id from history/PID lock/resume (OSC 7501 `session_id` wins).
+    pub resolved_session_id: Option<String>,
     pub title: Option<String>,
     /// When the last report arrived; a `Working` that stays silent for too long is stale.
     pub updated: Option<Instant>,
@@ -54,6 +56,12 @@ pub struct AgentInfo {
     pub saw_working: bool,
     /// PID of the Windows agent process associated with the current report state.
     pub agent_pid: Option<u32>,
+    /// Detected agent launcher name for this pane.
+    pub agent_name: Option<String>,
+    /// Start time (Unix epoch ms) of `agent_pid`, when known.
+    pub agent_started_ms: Option<i64>,
+    /// Live descendant PIDs under this pane's shell (excluding console hosts).
+    pub subtree_pids: Vec<u32>,
     /// OSC 9 / 777 text, already sanitized. Taken once by the status tick.
     pub notice: Option<String>,
     /// OSC `9;4` progress (Copilot CLI). Any program may send it, so status trusts it only in
@@ -62,14 +70,25 @@ pub struct AgentInfo {
 }
 
 impl AgentInfo {
+    /// Current session id for this pane: agent-reported OSC 7501 wins over resolved id.
+    pub fn current_session_id(&self) -> Option<&str> {
+        self.session_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.resolved_session_id.as_deref().filter(|s| !s.is_empty()))
+    }
+
     /// Reset agent report fields while keeping any pending `notice`.
     pub fn clear_agent_state(&mut self) {
         self.state = None;
         self.blocked = None;
         self.session_id = None;
+        self.resolved_session_id = None;
         self.title = None;
         self.updated = None;
         self.saw_working = false;
+        self.agent_name = None;
+        self.agent_started_ms = None;
         self.progress = None;
     }
 }
@@ -396,11 +415,19 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
             let notice = info.notice.take();
             let saw_working = info.saw_working;
             let agent_pid = info.agent_pid;
+            let agent_name = info.agent_name.take();
+            let agent_started_ms = info.agent_started_ms;
+            let subtree_pids = std::mem::take(&mut info.subtree_pids);
+            let resolved_session_id = info.resolved_session_id.take();
             *info = AgentInfo {
                 state,
                 updated: Some(Instant::now()),
                 saw_working,
                 agent_pid,
+                agent_name,
+                agent_started_ms,
+                subtree_pids,
+                resolved_session_id,
                 notice,
                 ..AgentInfo::default()
             };

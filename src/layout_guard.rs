@@ -62,6 +62,7 @@ mod tests {
             prev_status: status,
             agent: None,
             resumed_session_id: None,
+            session_title: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,

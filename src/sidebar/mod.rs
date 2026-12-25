@@ -1502,12 +1502,32 @@ fn matches_filter(status: SessionStatus, filter: SessionFilter) -> bool {
 
 /// Sidebar group of a session: the last folder of its project path (git root, else cwd);
 /// a drive root is its drive (`C:\` -> `C:`).
-/// Index of the open tab matching `s` (by real agent and resumed id or OSC 7501 `session_id`).
+/// Index of the open tab matching `s` (by real agent and current session id).
+/// If any pane in the tab knows its current session id (OSC 7501 or resolved), match strictly
+/// against those panes so an old resumed id stops matching after `/new`.
 pub(crate) fn find_open_history_tab(
     workspace: &Workspace,
     s: &crate::agent_history::AgentSession,
 ) -> Option<usize> {
     workspace.tabs.iter().position(|tab| {
+        let mut any_pane_id = false;
+        for sess in tab.sessions.values() {
+            let info = sess.agent();
+            if let Some(cur) = info.current_session_id() {
+                any_pane_id = true;
+                let pane_agent = info
+                    .agent_name
+                    .as_deref()
+                    .or(tab.agent.as_deref())
+                    .or(tab.detected.as_deref());
+                if pane_agent.is_some_and(|a| s.agent.matches_name(a)) && cur == s.id {
+                    return true;
+                }
+            }
+        }
+        if any_pane_id {
+            return false;
+        }
         let same_agent = if let Some(agent) = tab.agent.as_deref().filter(|a| !a.is_empty()) {
             s.agent.matches_name(agent)
         } else {
@@ -1516,14 +1536,7 @@ pub(crate) fn find_open_history_tab(
                 .is_some_and(|a| s.agent.matches_name(a))
                 || s.agent.matches_name(tab.shown_name())
         };
-        if !same_agent {
-            return false;
-        }
-        tab.resumed_session_id.as_deref() == Some(s.id.as_str())
-            || tab
-                .sessions
-                .values()
-                .any(|sess| sess.agent().session_id.as_deref() == Some(s.id.as_str()))
+        same_agent && tab.resumed_session_id.as_deref() == Some(s.id.as_str())
     })
 }
 
@@ -2425,6 +2438,7 @@ mod tests {
             prev_status: SessionStatus::Idle,
             agent: None,
             resumed_session_id: None,
+            session_title: None,
             detected: None,
             busy_child: false,
             zoomed_pane: None,
@@ -2569,9 +2583,11 @@ mod tests {
                 agent: HistoryAgent::OpenCode,
                 id: format!("ses_{i}"),
                 title: format!("Session {i}"),
+                has_title: true,
                 cwd: PathBuf::from(r"C:\dev\Ankar"),
                 group_key: if i == 6 { "Other".into() } else { "Ankar".into() },
                 updated_ms: 1000 - i as i64,
+                active_pids: Vec::new(),
             })
             .collect();
         let (five, has_more) = visible_history_for_group(&sessions, &ws, "Ankar", false);
@@ -2611,17 +2627,21 @@ mod tests {
             agent: HistoryAgent::OpenCode,
             id: "ses_1234567890abcdefghijklmnop".into(),
             title: "fix claude parser".into(),
+            has_title: true,
             cwd: PathBuf::from(r"C:\dev\Ankar"),
             group_key: "Ankar".into(),
             updated_ms: 1000,
+            active_pids: Vec::new(),
         };
         let other_agent = AgentSession {
             agent: HistoryAgent::Copilot,
             id: "ses_1234567890abcdefghijklmnop".into(),
             title: "Other".into(),
+            has_title: true,
             cwd: PathBuf::from(r"C:\dev\Ankar"),
             group_key: "Ankar".into(),
             updated_ms: 900,
+            active_pids: Vec::new(),
         };
         assert_eq!(find_open_history_tab(&ws, &same), Some(0));
         assert_eq!(find_open_history_tab(&ws, &other_agent), None);
@@ -2629,5 +2649,40 @@ mod tests {
         let (vis, _) = visible_history_for_group(&list, &ws, "Ankar", true);
         assert_eq!(vis.len(), 1);
         assert_eq!(vis[0].agent, HistoryAgent::Copilot);
+    }
+
+    #[test]
+    fn switching_session_from_a_to_b_stops_matching_a() {
+        use crate::agent_history::{AgentSession, HistoryAgent};
+        let mut ws = crate::layout::tests::bare(&[("Antigravity", false)]);
+        ws.tabs[0].agent = Some("antigravity".into());
+        ws.tabs[0].resumed_session_id = Some("id-a".into());
+        let sess_a = AgentSession {
+            agent: HistoryAgent::Antigravity,
+            id: "id-a".into(),
+            title: "Old work".into(),
+            has_title: true,
+            cwd: PathBuf::from(r"C:\dev\Ankar"),
+            group_key: "Ankar".into(),
+            updated_ms: 1000,
+            active_pids: vec![],
+        };
+        let sess_b = AgentSession {
+            agent: HistoryAgent::Antigravity,
+            id: "id-b".into(),
+            title: "New work".into(),
+            has_title: true,
+            cwd: PathBuf::from(r"C:\dev\Ankar"),
+            group_key: "Ankar".into(),
+            updated_ms: 2000,
+            active_pids: vec![],
+        };
+        assert_eq!(find_open_history_tab(&ws, &sess_a), Some(0));
+        assert_eq!(find_open_history_tab(&ws, &sess_b), None);
+
+        // After /new confirms B, tab moves to B and A is no longer matched.
+        ws.tabs[0].resumed_session_id = Some("id-b".into());
+        assert_eq!(find_open_history_tab(&ws, &sess_a), None);
+        assert_eq!(find_open_history_tab(&ws, &sess_b), Some(0));
     }
 }

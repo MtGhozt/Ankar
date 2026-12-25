@@ -1030,6 +1030,87 @@ impl AnkarApp {
             repaint.request_repaint();
         });
     }
+
+    fn sync_agent_sessions(&mut self, ctx: &Context, turn_events: &crate::status::TurnEvents) {
+        use crate::agent_history::{resolve_pane_session, HistoryAgent, PaneSessionQuery};
+
+        // 1. Apply any direct OSC 7501 session_id updates immediately (no I/O).
+        for tab in &mut self.workspace.tabs {
+            let focused_id = tab.focused_pane;
+            let sole = tab.sessions.len() == 1;
+            let Some(session) = tab.sessions.get(&focused_id).or_else(|| {
+                sole.then(|| tab.sessions.values().next()).flatten()
+            }) else {
+                continue;
+            };
+            let info = session.agent();
+            if let Some(reported) = info.session_id.as_deref().filter(|s| !s.is_empty()) {
+                if tab.resumed_session_id.as_deref() != Some(reported) {
+                    tab.resumed_session_id = Some(reported.to_string());
+                    self.workspace.dirty = true;
+                }
+            }
+        }
+
+        // 2. Request off-thread per-agent history checks on turn start / end.
+        for &agent in turn_events.started.iter().chain(turn_events.ended.iter()) {
+            self.sidebar.history.request_agent_check(ctx, agent);
+        }
+
+        // 3. Poll completed checks and resolve panes against fresh metadata.
+        let ready = self.sidebar.history.poll_agent_checks();
+        if ready.is_empty() {
+            return;
+        }
+        let mut queries = Vec::new();
+        for tab in &self.workspace.tabs {
+            let group_key = crate::sidebar::project_group_key(&tab.project_key);
+            for (&pane_id, session) in &tab.sessions {
+                let info = session.agent();
+                let agent_name = info
+                    .agent_name
+                    .as_deref()
+                    .or(tab.agent.as_deref())
+                    .or(tab.detected.as_deref());
+                let Some(agent) = agent_name.and_then(HistoryAgent::from_name) else {
+                    continue;
+                };
+                let Some(cwd) = session.cwd().or_else(|| tab.cwd.clone()) else {
+                    continue;
+                };
+                queries.push(PaneSessionQuery {
+                    tab_id: tab.id,
+                    pane_id,
+                    agent,
+                    group_key: group_key.clone(),
+                    cwd,
+                    agent_pids: info.subtree_pids.clone(),
+                    agent_started_ms: info.agent_started_ms.unwrap_or(i64::MAX),
+                    reported_id: info.session_id.clone(),
+                    reported_title: info.title.clone(),
+                });
+            }
+        }
+        for (agent, fresh) in ready {
+            for q in queries.iter().filter(|q| q.agent == agent) {
+                let Some(resolved) = resolve_pane_session(q, &queries, &fresh) else {
+                    continue;
+                };
+                let Some(tab) = self.workspace.tabs.iter_mut().find(|t| t.id == q.tab_id) else {
+                    continue;
+                };
+                let pane_count = tab.sessions.len();
+                let is_primary = q.pane_id == tab.focused_pane || pane_count == 1;
+                if let Some(session) = tab.sessions.get(&q.pane_id) {
+                    session.set_resolved_session_id(Some(resolved.id.clone()));
+                }
+                if is_primary && tab.resumed_session_id.as_deref() != Some(resolved.id.as_str()) {
+                    tab.resumed_session_id = Some(resolved.id);
+                    self.workspace.dirty = true;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -1132,17 +1213,18 @@ impl eframe::App for AnkarApp {
             resize_now(&mut self.workspace);
         }
         let focused = ui.input(|i| i.focused);
-        let ended_agents = self.status.tick(
+        let turn_events = self.status.tick(
             &mut self.workspace,
             &self.config,
             focused,
             self.config.language,
             &mut self.inbox,
         );
+        self.sync_agent_sessions(ui.ctx(), &turn_events);
         self.usage.poll();
         let running_usage = self.usage.active_agents(&self.workspace);
         self.usage.sync_running(ui.ctx(), &running_usage, &self.config);
-        for agent in ended_agents {
+        for agent in turn_events.ended {
             self.usage.on_turn_ended(ui.ctx(), agent, &self.config);
         }
         if let Some(pending) = &self.pending_close {
