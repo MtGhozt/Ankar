@@ -25,7 +25,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   paths, drag-and-drop onto a pane too (with a drop overlay). Image-only paste inserts a temporary
   PNG path (`/mnt/...` in WSL); startup clears `%TEMP%\ankar-clipboard` clips older than 24 hours.
 - Scrollback search (Ctrl+Shift+F): 28 px bar (up to 380 px), case (`Aa`) and regex (`.*`, default
-  off) toggles, count, Enter / Shift+Enter.
+  off; toggling keeps the current match or picks the nearest) toggles, localized count, Enter / Shift+Enter.
 - Hint mode (Ctrl+Shift+Space, palette): high-contrast labels for visible URLs, paths
   (`path:line[:col]`, quoted paths with spaces), git hashes and IPv4s; skips numeric tokens and
   ambiguous relative word pairs; OSC 8 links use their URI; label copies, Shift+label opens.
@@ -78,7 +78,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 
 ## Sidebar
 
-- SESSIONS/FILES title and footer status dots glide, split and merge (snap under Reduced animations).
+- SESSIONS/FILES title and footer status dots glide, split and merge (snap under Reduced animations); Working dots play a gentle 1.2 s wave while visible, focused, and not minimized.
   Sessions/Files switch, hide/show slide (terminal resizes once at the end). Width 220..420,
   draggable, saved.
 - Sessions: pinned rows, then **Projects** (git root else cwd), expandable (saved), **+** spawns

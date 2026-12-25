@@ -1880,8 +1880,8 @@ fn relative_time(d: Duration) -> String {
 
 fn paint_filter_mark(ui: &Ui, center: egui::Pos2, kind: SessionFilter, waiting_needs_you: bool) {
     match kind {
-        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting, waiting_needs_you, false),
-        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active, false, false),
+        SessionFilter::Waiting => paint_session_status(ui, center, SessionStatus::Waiting, waiting_needs_you, false, false),
+        SessionFilter::Working => paint_session_status(ui, center, SessionStatus::Active, false, false, false),
         SessionFilter::All | SessionFilter::Idle => {}
     }
 }
@@ -1916,10 +1916,11 @@ fn paint_session_status(
     status: SessionStatus,
     needs_you: bool,
     unseen: bool,
+    animate_working: bool,
 ) {
     let painter = ui.painter();
     match status {
-        SessionStatus::Active => paint_working_dots(painter, center),
+        SessionStatus::Active => paint_working_dots(ui, center, animate_working),
         SessionStatus::Waiting => {
             painter.circle_filled(center, 3.5, waiting_dot_color(needs_you, unseen));
         }
@@ -1933,15 +1934,44 @@ fn paint_session_status(
 }
 
 const STATUS_DOT_SECS: f32 = 0.18;
+const WORKING_WAVE_PERIOD_SECS: f32 = 1.2;
+const WORKING_WAVE_AMPLITUDE_PX: f32 = 2.0;
+const WORKING_WAVE_REPAINT_MS: u64 = 80;
 
-/// Working's three dots pulled into one (or split back out) as `(dx, radius, colour)`.
+fn working_dots_should_animate(
+    visible: bool,
+    focused: bool,
+    minimized: bool,
+    reduced: bool,
+) -> bool {
+    visible && focused && !minimized && !reduced
+}
+
+fn working_dot_offsets(time_secs: f32, animate: bool) -> [f32; 3] {
+    if !animate {
+        return [0.0; 3];
+    }
+    let phase = (time_secs / WORKING_WAVE_PERIOD_SECS).rem_euclid(1.0);
+    std::array::from_fn(|i| {
+        let local = (phase - i as f32 * 0.22).rem_euclid(1.0);
+        if local < 0.5 {
+            -WORKING_WAVE_AMPLITUDE_PX
+                * (0.5 - 0.5 * (local * std::f32::consts::TAU / 0.5).cos())
+        } else {
+            0.0
+        }
+    })
+}
+
+/// Working's three dots pulled into one (or split back out) as `(dx, dy, radius, colour)`.
 /// `None` when there is no Working edge to animate or the motion has finished.
 fn status_dots(
     change: crate::layout::StatusChange,
     needs_you: bool,
     unseen: bool,
+    wave: [f32; 3],
     reduced: bool,
-) -> Option<[(f32, f32, Color32); 3]> {
+) -> Option<[(f32, f32, f32, Color32); 3]> {
     use SessionStatus::{Active, Waiting};
     let (e, running) = ui_theme::motion::sample_with(change.secs, STATUS_DOT_SECS, reduced);
     if !running {
@@ -1960,7 +1990,12 @@ fn status_dots(
     let spread = 4.5 * (1.0 - merge);
     let r = ui_theme::motion::lerp(1.5, 3.5, merge);
     let c = ui_theme::TEXT.lerp_to_gamma(target, merge);
-    Some([(-spread, r, c), (0.0, r, c), (spread, r, c)])
+    let dy = |i: usize| (1.0 - merge) * wave[i];
+    Some([
+        (-spread, dy(0), r, c),
+        (0.0, dy(1), r, c),
+        (spread, dy(2), r, c),
+    ])
 }
 
 /// Row status glyph, morphing for `STATUS_DOT_SECS` after a Working edge.
@@ -1971,14 +2006,21 @@ fn paint_status_change(
     needs_you: bool,
     unseen: bool,
 ) {
-    let Some(dots) = status_dots(change, needs_you, unseen, ui_theme::motion::reduced_motion()) else {
-        paint_session_status(ui, center, change.to, needs_you, unseen);
+    let visible = ui.is_rect_visible(Rect::from_center_size(center, Vec2::new(14.0, 8.0)));
+    let focused = ui.input(|i| i.focused);
+    let minimized = crate::window_watch::is_minimized()
+        || ui.input(|i| i.viewport().minimized.unwrap_or(false));
+    let reduced = ui_theme::motion::reduced_motion();
+    let active_wave = working_dots_should_animate(visible, focused, minimized, reduced);
+    let wave = working_dot_offsets(ui.input(|i| i.time) as f32, active_wave);
+    let Some(dots) = status_dots(change, needs_you, unseen, wave, reduced) else {
+        paint_session_status(ui, center, change.to, needs_you, unseen, true);
         return;
     };
-    for (dx, r, c) in dots {
-        ui.painter().circle_filled(center + Vec2::new(dx, 0.0), r, c);
+    for (dx, dy, r, c) in dots {
+        ui.painter().circle_filled(center + Vec2::new(dx, dy), r, c);
     }
-    if ui.input(|i| i.focused) {
+    if visible && focused && !minimized {
         ui.ctx().request_repaint();
     }
 }
@@ -2009,16 +2051,27 @@ fn ellipsize(ui: &Ui, text: &str, font_id: FontId, max_width: f32) -> String {
     ELLIPSIS.to_string()
 }
 
-/// Three small dots for Working. Static: the row repaints when status changes, not on a timer.
-fn paint_working_dots(painter: &egui::Painter, center: egui::Pos2) {
+/// Three small dots for Working. Soft wave when visible, focused, not minimized, and motion is allowed.
+fn paint_working_dots(ui: &Ui, center: egui::Pos2, animate: bool) {
+    let visible = ui.is_rect_visible(Rect::from_center_size(center, Vec2::new(14.0, 8.0)));
+    let focused = ui.input(|i| i.focused);
+    let minimized = crate::window_watch::is_minimized()
+        || ui.input(|i| i.viewport().minimized.unwrap_or(false));
+    let active = animate
+        && working_dots_should_animate(visible, focused, minimized, ui_theme::motion::reduced_motion());
+    let offsets = working_dot_offsets(ui.input(|i| i.time) as f32, active);
     let pitch = 4.5;
     let left = center.x - pitch;
-    for i in 0..3 {
+    let painter = ui.painter();
+    for (i, dy) in offsets.into_iter().enumerate() {
         painter.circle_filled(
-            egui::pos2(left + i as f32 * pitch, center.y),
+            egui::pos2(left + i as f32 * pitch, center.y + dy),
             1.5,
             ui_theme::TEXT,
         );
+    }
+    if active {
+        ui.ctx().request_repaint_after(Duration::from_millis(WORKING_WAVE_REPAINT_MS));
     }
 }
 #[cfg(test)]
@@ -2031,15 +2084,78 @@ mod tests {
         use crate::layout::StatusChange;
         use SessionStatus::*;
         let ch = |from, to, secs| StatusChange { from, to, secs };
-        let start = status_dots(ch(Active, Waiting, 0.0), true, false, false).unwrap();
-        assert_eq!((start[0].0, start[0].1, start[0].2), (-4.5, 1.5, ui_theme::TEXT));
-        let end = status_dots(ch(Active, Waiting, 0.179), true, false, false).unwrap();
-        assert!(end[2].0 < 0.1 && end[2].1 > 3.4, "outer dots pulled in and grown");
-        let split = status_dots(ch(Idle, Active, 0.0), false, false, false).unwrap();
-        assert_eq!((split[2].0, split[2].1, split[2].2), (0.0, 3.5, ui_theme::TEXT_FAINT));
-        assert!(status_dots(ch(Active, Waiting, 0.18), true, false, false).is_none(), "settled: static glyph, no repaint");
-        assert!(status_dots(ch(Waiting, Idle, 0.0), false, false, false).is_none(), "no Working edge");
-        assert!(status_dots(ch(Active, Waiting, 0.0), true, false, true).is_none(), "reduced motion snaps");
+        let wave = [-1.5, -0.5, 0.0];
+        let start = status_dots(ch(Active, Waiting, 0.0), true, false, wave, false).unwrap();
+        assert_eq!((start[0].0, start[0].1, start[0].2, start[0].3), (-4.5, -1.5, 1.5, ui_theme::TEXT));
+        let end = status_dots(ch(Active, Waiting, 0.179), true, false, wave, false).unwrap();
+        assert!(end[2].0 < 0.1 && end[2].2 > 3.4, "outer dots pulled in and grown");
+        let split = status_dots(ch(Idle, Active, 0.0), false, false, wave, false).unwrap();
+        assert_eq!((split[2].0, split[2].1, split[2].2, split[2].3), (0.0, 0.0, 3.5, ui_theme::TEXT_FAINT));
+        assert!(status_dots(ch(Active, Waiting, 0.18), true, false, wave, false).is_none(), "settled: static glyph, no repaint");
+        assert!(status_dots(ch(Waiting, Idle, 0.0), false, false, wave, false).is_none(), "no Working edge");
+        assert!(status_dots(ch(Active, Waiting, 0.0), true, false, wave, true).is_none(), "reduced motion snaps");
+    }
+
+    #[test]
+    fn working_dots_wave_positions_and_period() {
+        assert_eq!(working_dot_offsets(0.3, false), [0.0; 3]);
+        // Peaks occur sequentially at local = 0.25 (0.3s, 0.564s, 0.828s).
+        let p0 = working_dot_offsets(0.30, true);
+        let p1 = working_dot_offsets(0.564, true);
+        let p2 = working_dot_offsets(0.828, true);
+        assert!(p0[0] < -1.9, "dot 0 peaks first: {p0:?}");
+        assert!(p1[1] < -1.9, "dot 1 peaks second: {p1:?}");
+        assert!(p2[2] < -1.9, "dot 2 peaks third: {p2:?}");
+        for t in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] {
+            let a = working_dot_offsets(t, true);
+            let b = working_dot_offsets(t + WORKING_WAVE_PERIOD_SECS, true);
+            for i in 0..3 {
+                assert!((-WORKING_WAVE_AMPLITUDE_PX..=0.0).contains(&a[i]));
+                assert!((a[i] - b[i]).abs() < 1e-4, "wave repeats every 1.2s");
+            }
+        }
+        assert!(!working_dots_should_animate(false, true, false, false));
+        assert!(!working_dots_should_animate(true, false, false, false));
+        assert!(!working_dots_should_animate(true, true, true, false));
+        assert!(!working_dots_should_animate(true, true, false, true));
+        assert!(working_dots_should_animate(true, true, false, false));
+    }
+
+    #[test]
+    fn working_dots_request_repaint_only_when_active() {
+        let run = |status: SessionStatus, center: egui::Pos2, focused: bool, minimized: bool, animate: bool| {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(200.0, 200.0));
+            let mut input = egui::RawInput {
+                screen_rect: Some(rect),
+                focused,
+                ..Default::default()
+            };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(minimized);
+            let mut delay = Duration::ZERO;
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    ui.set_clip_rect(rect);
+                    paint_session_status(ui, center, status, false, false, animate);
+                });
+                out.textures_delta.clear();
+                delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            }
+            delay
+        };
+        let prev_reduced = ui_theme::motion::reduced_motion();
+        ui_theme::motion::set_reduced_motion(false);
+        let inside = egui::pos2(40.0, 40.0);
+        let outside = egui::pos2(400.0, 400.0);
+        assert!(run(SessionStatus::Active, inside, true, false, true) <= Duration::from_millis(WORKING_WAVE_REPAINT_MS));
+        assert_eq!(run(SessionStatus::Idle, inside, true, false, true), Duration::MAX);
+        assert_eq!(run(SessionStatus::Active, inside, false, false, true), Duration::MAX);
+        assert_eq!(run(SessionStatus::Active, inside, true, true, true), Duration::MAX);
+        assert_eq!(run(SessionStatus::Active, outside, true, false, true), Duration::MAX);
+        assert_eq!(run(SessionStatus::Active, inside, true, false, false), Duration::MAX);
+        ui_theme::motion::set_reduced_motion(true);
+        assert_eq!(run(SessionStatus::Active, inside, true, false, true), Duration::MAX);
+        ui_theme::motion::set_reduced_motion(prev_reduced);
     }
 
     #[test]

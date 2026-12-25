@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **Viewer:** Fixed file scrolling (stopped pinning the scroll offset to 0 every frame); wheel, scrollbar drag, arrows, Page keys, and line jumps now work naturally.
+- **Terminal:** Mouse wheel now scrolls only the pane under the pointer (or actively being dragged for selection), without scrolling from the sidebar/viewer/popovers or stealing focus.
+- **Sidebar:** Working dots now animate with a gentle 1.2 s wave while visible, focused, not minimized, and motion is allowed (0% idle CPU otherwise).
+- **Search:** Toggling `Aa` or `.*` now keeps the current match (or picks the nearest), and `"0 matches"` is localized (`"0 resultados"`).
 - **Usage:** The terminal footer shows one icon per running agent coloured by its remaining limit (`>40%` green, `<=40%` yellow, `<=15%` red) queried from each agent's own CLI (`agy usage --json` and `copilot --headless --stdio` `account.getQuota`), with a click popover showing buckets and local 7-day models.
 - **Sidebar:** Open project-tree sessions show their agent logo between the status dot and title; each expanded project adds a lazy "Previous" / "Anteriores" list (OpenCode, Copilot, Junie, Antigravity) with 5-then-all expansion and one-click resume using validated ids and explicit `Tab::agent` metadata.
 - **Stats:** Models provider bar uses distinct fixed colours per family (6 px) with a wrapping legend for every family, remaining agent-count and tooltip strings are localized EN/ES, the update pill is neutral black with a `#262626` border, and agent report state resets when the Windows agent PID exits or changes.

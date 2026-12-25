@@ -189,7 +189,7 @@ impl TermSearch {
         if self.invalid {
             t(lang, Key::InvalidPattern).to_string()
         } else if self.matches.is_empty() {
-            "0 matches".to_string()
+            t(lang, Key::NoMatches).to_string()
         } else if self.capped {
             format!("{} / {}+", self.active + 1, REGEX_MATCH_CAP)
         } else {
@@ -223,17 +223,41 @@ impl TermSearch {
             || self.scanned_output != Some(output)
     }
 
-    /// Stores a fresh scan. Returns true when the query, case, regex toggle, or pane changed
-    /// (the active hit was reset to the first match).
+    /// Stores a fresh scan. Returns true when the view should scroll to the active hit
+    /// (query or pane changed, or a case/regex toggle changed which hit is active).
     pub(crate) fn store(&mut self, pane: u64, output: Instant, scan: SearchScan) -> bool {
-        let query_changed = self.query != self.scanned_query
-            || self.case_sensitive != self.scanned_case
-            || self.use_regex != self.scanned_regex;
-        let pane_changed = self.pane != Some(pane);
+        let reset_to_first = self.query != self.scanned_query || self.pane != Some(pane);
+        let toggle_changed =
+            self.case_sensitive != self.scanned_case || self.use_regex != self.scanned_regex;
+        let prev_hit = self.matches.get(self.active).cloned();
         self.matches = scan.matches;
         self.invalid = scan.invalid;
         self.capped = scan.capped;
-        if query_changed || pane_changed || self.active >= self.matches.len() {
+        if self.matches.is_empty() || reset_to_first {
+            self.active = 0;
+        } else if toggle_changed {
+            self.active = match prev_hit.as_ref() {
+                Some(prev) => {
+                    if let Some(pos) = self.matches.iter().position(|m| m == prev) {
+                        pos
+                    } else if let Some(p0) = prev.first() {
+                        self.matches
+                            .iter()
+                            .enumerate()
+                            .min_by_key(|(_, m)| {
+                                m.first()
+                                    .map(|h| (h.line.abs_diff(p0.line), h.start_col.abs_diff(p0.start_col)))
+                                    .unwrap_or((u32::MAX, u16::MAX))
+                            })
+                            .map(|(i, _)| i)
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    }
+                }
+                None => 0,
+            };
+        } else if self.active >= self.matches.len() {
             self.active = 0;
         }
         self.scanned_query.clone_from(&self.query);
@@ -241,7 +265,10 @@ impl TermSearch {
         self.scanned_regex = self.use_regex;
         self.scanned_output = Some(output);
         self.pane = Some(pane);
-        query_changed || pane_changed
+        reset_to_first
+            || (toggle_changed
+                && !self.matches.is_empty()
+                && self.matches.get(self.active) != prev_hit.as_ref())
     }
 }
 
@@ -321,5 +348,71 @@ mod tests {
         s.close();
         assert!(!s.use_regex(), "closing resets regex to off");
         assert_eq!(s.counter(Language::En), "0 matches");
+        assert_eq!(s.counter(Language::Es), "0 resultados");
+    }
+
+    #[test]
+    fn toggle_case_or_regex_keeps_current_match_or_picks_nearest() {
+        let hit = |line, start_col, end_col| vec![GridHit { line, start_col, end_col }];
+        let now = Instant::now();
+        let mut s = TermSearch::default();
+        *s.query_mut() = "foo".into();
+        let h1 = hit(1, 0, 3);
+        let h2 = hit(5, 2, 5);
+        let h3 = hit(8, 0, 3);
+        s.store(
+            1,
+            now,
+            SearchScan {
+                matches: vec![h1.clone(), h2.clone(), h3.clone()],
+                invalid: false,
+                capped: false,
+            },
+        );
+        s.step(true); // active = h2 (index 1)
+        assert_eq!(s.active(), 1);
+
+        // Toggle case: h1 disappears, h2 stays at index 0 -> keeps h2!
+        s.toggle_case();
+        s.store(
+            1,
+            now,
+            SearchScan {
+                matches: vec![h2.clone(), h3.clone()],
+                invalid: false,
+                capped: false,
+            },
+        );
+        assert_eq!(s.active(), 0);
+        assert_eq!(s.active_line(), Some(5));
+
+        // Toggle regex: h2 disappears -> picks nearest by (line, col), which is h3 (line 8 vs line 1).
+        let h0 = hit(1, 0, 3);
+        s.toggle_regex();
+        s.store(
+            1,
+            now,
+            SearchScan {
+                matches: vec![h0, h3.clone()],
+                invalid: false,
+                capped: false,
+            },
+        );
+        assert_eq!(s.active(), 1);
+        assert_eq!(s.active_line(), Some(8));
+
+        // Changing query text still resets to first match (index 0).
+        *s.query_mut() = "bar".into();
+        assert!(s.store(
+            1,
+            now,
+            SearchScan {
+                matches: vec![hit(0, 0, 3), h3],
+                invalid: false,
+                capped: false,
+            },
+        ));
+        assert_eq!(s.active(), 0);
+        assert_eq!(s.active_line(), Some(0));
     }
 }
