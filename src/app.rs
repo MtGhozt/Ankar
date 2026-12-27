@@ -1542,6 +1542,7 @@ impl eframe::App for AnkarApp {
             }
         }
         self.workspace.term_spawn = crate::config::TermSpawnOpts::from(&self.config);
+        self.workspace.restart_requested_panes(ui.ctx());
         self.workspace.new_tab_placement = self.config.new_tab_placement;
         self.files.sync_config(ui.ctx(), &self.config);
 

@@ -268,24 +268,7 @@ where
             continue;
         }
         if dir.is_none() && shot_out.is_none() {
-            let p = sanitize_cli_path(arg);
-            if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png")) {
-                shot_out = Some(p);
-            } else {
-                dir = Some(p);
-            }
-        }
-    }
-    if shot_out.is_none() {
-        if let Some(d) = dir.take() {
-            if d.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-            {
-                shot_out = Some(d);
-            } else {
-                dir = Some(d);
-            }
+            dir = Some(sanitize_cli_path(arg));
         }
     }
     if shot_out.is_some() || shot_page.is_some() {
@@ -890,5 +873,34 @@ mod tests {
                 demo_tabs: 0,
             }
         );
+    }
+
+    #[test]
+    fn positional_png_is_treated_as_launch_path_not_screenshot() {
+        assert_eq!(
+            parse_cli([r"C:\Users\Matias\image.png"]),
+            Cli::Run {
+                window_size: None,
+                dir: Some(PathBuf::from(r"C:\Users\Matias\image.png")),
+                demo_tabs: 0,
+            }
+        );
+        assert_eq!(
+            parse_cli(["image.png", "--page", "home"]),
+            Cli::Fail("--screenshot needs a path")
+        );
+        assert!(matches!(
+            parse_cli(["--screenshot", "out.png", "--page", "home"]),
+            Cli::Screenshot { .. }
+        ));
+
+        let root = std::env::temp_dir().join(format!("ankar-png-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let png = root.join("sample.png");
+        std::fs::write(&png, b"").unwrap();
+        let resolved = resolve_launch_dir(&png, &root).unwrap();
+        assert_eq!(resolved, root);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

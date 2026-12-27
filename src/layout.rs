@@ -532,6 +532,36 @@ impl Workspace {
         tab.sessions.insert(pane_id, session);
     }
 
+    /// Moves any exited pane flagged for restart off the UI thread with the current `term_spawn`.
+    pub fn restart_requested_panes(&mut self, ctx: &Context) {
+        let mut jobs = Vec::new();
+        for tab in &mut self.tabs {
+            let ids: Vec<u64> = tab
+                .sessions
+                .iter_mut()
+                .filter_map(|(&pane_id, s)| s.take_restart_request().then_some(pane_id))
+                .collect();
+            for pane_id in ids {
+                if let Some(old) = tab.sessions.remove(&pane_id) {
+                    let cwd = old
+                        .cwd()
+                        .filter(|p| p.is_dir())
+                        .or_else(|| Some(old.launch_cwd().to_path_buf()));
+                    jobs.push((
+                        tab.id,
+                        pane_id,
+                        old.program().to_string(),
+                        old.args().to_vec(),
+                        cwd,
+                    ));
+                }
+            }
+        }
+        for (tab_id, pane_id, program, args, cwd) in jobs {
+            self.enqueue_spawn(ctx, tab_id, pane_id, program, args, cwd, None);
+        }
+    }
+
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
@@ -1801,5 +1831,47 @@ pub(crate) mod tests {
             .unwrap();
         let new_pane = ws.tabs[0].focused_pane;
         assert_eq!(ws.tabs[0].pane_launch[&new_pane].profile_id, "testsh");
+    }
+
+    #[test]
+    fn exited_pane_restarts_async_with_live_cursor_shape() {
+        let mut ws = bare(&[]);
+        let mut profile = crate::shell::ShellProfile::cmd();
+        profile.args = vec!["/c".into(), "exit".into()];
+        let ctx = egui::Context::default();
+        ws.open_tab(&ctx, &profile, None).unwrap();
+        let pane_id = ws.tabs[0].focused_pane;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            ws.poll_spawns();
+            if ws.tabs[0].sessions.get(&pane_id).is_some_and(|s| s.is_exited()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ws.tabs[0].sessions[&pane_id].is_exited());
+
+        ws.term_spawn.cursor_shape = crate::config::CursorShapePref::Bar;
+        ws.tabs[0].sessions.get_mut(&pane_id).unwrap().request_restart();
+        ws.restart_requested_panes(&ctx);
+        assert_eq!(
+            ws.tabs[0].pending_panes.get(&pane_id),
+            Some(&PaneSpawnState::Starting)
+        );
+        assert!(!ws.tabs[0].sessions.contains_key(&pane_id));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            ws.poll_spawns();
+            if ws.tabs[0].sessions.contains_key(&pane_id) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            ws.tabs[0].sessions[&pane_id].spawn_cursor_shape(),
+            crate::config::CursorShapePref::Bar
+        );
     }
 }

@@ -620,15 +620,13 @@ pub struct TerminalSession {
     spawn_cursor_shape: crate::config::CursorShapePref,
     spawn_cursor_blink: bool,
     word_separators: String,
-    spawn_accent: String,
-    spawn_shell_integration: bool,
     scrollback_lines: usize,
     history_capped: bool,
     /// Program and args from `spawn`, so Enter can start the same process again.
     program: String,
     args: Vec<String>,
-    /// The Enter that restarted this session is still down; drop it until release.
-    suppress_enter: bool,
+    /// Set when the user presses Enter on an exited pane; drained by `Workspace::restart_requested_panes`.
+    restart_requested: bool,
     /// Set on the first PTY wakeup (the child printed something).
     pty_byte: Arc<AtomicBool>,
     spawned_at: Instant,
@@ -967,13 +965,11 @@ impl TerminalSession {
             spawn_cursor_shape: cursor_shape,
             spawn_cursor_blink: cursor_blink,
             word_separators,
-            spawn_accent: accent.to_string(),
-            spawn_shell_integration: shell_integration,
             scrollback_lines: history,
             history_capped: false,
             program: program.to_string(),
             args: args.to_vec(),
-            suppress_enter: false,
+            restart_requested: false,
             pty_byte,
             spawned_at: started_at,
             spawned_ms: jiff::Timestamp::now().as_millisecond(),
@@ -1000,44 +996,22 @@ impl TerminalSession {
         }
     }
 
-    /// Replace this pane with a new process using the same program, args, and cwd.
-    pub fn restart(&mut self, ctx: &Context) {
-        let program = self.program.clone();
-        let args = self.args.clone();
-        let launch_cwd = self.launch_cwd.clone();
-        let cwd = self.cwd();
-        let id = self.id;
-        let scrollback = self.scrollback_lines;
-        let launch_label = self.launch_label.clone();
-        match Self::spawn(
-            id,
-            ctx.clone(),
-            &program,
-            &args,
-            cwd,
-            scrollback,
-            self.spawn_cursor_shape,
-            self.spawn_cursor_blink,
-            &self.spawn_accent,
-            self.spawn_shell_integration,
-        ) {
-            Ok(mut fresh) => {
-                fresh.launch_cwd = launch_cwd;
-                fresh.suppress_enter = true;
-                fresh.launch_label = launch_label;
-                *self = fresh;
-            }
-            Err(e) => log::warn!("session {id} restart failed: {e}"),
-        }
+    /// Flag this exited pane to be respawned asynchronously on the next frame with live config.
+    pub fn request_restart(&mut self) {
+        self.restart_requested = true;
     }
 
-    /// True while the Enter that just restarted the pane must not reach the new process.
-    pub fn suppress_enter(&self) -> bool {
-        self.suppress_enter
+    pub fn take_restart_request(&mut self) -> bool {
+        std::mem::take(&mut self.restart_requested)
     }
 
-    pub fn clear_suppress_enter(&mut self) {
-        self.suppress_enter = false;
+    pub fn args(&self) -> &[String] {
+        &self.args
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spawn_cursor_shape(&self) -> crate::config::CursorShapePref {
+        self.spawn_cursor_shape
     }
 
     pub fn last_submit(&self) -> Option<Instant> {
@@ -1138,6 +1112,25 @@ impl TerminalSession {
             limit,
             shape,
             self.spawn_cursor_blink,
+            &self.word_separators,
+        ));
+    }
+
+    pub fn sync_cursor_style(&mut self, shape: crate::config::CursorShapePref, blink: bool) {
+        if self.spawn_cursor_shape == shape && self.spawn_cursor_blink == blink {
+            return;
+        }
+        self.spawn_cursor_shape = shape;
+        self.spawn_cursor_blink = blink;
+        let limit = if self.history_capped {
+            hidden_history_limit(self.size.num_lines as usize, self.scrollback_lines)
+        } else {
+            self.scrollback_lines
+        };
+        self.term.lock().set_options(term_config(
+            limit,
+            cursor_shape_from_config(shape),
+            blink,
             &self.word_separators,
         ));
     }
@@ -2976,5 +2969,26 @@ mod tests {
         proc.advance(&mut term, b"\x1bc\x1b[?u");
         assert_eq!(last_reply(), vec!["\x1b[?0u"]);
         assert!(!term.mode().intersects(TermMode::KITTY_KEYBOARD_PROTOCOL));
+    }
+
+    #[test]
+    fn sync_cursor_style_updates_live_term_options() {
+        let mut session = TerminalSession::spawn(
+            99,
+            Context::default(),
+            "cmd.exe",
+            &["/c".into(), "exit".into()],
+            None,
+            1000,
+            crate::config::CursorShapePref::Block,
+            true,
+            "#EDEDED",
+            false,
+        )
+        .unwrap();
+        session.sync_cursor_style(crate::config::CursorShapePref::Bar, false);
+        let style = session.term.lock().cursor_style();
+        assert_eq!(style.shape, CursorShape::Beam);
+        assert!(!style.blinking);
     }
 }

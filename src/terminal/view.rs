@@ -209,6 +209,7 @@ impl TerminalView {
                     .is_some_and(|p| search_bar_layout(response.rect).rect.contains(p))
             });
         session.sync_word_separators(&config.word_separators);
+        session.sync_cursor_style(config.cursor_shape, config.cursor_blink);
         handle_input(
             ui,
             &response,
@@ -1670,14 +1671,9 @@ fn handle_input(
                 {
                     continue;
                 }
-                if key == egui::Key::Enter && session.suppress_enter() {
-                    if !pressed {
-                        session.clear_suppress_enter();
-                    }
-                    continue;
-                }
                 if session.is_exited() && pressed && !repeat && key == egui::Key::Enter {
-                    session.restart(ui.ctx());
+                    session.request_restart();
+                    ui.ctx().request_repaint();
                     break;
                 }
                 let dump = std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1");
