@@ -106,9 +106,9 @@ pub struct AnkarApp {
     shot_frames: u8,
     /// Set by the screenshot callback once the file is written.
     shot_done: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// Tab index before the last change. Ctrl+Tab "most recent" swaps with it.
-    tab_prev: Option<usize>,
-    tab_seen: usize,
+    /// Tab id before the last change. Ctrl+Tab "most recent" swaps with it.
+    tab_prev: Option<u64>,
+    tab_seen: Option<u64>,
     /// Pending confirmation dialog for closing a running pane/tab, archiving, or quitting.
     pending_close: Option<crate::close_confirm::PendingClose>,
     /// Set right before Ankar itself sends `ViewportCommand::Close`.
@@ -237,7 +237,7 @@ impl AnkarApp {
         )?;
         if demo_hold {
             let want = demo_tabs as usize;
-            let profile = workspace.profile_by_id(&config.default_shell);
+            let profile = workspace.runnable_profile(&config.default_shell);
             while workspace.tabs.len() < want {
                 if let Err(e) = workspace.open_tab(&cc.egui_ctx, &profile, None) {
                     log::warn!("demo tab failed: {e}");
@@ -251,7 +251,7 @@ impl AnkarApp {
         // Saved tabs (pinned included) stay. The launch directory is an extra focused tab.
         if had_saved_tabs {
             if let Some(dir) = launch_dir {
-                let profile = workspace.profile_by_id(&config.default_shell);
+                let profile = workspace.runnable_profile(&config.default_shell);
                 if let Err(e) = workspace.open_tab(&cc.egui_ctx, &profile, Some(dir)) {
                     log::warn!("launch directory tab failed: {e}");
                 }
@@ -261,7 +261,7 @@ impl AnkarApp {
         let launcher_commands = config.launchers.iter().map(|l| l.command.clone()).collect();
         let logos = LogoAtlas::new(&cc.egui_ctx, launcher_commands);
         let window_geom = if restore_window { place_saved_window(cc) } else { None };
-        let tab_seen = workspace.active_tab;
+        let tab_seen = workspace.active_tab().map(|t| t.id);
         let show_sidebar = shot.as_ref().map(|job| job.sidebar).unwrap_or(true);
         let mut settings = SettingsModal::default();
         let mut show_profile_menu = false;
@@ -328,7 +328,7 @@ impl AnkarApp {
             shot_hover_project_row = job.shot_hover_project_row;
             if job.demo_tabs > workspace.tabs.len() as u8 {
                 let want = job.demo_tabs as usize;
-                let profile = workspace.profile_by_id(&config.default_shell);
+                let profile = workspace.runnable_profile(&config.default_shell);
                 while workspace.tabs.len() < want {
                     if let Err(e) = workspace.open_tab(&cc.egui_ctx, &profile, None) {
                         log::warn!("screenshot demo tab failed: {e}");
@@ -932,9 +932,9 @@ impl AnkarApp {
                 }
             }
             PaletteAction::OpenProfile(id) => {
-                let profile = self.workspace.profile_by_id(&id);
-                let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
-                let _ = self.workspace.open_tab(ctx, &profile, cwd);
+                let profile = self.workspace.runnable_profile(&id);
+                let cwd = self.workspace.new_tab_cwd(&self.config);
+                let _ = self.workspace.open_tab(ctx, &profile, Some(cwd));
             }
             PaletteAction::RunLauncher(launcher) => {
                 let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
@@ -1510,9 +1510,12 @@ impl eframe::App for AnkarApp {
         let cwd = active_tab.and_then(|t| t.cwd.clone());
         self.files.sync_shell_cwd(tab_id, cwd, files_panel);
 
-        if self.workspace.active_tab != self.tab_seen {
-            self.tab_prev = Some(self.tab_seen);
-            self.tab_seen = self.workspace.active_tab;
+        let active_id = self.workspace.active_tab().map(|t| t.id);
+        if active_id != self.tab_seen {
+            if self.tab_seen.is_some() {
+                self.tab_prev = self.tab_seen;
+            }
+            self.tab_seen = active_id;
         }
         let close_modal_open = self.pending_close.is_some();
         if !self.settings.is_rebinding() && !close_modal_open {
@@ -1792,9 +1795,9 @@ impl eframe::App for AnkarApp {
                                     )
                                     .clicked()
                                 {
-                                    let cwd =
-                                        self.workspace.active_tab().and_then(|t| t.cwd.clone());
-                                    let _ = self.workspace.open_tab(ui.ctx(), profile, cwd);
+                                    let profile = self.workspace.runnable_profile(&profile.id);
+                                    let cwd = self.workspace.new_tab_cwd(&self.config);
+                                    let _ = self.workspace.open_tab(ui.ctx(), &profile, Some(cwd));
                                     self.show_profile_menu = false;
                                 }
                             }
@@ -1835,7 +1838,7 @@ impl eframe::App for AnkarApp {
                                     )
                                     .on_hover_text(dir.display().to_string());
                                 if resp.clicked() {
-                                    let profile = self.workspace.profile_by_id(&self.config.default_shell);
+                                    let profile = self.workspace.runnable_profile(&self.config.default_shell);
                                     let _ = self.workspace.open_tab(
                                         ui.ctx(),
                                         &profile,
@@ -2899,8 +2902,8 @@ fn handle_shortcuts(
     hints_active_this_frame: &mut bool,
     other_pane_focused: bool,
     config: &mut crate::config::Config,
-    tab_prev: &mut Option<usize>,
-    tab_seen: &mut usize,
+    tab_prev: &mut Option<u64>,
+    tab_seen: &mut Option<u64>,
     close_request: &mut Option<crate::close_confirm::CloseTarget>,
 ) -> bool {
     if settings.is_rebinding() {
@@ -2977,8 +2980,8 @@ fn dispatch_shortcut_action(
     hints_active_this_frame: &mut bool,
     hint_requested: &mut bool,
     config: &mut crate::config::Config,
-    tab_prev: &mut Option<usize>,
-    tab_seen: &mut usize,
+    tab_prev: &mut Option<u64>,
+    tab_seen: &mut Option<u64>,
     close_request: &mut Option<crate::close_confirm::CloseTarget>,
     font_zoom: &mut Option<f32>,
 ) -> bool {
@@ -2993,7 +2996,7 @@ fn dispatch_shortcut_action(
     match action {
         Action::NewSession => {
             log::debug!("new session");
-            let profile = workspace.profile_by_id(&default_shell);
+            let profile = workspace.runnable_profile(&default_shell);
             workspace.new_session(ctx, &profile, config);
         }
         Action::CloseTab => {
@@ -3089,10 +3092,10 @@ fn dispatch_shortcut_action(
             }
         }
         Action::SplitRight => {
-            let _ = workspace.split_focused(ctx, SplitDir::Vertical);
+            let _ = workspace.split_focused(ctx, SplitDir::Vertical, &default_shell);
         }
         Action::SplitDown => {
-            let _ = workspace.split_focused(ctx, SplitDir::Horizontal);
+            let _ = workspace.split_focused(ctx, SplitDir::Horizontal, &default_shell);
         }
         Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
         Action::AgentStats => stats.toggle(),
@@ -3119,22 +3122,22 @@ fn dispatch_shortcut_action(
     pinned
 }
 
-fn focus_tab(workspace: &mut Workspace, idx: usize, tab_prev: &mut Option<usize>, tab_seen: &mut usize) {
+fn focus_tab(workspace: &mut Workspace, idx: usize, tab_prev: &mut Option<u64>, tab_seen: &mut Option<u64>) {
     if workspace.tabs.is_empty() || idx >= workspace.tabs.len() {
         return;
     }
     if idx != workspace.active_tab {
-        *tab_prev = Some(workspace.active_tab);
+        *tab_prev = workspace.active_tab().map(|t| t.id);
         workspace.active_tab = idx;
-        *tab_seen = idx;
+        *tab_seen = workspace.tabs.get(idx).map(|t| t.id);
     }
     workspace.showing_home = false;
 }
 
 fn jump_waiting_agent(
     workspace: &mut Workspace,
-    tab_prev: &mut Option<usize>,
-    tab_seen: &mut usize,
+    tab_prev: &mut Option<u64>,
+    tab_seen: &mut Option<u64>,
 ) {
     let Some(idx) = workspace.next_waiting_agent() else {
         return;
@@ -3158,8 +3161,8 @@ fn step_tab(
     workspace: &mut Workspace,
     dir: i32,
     behavior: crate::config::CtrlTabBehavior,
-    tab_prev: &mut Option<usize>,
-    tab_seen: &mut usize,
+    tab_prev: &mut Option<u64>,
+    tab_seen: &mut Option<u64>,
 ) {
     let n = workspace.tabs.len();
     if n == 0 {
@@ -3168,7 +3171,9 @@ fn step_tab(
     let next = match behavior {
         crate::config::CtrlTabBehavior::MostRecent => {
             // shortcut: swaps with the previous tab; a stack picker needs key-up tracking.
-            tab_prev.filter(|i| *i < n).unwrap_or(workspace.active_tab)
+            tab_prev
+                .and_then(|id| workspace.tabs.iter().position(|t| t.id == id))
+                .unwrap_or(workspace.active_tab)
         }
         crate::config::CtrlTabBehavior::NextPrevious => {
             let cur = workspace.active_tab % n;
@@ -3321,7 +3326,7 @@ mod tests {
     fn ctrl_tab_steps_sequentially_or_swaps_with_the_last_tab() {
         use crate::config::CtrlTabBehavior::{MostRecent, NextPrevious};
         let mut ws = crate::layout::tests::bare(&[("a", false), ("b", false), ("c", false)]);
-        let (mut prev, mut seen) = (None, 0usize);
+        let (mut prev, mut seen) = (None, None);
         let mut step = |ws: &mut Workspace, dir, behavior| {
             step_tab(ws, dir, behavior, &mut prev, &mut seen);
             ws.active_tab
@@ -3336,6 +3341,22 @@ mod tests {
         assert_eq!(step(&mut ws, 1, MostRecent), 0);
         ws.tabs.truncate(2);
         assert_eq!(step(&mut ws, 1, MostRecent), 0, "a closed previous tab is ignored");
+    }
+
+    #[test]
+    fn ctrl_tab_most_recent_tracks_tab_id_after_closing_earlier_tab() {
+        use crate::config::CtrlTabBehavior::MostRecent;
+        let mut ws = crate::layout::tests::bare(&[("a", false), ("b", false), ("c", false), ("d", false)]);
+        ws.active_tab = 1;
+        let mut prev = None;
+        let mut seen = ws.active_tab().map(|t| t.id);
+        focus_tab(&mut ws, 3, &mut prev, &mut seen);
+        // Closing tab "a" shifts "b" to index 0 and "d" to index 2.
+        ws.tabs.remove(0);
+        ws.active_tab = 2;
+        step_tab(&mut ws, 1, MostRecent, &mut prev, &mut seen);
+        assert_eq!(ws.active_tab, 0);
+        assert_eq!(ws.tabs[ws.active_tab].title, "b");
     }
 
     #[test]
@@ -3412,7 +3433,7 @@ mod tests {
             let mut left_over = usize::MAX;
             let mut cfg = crate::config::Config::default();
             let mut tab_prev = None;
-            let mut tab_seen = 0usize;
+            let mut tab_seen = None;
             let raw = egui::RawInput { events: vec![event], ..Default::default() };
             discard(ctx.run_ui(raw, |ui| {
                 let _ = handle_shortcuts(
@@ -3497,7 +3518,7 @@ mod tests {
                     let mut hints_active = false;
                     let mut cfg = crate::config::Config::default();
                     let mut tab_prev = None;
-                    let mut tab_seen = 0usize;
+                    let mut tab_seen = None;
                     let mut opened = false;
                     let mut left_over = usize::MAX;
                     discard(ctx.run_ui(raw, |ui| {

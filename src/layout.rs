@@ -76,6 +76,18 @@ pub struct Tab {
     pub zoomed_pane: Option<u64>,
     /// Panes whose ConPTY spawn is still running or failed off the UI thread.
     pub pending_panes: HashMap<u64, PaneSpawnState>,
+    /// Per-pane launch info when a pane differs from its tab (splits of agent tabs, restored leaves).
+    pub pane_launch: HashMap<u64, PaneLaunch>,
+}
+
+/// How one pane was launched when it differs from its tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneLaunch {
+    pub profile_id: String,
+    pub cwd: Option<PathBuf>,
+    pub command: Option<String>,
+    pub program: Option<String>,
+    pub args: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -514,6 +526,9 @@ impl Workspace {
         if !collect_leaves(&tab.layout).contains(&pane_id) || tab.sessions.contains_key(&pane_id) {
             return;
         }
+        if let Some(id) = tab.resumed_session_id.clone() {
+            session.set_resolved_session_id(Some(id));
+        }
         tab.sessions.insert(pane_id, session);
     }
 
@@ -543,6 +558,34 @@ impl Workspace {
         let id = self.next_id;
         self.next_id += 1;
         id
+    }
+
+    /// Index for a new tab: after the active one or at the end, never left of a pinned tab.
+    fn new_tab_index(&self) -> usize {
+        let pinned = self.tabs.iter().filter(|t| t.pinned).count();
+        match self.new_tab_placement {
+            crate::config::NewTabPlacement::AfterCurrent => {
+                (self.active_tab + 1).min(self.tabs.len()).max(pinned)
+            }
+            crate::config::NewTabPlacement::AtEnd => self.tabs.len(),
+        }
+    }
+
+    /// Profile `id`, falling back to PowerShell or cmd when its program is missing.
+    pub fn runnable_profile(&self, id: &str) -> ShellProfile {
+        crate::shell::resolve_runnable_profile(&self.profiles, id, crate::shell::program_exists)
+    }
+
+    /// Folder for a new tab per Settings → New tab directory.
+    pub fn new_tab_cwd(&self, config: &crate::config::Config) -> PathBuf {
+        let home = dirs::home_dir();
+        let active = self.active_tab().and_then(|t| t.cwd.as_deref());
+        crate::settings_logic::resolve_new_tab_cwd(
+            config.new_tab_directory,
+            active,
+            home.as_deref(),
+            &config.new_tab_custom_path,
+        )
     }
 
     pub fn open_tab(
@@ -589,11 +632,9 @@ impl Workspace {
             busy_child: false,
             zoomed_pane: None,
             pending_panes,
+            pane_launch: HashMap::new(),
         };
-        let insert_at = match self.new_tab_placement {
-            crate::config::NewTabPlacement::AfterCurrent => (self.active_tab + 1).min(self.tabs.len()),
-            crate::config::NewTabPlacement::AtEnd => self.tabs.len(),
-        };
+        let insert_at = self.new_tab_index();
         self.tabs.insert(insert_at, tab);
         self.active_tab = insert_at;
         self.showing_home = false;
@@ -613,14 +654,7 @@ impl Workspace {
     /// The "New session" action (sidebar button and Ctrl+Shift+T): configured shell, in the
     /// active tab's folder.
     pub fn new_session(&mut self, ctx: &Context, profile: &ShellProfile, config: &crate::config::Config) {
-        let home = dirs::home_dir();
-        let active = self.active_tab().and_then(|t| t.cwd.as_deref());
-        let cwd = crate::settings_logic::resolve_new_tab_cwd(
-            config.new_tab_directory,
-            active,
-            home.as_deref(),
-            &config.new_tab_custom_path,
-        );
+        let cwd = self.new_tab_cwd(config);
         self.new_session_in(ctx, cwd, profile);
     }
 
@@ -647,7 +681,8 @@ impl Workspace {
             .chain(args.iter().cloned())
             .collect::<Vec<_>>()
             .join(" ");
-        self.tabs.push(Tab {
+        let insert_at = self.new_tab_index();
+        self.tabs.insert(insert_at, Tab {
             id: tab_id,
             title: name.to_string(),
             custom_title: None,
@@ -678,8 +713,9 @@ impl Workspace {
             busy_child: false,
             zoomed_pane: None,
             pending_panes,
+            pane_launch: HashMap::new(),
         });
-        self.active_tab = self.tabs.len() - 1;
+        self.active_tab = insert_at;
         self.showing_home = false;
         self.mark_dirty();
         self.enqueue_spawn(
@@ -805,6 +841,7 @@ impl Workspace {
             tab.layout = new_layout;
             tab.sessions.remove(&pane_id);
             tab.pending_panes.remove(&pane_id);
+            tab.pane_launch.remove(&pane_id);
             if tab.focused_pane == pane_id {
                 tab.focused_pane = sibling;
             }
@@ -924,14 +961,29 @@ impl Workspace {
         }
     }
 
-    pub fn split_focused(&mut self, ctx: &Context, direction: SplitDir) -> anyhow::Result<()> {
-        let (tab_id, profile_id, cwd, focused) = {
+    pub fn split_focused(
+        &mut self,
+        ctx: &Context,
+        direction: SplitDir,
+        default_shell: &str,
+    ) -> anyhow::Result<()> {
+        let (tab_id, profile_id, cwd, focused, is_command) = {
             let tab = self
                 .active_tab_mut()
                 .ok_or_else(|| anyhow::anyhow!("no tab"))?;
-            (tab.id, tab.profile_id.clone(), tab.cwd.clone(), tab.focused_pane)
+            (
+                tab.id,
+                tab.profile_id.clone(),
+                tab.cwd.clone(),
+                tab.focused_pane,
+                tab.program.is_some() || tab.command.is_some(),
+            )
         };
-        let profile = self.profile_by_id(&profile_id);
+        let profile = if is_command {
+            self.runnable_profile(default_shell)
+        } else {
+            self.runnable_profile(&profile_id)
+        };
         let new_id = self.alloc_id();
 
         let tab = self
@@ -941,6 +993,14 @@ impl Workspace {
             anyhow::bail!("focused pane not found");
         }
         tab.pending_panes.insert(new_id, PaneSpawnState::Starting);
+        tab.pane_launch.insert(
+            new_id,
+            PaneLaunch {
+                profile_id: profile.id.clone(),
+                cwd: cwd.clone(),
+                ..Default::default()
+            },
+        );
         tab.focused_pane = new_id;
         tab.zoomed_pane = pane_zoom_after_split(tab.zoomed_pane);
         self.mark_dirty();
@@ -1005,6 +1065,8 @@ impl Workspace {
             if let Some((new_layout, sibling)) = collapse_leaf(&tab.layout, focused) {
                 tab.layout = new_layout;
                 tab.sessions.remove(&focused);
+                tab.pending_panes.remove(&focused);
+                tab.pane_launch.remove(&focused);
                 tab.focused_pane = sibling;
                 tab.zoomed_pane = pane_zoom_after_close(zoomed, focused);
             } else {
@@ -1316,6 +1378,7 @@ pub(crate) mod tests {
                 busy_child: false,
                 zoomed_pane: None,
                 pending_panes: HashMap::new(),
+                pane_launch: HashMap::new(),
             })
             .collect();
         let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
@@ -1636,5 +1699,107 @@ pub(crate) mod tests {
         ));
         assert_eq!(tab.shown_name(), "New session");
         assert_eq!(tab.bar_title(), "New session");
+    }
+
+    #[test]
+    fn new_tab_index_keeps_pinned_prefix_for_after_current_and_command_tabs() {
+        let mut ws = bare(&[("p1", true), ("p2", true), ("u", false)]);
+        ws.active_tab = 0;
+        ws.new_tab_placement = crate::config::NewTabPlacement::AfterCurrent;
+        assert_eq!(ws.new_tab_index(), 2);
+        ws.active_tab = 2;
+        assert_eq!(ws.new_tab_index(), 3);
+        ws.new_tab_placement = crate::config::NewTabPlacement::AtEnd;
+        ws.active_tab = 0;
+        assert_eq!(ws.new_tab_index(), 3);
+
+        ws.new_tab_placement = crate::config::NewTabPlacement::AfterCurrent;
+        ws.active_tab = 0;
+        let _ = ws
+            .open_command_tab(
+                &egui::Context::default(),
+                "x",
+                "cmd.exe",
+                &["/c".into(), "exit".into()],
+                None,
+            )
+            .unwrap();
+        pins_are_a_left_prefix(&ws);
+        assert_eq!(ws.active_tab, 2);
+        assert_eq!(ws.tabs[2].title, "x");
+    }
+
+    #[test]
+    fn new_tab_cwd_honors_all_modes() {
+        let mut ws = bare(&[("a", false)]);
+        let base = std::env::temp_dir().join(format!("ankar-newtab-cwd-{}", std::process::id()));
+        let active_dir = base.join("active");
+        let custom_dir = base.join("custom");
+        std::fs::create_dir_all(&active_dir).unwrap();
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        ws.tabs[0].cwd = Some(active_dir.clone());
+
+        let mut cfg = crate::config::Config {
+            new_tab_directory: crate::config::NewTabDirectory::SameAsCurrent,
+            ..Default::default()
+        };
+        assert_eq!(ws.new_tab_cwd(&cfg), active_dir);
+
+        cfg.new_tab_directory = crate::config::NewTabDirectory::Home;
+        assert_eq!(ws.new_tab_cwd(&cfg), dirs::home_dir().unwrap());
+
+        cfg.new_tab_directory = crate::config::NewTabDirectory::Custom;
+        cfg.new_tab_custom_path = custom_dir.to_string_lossy().into_owned();
+        assert_eq!(ws.new_tab_cwd(&cfg), custom_dir);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn attach_restored_propagates_resumed_session_id() {
+        let mut ws = bare(&[("a", false)]);
+        let tab_id = ws.tabs[0].id;
+        let pane_id = ws.tabs[0].focused_pane;
+        ws.tabs[0].resumed_session_id = Some("ses_deferred_123".into());
+        ws.tabs[0]
+            .pending_panes
+            .insert(pane_id, PaneSpawnState::Starting);
+        let opts = &ws.term_spawn;
+        let session = TerminalSession::spawn(
+            pane_id,
+            egui::Context::default(),
+            "cmd.exe",
+            &["/c".into(), "exit".into()],
+            None,
+            opts.scrollback_lines,
+            opts.cursor_shape,
+            opts.cursor_blink,
+            &opts.accent,
+            opts.shell_integration,
+        )
+        .unwrap();
+        ws.attach_restored(tab_id, pane_id, session);
+        assert_eq!(
+            ws.tabs[0].sessions[&pane_id]
+                .agent()
+                .resolved_session_id
+                .as_deref(),
+            Some("ses_deferred_123")
+        );
+    }
+
+    #[test]
+    fn split_focused_on_command_tab_uses_default_shell() {
+        let mut ws = bare(&[("agent", false)]);
+        ws.tabs[0].program = Some("agy.cmd".into());
+        ws.tabs[0].command = Some("agy.cmd".into());
+        let mut custom = crate::shell::ShellProfile::cmd();
+        custom.id = "testsh".into();
+        custom.args = vec!["/c".into(), "exit".into()];
+        ws.profiles.push(custom);
+        ws.split_focused(&egui::Context::default(), SplitDir::Vertical, "testsh")
+            .unwrap();
+        let new_pane = ws.tabs[0].focused_pane;
+        assert_eq!(ws.tabs[0].pane_launch[&new_pane].profile_id, "testsh");
     }
 }

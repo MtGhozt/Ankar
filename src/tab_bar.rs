@@ -542,9 +542,8 @@ pub(crate) fn draw_tab_bar(
 
         let plus = plus_in_track(ui, track_h, t(config.language, Msg::NewTabChord));
         if plus.clicked() {
-            let profile = workspace.profile_by_id(&config.default_shell);
-            let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
-            let _ = workspace.open_tab(ui.ctx(), &profile, cwd);
+            let profile = workspace.runnable_profile(&config.default_shell);
+            workspace.new_session(ui.ctx(), &profile, config);
         }
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("ankar_plus_anchor"), plus.rect));
         if plus.secondary_clicked() {

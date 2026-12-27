@@ -67,6 +67,7 @@ mod tests {
             busy_child: false,
             zoomed_pane: None,
             pending_panes: std::collections::HashMap::new(),
+            pane_launch: std::collections::HashMap::new(),
         }
     }
 

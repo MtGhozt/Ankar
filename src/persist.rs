@@ -158,9 +158,11 @@ pub struct DeferredSpawn {
 
 struct PaneSpec {
     pane_id: u64,
+    saved_id: u64,
     program: String,
     args: Vec<String>,
     cwd: Option<PathBuf>,
+    launch: crate::layout::PaneLaunch,
 }
 
 /// Which restored tabs get a console before the window is shown.
@@ -244,7 +246,7 @@ pub fn load_workspace(
     let active = now.first().copied().unwrap_or(0);
     let mut deferred = Vec::new();
     let mut tabs = Vec::with_capacity(built.len());
-    for (i, (st, (mut tab, panes))) in saved.tabs.iter().zip(built).enumerate() {
+    for (i, (mut tab, panes)) in built.into_iter().enumerate() {
         let immediate = i == active;
         for pane in panes {
             tab.pending_panes
@@ -257,9 +259,6 @@ pub fn load_workspace(
                 cwd: pane.cwd,
                 immediate,
             });
-        }
-        if immediate {
-            tab.focused_pane = restored_focus(st.focused_pane, &tab.layout, &tab.pending_panes);
         }
         tabs.push(tab);
     }
@@ -294,14 +293,31 @@ fn tab_to_saved(tab: &Tab) -> SavedTab {
 
 fn layout_to_saved(node: &LayoutNode, tab: &Tab) -> SavedLayout {
     match node {
-        LayoutNode::Leaf(id) => SavedLayout::Leaf {
-            id: *id,
-            profile_id: tab.profile_id.clone(),
-            cwd: tab.cwd.clone(),
-            command: tab.command.clone(),
-            program: tab.program.clone(),
-            args: tab.args.clone(),
-        },
+        LayoutNode::Leaf(id) => {
+            let launch = tab.pane_launch.get(id);
+            let cwd = tab
+                .sessions
+                .get(id)
+                .map(|s| crate::footer::footer_cwd(s.cwd().as_deref(), s.launch_cwd()).to_path_buf())
+                .or_else(|| launch.and_then(|l| l.cwd.clone()))
+                .or_else(|| tab.cwd.clone());
+            SavedLayout::Leaf {
+                id: *id,
+                profile_id: launch
+                    .map(|l| l.profile_id.clone())
+                    .unwrap_or_else(|| tab.profile_id.clone()),
+                cwd,
+                command: launch
+                    .map(|l| l.command.clone())
+                    .unwrap_or_else(|| tab.command.clone()),
+                program: launch
+                    .map(|l| l.program.clone())
+                    .unwrap_or_else(|| tab.program.clone()),
+                args: launch
+                    .map(|l| l.args.clone())
+                    .unwrap_or_else(|| tab.args.clone()),
+            }
+        }
         LayoutNode::Split {
             direction,
             ratio,
@@ -327,7 +343,16 @@ fn restore_tab(
     *next_id += 1;
     let cwd = resolve_cwd(saved.cwd.clone());
     let sessions = HashMap::new();
-    let focused = restored_focus(saved.focused_pane, &layout, &HashMap::new());
+    let focused = panes
+        .iter()
+        .find(|p| p.saved_id == saved.focused_pane)
+        .map(|p| p.pane_id)
+        .or_else(|| crate::layout::collect_leaves(&layout).into_iter().next())
+        .unwrap_or(0);
+    let mut pane_launch = HashMap::new();
+    for p in &panes {
+        pane_launch.insert(p.pane_id, p.launch.clone());
+    }
     let tab = Tab {
         id: tab_id,
         title: saved.title.clone(),
@@ -359,23 +384,9 @@ fn restore_tab(
         busy_child: false,
         zoomed_pane: None,
         pending_panes: HashMap::new(),
+        pane_launch,
     };
     (tab, panes)
-}
-
-fn restored_focus(
-    saved_focus: u64,
-    layout: &LayoutNode,
-    pending: &HashMap<u64, crate::layout::PaneSpawnState>,
-) -> u64 {
-    if pending.contains_key(&saved_focus) {
-        saved_focus
-    } else {
-        crate::layout::collect_leaves(layout)
-            .into_iter()
-            .next()
-            .unwrap_or(0)
-    }
 }
 
 fn resolve_cwd(cwd: Option<PathBuf>) -> Option<PathBuf> {
@@ -400,21 +411,30 @@ fn layout_from_saved(
 ) -> LayoutNode {
     match node {
         SavedLayout::Leaf {
+            id: saved_id,
             profile_id,
             cwd,
             command,
             program,
             args,
-            ..
         } => {
             let id = *next_id;
             *next_id += 1;
-            let (program, args) = spawn_argv(profile_id, command, program, args, profiles);
+            let cwd = resolve_cwd(cwd.clone());
+            let (spawn_prog, spawn_args) = spawn_argv(profile_id, command, program, args, profiles);
             panes.push(PaneSpec {
                 pane_id: id,
-                program,
-                args,
-                cwd: resolve_cwd(cwd.clone()),
+                saved_id: *saved_id,
+                program: spawn_prog,
+                args: spawn_args,
+                cwd: cwd.clone(),
+                launch: crate::layout::PaneLaunch {
+                    profile_id: profile_id.clone(),
+                    cwd,
+                    command: command.clone(),
+                    program: program.clone(),
+                    args: args.clone(),
+                },
             });
             LayoutNode::Leaf(id)
         }
@@ -812,6 +832,7 @@ mod tests {
             busy_child: false,
             zoomed_pane: None,
             pending_panes,
+            pane_launch: HashMap::new(),
         };
         let saved = SavedWorkspace {
             active_tab: 0,
@@ -1008,5 +1029,49 @@ mod tests {
                 out
             }
         }
+    }
+
+    #[test]
+    fn split_agent_tab_preserves_leaf_launch_and_focused_pane() {
+        let mut ws = crate::layout::tests::bare(&[("agent", false)]);
+        let tab = &mut ws.tabs[0];
+        tab.program = Some("agy.cmd".into());
+        tab.command = Some("agy.cmd".into());
+        tab.layout = LayoutNode::Split {
+            direction: SplitDir::Vertical,
+            ratio: 0.5,
+            first: Box::new(LayoutNode::Leaf(10)),
+            second: Box::new(LayoutNode::Leaf(20)),
+        };
+        tab.focused_pane = 20;
+        tab.pane_launch.insert(
+            20,
+            crate::layout::PaneLaunch {
+                profile_id: "cmd".into(),
+                ..Default::default()
+            },
+        );
+
+        let saved = tab_to_saved(tab);
+        let leaves = saved_leaves(&saved.layout);
+        assert_eq!(leaves.len(), 2);
+        match &leaves[0] {
+            SavedLayout::Leaf { program, .. } => assert_eq!(program.as_deref(), Some("agy.cmd")),
+            _ => panic!("expected leaf"),
+        }
+        match &leaves[1] {
+            SavedLayout::Leaf { profile_id, program, .. } => {
+                assert_eq!(profile_id, "cmd");
+                assert!(program.is_none());
+            }
+            _ => panic!("expected leaf"),
+        }
+
+        let mut next_id = 100;
+        let (restored, _) = restore_tab(&saved, &[], &mut next_id);
+        let restored_leaves = crate::layout::collect_leaves(&restored.layout);
+        assert_eq!(restored_leaves.len(), 2);
+        assert_eq!(restored.focused_pane, restored_leaves[1]);
+        assert_eq!(restored.pane_launch[&restored_leaves[1]].profile_id, "cmd");
     }
 }

@@ -45,7 +45,7 @@ pub enum SidebarView {
 fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Config, spawn: FileTreeSpawn) {
     match spawn {
         FileTreeSpawn::NewTerminal(cwd) => {
-            let profile = workspace.profile_by_id(&config.default_shell);
+            let profile = workspace.runnable_profile(&config.default_shell);
             let _ = workspace.open_tab(ctx, &profile, Some(cwd));
         }
         FileTreeSpawn::Launcher { index, cwd } => {
@@ -1283,11 +1283,11 @@ pub fn draw(
 
     // --- Apply deferred actions ---
     if new_session {
-        let profile = workspace.profile_by_id(&config.default_shell);
+        let profile = workspace.runnable_profile(&config.default_shell);
         workspace.new_session(ui.ctx(), &profile, config);
     }
     if let Some(cwd) = new_terminal_in_project {
-        let profile = workspace.profile_by_id(&config.default_shell);
+        let profile = workspace.runnable_profile(&config.default_shell);
         workspace.new_session_in(ui.ctx(), cwd, &profile);
     }
     if let Some(session) = resume_session {
@@ -2510,6 +2510,7 @@ mod tests {
             busy_child: false,
             zoomed_pane: None,
             pending_panes: std::collections::HashMap::new(),
+            pane_launch: std::collections::HashMap::new(),
         }
     }
 
