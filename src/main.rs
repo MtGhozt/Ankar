@@ -900,7 +900,8 @@ mod tests {
         let png = root.join("sample.png");
         std::fs::write(&png, b"").unwrap();
         let resolved = resolve_launch_dir(&png, &root).unwrap();
-        assert_eq!(resolved, root);
+        let expect = strip_verbatim_prefix(&std::fs::canonicalize(&root).unwrap());
+        assert_eq!(resolved, expect);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

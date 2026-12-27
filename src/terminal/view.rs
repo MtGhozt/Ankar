@@ -755,7 +755,10 @@ fn apply_user_paste(ui: &Ui, session: &mut TerminalSession, mode: TermMode, conf
                 .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
         safe::PasteAction::Paths(text) => offer_paste(ui, session, mode, &text, confirm),
-        safe::PasteAction::PassKey => paste_image_or_key(ui, session, mode, None),
+        safe::PasteAction::PassKey if clip.has_other => {
+            paste_image_or_key(ui, session, mode, None);
+        }
+        safe::PasteAction::PassKey => {}
     }
 }
 
@@ -836,13 +839,36 @@ fn v_key_down() -> bool {
     }
 }
 
+#[derive(Clone)]
 struct ClipboardSnap {
     has_text: bool,
     files: Vec<String>,
     has_other: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_CLIPBOARD: std::cell::RefCell<Option<ClipboardSnap>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn with_test_clipboard<R>(snap: ClipboardSnap, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<ClipboardSnap>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_CLIPBOARD.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = TEST_CLIPBOARD.with(|slot| slot.borrow_mut().replace(snap));
+    let _reset = Reset(prev);
+    f()
+}
+
 fn clipboard_snapshot() -> ClipboardSnap {
+    #[cfg(test)]
+    if let Some(snap) = TEST_CLIPBOARD.with(|slot| slot.borrow().clone()) {
+        return snap;
+    }
     #[cfg(windows)]
     {
         windows_clipboard_snapshot()
@@ -4396,8 +4422,36 @@ mod tests {
                 modifiers: cs,
             },
         ];
-        let _ = run_handle_input_frame(&ctx, &mut session, paste_events, true, &cfg);
-        assert!(session.test_drain_sent().is_empty(), "Ctrl+Shift+V must not send CSI u");
+        // Empty clipboard (headless CI): must not inject Ctrl+V / CSI u into the PTY.
+        with_test_clipboard(
+            ClipboardSnap {
+                has_text: false,
+                files: Vec::new(),
+                has_other: false,
+            },
+            || {
+                let _ = run_handle_input_frame(&ctx, &mut session, paste_events.clone(), true, &cfg);
+                assert!(
+                    session.test_drain_sent().is_empty(),
+                    "Ctrl+Shift+V with empty clipboard must not send CSI u"
+                );
+            },
+        );
+        // Text clipboard: must request paste and send zero PTY bytes.
+        with_test_clipboard(
+            ClipboardSnap {
+                has_text: true,
+                files: Vec::new(),
+                has_other: false,
+            },
+            || {
+                let _ = run_handle_input_frame(&ctx, &mut session, paste_events, true, &cfg);
+                assert!(
+                    session.test_drain_sent().is_empty(),
+                    "Ctrl+Shift+V with text clipboard must not send CSI u"
+                );
+            },
+        );
     }
 
     #[test]

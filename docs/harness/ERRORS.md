@@ -246,7 +246,11 @@ The non-mouse-reporting `Event::MouseWheel` arm in `terminal::view::handle_input
 
 ## Project key test failed with Windows 8.3 temp paths
 
-The test compared `project_key_for`'s canonicalized path to the raw `temp_dir()` spelling. On CI, the temp path can use an 8.3 name while canonicalization returns the long name; expected paths now use `canonical_local_path`.
+The test compared `project_key_for`'s canonicalized path to the raw `temp_dir()` spelling. On CI, the temp path can use an 8.3 name while canonicalization returns the long name; expected paths now use `canonical_local_path`. `positional_png_is_treated_as_launch_path_not_screenshot` in `src/main.rs` had the same mismatch and now compares against `strip_verbatim_prefix(&std::fs::canonicalize(&root).unwrap())`.
+
+## `Ctrl+Shift+V` sent CSI u (`\x1b[118;5u`) on an empty clipboard in Kitty mode
+
+`apply_user_paste` treated an empty clipboard (`PasteAction::PassKey` with `has_other = false`) the same as an image/non-text clipboard and called `paste_image_or_key` -> `session.write(ctrl_v_bytes(mode))`, leaking `\x1b[118;5u` into Kitty-mode PTYs (and making `e2e_kitty_ctrl_shift_copy_paste_do_not_send_csi_u` fail on `windows-latest` where the clipboard is empty). `apply_user_paste` now ignores `PassKey` when `clip.has_other` is `false` (plain `Ctrl+V` via `forward_plain_ctrl_v` still passes through), and the test isolates the clipboard with `with_test_clipboard` covering both empty and text states.
 
 ## `/new` did not update the tab title or Previous live
 
