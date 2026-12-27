@@ -543,7 +543,8 @@ pub fn take_chord(i: &mut egui::InputState) -> Option<Chord> {
 }
 
 fn is_modifier(key: Key) -> bool {
-    matches!(key.name(), "Control" | "Shift" | "Alt" | "Meta" | "Ctrl")
+    crate::terminal::bindings::is_modifier_key(key)
+        || matches!(key.name(), "Control" | "Shift" | "Alt" | "Meta" | "Ctrl")
 }
 
 #[cfg(test)]
@@ -655,5 +656,46 @@ mod tests {
         assert!(map.is_app_chord(cs, Key::Y, true, false));
         assert!(!map.is_app_chord(cs, Key::T, true, false), "old default must reach the PTY");
         assert!(!map.is_app_chord(Modifiers::NONE, Key::K, true, false));
+    }
+
+    #[test]
+    fn take_chord_ignores_left_right_modifier_keys() {
+        for key in [
+            Key::ControlLeft,
+            Key::ControlRight,
+            Key::ShiftLeft,
+            Key::ShiftRight,
+            Key::AltLeft,
+            Key::AltRight,
+            Key::SuperLeft,
+            Key::SuperRight,
+        ] {
+            let ctx = Context::default();
+            let ev = egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: mods(true, false, false),
+            };
+            ctx.begin_pass(egui::RawInput { events: vec![ev], ..Default::default() });
+            let got = ctx.input_mut(take_chord);
+            let mut out = ctx.end_pass();
+            out.textures_delta.clear();
+            assert_eq!(got, None, "{key:?} must not be captured as a shortcut");
+        }
+        let ctx = Context::default();
+        let ev = egui::Event::Key {
+            key: Key::Y,
+            physical_key: Some(Key::Y),
+            pressed: true,
+            repeat: false,
+            modifiers: mods(true, true, false),
+        };
+        ctx.begin_pass(egui::RawInput { events: vec![ev], ..Default::default() });
+        let got = ctx.input_mut(take_chord);
+        let mut out = ctx.end_pass();
+        out.textures_delta.clear();
+        assert_eq!(got, Some(Chord { ctrl: true, shift: true, alt: false, key: Key::Y }));
     }
 }

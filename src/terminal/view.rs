@@ -1079,8 +1079,12 @@ fn encode_committed_text(text: &str, win32_input_mode: bool) -> Vec<u8> {
     }
 }
 
-fn pair_win32_text(events: &[egui::Event], ime_skip: &[bool]) -> (Vec<Option<String>>, Vec<bool>) {
+fn pair_key_text(
+    events: &[egui::Event],
+    ime_skip: &[bool],
+) -> (Vec<Option<String>>, Vec<Option<usize>>, Vec<bool>) {
     let mut key_text = vec![None; events.len()];
+    let mut key_text_idx = vec![None; events.len()];
     let mut consumed = ime_skip.to_vec();
     consumed.resize(events.len(), false);
     for (index, event) in events.iter().enumerate() {
@@ -1104,6 +1108,7 @@ fn pair_win32_text(events: &[egui::Event], ime_skip: &[bool]) -> (Vec<Option<Str
                 egui::Event::Key { .. } => break,
                 egui::Event::Text(text) if !consumed[text_index] => {
                     key_text[index] = Some(text.clone());
+                    key_text_idx[index] = Some(text_index);
                     consumed[text_index] = true;
                     break;
                 }
@@ -1111,7 +1116,24 @@ fn pair_win32_text(events: &[egui::Event], ime_skip: &[bool]) -> (Vec<Option<Str
             }
         }
     }
+    (key_text, key_text_idx, consumed)
+}
+
+#[cfg(test)]
+fn pair_win32_text(events: &[egui::Event], ime_skip: &[bool]) -> (Vec<Option<String>>, Vec<bool>) {
+    let (key_text, _, consumed) = pair_key_text(events, ime_skip);
     (key_text, consumed)
+}
+
+fn terminal_clipboard_chord(key: egui::Key, modifiers: egui::Modifiers) -> Option<KeyAction> {
+    if modifiers.command && modifiers.shift && !modifiers.alt {
+        match key {
+            egui::Key::C => return Some(KeyAction::Copy),
+            egui::Key::V => return Some(KeyAction::Paste),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn is_modifier_event(key: egui::Key, physical_key: Option<egui::Key>) -> bool {
@@ -1453,10 +1475,11 @@ fn handle_input(
 
     let ime_skip = dedup_ime_text_events(&events);
     let kitty_active = !win32_input_mode && mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
-    let (win32_text, consumed_text) = if win32_input_mode || kitty_active {
-        pair_win32_text(&events, &ime_skip)
+    let (paired_text, paired_text_idx, paired_consumed) = pair_key_text(&events, &ime_skip);
+    let mut consumed_text = if win32_input_mode || kitty_active {
+        paired_consumed
     } else {
-        (vec![None; events.len()], ime_skip)
+        ime_skip
     };
     let text_metadata: Vec<_> = events
         .iter()
@@ -1584,6 +1607,23 @@ fn handle_input(
                 if session.ime_preedit().is_some() {
                     continue;
                 }
+                if let Some(clip) = terminal_clipboard_chord(key, modifiers) {
+                    if pressed {
+                        match clip {
+                            KeyAction::Copy => {
+                                let text = session.selected_text();
+                                if !text.is_empty() {
+                                    ui.ctx().copy_text(text);
+                                }
+                            }
+                            KeyAction::Paste => {
+                                apply_user_paste(ui, session, mode, confirm_multiline);
+                            }
+                            _ => {}
+                        }
+                    }
+                    continue;
+                }
                 let sides = ModifierSides::resolve(modifiers);
                 let phys_or_key = physical_key.unwrap_or(key);
                 let numpad = if pressed {
@@ -1597,7 +1637,7 @@ fn handle_input(
                 };
                 if let Some(np) = numpad {
                     if win32_input_mode {
-                        let ch = win32_text[event_index].as_deref().and_then(|t| t.chars().next());
+                        let ch = paired_text[event_index].as_deref().and_then(|t| t.chars().next());
                         session.write_key(
                             phys_or_key,
                             pressed,
@@ -1624,10 +1664,13 @@ fn handle_input(
                     }
                     if pressed {
                         session.write(map_numpad_key(np, modifiers, mode));
+                        if let Some(ti) = paired_text_idx[event_index] {
+                            consumed_text[ti] = true;
+                        }
                     }
                     continue;
                 }
-                if pressed && modifiers.ctrl && modifiers.alt && win32_text[event_index].is_none() {
+                if pressed && modifiers.ctrl && modifiers.alt && paired_text[event_index].is_none() {
                     if let Some(ch) = resolve_altgr_char(key, physical_key, modifiers) {
                         if win32_input_mode {
                             let s = ch.to_string();
@@ -1650,7 +1693,7 @@ fn handle_input(
                     } else {
                         KeyEventKind::Press
                     };
-                    let text = win32_text[event_index].as_deref();
+                    let text = paired_text[event_index].as_deref();
                     if let Some(bytes) = kitty_key_bytes(key, physical_key, text, kind, modifiers, mode) {
                         if !pressed || is_modifier_event(key, physical_key) {
                             session.write_keep_selection(bytes);
@@ -1662,7 +1705,7 @@ fn handle_input(
                 }
                 match map_key(key, modifiers, mode, pressed) {
                     KeyAction::Bytes(_) | KeyAction::None if win32_input_mode => {
-                        let text = win32_text[event_index].as_deref();
+                        let text = paired_text[event_index].as_deref();
                         session.write_key(
                             phys_or_key,
                             pressed,
@@ -1681,7 +1724,7 @@ fn handle_input(
                     }
                     KeyAction::None => {
                         if kitty_active {
-                            if let Some(text) = win32_text[event_index].as_deref() {
+                            if let Some(text) = paired_text[event_index].as_deref() {
                                 if modifiers.alt && !modifiers.ctrl {
                                     let mut buf = vec![0x1b];
                                     buf.extend_from_slice(text.as_bytes());
@@ -1697,6 +1740,30 @@ fn handle_input(
             _ => {}
         }
     }
+}
+
+fn alt_scroll_arrow_bytes(lines: i32) -> Vec<u8> {
+    if lines == 0 {
+        return Vec::new();
+    }
+    let arrow = if lines > 0 {
+        b"\x1b[A".as_slice()
+    } else {
+        b"\x1b[B".as_slice()
+    };
+    let notches = lines.unsigned_abs();
+    let mut buf = Vec::with_capacity(notches as usize * arrow.len());
+    for _ in 0..notches {
+        buf.extend_from_slice(arrow);
+    }
+    buf
+}
+
+fn mouse_report_wheel_button(delta: Vec2, modifiers: egui::Modifiers) -> Option<u8> {
+    if modifiers.command || delta.y == 0.0 {
+        return None;
+    }
+    Some(if delta.y > 0.0 { 64 } else { 65 })
 }
 
 fn handle_wheel(
@@ -1715,17 +1782,7 @@ fn handle_wheel(
 
     // Alternate screen + alternate scroll → send arrows instead of scrollback.
     if mode.contains(TermMode::ALT_SCREEN) && alternate_scroll && mode.contains(TermMode::ALTERNATE_SCROLL) {
-        let arrow = if lines > 0 {
-            b"\x1b[A".as_slice()
-        } else {
-            b"\x1b[B".as_slice()
-        };
-        let notches = lines.unsigned_abs().saturating_mul(3);
-        let mut buf = Vec::with_capacity(notches as usize * arrow.len());
-        for _ in 0..notches {
-            buf.extend_from_slice(arrow);
-        }
-        session.write(buf);
+        session.write(alt_scroll_arrow_bytes(lines));
     } else {
         session.scroll(lines);
     }
@@ -1805,7 +1862,14 @@ fn handle_mouse_report(
                     session.report_mouse(btn, col, row, true, true, mouse_modifiers(modifiers));
                 }
             }
-            egui::Event::MouseWheel { delta, .. } if response.hovered() => {
+            egui::Event::MouseWheel {
+                delta,
+                modifiers: ev_mods,
+                ..
+            } if response.hovered() => {
+                let Some(btn) = mouse_report_wheel_button(delta, ev_mods) else {
+                    continue;
+                };
                 let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else {
                     continue;
                 };
@@ -1814,8 +1878,7 @@ fn handle_mouse_report(
                 }
                 let local = to_content_local(pos, content);
                 let (col, row) = session.cell_at(local.x, local.y);
-                let btn = if delta.y > 0.0 { 64 } else { 65 };
-                session.report_mouse(btn, col, row, true, false, mouse_modifiers(modifiers));
+                session.report_mouse(btn, col, row, true, false, mouse_modifiers(ev_mods));
             }
             egui::Event::PointerGone => session.clear_mouse_motion(),
             _ => {}
@@ -4083,5 +4146,66 @@ mod tests {
             right_click_action(RightClickMode::Paste, true, true),
             RightClickAction::None
         );
+    }
+
+    #[test]
+    fn kitty_mode_keeps_ctrl_shift_copy_paste_chords_out_of_csi_u() {
+        let cs = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        assert!(matches!(terminal_clipboard_chord(egui::Key::C, cs), Some(KeyAction::Copy)));
+        assert!(matches!(terminal_clipboard_chord(egui::Key::V, cs), Some(KeyAction::Paste)));
+        assert!(terminal_clipboard_chord(egui::Key::C, egui::Modifiers::CTRL).is_none());
+        assert!(terminal_clipboard_chord(egui::Key::C, cs | egui::Modifiers::ALT).is_none());
+        assert!(terminal_clipboard_chord(egui::Key::A, cs).is_none());
+    }
+
+    #[test]
+    fn legacy_mode_pairs_numpad_and_altgr_text_without_double_echo() {
+        let num_events = [
+            egui::Event::Key {
+                key: egui::Key::Num5,
+                physical_key: Some(egui::Key::Num5),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text("5".into()),
+        ];
+        let (paired, idx, consumed) = pair_key_text(&num_events, &[false, false]);
+        assert_eq!(paired[0].as_deref(), Some("5"));
+        assert_eq!(idx[0], Some(1));
+        assert!(consumed[1]);
+
+        let altgr = egui::Modifiers {
+            ctrl: true,
+            alt: true,
+            command: true,
+            ..Default::default()
+        };
+        let altgr_events = [
+            egui::Event::Key {
+                key: egui::Key::Num2,
+                physical_key: Some(egui::Key::Num2),
+                pressed: true,
+                repeat: false,
+                modifiers: altgr,
+            },
+            egui::Event::Text("@".into()),
+        ];
+        let (paired, _, _) = pair_key_text(&altgr_events, &[false, false]);
+        assert_eq!(paired[0].as_deref(), Some("@"), "presence of Text skips AltGr fallback");
+    }
+
+    #[test]
+    fn alt_screen_wheel_uses_scroll_speed_once_and_mouse_report_filters_zoom_and_horizontal() {
+        let lines = wheel_lines(egui::MouseWheelUnit::Line, Vec2::new(0.0, 1.0), 12.0, 3);
+        assert_eq!(lines, 3);
+        assert_eq!(alt_scroll_arrow_bytes(lines), b"\x1b[A\x1b[A\x1b[A");
+        assert_eq!(alt_scroll_arrow_bytes(-2), b"\x1b[B\x1b[B");
+        assert!(alt_scroll_arrow_bytes(0).is_empty());
+
+        assert_eq!(mouse_report_wheel_button(Vec2::new(0.0, 1.0), egui::Modifiers::NONE), Some(64));
+        assert_eq!(mouse_report_wheel_button(Vec2::new(0.0, -1.0), egui::Modifiers::NONE), Some(65));
+        assert_eq!(mouse_report_wheel_button(Vec2::new(0.0, 1.0), egui::Modifiers::COMMAND), None);
+        assert_eq!(mouse_report_wheel_button(Vec2::new(1.0, 0.0), egui::Modifiers::NONE), None);
     }
 }
