@@ -875,6 +875,7 @@ mod tests {
     #[test]
     fn recent_cards_collapse_one_project_to_one_card() {
         let now = Instant::now();
+        let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
         let mut ws = Workspace {
             tabs: vec![bare_tab("Matias", r"C:\Users\Matias")],
             active_tab: 0,
@@ -887,6 +888,8 @@ mod tests {
             skip_save_until_dirty: true,
             last_autosave: now,
             new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+            spawn_tx,
+            spawn_rx,
         };
         let (_, recent) = home_sections(&ws, &Config::default(), now);
         assert_eq!(recent.len(), 1, "session card and project card are the same cwd");
@@ -901,6 +904,7 @@ mod tests {
         let now = Instant::now();
         let mut tab = bare_tab("Matias", r"C:\Users\Matias");
         tab.status = SessionStatus::Waiting;
+        let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
         let mut ws = Workspace {
             tabs: vec![tab],
             active_tab: 0,
@@ -913,6 +917,8 @@ mod tests {
             skip_save_until_dirty: true,
             last_autosave: now,
             new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+            spawn_tx,
+            spawn_rx,
         };
         let mut config = Config::default();
         config.pinned_projects.push("Matias".into());
@@ -954,6 +960,7 @@ mod tests {
             detected: None,
             busy_child: false,
             zoomed_pane: None,
+            pending_panes: std::collections::HashMap::new(),
         }
     }
 

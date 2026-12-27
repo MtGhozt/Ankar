@@ -2258,6 +2258,7 @@ mod tests {
     }
 
     fn empty_workspace() -> Workspace {
+        let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
         Workspace {
             tabs: Vec::new(),
             active_tab: 0,
@@ -2270,6 +2271,8 @@ mod tests {
             skip_save_until_dirty: true,
             last_autosave: Instant::now(),
             new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+            spawn_tx,
+            spawn_rx,
         }
     }
 
@@ -2490,6 +2493,7 @@ mod tests {
             detected: None,
             busy_child: false,
             zoomed_pane: None,
+            pending_panes: std::collections::HashMap::new(),
         }
     }
 

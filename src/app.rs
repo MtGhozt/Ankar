@@ -173,7 +173,7 @@ impl ShotOpenMenu {
 struct RestoredPane {
     tab_id: u64,
     pane_id: u64,
-    session: crate::terminal::TerminalSession,
+    outcome: Result<crate::terminal::TerminalSession, String>,
 }
 
 impl AnkarApp {
@@ -604,15 +604,23 @@ impl AnkarApp {
                             let _ = tx.send(RestoredPane {
                                 tab_id: job.tab_id,
                                 pane_id: job.pane_id,
-                                session,
+                                outcome: Ok(session),
                             });
                         }
-                        Err(e) => log::warn!(
-                            "deferred pane {} spawn failed: {} cwd={cwd}: {e}",
-                            job.pane_id,
-                            job.program
-                        ),
+                        Err(e) => {
+                            log::warn!(
+                                "deferred pane {} spawn failed: {} cwd={cwd}: {e}",
+                                job.pane_id,
+                                job.program
+                            );
+                            let _ = tx.send(RestoredPane {
+                                tab_id: job.tab_id,
+                                pane_id: job.pane_id,
+                                outcome: Err(e.to_string()),
+                            });
+                        }
                     }
+                    ctx.request_repaint();
                 }
             }) {
                 Ok(_) => self.restore_rx = Some(rx),
@@ -625,10 +633,16 @@ impl AnkarApp {
         let mut open = true;
         loop {
             match rx.try_recv() {
-                Ok(arrived) => {
-                    self.workspace
-                        .attach_restored(arrived.tab_id, arrived.pane_id, arrived.session);
-                }
+                Ok(arrived) => match arrived.outcome {
+                    Ok(session) => {
+                        self.workspace
+                            .attach_restored(arrived.tab_id, arrived.pane_id, session);
+                    }
+                    Err(err) => {
+                        self.workspace
+                            .attach_spawn_failed(arrived.tab_id, arrived.pane_id, err);
+                    }
+                },
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     open = false;
@@ -1305,6 +1319,7 @@ impl eframe::App for AnkarApp {
             }
         }
         let seen_a_frame = self.saw_first_frame;
+        self.workspace.poll_spawns();
         self.pump_deferred_sessions(ui.ctx());
         self.workspace.poll_profiles();
         if seen_a_frame {
@@ -3329,6 +3344,7 @@ mod tests {
         };
         for event in [key(Key::T), key(Key::Y)] {
             let ctx = Context::default();
+            let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
             let mut ws = Workspace {
                 tabs: Vec::new(),
                 active_tab: 0,
@@ -3341,6 +3357,8 @@ mod tests {
                 skip_save_until_dirty: true,
                 last_autosave: std::time::Instant::now(),
                 new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+                spawn_tx,
+                spawn_rx,
             };
             let mut menu = false;
             let mut sidebar = SidebarState::default();
@@ -3405,10 +3423,12 @@ mod tests {
 
                     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
                     loop {
+                        ws.poll_spawns();
                         let tab = ws.active_tab().ok_or("missing active tab")?;
-                        let session = tab.sessions.get(&tab.focused_pane).ok_or("missing focused session")?;
-                        if session.viewport_rows().iter().any(|(row, _)| row.contains("https://example.com")) {
-                            break;
+                        if let Some(session) = tab.sessions.get(&tab.focused_pane) {
+                            if session.viewport_rows().iter().any(|(row, _)| row.contains("https://example.com")) {
+                                break;
+                            }
                         }
                         if std::time::Instant::now() >= deadline {
                             return Err("URL did not reach the live session viewport".to_owned());

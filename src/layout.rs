@@ -74,6 +74,26 @@ pub struct Tab {
     pub busy_child: bool,
     /// Pane id filling the tab terminal area while split zoom is active (`None` when normal).
     pub zoomed_pane: Option<u64>,
+    /// Panes whose ConPTY spawn is still running or failed off the UI thread.
+    pub pending_panes: HashMap<u64, PaneSpawnState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaneSpawnState {
+    Starting,
+    Failed(String),
+}
+
+pub enum SpawnOutcome {
+    Ready(TerminalSession),
+    Failed(String),
+}
+
+pub struct SpawnResult {
+    pub tab_id: u64,
+    pub pane_id: u64,
+    pub launch_label: Option<String>,
+    pub outcome: SpawnOutcome,
 }
 
 /// Startup forces a pin when the session name is still in config. It never clears one.
@@ -310,6 +330,9 @@ pub struct Workspace {
     pub skip_save_until_dirty: bool,
     pub last_autosave: std::time::Instant,
     pub new_tab_placement: crate::config::NewTabPlacement,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) spawn_tx: std::sync::mpsc::Sender<SpawnResult>,
+    pub(crate) spawn_rx: std::sync::mpsc::Receiver<SpawnResult>,
 }
 
 impl Workspace {
@@ -338,6 +361,7 @@ impl Workspace {
                 (Vec::new(), 0, Vec::new(), 1, false, Vec::new(), Vec::new())
             });
         let had_saved_tabs = !tabs.is_empty();
+        let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
         let mut ws = Self {
             tabs,
             active_tab,
@@ -350,18 +374,130 @@ impl Workspace {
             skip_save_until_dirty: corrupt,
             last_autosave: std::time::Instant::now(),
             new_tab_placement,
+            spawn_tx,
+            spawn_rx,
         };
+        let mut hidden_deferred = Vec::new();
+        for item in deferred {
+            if item.immediate {
+                ws.enqueue_spawn(
+                    ctx,
+                    item.tab_id,
+                    item.pane_id,
+                    item.program,
+                    item.args,
+                    item.cwd,
+                    None,
+                );
+            } else {
+                hidden_deferred.push(item);
+            }
+        }
         if ws.tabs.is_empty() {
             let profile = ws.profile_by_id(default_shell);
             ws.open_tab(ctx, &profile, initial_cwd)?;
-            // Opening the first tab after a corrupt load should not force a save
-            // of an empty replacement until the user makes a real change — but we
-            // do need a working tab. Keep skip_save_until_dirty if corrupt.
             if !corrupt {
                 ws.dirty = false;
             }
         }
-        Ok((ws, archived, deferred, had_saved_tabs, expanded_projects))
+        Ok((ws, archived, hidden_deferred, had_saved_tabs, expanded_projects))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_spawn(
+        &mut self,
+        ctx: &Context,
+        tab_id: u64,
+        pane_id: u64,
+        program: String,
+        args: Vec<String>,
+        cwd: Option<PathBuf>,
+        launch_label: Option<String>,
+    ) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.pending_panes.insert(pane_id, PaneSpawnState::Starting);
+        }
+        let tx = self.spawn_tx.clone();
+        let ctx_worker = ctx.clone();
+        let opts = self.term_spawn.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("ankar-spawn-{pane_id}"))
+            .spawn(move || {
+                let outcome = match TerminalSession::spawn(
+                    pane_id,
+                    ctx_worker.clone(),
+                    &program,
+                    &args,
+                    cwd,
+                    opts.scrollback_lines,
+                    opts.cursor_shape,
+                    opts.cursor_blink,
+                    &opts.accent,
+                    opts.shell_integration,
+                ) {
+                    Ok(session) => SpawnOutcome::Ready(session),
+                    Err(e) => SpawnOutcome::Failed(e.to_string()),
+                };
+                let _ = tx.send(SpawnResult {
+                    tab_id,
+                    pane_id,
+                    launch_label,
+                    outcome,
+                });
+                ctx_worker.request_repaint();
+            });
+        if let Err(e) = spawned {
+            self.attach_spawn_failed(tab_id, pane_id, e.to_string());
+        }
+    }
+
+    /// Applies one completed background spawn. If the tab or pane closed before arrival,
+    /// drops `Ready(session)` immediately so the child process is torn down with zero leaks.
+    pub fn apply_spawn_result(&mut self, res: SpawnResult) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == res.tab_id) else {
+            return false;
+        };
+        if !collect_leaves(&tab.layout).contains(&res.pane_id) {
+            tab.pending_panes.remove(&res.pane_id);
+            return false;
+        }
+        match res.outcome {
+            SpawnOutcome::Ready(mut session) => {
+                tab.pending_panes.remove(&res.pane_id);
+                if !tab.sessions.contains_key(&res.pane_id) {
+                    if let Some(label) = res.launch_label {
+                        session.mark_launch(&label);
+                    }
+                    if let Some(id) = tab.resumed_session_id.clone() {
+                        session.set_resolved_session_id(Some(id));
+                    }
+                    tab.sessions.insert(res.pane_id, session);
+                }
+            }
+            SpawnOutcome::Failed(msg) => {
+                tab.pending_panes
+                    .insert(res.pane_id, PaneSpawnState::Failed(msg));
+            }
+        }
+        true
+    }
+
+    pub fn poll_spawns(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(res) = self.spawn_rx.try_recv() {
+            any |= self.apply_spawn_result(res);
+        }
+        any
+    }
+
+    pub fn attach_spawn_failed(&mut self, tab_id: u64, pane_id: u64, err: String) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if !collect_leaves(&tab.layout).contains(&pane_id) {
+            return;
+        }
+        tab.pending_panes.insert(pane_id, PaneSpawnState::Failed(err));
     }
 
     /// A console that finished spawning off the UI thread. A tab or pane the user already
@@ -370,6 +506,7 @@ impl Workspace {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
+        tab.pending_panes.remove(&pane_id);
         if !collect_leaves(&tab.layout).contains(&pane_id) || tab.sessions.contains_key(&pane_id) {
             return;
         }
@@ -404,29 +541,6 @@ impl Workspace {
         id
     }
 
-    fn spawn_session(
-        &self,
-        pane_id: u64,
-        ctx: Context,
-        program: &str,
-        args: &[String],
-        cwd: Option<PathBuf>,
-    ) -> anyhow::Result<TerminalSession> {
-        let o = &self.term_spawn;
-        TerminalSession::spawn(
-            pane_id,
-            ctx,
-            program,
-            args,
-            cwd,
-            o.scrollback_lines,
-            o.cursor_shape,
-            o.cursor_blink,
-            &o.accent,
-            o.shell_integration,
-        )
-    }
-
     pub fn open_tab(
         &mut self,
         ctx: &Context,
@@ -436,15 +550,8 @@ impl Workspace {
         let cwd = cwd.or_else(dirs::home_dir);
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
-        let session = self.spawn_session(
-            pane_id,
-            ctx.clone(),
-            &profile.program,
-            &profile.args,
-            cwd.clone(),
-        )?;
-        let mut sessions = HashMap::new();
-        sessions.insert(pane_id, session);
+        let mut pending_panes = HashMap::new();
+        pending_panes.insert(pane_id, PaneSpawnState::Starting);
         let project_key = crate::persist::project_key_for(cwd.as_ref());
         let session_name = crate::persist::project_name(cwd.as_ref());
         let tab = Tab {
@@ -452,9 +559,9 @@ impl Workspace {
             title: profile.name.clone(),
             custom_title: None,
             profile_id: profile.id.clone(),
-            cwd,
+            cwd: cwd.clone(),
             layout: LayoutNode::Leaf(pane_id),
-            sessions,
+            sessions: HashMap::new(),
             focused_pane: pane_id,
             command: None,
             program: None,
@@ -477,6 +584,7 @@ impl Workspace {
             detected: None,
             busy_child: false,
             zoomed_pane: None,
+            pending_panes,
         };
         let insert_at = match self.new_tab_placement {
             crate::config::NewTabPlacement::AfterCurrent => (self.active_tab + 1).min(self.tabs.len()),
@@ -486,6 +594,15 @@ impl Workspace {
         self.active_tab = insert_at;
         self.showing_home = false;
         self.mark_dirty();
+        self.enqueue_spawn(
+            ctx,
+            tab_id,
+            pane_id,
+            profile.program.clone(),
+            profile.args.clone(),
+            cwd,
+            None,
+        );
         Ok(tab_id)
     }
 
@@ -519,10 +636,8 @@ impl Workspace {
     ) -> anyhow::Result<u64> {
         let pane_id = self.alloc_id();
         let tab_id = self.alloc_id();
-        let mut session = self.spawn_session(pane_id, ctx.clone(), program, args, cwd.clone())?;
-        session.mark_launch(name);
-        let mut sessions = HashMap::new();
-        sessions.insert(pane_id, session);
+        let mut pending_panes = HashMap::new();
+        pending_panes.insert(pane_id, PaneSpawnState::Starting);
         let project_key = crate::persist::project_key_for(cwd.as_ref());
         let cmd_display = std::iter::once(program.to_string())
             .chain(args.iter().cloned())
@@ -533,9 +648,9 @@ impl Workspace {
             title: name.to_string(),
             custom_title: None,
             profile_id: "command".into(),
-            cwd,
+            cwd: cwd.clone(),
             layout: LayoutNode::Leaf(pane_id),
-            sessions,
+            sessions: HashMap::new(),
             focused_pane: pane_id,
             command: Some(cmd_display),
             program: Some(program.to_string()),
@@ -558,10 +673,20 @@ impl Workspace {
             detected: None,
             busy_child: false,
             zoomed_pane: None,
+            pending_panes,
         });
         self.active_tab = self.tabs.len() - 1;
         self.showing_home = false;
         self.mark_dirty();
+        self.enqueue_spawn(
+            ctx,
+            tab_id,
+            pane_id,
+            program.to_string(),
+            args.to_vec(),
+            cwd,
+            Some(name.to_string()),
+        );
         Ok(tab_id)
     }
 
@@ -675,6 +800,7 @@ impl Workspace {
             };
             tab.layout = new_layout;
             tab.sessions.remove(&pane_id);
+            tab.pending_panes.remove(&pane_id);
             if tab.focused_pane == pane_id {
                 tab.focused_pane = sibling;
             }
@@ -795,21 +921,14 @@ impl Workspace {
     }
 
     pub fn split_focused(&mut self, ctx: &Context, direction: SplitDir) -> anyhow::Result<()> {
-        let (profile_id, cwd, focused) = {
+        let (tab_id, profile_id, cwd, focused) = {
             let tab = self
                 .active_tab_mut()
                 .ok_or_else(|| anyhow::anyhow!("no tab"))?;
-            (tab.profile_id.clone(), tab.cwd.clone(), tab.focused_pane)
+            (tab.id, tab.profile_id.clone(), tab.cwd.clone(), tab.focused_pane)
         };
         let profile = self.profile_by_id(&profile_id);
         let new_id = self.alloc_id();
-        let session = self.spawn_session(
-            new_id,
-            ctx.clone(),
-            &profile.program,
-            &profile.args,
-            cwd,
-        )?;
 
         let tab = self
             .active_tab_mut()
@@ -817,10 +936,19 @@ impl Workspace {
         if !split_leaf(&mut tab.layout, focused, new_id, direction) {
             anyhow::bail!("focused pane not found");
         }
-        tab.sessions.insert(new_id, session);
+        tab.pending_panes.insert(new_id, PaneSpawnState::Starting);
         tab.focused_pane = new_id;
         tab.zoomed_pane = pane_zoom_after_split(tab.zoomed_pane);
         self.mark_dirty();
+        self.enqueue_spawn(
+            ctx,
+            tab_id,
+            new_id,
+            profile.program,
+            profile.args,
+            cwd,
+            None,
+        );
         Ok(())
     }
 
@@ -1183,8 +1311,10 @@ pub(crate) mod tests {
                 detected: None,
                 busy_child: false,
                 zoomed_pane: None,
+                pending_panes: HashMap::new(),
             })
             .collect();
+        let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
         Workspace {
             tabs,
             active_tab: 0,
@@ -1197,6 +1327,8 @@ pub(crate) mod tests {
             skip_save_until_dirty: false,
             last_autosave: Instant::now(),
             new_tab_placement: crate::config::NewTabPlacement::AfterCurrent,
+            spawn_tx,
+            spawn_rx,
         }
     }
 
@@ -1216,6 +1348,54 @@ pub(crate) mod tests {
         assert!(opened.is_ok(), "{opened:?}");
         assert_eq!(ws.tabs[0].profile_id, "wsl:Ubuntu");
         assert_eq!(ws.tabs[0].cwd, Some(cwd));
+    }
+
+    #[test]
+    fn async_spawn_state_transitions_and_closed_pane_cleanup() {
+        let mut ws = bare(&[("a", false)]);
+        let tab_id = ws.tabs[0].id;
+        let pane_id = ws.tabs[0].focused_pane;
+        ws.tabs[0].pending_panes.insert(pane_id, PaneSpawnState::Starting);
+
+        // Starting -> Failed records a calm error message.
+        assert!(ws.apply_spawn_result(SpawnResult {
+            tab_id,
+            pane_id,
+            launch_label: None,
+            outcome: SpawnOutcome::Failed("missing binary".into()),
+        }));
+        assert_eq!(
+            ws.tabs[0].pending_panes.get(&pane_id),
+            Some(&PaneSpawnState::Failed("missing binary".into()))
+        );
+
+        // Closed while starting: result is rejected and dropped without panicking.
+        assert!(ws.close_tab(0));
+        assert!(!ws.apply_spawn_result(SpawnResult {
+            tab_id,
+            pane_id,
+            launch_label: None,
+            outcome: SpawnOutcome::Failed("late error".into()),
+        }));
+        assert!(ws.tabs.is_empty());
+
+        // Real background spawn attaches cleanly when polled.
+        let mut profile = crate::shell::ShellProfile::cmd();
+        profile.args = vec!["/c".into(), "exit".into()];
+        let opened_id = ws.open_tab(&egui::Context::default(), &profile, None).unwrap();
+        let new_pane = ws.tabs[0].focused_pane;
+        assert_eq!(ws.tabs[0].pending_panes.get(&new_pane), Some(&PaneSpawnState::Starting));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            ws.poll_spawns();
+            if ws.tabs[0].sessions.contains_key(&new_pane) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(ws.tabs[0].id, opened_id);
+        assert!(ws.tabs[0].sessions.contains_key(&new_pane));
+        assert!(!ws.tabs[0].pending_panes.contains_key(&new_pane));
     }
 
     fn names(ws: &Workspace) -> Vec<&str> {

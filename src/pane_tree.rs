@@ -222,6 +222,7 @@ pub(crate) fn render_layout(
             ui,
             &mut tab.layout,
             &mut tab.sessions,
+            &tab.pending_panes,
             &mut tab.focused_pane,
             focused,
             zoom_id,
@@ -245,6 +246,7 @@ pub(crate) fn render_layout(
         let crate::layout::Tab {
             layout,
             sessions,
+            pending_panes,
             focused_pane,
             zoomed_pane,
             ..
@@ -253,6 +255,7 @@ pub(crate) fn render_layout(
             ui,
             layout,
             sessions,
+            pending_panes,
             focused_pane,
             focused,
             rect,
@@ -278,11 +281,56 @@ pub(crate) fn render_layout(
     dirty
 }
 
+fn paint_pending_pane(
+    ui: &mut egui::Ui,
+    term_rect: egui::Rect,
+    state: Option<&crate::layout::PaneSpawnState>,
+    lang: crate::i18n::Language,
+) -> egui::Response {
+    let response = ui.interact(
+        term_rect,
+        ui.scope_id().with(("pending_pane", term_rect.min.x.to_bits(), term_rect.min.y.to_bits())),
+        egui::Sense::click(),
+    );
+    ui.painter().rect_filled(term_rect, CornerRadius::ZERO, ui_theme::BG);
+    match state {
+        Some(crate::layout::PaneSpawnState::Failed(msg)) => {
+            let title = crate::i18n::t(lang, crate::i18n::Key::ShellStartFailed);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(term_rect.shrink(16.0)));
+            child.vertical_centered(|ui| {
+                ui.add_space((term_rect.height() * 0.5 - 32.0).max(0.0));
+                ui.label(
+                    egui::RichText::new(title)
+                        .size(ui_theme::SIZE_UI)
+                        .color(ui_theme::TEXT),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(msg)
+                        .size(ui_theme::SIZE_UI_SMALL)
+                        .color(ui_theme::TEXT_MUTED),
+                );
+            });
+        }
+        Some(crate::layout::PaneSpawnState::Starting) | None => {
+            ui.painter().text(
+                term_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                crate::i18n::t(lang, crate::i18n::Key::StartingShell),
+                egui::FontId::proportional(ui_theme::SIZE_UI),
+                ui_theme::TEXT_MUTED,
+            );
+        }
+    }
+    response
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_node_zoomed(
     ui: &mut egui::Ui,
     node: &mut LayoutNode,
     sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
+    pending_panes: &std::collections::HashMap<u64, crate::layout::PaneSpawnState>,
     focused_pane: &mut u64,
     focused: u64,
     zoom_id: u64,
@@ -311,33 +359,41 @@ fn render_node_zoomed(
             } else {
                 (Some(outer_rect), egui::Rect::NOTHING, egui::Rect::NOTHING)
             };
-            if let (Some(session), Some(term_rect)) = (sessions.get_mut(id), term_rect) {
-                let term_focused = is_focused && !(hosts_viewer && viewer.pane_focused);
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(term_rect)
-                        .layout(*ui.layout()),
-                );
-                Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                    let response = TerminalView::show(
-                        ui,
-                        session,
-                        term_focused,
-                        font_size,
-                        if term_focused { Some(search) } else { None },
-                        if term_focused { Some(hints) } else { None },
-                        term_focused && hints_block_keys,
-                        open_file,
-                        lang,
-                        config,
+            if let Some(term_rect) = term_rect {
+                if let Some(session) = sessions.get_mut(id) {
+                    let term_focused = is_focused && !(hosts_viewer && viewer.pane_focused);
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(term_rect)
+                            .layout(*ui.layout()),
                     );
+                    Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
+                        let response = TerminalView::show(
+                            ui,
+                            session,
+                            term_focused,
+                            font_size,
+                            if term_focused { Some(search) } else { None },
+                            if term_focused { Some(hints) } else { None },
+                            term_focused && hints_block_keys,
+                            open_file,
+                            lang,
+                            config,
+                        );
+                        if response.clicked() || (focus_on_hover && response.hovered()) {
+                            viewer.pane_focused = false;
+                        }
+                        if response.clicked() || (focus_on_hover && response.hovered()) {
+                            *focused_pane = *id;
+                        }
+                    });
+                } else {
+                    let response = paint_pending_pane(ui, term_rect, pending_panes.get(id), lang);
                     if response.clicked() || (focus_on_hover && response.hovered()) {
                         viewer.pane_focused = false;
-                    }
-                    if response.clicked() || (focus_on_hover && response.hovered()) {
                         *focused_pane = *id;
                     }
-                });
+                }
                 if dim_inactive && !is_focused {
                     ui.painter().rect_filled(term_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
                 }
@@ -351,6 +407,7 @@ fn render_node_zoomed(
                 ui,
                 first,
                 sessions,
+                pending_panes,
                 focused_pane,
                 focused,
                 zoom_id,
@@ -371,6 +428,7 @@ fn render_node_zoomed(
                 ui,
                 second,
                 sessions,
+                pending_panes,
                 focused_pane,
                 focused,
                 zoom_id,
@@ -445,6 +503,7 @@ fn render_node(
     ui: &mut egui::Ui,
     node: &mut LayoutNode,
     sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
+    pending_panes: &std::collections::HashMap<u64, crate::layout::PaneSpawnState>,
     focused_pane: &mut u64,
     focused: u64,
     rect: egui::Rect,
@@ -472,31 +531,44 @@ fn render_node(
             } else {
                 (Some(rect), egui::Rect::NOTHING, egui::Rect::NOTHING)
             };
-            if let (Some(session), Some(term_rect)) = (sessions.get_mut(id), term_rect) {
-                let term_focused = is_focused && !(hosts_viewer && viewer.pane_focused);
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(term_rect)
-                        .layout(*ui.layout()),
-                );
-                // Edge-to-edge: padding created a visible black frame around TUIs.
-                Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                    let response = TerminalView::show(
-                        ui,
-                        session,
-                        term_focused,
-                        font_size,
-                        if term_focused { Some(search) } else { None },
-                        if term_focused { Some(hints) } else { None },
-                        term_focused && hints_block_keys,
-                        open_file,
-                        lang,
-                        config,
+            if let Some(term_rect) = term_rect {
+                if let Some(session) = sessions.get_mut(id) {
+                    let term_focused = is_focused && !(hosts_viewer && viewer.pane_focused);
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(term_rect)
+                            .layout(*ui.layout()),
                     );
+                    // Edge-to-edge: padding created a visible black frame around TUIs.
+                    Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
+                        let response = TerminalView::show(
+                            ui,
+                            session,
+                            term_focused,
+                            font_size,
+                            if term_focused { Some(search) } else { None },
+                            if term_focused { Some(hints) } else { None },
+                            term_focused && hints_block_keys,
+                            open_file,
+                            lang,
+                            config,
+                        );
+                        if response.clicked() || (focus_on_hover && response.hovered()) {
+                            viewer.pane_focused = false;
+                        }
+                        if response.clicked() || (focus_on_hover && response.hovered()) {
+                            let old = *focused_pane;
+                            *focused_pane = *id;
+                            if old != *id {
+                                *zoomed_pane =
+                                    crate::layout::pane_zoom_after_focus_change(*zoomed_pane, old, *id);
+                            }
+                        }
+                    });
+                } else {
+                    let response = paint_pending_pane(ui, term_rect, pending_panes.get(id), lang);
                     if response.clicked() || (focus_on_hover && response.hovered()) {
                         viewer.pane_focused = false;
-                    }
-                    if response.clicked() || (focus_on_hover && response.hovered()) {
                         let old = *focused_pane;
                         *focused_pane = *id;
                         if old != *id {
@@ -504,7 +576,7 @@ fn render_node(
                                 crate::layout::pane_zoom_after_focus_change(*zoomed_pane, old, *id);
                         }
                     }
-                });
+                }
                 if dim_inactive && !is_focused {
                     // Midterm: black @ alpha 0.4 (measured brightness ×0.6).
                     ui.painter().rect_filled(term_rect, CornerRadius::ZERO, ui_theme::PANE_DIM);
@@ -597,6 +669,7 @@ fn render_node(
                 ui,
                 first,
                 sessions,
+                pending_panes,
                 focused_pane,
                 focused,
                 first_rect,
@@ -621,6 +694,7 @@ fn render_node(
                 ui,
                 second,
                 sessions,
+                pending_panes,
                 focused_pane,
                 focused,
                 second_rect,

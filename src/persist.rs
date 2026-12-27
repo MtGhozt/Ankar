@@ -1,6 +1,5 @@
 use crate::layout::{LayoutNode, SplitDir, Tab, Workspace};
 use crate::shell::{self, ShellProfile};
-use crate::terminal::TerminalSession;
 use egui::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -147,13 +146,14 @@ pub type LoadedWorkspace = (
     Vec<String>,
 );
 
-/// A saved pane whose console starts after the first frame, off the UI thread.
+/// A saved pane whose console starts off the UI thread.
 pub struct DeferredSpawn {
     pub tab_id: u64,
     pub pane_id: u64,
     pub program: String,
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
+    pub immediate: bool,
 }
 
 struct PaneSpec {
@@ -187,9 +187,9 @@ fn restore_spawn_plan(active: usize, tab_count: usize) -> (Vec<usize>, Vec<usize
 /// until the user makes a structural change. Hidden tabs are fully built here;
 /// only their PTYs are deferred.
 pub fn load_workspace(
-    ctx: &Context,
+    _ctx: &Context,
     profiles: &[ShellProfile],
-    term_spawn: &crate::config::TermSpawnOpts,
+    _term_spawn: &crate::config::TermSpawnOpts,
     restore_sessions: bool,
 ) -> anyhow::Result<LoadedWorkspace> {
     let path = crate::config::Config::sessions_path()?;
@@ -233,19 +233,21 @@ pub fn load_workspace(
     let mut deferred = Vec::new();
     let mut tabs = Vec::with_capacity(built.len());
     for (i, (st, (mut tab, panes))) in saved.tabs.iter().zip(built).enumerate() {
-        if i == active {
-            spawn_panes(ctx, &mut tab.sessions, &panes, term_spawn);
-            tab.focused_pane = restored_focus(st.focused_pane, &tab.layout, &tab.sessions);
-        } else {
-            for pane in panes {
-                deferred.push(DeferredSpawn {
-                    tab_id: tab.id,
-                    pane_id: pane.pane_id,
-                    program: pane.program,
-                    args: pane.args,
-                    cwd: pane.cwd,
-                });
-            }
+        let immediate = i == active;
+        for pane in panes {
+            tab.pending_panes
+                .insert(pane.pane_id, crate::layout::PaneSpawnState::Starting);
+            deferred.push(DeferredSpawn {
+                tab_id: tab.id,
+                pane_id: pane.pane_id,
+                program: pane.program,
+                args: pane.args,
+                cwd: pane.cwd,
+                immediate,
+            });
+        }
+        if immediate {
+            tab.focused_pane = restored_focus(st.focused_pane, &tab.layout, &tab.pending_panes);
         }
         tabs.push(tab);
     }
@@ -313,7 +315,7 @@ fn restore_tab(
     *next_id += 1;
     let cwd = resolve_cwd(saved.cwd.clone());
     let sessions = HashMap::new();
-    let focused = restored_focus(saved.focused_pane, &layout, &sessions);
+    let focused = restored_focus(saved.focused_pane, &layout, &HashMap::new());
     let tab = Tab {
         id: tab_id,
         title: saved.title.clone(),
@@ -344,12 +346,17 @@ fn restore_tab(
         detected: None,
         busy_child: false,
         zoomed_pane: None,
+        pending_panes: HashMap::new(),
     };
     (tab, panes)
 }
 
-fn restored_focus(saved_focus: u64, layout: &LayoutNode, sessions: &HashMap<u64, TerminalSession>) -> u64 {
-    if sessions.contains_key(&saved_focus) {
+fn restored_focus(
+    saved_focus: u64,
+    layout: &LayoutNode,
+    pending: &HashMap<u64, crate::layout::PaneSpawnState>,
+) -> u64 {
+    if pending.contains_key(&saved_focus) {
         saved_focus
     } else {
         crate::layout::collect_leaves(layout)
@@ -434,34 +441,6 @@ fn spawn_argv(
         (def.program, def.args)
     } else {
         (profile.program, profile.args)
-    }
-}
-
-fn spawn_panes(
-    ctx: &Context,
-    sessions: &mut HashMap<u64, TerminalSession>,
-    panes: &[PaneSpec],
-    term_spawn: &crate::config::TermSpawnOpts,
-) {
-    for pane in panes {
-        let cwd = pane.cwd.clone();
-        match TerminalSession::spawn(
-            pane.pane_id,
-            ctx.clone(),
-            &pane.program,
-            &pane.args,
-            cwd,
-            term_spawn.scrollback_lines,
-            term_spawn.cursor_shape,
-            term_spawn.cursor_blink,
-            &term_spawn.accent,
-            term_spawn.shell_integration,
-        ) {
-            Ok(session) => {
-                sessions.insert(pane.pane_id, session);
-            }
-            Err(e) => log::warn!("restore pane {} failed: {e}", pane.pane_id),
-        }
     }
 }
 
@@ -779,6 +758,8 @@ mod tests {
 
     #[test]
     fn split_launcher_tab_round_trips_in_memory() {
+        let mut pending_panes = HashMap::new();
+        pending_panes.insert(1, crate::layout::PaneSpawnState::Starting);
         let tab = Tab {
             id: 1,
             title: "opencode".into(),
@@ -818,6 +799,7 @@ mod tests {
             detected: None,
             busy_child: false,
             zoomed_pane: None,
+            pending_panes,
         };
         let saved = SavedWorkspace {
             active_tab: 0,
