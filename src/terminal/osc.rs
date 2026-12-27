@@ -4,6 +4,7 @@
 use alacritty_terminal::event::{OnResize, WindowSize};
 use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite};
 use polling::{Event, PollMode, Poller};
+use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,283 @@ use std::time::Instant;
 
 /// Longer OSC payloads (OSC 52 clipboard, images) are skipped, not buffered.
 const MAX_OSC: usize = 4096;
+
+/// Hard cap on tracked OSC 133 command marks per terminal pane.
+pub const MAX_COMMAND_MARKS: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Osc133 {
+    PromptStart,
+    CommandStart,
+    CommandExecuted,
+    CommandFinished(Option<i32>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandMark {
+    pub prompt_line: i64,
+    pub input_line: Option<i64>,
+    pub output_line: Option<i64>,
+    pub output_col: Option<usize>,
+    pub end_line: Option<i64>,
+    pub end_col: Option<usize>,
+    pub exit_code: Option<i32>,
+    pub finished: bool,
+}
+
+/// Parses the payload after `133;`. Ignores extra `;k=v` parameters cleanly.
+pub fn parse_osc133(payload: &str) -> Option<Osc133> {
+    let mut parts = payload.split(';');
+    match parts.next()? {
+        "A" => Some(Osc133::PromptStart),
+        "B" => Some(Osc133::CommandStart),
+        "C" => Some(Osc133::CommandExecuted),
+        "D" => {
+            let code = parts.next().and_then(|s| s.parse::<i32>().ok());
+            Some(Osc133::CommandFinished(code))
+        }
+        _ => None,
+    }
+}
+
+/// Bounded per-pane store of OSC 133 command marks using monotonic grid line indices.
+#[derive(Clone, Debug, Default)]
+pub struct CommandMarks {
+    marks: VecDeque<CommandMark>,
+    clear_epoch: u64,
+}
+
+impl CommandMarks {
+    pub fn record(&mut self, ev: Osc133, abs_line: i64, col: usize) {
+        match ev {
+            Osc133::PromptStart => {
+                if self.marks.back().is_some_and(|m| {
+                    !m.finished && m.output_line.is_none() && m.prompt_line == abs_line
+                }) {
+                    return;
+                }
+                self.push(CommandMark {
+                    prompt_line: abs_line,
+                    input_line: None,
+                    output_line: None,
+                    output_col: None,
+                    end_line: None,
+                    end_col: None,
+                    exit_code: None,
+                    finished: false,
+                });
+            }
+            Osc133::CommandStart => {
+                if let Some(m) = self
+                    .marks
+                    .back_mut()
+                    .filter(|m| !m.finished && m.output_line.is_none())
+                {
+                    m.input_line = Some(abs_line);
+                } else {
+                    self.push(CommandMark {
+                        prompt_line: abs_line,
+                        input_line: Some(abs_line),
+                        output_line: None,
+                        output_col: None,
+                        end_line: None,
+                        end_col: None,
+                        exit_code: None,
+                        finished: false,
+                    });
+                }
+            }
+            Osc133::CommandExecuted => {
+                if let Some(m) = self
+                    .marks
+                    .back_mut()
+                    .filter(|m| !m.finished && m.output_line.is_none())
+                {
+                    m.output_line = Some(abs_line);
+                    m.output_col = Some(col);
+                } else {
+                    self.push(CommandMark {
+                        prompt_line: abs_line,
+                        input_line: None,
+                        output_line: Some(abs_line),
+                        output_col: Some(col),
+                        end_line: None,
+                        end_col: None,
+                        exit_code: None,
+                        finished: false,
+                    });
+                }
+            }
+            Osc133::CommandFinished(code) => {
+                if let Some(m) = self.marks.back_mut().filter(|m| !m.finished) {
+                    m.end_line = Some(abs_line);
+                    m.end_col = Some(col);
+                    m.exit_code = code;
+                    m.finished = true;
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, mark: CommandMark) {
+        self.marks.push_back(mark);
+        while self.marks.len() > MAX_COMMAND_MARKS {
+            self.marks.pop_front();
+        }
+    }
+
+    pub fn evict_before(&mut self, min_abs_line: i64) {
+        while self
+            .marks
+            .front()
+            .is_some_and(|m| m.prompt_line < min_abs_line)
+        {
+            self.marks.pop_front();
+        }
+    }
+
+    pub fn sync_clear_epoch(&mut self, epoch: u64) {
+        if epoch != self.clear_epoch {
+            self.clear_epoch = epoch;
+            self.marks.clear();
+        }
+    }
+
+    pub fn marks(&self) -> &VecDeque<CommandMark> {
+        &self.marks
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
+    #[allow(dead_code)]
+    pub fn len(&self) -> usize {
+        self.marks.len()
+    }
+
+    #[allow(dead_code)]
+    pub fn clear(&mut self) {
+        self.marks.clear();
+    }
+}
+
+/// Stateful OSC 133 scanner paired with `Processor::advance` so each mark records the exact
+/// cursor line where the sequence ended.
+#[derive(Default)]
+pub struct Osc133StreamScanner {
+    mode: Osc133Mode,
+    buf: Vec<u8>,
+    overflow: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Osc133Mode {
+    #[default]
+    Ground,
+    Esc,
+    Osc,
+    OscEsc,
+}
+
+impl Osc133StreamScanner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn feed_byte(&mut self, b: u8) -> Option<Osc133> {
+        let mut finished = false;
+        self.mode = match (self.mode, b) {
+            (Osc133Mode::Ground | Osc133Mode::Esc | Osc133Mode::OscEsc, 0x1b) => Osc133Mode::Esc,
+            (Osc133Mode::Esc, b']') | (Osc133Mode::OscEsc, b']') => {
+                self.buf.clear();
+                self.overflow = false;
+                Osc133Mode::Osc
+            }
+            (Osc133Mode::OscEsc, b'\\') | (Osc133Mode::Osc, 0x07) => {
+                finished = true;
+                Osc133Mode::Ground
+            }
+            (Osc133Mode::Osc, 0x1b) => Osc133Mode::OscEsc,
+            (Osc133Mode::Osc, 0x18 | 0x1a) => {
+                self.buf.clear();
+                self.overflow = false;
+                Osc133Mode::Ground
+            }
+            (Osc133Mode::Osc, _) => {
+                if self.buf.len() < MAX_OSC {
+                    self.buf.push(b);
+                } else {
+                    self.overflow = true;
+                }
+                Osc133Mode::Osc
+            }
+            _ => Osc133Mode::Ground,
+        };
+        if finished && !self.overflow {
+            let rest = self.buf.strip_prefix(b"133;")?;
+            let payload = std::str::from_utf8(rest).ok()?;
+            return parse_osc133(payload);
+        }
+        None
+    }
+}
+
+/// Advances the terminal parser while recording OSC 133 marks at exact grid coordinates.
+pub fn advance_term_with_osc133<T: alacritty_terminal::event::EventListener>(
+    scanner: &mut Osc133StreamScanner,
+    processor: &mut alacritty_terminal::vte::ansi::Processor,
+    term: &mut alacritty_terminal::term::Term<T>,
+    marks: &Mutex<CommandMarks>,
+    bytes: &[u8],
+) {
+    use alacritty_terminal::grid::Dimensions;
+    use alacritty_terminal::term::TermMode;
+
+    if scanner.mode == Osc133Mode::Ground && !bytes.contains(&0x1b) {
+        processor.advance(term, bytes);
+        if let Ok(mut store) = marks.lock() {
+            store.sync_clear_epoch(term.mark_clear_epoch());
+            if !term.mode().contains(TermMode::ALT_SCREEN) {
+                let grid = term.grid();
+                let min_abs = grid.total_scrolled() - grid.history_size() as i64;
+                store.evict_before(min_abs);
+            }
+        }
+        return;
+    }
+
+    let mut cursor = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(ev) = scanner.feed_byte(b) {
+            processor.advance(term, &bytes[cursor..=i]);
+            cursor = i + 1;
+            if let Ok(mut store) = marks.lock() {
+                store.sync_clear_epoch(term.mark_clear_epoch());
+                if !term.mode().contains(TermMode::ALT_SCREEN) {
+                    let grid = term.grid();
+                    let total = grid.total_scrolled();
+                    let abs_line = total + grid.cursor.point.line.0 as i64;
+                    let col = grid.cursor.point.column.0;
+                    let min_abs = total - grid.history_size() as i64;
+                    store.record(ev, abs_line, col);
+                    store.evict_before(min_abs);
+                }
+            }
+        }
+    }
+    if cursor < bytes.len() {
+        processor.advance(term, &bytes[cursor..]);
+    }
+    if let Ok(mut store) = marks.lock() {
+        store.sync_clear_epoch(term.mark_clear_epoch());
+        if !term.mode().contains(TermMode::ALT_SCREEN) {
+            let grid = term.grid();
+            let min_abs = grid.total_scrolled() - grid.history_size() as i64;
+            store.evict_before(min_abs);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentState {
@@ -865,5 +1143,119 @@ mod tests {
         assert_eq!(info.agent_pid, None);
         assert_eq!(info.state, None);
         assert_eq!(info.notice.as_deref(), Some("done"));
+    }
+
+    fn make_term(cols: usize, lines: usize, history: usize) -> alacritty_terminal::term::Term<alacritty_terminal::event::VoidListener> {
+        let cfg = alacritty_terminal::term::Config {
+            scrolling_history: history,
+            ..alacritty_terminal::term::Config::default()
+        };
+        let size = alacritty_terminal::term::test::TermSize::new(cols, lines);
+        alacritty_terminal::term::Term::new(cfg, &size, alacritty_terminal::event::VoidListener)
+    }
+
+    #[test]
+    fn osc133_parse_variants_and_extra_params() {
+        assert_eq!(parse_osc133("A"), Some(Osc133::PromptStart));
+        assert_eq!(parse_osc133("A;cl=m;aid=7"), Some(Osc133::PromptStart));
+        assert_eq!(parse_osc133("B"), Some(Osc133::CommandStart));
+        assert_eq!(parse_osc133("C"), Some(Osc133::CommandExecuted));
+        assert_eq!(parse_osc133("D"), Some(Osc133::CommandFinished(None)));
+        assert_eq!(parse_osc133("D;0"), Some(Osc133::CommandFinished(Some(0))));
+        assert_eq!(parse_osc133("D;1"), Some(Osc133::CommandFinished(Some(1))));
+        assert_eq!(parse_osc133("D;0;aid=123"), Some(Osc133::CommandFinished(Some(0))));
+        assert_eq!(parse_osc133("D;aid=123"), Some(Osc133::CommandFinished(None)));
+        assert_eq!(parse_osc133("Z;unknown"), None);
+    }
+
+    #[test]
+    fn osc133_tracks_full_and_partial_sequences_and_split_chunks() {
+        let mut term = make_term(80, 10, 50);
+        let mut proc = alacritty_terminal::vte::ansi::Processor::new();
+        let mut scanner = Osc133StreamScanner::new();
+        let marks = Mutex::new(CommandMarks::default());
+
+        // Split OSC 133;A (ST), B (BEL), C, output, D;0 across chunk boundaries.
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]13");
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"3;A\x1b\\PS> \x1b]133;B\x07echo hi\x1b]133;C\x07\r\nhi\r\n\x1b]133;D;0\x1b\\");
+        // Non-zero exit code.
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;A\x07PS> \x1b]133;B\x07fail\x1b]133;C\x07\r\nerr\r\n\x1b]133;D;1\x07");
+        // Missing B segment: A -> C -> D (no exit code).
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;A\x07PS> \x1b]133;C\x07\r\nout\r\n\x1b]133;D\x07");
+        // Extra k=v params on D.
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;A\x07PS> \x1b]133;C\x07\r\nok\r\n\x1b]133;D;0;aid=123\x07");
+        // Stray D is ignored.
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;D;99\x07");
+
+        let store = marks.lock().unwrap();
+        assert_eq!(store.len(), 4);
+        assert_eq!(store.marks()[0].exit_code, Some(0));
+        assert!(store.marks()[0].input_line.is_some());
+        assert_eq!(store.marks()[0].prompt_line, 0);
+        assert_eq!(store.marks()[1].exit_code, Some(1));
+        assert_eq!(store.marks()[2].input_line, None);
+        assert_eq!(store.marks()[2].exit_code, None);
+        assert!(store.marks()[2].finished);
+        assert_eq!(store.marks()[3].exit_code, Some(0));
+    }
+
+    #[test]
+    fn osc133_scrollback_eviction_and_line_alignment() {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line};
+
+        let mut term = make_term(40, 5, 10);
+        let mut proc = alacritty_terminal::vte::ansi::Processor::new();
+        let mut scanner = Osc133StreamScanner::new();
+        let marks = Mutex::new(CommandMarks::default());
+
+        for i in 0..20 {
+            let s = format!("\x1b]133;A\x07P{i}\x1b]133;B\x07\x1b]133;C\x07\r\n\x1b]133;D;0\x07");
+            advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, s.as_bytes());
+        }
+
+        let grid = term.grid();
+        let total = grid.total_scrolled();
+        let min_abs = total - grid.history_size() as i64;
+        let store = marks.lock().unwrap();
+        assert!(!store.is_empty());
+        assert!(store.len() < 20);
+        for m in store.marks() {
+            assert!(m.prompt_line >= min_abs);
+            let rel = Line((m.prompt_line - total) as i32);
+            assert_eq!(grid[rel][Column(0)].c, 'P');
+        }
+    }
+
+    #[test]
+    fn osc133_clears_on_ed3_and_ris() {
+        let mut term = make_term(40, 5, 20);
+        let mut proc = alacritty_terminal::vte::ansi::Processor::new();
+        let mut scanner = Osc133StreamScanner::new();
+        let marks = Mutex::new(CommandMarks::default());
+
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;A\x07P\x1b]133;D;0\x07");
+        assert_eq!(marks.lock().unwrap().len(), 1);
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b[3J");
+        assert_eq!(marks.lock().unwrap().len(), 0);
+
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;A\x07P\x1b]133;D;0\x07");
+        assert_eq!(marks.lock().unwrap().len(), 1);
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1bc");
+        assert_eq!(marks.lock().unwrap().len(), 0);
+        advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\x1b]133;A\x07P\x1b]133;D;0\x07");
+        assert_eq!(marks.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn osc133_enforces_200_mark_cap() {
+        let mut store = CommandMarks::default();
+        for i in 0..250i64 {
+            store.record(Osc133::PromptStart, i * 2, 0);
+            store.record(Osc133::CommandFinished(Some((i % 2) as i32)), i * 2 + 1, 0);
+        }
+        assert_eq!(store.len(), MAX_COMMAND_MARKS);
+        assert_eq!(store.marks().front().unwrap().prompt_line, 100);
+        assert_eq!(store.marks().back().unwrap().prompt_line, 498);
     }
 }

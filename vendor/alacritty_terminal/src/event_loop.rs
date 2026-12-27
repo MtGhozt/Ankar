@@ -39,6 +39,9 @@ pub enum Msg {
     Resize(WindowSize),
 }
 
+/// Optional wrapper around `ansi::Processor::advance` invoked with the locked `Term`.
+pub type AdvanceHook<U> = Box<dyn FnMut(&mut ansi::Processor, &mut Term<U>, &[u8]) + Send>;
+
 /// The main event loop.
 ///
 /// Handles all the PTY I/O and runs the PTY parser which updates terminal
@@ -52,6 +55,7 @@ pub struct EventLoop<T: tty::EventedPty, U: EventListener> {
     event_proxy: U,
     drain_on_exit: bool,
     ref_test: bool,
+    advance_hook: Option<AdvanceHook<U>>,
 }
 
 impl<T, U> EventLoop<T, U>
@@ -78,7 +82,12 @@ where
             event_proxy,
             drain_on_exit,
             ref_test,
+            advance_hook: None,
         })
+    }
+
+    pub fn set_advance_hook(&mut self, hook: AdvanceHook<U>) {
+        self.advance_hook = Some(hook);
     }
 
     pub fn channel(&self) -> EventLoopSender {
@@ -151,7 +160,11 @@ where
             }
 
             // Parse the incoming bytes.
-            state.parser.advance(&mut **terminal, &buf[..unprocessed]);
+            if let Some(hook) = &mut self.advance_hook {
+                hook(&mut state.parser, &mut **terminal, &buf[..unprocessed]);
+            } else {
+                state.parser.advance(&mut **terminal, &buf[..unprocessed]);
+            }
 
             processed += unprocessed;
             unprocessed = 0;

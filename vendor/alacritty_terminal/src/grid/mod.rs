@@ -135,6 +135,10 @@ pub struct Grid<T> {
 
     /// Maximum number of lines in history.
     max_scroll_limit: usize,
+
+    /// Monotonic count of lines scrolled off the top of the primary region.
+    #[cfg_attr(feature = "serde", serde(default))]
+    total_scrolled: i64,
 }
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
@@ -142,6 +146,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         Grid {
             raw: Storage::with_capacity(lines, columns),
             max_scroll_limit,
+            total_scrolled: 0,
             display_offset: 0,
             saved_cursor: Cursor::default(),
             cursor: Cursor::default(),
@@ -270,6 +275,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Only rotate the entire history if the active region starts at the top.
         if region.start == 0 {
+            self.total_scrolled += positions as i64;
             // Create scrollback for the new lines.
             self.increase_scroll_limit(positions);
 
@@ -343,6 +349,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         self.saved_cursor = Cursor::default();
         self.cursor = Cursor::default();
         self.display_offset = 0;
+        self.total_scrolled = 0;
 
         // Reset all visible lines.
         let range = self.topmost_line().0..(self.screen_lines() as i32);
@@ -431,6 +438,11 @@ impl<T> Grid<T> {
     #[inline]
     pub fn display_offset(&self) -> usize {
         self.display_offset
+    }
+
+    #[inline]
+    pub fn total_scrolled(&self) -> i64 {
+        self.total_scrolled
     }
 
     #[inline]

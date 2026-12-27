@@ -1,4 +1,6 @@
-use super::osc::{AgentInfo, OscTap};
+use super::osc::{
+    advance_term_with_osc133, AgentInfo, CommandMarks, Osc133StreamScanner, OscTap,
+};
 use super::search::{find_matches, GridHit, SearchScan, REGEX_MATCH_CAP};
 use super::resize::{grid_size, hold_frame, ResizeDebouncer};
 use super::theme::{indexed_256, TermColors};
@@ -498,6 +500,8 @@ pub struct TerminalSession {
     activity: Arc<Mutex<Option<String>>>,
     /// Latest OSC 7501 agent report (state / session id / title).
     agent: Arc<Mutex<AgentInfo>>,
+    /// Bounded OSC 133 command marks indexed by monotonic grid line.
+    command_marks: Arc<Mutex<CommandMarks>>,
     exit_code: Arc<Mutex<Option<i32>>>,
     /// Shared with the event thread so it can answer size queries (CSI 14/18 t).
     window_size: Arc<Mutex<WindowSize>>,
@@ -615,6 +619,7 @@ impl TerminalSession {
             .map_err(|e| anyhow::anyhow!("failed to open PTY for {program}: {e}"))?;
 
         let agent = Arc::new(Mutex::new(AgentInfo::default()));
+        let command_marks = Arc::new(Mutex::new(CommandMarks::default()));
         let launch_cwd = cwd
             .clone()
             .or_else(dirs::home_dir)
@@ -644,8 +649,13 @@ impl TerminalSession {
 
         let term = Arc::new(FairMutex::new(term));
         let term_events = term.clone();
-        let event_loop = EventLoop::new(term.clone(), event_proxy, pty, false, false)
+        let mut event_loop = EventLoop::new(term.clone(), event_proxy, pty, false, false)
             .map_err(|e| anyhow::anyhow!("failed to create PTY event loop: {e}"))?;
+        let marks_hook = command_marks.clone();
+        let mut osc133_scanner = Osc133StreamScanner::new();
+        event_loop.set_advance_hook(Box::new(move |parser, term, bytes| {
+            advance_term_with_osc133(&mut osc133_scanner, parser, term, &marks_hook, bytes);
+        }));
         let notifier = Notifier(event_loop.channel());
         let pty_notifier = Notifier(event_loop.channel());
         let pty_thread = event_loop.spawn();
@@ -823,6 +833,7 @@ impl TerminalSession {
             launch_cwd,
             activity: activity_state,
             agent,
+            command_marks,
             exit_code: exit_code_state,
             window_size,
             clipboard,
@@ -964,6 +975,10 @@ impl TerminalSession {
             self.spawn_cursor_blink,
             &self.word_separators,
         );
+        let min_abs = term.grid().total_scrolled() - term.grid().history_size() as i64;
+        if let Ok(mut marks) = self.command_marks.lock() {
+            marks.evict_before(min_abs);
+        }
     }
 
     /// Configured scrollback for new output. Lines the hidden cap already dropped stay dropped.

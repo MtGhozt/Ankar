@@ -327,6 +327,9 @@ pub struct Term<T> {
 
     /// Config directly for the terminal.
     config: Config,
+
+    /// Incremented whenever scrollback history is cleared (ED 3) or the terminal is reset.
+    mark_clear_epoch: u64,
 }
 
 /// Configuration options for the [`Term`].
@@ -441,7 +444,13 @@ impl<T> Term<T> {
             selection: Default::default(),
             title: Default::default(),
             mode: Default::default(),
+            mark_clear_epoch: 0,
         }
+    }
+
+    #[inline]
+    pub fn mark_clear_epoch(&self) -> u64 {
+        self.mark_clear_epoch
     }
 
     /// Collect the information about the changes in the lines, which
@@ -1804,6 +1813,7 @@ impl<T: EventListener> Handler for Term<T> {
             },
             ansi::ClearMode::Saved if self.history_size() > 0 => {
                 self.grid.clear_history();
+                self.mark_clear_epoch = self.mark_clear_epoch.wrapping_add(1);
 
                 self.vi_mode_cursor.point.line =
                     self.vi_mode_cursor.point.line.grid_clamp(self, Boundary::Cursor);
@@ -1811,7 +1821,9 @@ impl<T: EventListener> Handler for Term<T> {
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(..Line(0)));
             },
             // We have no history to clear.
-            ansi::ClearMode::Saved => (),
+            ansi::ClearMode::Saved => {
+                self.mark_clear_epoch = self.mark_clear_epoch.wrapping_add(1);
+            },
         }
 
         self.mark_fully_damaged();
@@ -1854,6 +1866,7 @@ impl<T: EventListener> Handler for Term<T> {
         self.mode.insert(TermMode::default());
 
         self.event_proxy.send_event(Event::CursorBlinkingChange);
+        self.mark_clear_epoch = self.mark_clear_epoch.wrapping_add(1);
         self.mark_fully_damaged();
     }
 

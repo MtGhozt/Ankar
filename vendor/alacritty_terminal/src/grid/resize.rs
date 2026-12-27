@@ -50,6 +50,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Need to resize before updating buffer.
         self.raw.grow_visible_lines(target);
         self.lines = target;
+        self.total_scrolled -= lines_added as i64;
 
         let history_size = self.history_size();
         let from_history = min(history_size, lines_added);
