@@ -11,7 +11,7 @@ cargo test
 Run all three before every code commit. `cargo test` is a debug build: egui/epaint debug
 asserts only fire there, so a release-only check is not enough.
 
-As of v0.4.0 the crate ships **507** passing unit tests (511 total with 4 `#[ignore]` tests; `cargo test -- --list`).
+As of v0.4.0 the crate ships **551** passing unit tests (555 total with 4 `#[ignore]` tests; `cargo test -- --list`).
 
 ## What to test, and how
 
@@ -52,6 +52,14 @@ As of v0.4.0 the crate ships **507** passing unit tests (511 total with 4 `#[ign
   and per-spawn PATH refresh are pure tests in `shell.rs`.
 - Async ConPTY spawn/cleanup tests live in `layout.rs`; multi-tab sibling session exclusion and
   live session tracking tests live in `agent_history.rs`.
+- Headless E2E interaction tests (`e2e_*`) cover Kitty `Ctrl+Shift+C`/`V`, non-win32 numpad/`AltGr`
+  single-echo, IME preedit/commit/blur, alt-screen wheel & mouse-report guards (`terminal/view.rs`),
+  OSC 133 cycle & alt-screen palette disable (`palette.rs`), async `Starting` pane lifecycle
+  (`layout.rs`), corrupt `config.toml` write guards (`config.rs`), sidebar hidden/disabled launchers
+  and unfocused/minimized `repaint_delay` idle-CPU checks (`sidebar/mod.rs`, `home.rs`,
+  `terminal/view.rs`), `FileViewer::draw_pane` font scaling (`files.rs`), `ChangesPane`
+  commit/confirm/cancel/close (`changes.rs`), restored hidden tabs + `/new` + `SessionRechecks`
+  (`agent_history.rs`), and usage popover focus surrender (`usage_limits.rs`).
 - Painting: build shapes with the same helpers `paint_grid` uses and assert on rects and
   colours (see view.rs tests); compare in device pixels.
 - File system: create a unique dir under `std::env::temp_dir()` (include the process id) and
