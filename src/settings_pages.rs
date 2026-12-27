@@ -506,21 +506,48 @@ impl SettingsModal {
         updates: &mut crate::update::UpdateState,
         show: &dyn Fn(&str) -> bool,
     ) -> Option<SettingsAction> {
+        self.draw_updates_with_portable(
+            ui,
+            config,
+            config_path,
+            updates,
+            show,
+            crate::config::is_portable(),
+        )
+    }
+
+    pub(super) fn draw_updates_with_portable(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut Config,
+        config_path: &std::path::Path,
+        updates: &mut crate::update::UpdateState,
+        show: &dyn Fn(&str) -> bool,
+        portable: bool,
+    ) -> Option<SettingsAction> {
         let lang = config.language;
         let mut action = None;
         let check = t(lang, Key::CheckUpdatesStartup);
         if show(check) {
             ctl::row(ui, check, "", |ui| {
-                if ctl::toggle(ui, &mut config.check_updates) {
+                if portable {
+                    ctl::mono_value(ui, t(lang, Key::UpdatePortableDisabled));
+                } else if ctl::toggle(ui, &mut config.check_updates) {
                     self.dirty = true;
                 }
             });
         }
         let now = t(lang, Key::CheckUpdatesNow);
         if show(now) {
-            let status = updates.settings_status_line(lang);
+            let status = if portable {
+                String::new()
+            } else {
+                updates.settings_status_line(lang)
+            };
             ctl::row(ui, now, &status, |ui| {
-                if updates.draw_check_now_pill(ui, lang) {
+                if portable {
+                    ctl::mono_value(ui, t(lang, Key::UpdatePortableDisabled));
+                } else if updates.draw_check_now_pill(ui, lang) {
                     updates.check_now(ui.ctx());
                 }
             });

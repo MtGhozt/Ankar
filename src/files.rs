@@ -471,11 +471,7 @@ impl FileViewer {
                 args,
                 path: p,
             } => {
-                if let Err(e) = std::process::Command::new(&program)
-                    .args(&args)
-                    .arg(&p)
-                    .spawn()
-                {
+                if let Err(e) = custom_editor_command(&program, &args, &p).spawn() {
                     log::warn!("open custom editor {program} {}: {e}", p.display());
                 }
             }
@@ -968,6 +964,21 @@ pub(crate) enum FileOpenTarget {
         args: Vec<String>,
         path: PathBuf,
     },
+}
+
+#[cfg(windows)]
+const CUSTOM_EDITOR_CREATION_FLAGS: u32 =
+    windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+
+fn custom_editor_command(program: &str, args: &[String], path: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args).arg(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CUSTOM_EDITOR_CREATION_FLAGS);
+    }
+    cmd
 }
 
 pub(crate) fn parse_custom_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
@@ -2152,5 +2163,17 @@ mod tests {
                 assert_eq!(sec.format.font_id.size, 20.0);
             }
         }
+    }
+
+    #[test]
+    fn custom_editor_uses_breakaway_from_job() {
+        #[cfg(windows)]
+        assert_ne!(
+            CUSTOM_EDITOR_CREATION_FLAGS
+                & windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB,
+            0
+        );
+        let cmd = custom_editor_command("notepad.exe", &["/A".into()], Path::new(r"C:\tmp\a.rs"));
+        assert_eq!(cmd.get_program(), "notepad.exe");
     }
 }

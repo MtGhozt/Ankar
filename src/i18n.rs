@@ -432,6 +432,7 @@ pub enum Key {
     UsageModels7d,
     UsageLocalPcNote,
     UsageNoLocalModels,
+    UpdatePortableDisabled,
 }
 
 #[cfg(test)]
@@ -825,6 +826,7 @@ const ALL: &[Key] = &[
     Key::UsageModels7d,
     Key::UsageLocalPcNote,
     Key::UsageNoLocalModels,
+    Key::UpdatePortableDisabled,
 ];
 
 impl Key {
@@ -1363,6 +1365,10 @@ fn row(key: Key) -> (&'static str, &'static str) {
         Key::UsageNoLocalModels => (
             "No local use in the last 7 days",
             "Sin uso local en los últimos 7 días",
+        ),
+        Key::UpdatePortableDisabled => (
+            "Disabled in portable mode",
+            "Desactivado en modo portable",
         ),
     }
 }

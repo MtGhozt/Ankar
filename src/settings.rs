@@ -1538,4 +1538,84 @@ mod tests {
         assert!(cfg.shortcuts.is_empty());
         assert_eq!(cfg.ctrl_tab_behavior, def.ctrl_tab_behavior);
     }
+
+    #[test]
+    fn nsis_installer_wiring_and_uninstall_cleanup() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let nsi = std::fs::read_to_string(root.join("installer/ankar.nsi"))
+            .expect("read installer/ankar.nsi");
+
+        let on_init_start = nsi.find("Function .onInit").expect("Function .onInit");
+        let on_init_rest = &nsi[on_init_start..];
+        let on_init_end = on_init_rest.find("FunctionEnd").expect("FunctionEnd for .onInit");
+        let on_init_body = &on_init_rest[..on_init_end];
+        assert!(
+            !on_init_body.contains("Call CloseRunningAnkar"),
+            ".onInit must not force-kill running Ankar before Welcome/Cancel"
+        );
+        assert!(on_init_body.contains("DesktopComponent"));
+        assert!(on_init_body.contains("ExplorerComponent"));
+        assert!(on_init_body.contains("PathComponent"));
+
+        let core_start = nsi
+            .find("Section \"$(ANKAR_SEC_CORE)\" SecCore")
+            .expect("SecCore");
+        let core_rest = &nsi[core_start..];
+        let core_end = core_rest.find("SectionEnd").expect("SectionEnd for SecCore");
+        assert!(
+            core_rest[..core_end].contains("Call CloseRunningAnkar"),
+            "SecCore should close running Ankar once installation starts"
+        );
+
+        let un_start = nsi.find("Section \"Uninstall\"").expect("Section Uninstall");
+        let un_rest = &nsi[un_start..];
+        let un_end = un_rest.find("SectionEnd").expect("SectionEnd for Uninstall");
+        assert!(
+            un_rest[..un_end]
+                .contains("DeleteRegValue HKCU \"Software\\Microsoft\\Windows\\CurrentVersion\\Run\" \"Ankar\""),
+            "Uninstall must remove the Run startup registry value"
+        );
+    }
+
+    #[test]
+    fn portable_updates_page_hides_check_now_and_shows_disabled_note() {
+        for lang in [Language::En, Language::Es] {
+            let ctx = egui::Context::default();
+            ui_theme::apply(&ctx);
+            let mut cfg = Config {
+                language: lang,
+                ..Config::default()
+            };
+            let mut updates = crate::update::UpdateState::load();
+            let mut m = SettingsModal::default();
+            let expected = t(lang, Key::UpdatePortableDisabled);
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(820.0, 640.0));
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                m.draw_updates_with_portable(
+                    ui,
+                    &mut cfg,
+                    std::path::Path::new("C:\\portable\\config.toml"),
+                    &mut updates,
+                    &|_| true,
+                    true,
+                );
+            });
+            out.textures_delta.clear();
+            let texts: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(ts) => Some(ts.galley.job.text.clone()),
+                    _ => None,
+                })
+                .collect();
+            let hits = texts.iter().filter(|s| s.as_str() == expected).count();
+            assert_eq!(hits, 2, "expected disabled note on both update rows for {lang:?}");
+            assert!(!updates.checking());
+        }
+    }
 }

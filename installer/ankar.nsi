@@ -126,11 +126,13 @@ SectionEnd
 
 Section "$(ANKAR_SEC_DESKTOP)" SecDesktop
   StrCpy $AnkarDesktopOn "1"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "DesktopComponent" 1
   CreateShortCut "$DESKTOP\Ankar.lnk" "$INSTDIR\ankar.exe" "" "$INSTDIR\ankar.exe" 0
 SectionEnd
 
 Section "$(ANKAR_SEC_EXPLORER)" SecExplorer
   StrCpy $AnkarExplorerOn "1"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "ExplorerComponent" 1
   Call WriteExplorerMenu
 SectionEnd
 
@@ -140,10 +142,16 @@ Section "-AnkarOptionalOff"
     ExecWait '"$INSTDIR\ankar.exe" --path-remove "$INSTDIR"' $0
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "PathComponent" 0
 opt_path_done:
-  StrCmp $AnkarDesktopOn "1" +2
+  StrCmp $AnkarDesktopOn "1" opt_desktop_done
+  IfSilent opt_desktop_done
     Delete "$DESKTOP\Ankar.lnk"
-  StrCmp $AnkarExplorerOn "1" +2
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "DesktopComponent" 0
+opt_desktop_done:
+  StrCmp $AnkarExplorerOn "1" opt_explorer_done
+  IfSilent opt_explorer_done
     Call RemoveExplorerMenu
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "ExplorerComponent" 0
+opt_explorer_done:
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -169,6 +177,7 @@ Section "Uninstall"
   Delete "$INSTDIR\ankar.ico"
   Delete "$INSTDIR\conpty.dll"
   DeleteRegKey HKCU "Software\Classes\AppUserModelId\MtGhozt.Ankar"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Ankar"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
@@ -180,22 +189,43 @@ SectionEnd
 Function .onInit
   SetShellVarContext current
   !insertmacro MUI_LANGDLL_DISPLAY
-  Call CloseRunningAnkar
-  ; Silent update: add PATH only when this install recorded the component.
-  ; A prior install with no flag leaves PATH alone. A fresh silent install keeps the default.
+  ; Silent update: keep previously selected optional components only.
+  ; A prior install with no flag checks existing shortcuts/keys. Fresh silent install keeps defaults.
   IfSilent oninit_silent oninit_done
 oninit_silent:
   ClearErrors
   ReadRegDWORD $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "PathComponent"
-  IfErrors oninit_legacy
-  IntCmp $0 1 oninit_done
-  Goto oninit_unselect
-oninit_legacy:
+  IfErrors oninit_path_legacy
+  IntCmp $0 1 oninit_check_desktop
+  Goto oninit_path_off
+oninit_path_legacy:
   ClearErrors
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "InstallLocation"
   IfErrors oninit_done
-oninit_unselect:
+oninit_path_off:
   !insertmacro UnselectSection ${SecPath}
+oninit_check_desktop:
+  ClearErrors
+  ReadRegDWORD $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "DesktopComponent"
+  IfErrors oninit_desktop_legacy
+  IntCmp $0 1 oninit_check_explorer
+  Goto oninit_desktop_off
+oninit_desktop_legacy:
+  IfFileExists "$DESKTOP\Ankar.lnk" oninit_check_explorer oninit_desktop_off
+oninit_desktop_off:
+  !insertmacro UnselectSection ${SecDesktop}
+oninit_check_explorer:
+  ClearErrors
+  ReadRegDWORD $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Ankar" "ExplorerComponent"
+  IfErrors oninit_explorer_legacy
+  IntCmp $0 1 oninit_done
+  Goto oninit_explorer_off
+oninit_explorer_legacy:
+  ClearErrors
+  ReadRegStr $2 HKCU "Software\Classes\Directory\shell\Ankar\command" ""
+  IfErrors oninit_explorer_off oninit_done
+oninit_explorer_off:
+  !insertmacro UnselectSection ${SecExplorer}
 oninit_done:
 FunctionEnd
 
