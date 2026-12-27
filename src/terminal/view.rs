@@ -1,7 +1,8 @@
 use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell, VisibleCommandMark};
 use super::cursor_blink;
 use super::bindings::{
-    ctrl_v_bytes, is_modifier_key, map_key, win32_input_bytes, win32_text_bytes, KeyAction,
+    ctrl_v_bytes, is_modifier_key, kitty_key_bytes, map_key, win32_input_bytes, win32_text_bytes,
+    KeyAction, KeyEventKind,
 };
 use super::clipboard_image::ClipboardImage;
 use super::hints::{self, HintOutcome, HintState, HintTarget};
@@ -1057,14 +1058,34 @@ fn should_skip_copy_cut_key(
         && ((key == egui::Key::C && has_copy_event) || (key == egui::Key::X && has_cut_event))
 }
 
-/// Ctrl+`key` as the PTY expects it: one press and its release in win32 mode.
-fn ctrl_key_bytes(key: egui::Key, legacy: u8, win32_input_mode: bool) -> Vec<u8> {
-    if !win32_input_mode {
-        return vec![legacy];
+/// Ctrl+`key` as the PTY expects it: win32 takes precedence, then Kitty, then legacy byte.
+fn ctrl_key_bytes_for_mode(
+    key: egui::Key,
+    legacy: u8,
+    win32_input_mode: bool,
+    mode: TermMode,
+) -> Vec<u8> {
+    if win32_input_mode {
+        let mut bytes = win32_input_bytes(key, None, None, true, egui::Modifiers::CTRL);
+        bytes.extend(win32_input_bytes(key, None, None, false, egui::Modifiers::CTRL));
+        return bytes;
     }
-    let mut bytes = win32_input_bytes(key, None, None, true, egui::Modifiers::CTRL);
-    bytes.extend(win32_input_bytes(key, None, None, false, egui::Modifiers::CTRL));
-    bytes
+    if let Some(bytes) = kitty_key_bytes(
+        key,
+        None,
+        None,
+        KeyEventKind::Press,
+        egui::Modifiers::CTRL,
+        mode,
+    ) {
+        return bytes;
+    }
+    vec![legacy]
+}
+
+#[cfg(test)]
+fn ctrl_key_bytes(key: egui::Key, legacy: u8, win32_input_mode: bool) -> Vec<u8> {
+    ctrl_key_bytes_for_mode(key, legacy, win32_input_mode, TermMode::empty())
 }
 
 fn win32_key_record(
@@ -1320,7 +1341,8 @@ fn handle_input(
     let ctrl_v_handled = !paste_open
         && forward_plain_ctrl_v(ui, session, mode, confirm_multiline, &events);
 
-    let (win32_text, consumed_text) = if win32_input_mode {
+    let kitty_active = !win32_input_mode && mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
+    let (win32_text, consumed_text) = if win32_input_mode || kitty_active {
         pair_win32_text(&events)
     } else {
         (vec![None; events.len()], vec![false; events.len()])
@@ -1384,11 +1406,11 @@ fn handle_input(
                     ui.ctx().copy_text(text);
                     session.clear_selection();
                 } else {
-                    session.write(ctrl_key_bytes(egui::Key::C, 0x03, win32_input_mode));
+                    session.write(ctrl_key_bytes_for_mode(egui::Key::C, 0x03, win32_input_mode, mode));
                 }
             }
             egui::Event::Cut => {
-                session.write(ctrl_key_bytes(egui::Key::X, 0x18, win32_input_mode));
+                session.write(ctrl_key_bytes_for_mode(egui::Key::X, 0x18, win32_input_mode, mode));
             }
             egui::Event::Key {
                 key,
@@ -1428,6 +1450,24 @@ fn handle_input(
                 if chords.is_app_chord(modifiers, key, pressed, dump) {
                     continue;
                 }
+                if kitty_active {
+                    let kind = if !pressed {
+                        KeyEventKind::Release
+                    } else if repeat {
+                        KeyEventKind::Repeat
+                    } else {
+                        KeyEventKind::Press
+                    };
+                    let text = win32_text[event_index].as_deref();
+                    if let Some(bytes) = kitty_key_bytes(key, physical_key, text, kind, modifiers, mode) {
+                        if !pressed || is_modifier_event(key, physical_key) {
+                            session.write_keep_selection(bytes);
+                        } else {
+                            session.write(bytes);
+                        }
+                        continue;
+                    }
+                }
                 match map_key(key, modifiers, mode, pressed) {
                     KeyAction::Bytes(_) | KeyAction::None if win32_input_mode => {
                         let text = win32_text[event_index].as_deref();
@@ -1447,7 +1487,19 @@ fn handle_input(
                     KeyAction::Paste => {
                         apply_user_paste(ui, session, mode, confirm_multiline);
                     }
-                    KeyAction::None => {}
+                    KeyAction::None => {
+                        if kitty_active {
+                            if let Some(text) = win32_text[event_index].as_deref() {
+                                if modifiers.alt && !modifiers.ctrl {
+                                    let mut buf = vec![0x1b];
+                                    buf.extend_from_slice(text.as_bytes());
+                                    session.write(buf);
+                                } else {
+                                    session.write(text.as_bytes().to_vec());
+                                }
+                            }
+                        }
+                    }
                 }
             }
             _ => {}

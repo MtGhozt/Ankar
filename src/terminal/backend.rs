@@ -41,6 +41,7 @@ fn term_config(
         scrolling_history: scrollback_lines,
         default_cursor_style: CursorStyle { shape, blinking },
         semantic_escape_chars: word_separators.to_owned(),
+        kitty_keyboard: true,
         ..term::Config::default()
     }
 }
@@ -1227,6 +1228,18 @@ impl TerminalSession {
             typed.extend(bytes);
         } else {
             self.write_now(bytes);
+        }
+    }
+
+    /// Sends bytes to the PTY without clearing selection or scrolling (releases, modifier keys).
+    pub fn write_keep_selection(&mut self, bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some((_, typed)) = self.pending_pastes.back_mut() {
+            typed.extend(bytes);
+        } else {
+            self.notifier.notify(bytes);
         }
     }
 
@@ -2848,5 +2861,68 @@ mod tests {
             advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\r\nfiller");
         }
         assert_eq!(extract_command_output(&term, &m1), None);
+    }
+
+    #[test]
+    fn kitty_keyboard_stack_push_pop_set_query_alt_and_reset() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let (tx, rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(20, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
+            &TermSize::new(40, 8),
+            EventProxy(tx),
+        );
+        let mut proc: Processor = Processor::new();
+        let last_reply = || {
+            let mut replies = Vec::new();
+            while let Ok(ev) = rx.try_recv() {
+                if let Event::PtyWrite(s) = ev {
+                    replies.push(s);
+                }
+            }
+            replies
+        };
+
+        // Initially 0.
+        proc.advance(&mut term, b"\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?0u"]);
+
+        // Push 1 (disambiguate), then push 3 (disambiguate | events), query -> 3.
+        proc.advance(&mut term, b"\x1b[>1u\x1b[>3u\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?3u"]);
+        assert!(term.mode().contains(TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_EVENT_TYPES));
+
+        // CSI = 4 ; 2 u (union REPORT_ALTERNATE_KEYS) -> 7, CSI = 2 ; 3 u (difference) -> 5.
+        proc.advance(&mut term, b"\x1b[=4;2u\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?7u"]);
+        proc.advance(&mut term, b"\x1b[=2;3u\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?5u"]);
+
+        // Alt screen starts with its own empty stack; main screen keeps 5.
+        proc.advance(&mut term, b"\x1b[?1049h\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?0u"]);
+        proc.advance(&mut term, b"\x1b[=8;1u\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?8u"]);
+        proc.advance(&mut term, b"\x1b[?1049l\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?5u"]);
+
+        // Pop 1 restores 1; pop remaining returns 0.
+        proc.advance(&mut term, b"\x1b[<1u\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?1u"]);
+        proc.advance(&mut term, b"\x1b[<5u\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?0u"]);
+
+        // Overflowing the stack does not panic (regression test for title_stack.remove(0)).
+        for _ in 0..4100 {
+            proc.advance(&mut term, b"\x1b[>1u");
+        }
+        proc.advance(&mut term, b"\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?1u"]);
+
+        // Terminal reset clears both stacks and flags.
+        proc.advance(&mut term, b"\x1bc\x1b[?u");
+        assert_eq!(last_reply(), vec!["\x1b[?0u"]);
+        assert!(!term.mode().intersects(TermMode::KITTY_KEYBOARD_PROTOCOL));
     }
 }

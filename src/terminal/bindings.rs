@@ -1,6 +1,13 @@
 use alacritty_terminal::term::TermMode;
 use egui::{Key, Modifiers};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyEventKind {
+    Press,
+    Repeat,
+    Release,
+}
+
 #[derive(Clone, Debug)]
 pub enum KeyAction {
     Bytes(Vec<u8>),
@@ -284,6 +291,302 @@ pub fn map_key(key: Key, modifiers: Modifiers, mode: TermMode, pressed: bool) ->
     }
 }
 
+/// Full Kitty keyboard protocol encoder supporting progressive enhancement flags
+/// 1 (disambiguate), 2 (event types), 4 (alternate keys), 8 (report all), and 16 (associated text).
+/// Returns `None` when the key should fall through to legacy encoding / `Event::Text`.
+pub fn kitty_key_bytes(
+    key: Key,
+    physical_key: Option<Key>,
+    text: Option<&str>,
+    kind: KeyEventKind,
+    modifiers: Modifiers,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
+    if !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) {
+        return None;
+    }
+    let disambiguate = mode.contains(TermMode::DISAMBIGUATE_ESC_CODES);
+    let report_events = mode.contains(TermMode::REPORT_EVENT_TYPES);
+    let report_alt = mode.contains(TermMode::REPORT_ALTERNATE_KEYS);
+    let report_all = mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC);
+    let report_text = mode.contains(TermMode::REPORT_ASSOCIATED_TEXT);
+
+    if kind == KeyEventKind::Release && !report_events {
+        return None;
+    }
+
+    // AltGr composed text must pass through as text rather than Ctrl+Alt+<key>.
+    if modifiers.ctrl
+        && modifiers.alt
+        && text.is_some_and(|t| !t.is_empty() && t.chars().all(|c| !c.is_control()))
+    {
+        return None;
+    }
+
+    let mod_bits = kitty_mod_bits(modifiers);
+    let ev_suffix = if report_events {
+        match kind {
+            KeyEventKind::Press => "",
+            KeyEventKind::Repeat => ":2",
+            KeyEventKind::Release => ":3",
+        }
+    } else {
+        ""
+    };
+
+    let phys = physical_key.unwrap_or(key);
+    if is_modifier_key(phys) {
+        if !report_all {
+            return None;
+        }
+        let cp = kitty_modifier_codepoint(phys)?;
+        return Some(format_kitty_csi_u(cp, None, None, mod_bits, ev_suffix, None));
+    }
+
+    // Legacy CSI letter keys (arrows, Home/End, F1/F2/F4).
+    if let Some(letter) = kitty_csi_letter(key) {
+        let out = if mod_bits == 0 && ev_suffix.is_empty() {
+            format!("\x1b[{letter}")
+        } else {
+            format!("\x1b[1;{}{ev_suffix}{letter}", 1 + mod_bits)
+        };
+        return Some(out.into_bytes());
+    }
+    // Legacy CSI tilde keys.
+    if let Some(num) = kitty_csi_tilde(key) {
+        let out = if mod_bits == 0 && ev_suffix.is_empty() {
+            format!("\x1b[{num}~")
+        } else {
+            format!("\x1b[{num};{}{ev_suffix}~", 1 + mod_bits)
+        };
+        return Some(out.into_bytes());
+    }
+
+    let non_press = report_events && kind != KeyEventKind::Press;
+    // Functional CSI u keys.
+    if let Some(cp) = kitty_special_codepoint(key) {
+        let encode = match key {
+            Key::Escape => disambiguate || report_all || non_press,
+            Key::Enter | Key::Tab | Key::Backspace => report_all || mod_bits != 0 || non_press,
+            Key::Space => {
+                report_all || modifiers.ctrl || modifiers.command || modifiers.alt || non_press
+            }
+            _ => false,
+        };
+        if !encode {
+            return None;
+        }
+        let assoc = (report_text && kind != KeyEventKind::Release).then(|| {
+            if key == Key::Space && !modifiers.ctrl && !modifiers.command && !modifiers.alt {
+                text.filter(|t| !t.is_empty()).unwrap_or(" ")
+            } else {
+                ""
+            }
+        });
+        let assoc = assoc.filter(|t| !t.is_empty());
+        return Some(format_kitty_csi_u(cp, None, None, mod_bits, ev_suffix, assoc));
+    }
+
+    let base = kitty_base_char(key)?;
+    let has_ctrl_alt = modifiers.ctrl || modifiers.command || modifiers.alt;
+    if !(report_all || has_ctrl_alt || non_press) {
+        return None;
+    }
+
+    let (shifted, base_layout) = if report_alt {
+        let shifted = if modifiers.shift {
+            text.and_then(|t| {
+                let mut cs = t.chars();
+                let c = cs.next()?;
+                (cs.next().is_none() && c != base).then_some(c as u32)
+            })
+            .or_else(|| kitty_shifted_ascii(base).map(|c| c as u32))
+        } else {
+            None
+        };
+        let layout = physical_key
+            .filter(|&pk| pk != key)
+            .and_then(kitty_base_char)
+            .filter(|&bc| bc != base)
+            .map(|c| c as u32);
+        (shifted, layout)
+    } else {
+        (None, None)
+    };
+
+    let fallback_text;
+    let assoc = if report_text && kind != KeyEventKind::Release {
+        if let Some(t) = text.filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control())) {
+            Some(t)
+        } else if !has_ctrl_alt {
+            let ch = if modifiers.shift {
+                kitty_shifted_ascii(base).unwrap_or(base)
+            } else {
+                base
+            };
+            fallback_text = ch.to_string();
+            Some(fallback_text.as_str())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Some(format_kitty_csi_u(
+        base as u32,
+        shifted,
+        base_layout,
+        mod_bits,
+        ev_suffix,
+        assoc,
+    ))
+}
+
+fn kitty_mod_bits(m: Modifiers) -> u32 {
+    (if m.shift { 1 } else { 0 })
+        | (if m.alt { 2 } else { 0 })
+        | (if m.ctrl || m.command { 4 } else { 0 })
+        | (if m.mac_cmd { 8 } else { 0 })
+}
+
+fn format_kitty_csi_u(
+    codepoint: u32,
+    shifted: Option<u32>,
+    base_layout: Option<u32>,
+    mod_bits: u32,
+    ev_suffix: &str,
+    assoc_text: Option<&str>,
+) -> Vec<u8> {
+    let mut seq = format!("\x1b[{codepoint}");
+    match (shifted, base_layout) {
+        (Some(s), Some(b)) => seq.push_str(&format!(":{s}:{b}")),
+        (Some(s), None) => seq.push_str(&format!(":{s}")),
+        (None, Some(b)) => seq.push_str(&format!("::{b}")),
+        (None, None) => {}
+    }
+    let has_mods_or_ev = mod_bits != 0 || !ev_suffix.is_empty();
+    if has_mods_or_ev || assoc_text.is_some() {
+        seq.push(';');
+        if has_mods_or_ev {
+            seq.push_str(&format!("{}{ev_suffix}", 1 + mod_bits));
+        }
+    }
+    if let Some(t) = assoc_text {
+        seq.push(';');
+        for (i, ch) in t.chars().enumerate() {
+            if i > 0 {
+                seq.push(':');
+            }
+            seq.push_str(&(ch as u32).to_string());
+        }
+    }
+    seq.push('u');
+    seq.into_bytes()
+}
+
+fn kitty_modifier_codepoint(key: Key) -> Option<u32> {
+    match key {
+        Key::ShiftLeft => Some(57441),
+        Key::ControlLeft => Some(57442),
+        Key::AltLeft => Some(57443),
+        Key::SuperLeft => Some(57444),
+        Key::ShiftRight => Some(57447),
+        Key::ControlRight => Some(57448),
+        Key::AltRight => Some(57449),
+        Key::SuperRight => Some(57450),
+        _ => None,
+    }
+}
+
+fn kitty_csi_letter(key: Key) -> Option<char> {
+    match key {
+        Key::ArrowUp => Some('A'),
+        Key::ArrowDown => Some('B'),
+        Key::ArrowRight => Some('C'),
+        Key::ArrowLeft => Some('D'),
+        Key::Home => Some('H'),
+        Key::End => Some('F'),
+        Key::F1 => Some('P'),
+        Key::F2 => Some('Q'),
+        Key::F4 => Some('S'),
+        _ => None,
+    }
+}
+
+fn kitty_csi_tilde(key: Key) -> Option<u16> {
+    match key {
+        Key::Insert => Some(2),
+        Key::Delete => Some(3),
+        Key::PageUp => Some(5),
+        Key::PageDown => Some(6),
+        Key::F3 => Some(13),
+        Key::F5 => Some(15),
+        Key::F6 => Some(17),
+        Key::F7 => Some(18),
+        Key::F8 => Some(19),
+        Key::F9 => Some(20),
+        Key::F10 => Some(21),
+        Key::F11 => Some(23),
+        Key::F12 => Some(24),
+        _ => None,
+    }
+}
+
+fn kitty_special_codepoint(key: Key) -> Option<u32> {
+    match key {
+        Key::Escape => Some(27),
+        Key::Enter => Some(13),
+        Key::Tab => Some(9),
+        Key::Backspace => Some(127),
+        Key::Space => Some(32),
+        _ => None,
+    }
+}
+
+fn kitty_base_char(key: Key) -> Option<char> {
+    match key {
+        Key::A => Some('a'), Key::B => Some('b'), Key::C => Some('c'), Key::D => Some('d'),
+        Key::E => Some('e'), Key::F => Some('f'), Key::G => Some('g'), Key::H => Some('h'),
+        Key::I => Some('i'), Key::J => Some('j'), Key::K => Some('k'), Key::L => Some('l'),
+        Key::M => Some('m'), Key::N => Some('n'), Key::O => Some('o'), Key::P => Some('p'),
+        Key::Q => Some('q'), Key::R => Some('r'), Key::S => Some('s'), Key::T => Some('t'),
+        Key::U => Some('u'), Key::V => Some('v'), Key::W => Some('w'), Key::X => Some('x'),
+        Key::Y => Some('y'), Key::Z => Some('z'),
+        Key::Num0 => Some('0'), Key::Num1 => Some('1'), Key::Num2 => Some('2'),
+        Key::Num3 => Some('3'), Key::Num4 => Some('4'), Key::Num5 => Some('5'),
+        Key::Num6 => Some('6'), Key::Num7 => Some('7'), Key::Num8 => Some('8'),
+        Key::Num9 => Some('9'),
+        Key::Comma => Some(','),
+        Key::Period => Some('.'),
+        Key::Slash => Some('/'),
+        Key::Semicolon => Some(';'),
+        Key::Quote => Some('\''),
+        Key::Backtick => Some('`'),
+        Key::OpenBracket => Some('['),
+        Key::CloseBracket => Some(']'),
+        Key::Backslash => Some('\\'),
+        Key::Minus => Some('-'),
+        Key::Equals => Some('='),
+        Key::Plus => Some('+'),
+        _ => None,
+    }
+}
+
+fn kitty_shifted_ascii(base: char) -> Option<char> {
+    if base.is_ascii_lowercase() {
+        return Some(base.to_ascii_uppercase());
+    }
+    match base {
+        '1' => Some('!'), '2' => Some('@'), '3' => Some('#'), '4' => Some('$'), '5' => Some('%'),
+        '6' => Some('^'), '7' => Some('&'), '8' => Some('*'), '9' => Some('('), '0' => Some(')'),
+        '-' => Some('_'), '=' => Some('+'), '[' => Some('{'), ']' => Some('}'), '\\' => Some('|'),
+        ';' => Some(':'), '\'' => Some('"'), ',' => Some('<'), '.' => Some('>'), '/' => Some('?'),
+        '`' => Some('~'),
+        _ => None,
+    }
+}
+
 /// Bytes for a Ctrl+V the program should see. Kitty's disambiguate / report-all flags
 /// replace the raw control character; otherwise it stays 0x16.
 /// shortcut: modifyOtherKeys is not stored (alacritty's Term drops it), track that mode when an app needs it.
@@ -509,5 +812,50 @@ mod tests {
         assert!(!admit_win32_key(&mut keys, Key::A, false, &a_up), "release sent twice");
         assert!(!admit_win32_key(&mut keys, Key::ControlLeft, true, &[]));
         assert!(!admit_win32_key(&mut keys, Key::ControlLeft, false, &[]));
+    }
+
+    #[test]
+    fn kitty_encodes_disambiguate_events_alternates_report_all_and_text() {
+        let f1 = TermMode::DISAMBIGUATE_ESC_CODES;
+        assert_eq!(kitty_key_bytes(Key::Escape, None, None, KeyEventKind::Press, Modifiers::NONE, f1).as_deref(), Some(b"\x1b[27u".as_slice()));
+        // Plain Enter/Tab/Backspace stay legacy under flag 1 alone.
+        assert_eq!(kitty_key_bytes(Key::Enter, None, None, KeyEventKind::Press, Modifiers::NONE, f1), None);
+        assert_eq!(kitty_key_bytes(Key::Tab, None, None, KeyEventKind::Press, Modifiers::NONE, f1), None);
+        assert_eq!(kitty_key_bytes(Key::Backspace, None, None, KeyEventKind::Press, Modifiers::NONE, f1), None);
+        // Modified special keys use CSI u under flag 1.
+        assert_eq!(kitty_key_bytes(Key::Enter, None, None, KeyEventKind::Press, Modifiers::SHIFT, f1).as_deref(), Some(b"\x1b[13;2u".as_slice()));
+        assert_eq!(kitty_key_bytes(Key::Tab, None, None, KeyEventKind::Press, Modifiers::SHIFT, f1).as_deref(), Some(b"\x1b[9;2u".as_slice()));
+        assert_eq!(kitty_key_bytes(Key::Backspace, None, None, KeyEventKind::Press, Modifiers::CTRL, f1).as_deref(), Some(b"\x1b[127;5u".as_slice()));
+        assert_eq!(kitty_key_bytes(Key::A, None, None, KeyEventKind::Press, Modifiers::CTRL, f1).as_deref(), Some(b"\x1b[97;5u".as_slice()));
+
+        // Event types (flag 2): press omits :1, repeat is :2, release is :3.
+        let f12 = f1 | TermMode::REPORT_EVENT_TYPES;
+        assert_eq!(kitty_key_bytes(Key::A, None, None, KeyEventKind::Press, Modifiers::CTRL, f12).as_deref(), Some(b"\x1b[97;5u".as_slice()));
+        assert_eq!(kitty_key_bytes(Key::A, None, None, KeyEventKind::Repeat, Modifiers::CTRL, f12).as_deref(), Some(b"\x1b[97;5:2u".as_slice()));
+        assert_eq!(kitty_key_bytes(Key::A, None, None, KeyEventKind::Release, Modifiers::CTRL, f12).as_deref(), Some(b"\x1b[97;5:3u".as_slice()));
+        assert_eq!(kitty_key_bytes(Key::ArrowUp, None, None, KeyEventKind::Release, Modifiers::NONE, f12).as_deref(), Some(b"\x1b[1;1:3A".as_slice()));
+
+        // Alternate keys (flag 4) + report all (flag 8) + associated text (flag 16).
+        let all = TermMode::KITTY_KEYBOARD_PROTOCOL;
+        assert_eq!(
+            kitty_key_bytes(Key::A, None, Some("A"), KeyEventKind::Press, Modifiers::SHIFT, all).as_deref(),
+            Some(b"\x1b[97:65;2;65u".as_slice())
+        );
+        assert_eq!(
+            kitty_key_bytes(Key::A, None, Some("a"), KeyEventKind::Press, Modifiers::NONE, all).as_deref(),
+            Some(b"\x1b[97;;97u".as_slice())
+        );
+        assert_eq!(
+            kitty_key_bytes(Key::ShiftLeft, Some(Key::ShiftLeft), None, KeyEventKind::Press, Modifiers::SHIFT, all).as_deref(),
+            Some(b"\x1b[57441;2u".as_slice())
+        );
+        // AltGr text is not mis-encoded as Ctrl+Alt+<key>.
+        assert_eq!(
+            kitty_key_bytes(Key::Num2, Some(Key::Num2), Some("@"), KeyEventKind::Press, Modifiers::CTRL | Modifiers::ALT, all),
+            None
+        );
+        // Win32 input mode wins when active (precedence checked at caller).
+        let w32 = win32_input_bytes(Key::Escape, None, None, true, Modifiers::NONE);
+        assert!(w32.ends_with(b"_"));
     }
 }

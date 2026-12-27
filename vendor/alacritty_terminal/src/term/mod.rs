@@ -110,6 +110,26 @@ impl From<KeyboardModes> for TermMode {
     }
 }
 
+fn term_mode_to_keyboard_modes(mode: TermMode) -> KeyboardModes {
+    let mut km = KeyboardModes::NO_MODE;
+    if mode.contains(TermMode::DISAMBIGUATE_ESC_CODES) {
+        km |= KeyboardModes::DISAMBIGUATE_ESC_CODES;
+    }
+    if mode.contains(TermMode::REPORT_EVENT_TYPES) {
+        km |= KeyboardModes::REPORT_EVENT_TYPES;
+    }
+    if mode.contains(TermMode::REPORT_ALTERNATE_KEYS) {
+        km |= KeyboardModes::REPORT_ALTERNATE_KEYS;
+    }
+    if mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC) {
+        km |= KeyboardModes::REPORT_ALL_KEYS_AS_ESC;
+    }
+    if mode.contains(TermMode::REPORT_ASSOCIATED_TEXT) {
+        km |= KeyboardModes::REPORT_ASSOCIATED_TEXT;
+    }
+    km
+}
+
 impl Default for TermMode {
     fn default() -> TermMode {
         TermMode::SHOW_CURSOR
@@ -1302,7 +1322,7 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Pushing `{mode:?}` keyboard mode into the stack");
 
         if self.keyboard_mode_stack.len() >= KEYBOARD_MODE_STACK_MAX_DEPTH {
-            let removed = self.title_stack.remove(0);
+            let removed = self.keyboard_mode_stack.remove(0);
             trace!(
                 "Removing '{removed:?}' from bottom of keyboard mode stack that exceeds its \
                  maximum depth"
@@ -1335,6 +1355,12 @@ impl<T: EventListener> Handler for Term<T> {
         }
 
         self.set_keyboard_mode(mode.into(), apply);
+        let top = term_mode_to_keyboard_modes(self.mode & TermMode::KITTY_KEYBOARD_PROTOCOL);
+        if let Some(last) = self.keyboard_mode_stack.last_mut() {
+            *last = top;
+        } else {
+            self.keyboard_mode_stack.push(top);
+        }
     }
 
     #[inline]
