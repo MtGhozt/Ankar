@@ -22,6 +22,9 @@ after pinned and other saved tabs are restored.
 | screenshot callback | egui | colour check read-back, logs and sets a flag |
 | `ankar-stats` | `stats::loader` | stats snapshot (`compute` on a background thread) |
 | `ankar-restore` | `AnkarApp::pump_deferred_sessions` | spawns deferred restored panes after the first frame |
+| `ankar-spawn-<id>` | `Workspace` | asynchronous ConPTY spawn off the UI thread (`SpawnOutcome` boxed `TerminalSession` or error) |
+| `dir-picker-list` | `DirPicker` | background directory listing for the footer/sidebar folder picker |
+| `wsl-profiles` | `Workspace::poll_profiles` | enumerates WSL distros off the UI thread at startup |
 | `ankar-update` | `update::UpdateState` | HTTPS GET of the GitHub latest-release API (10 s); a second thread downloads the installer |
 | unnamed | `handoff_conpty_teardown` | ConPTY teardown worker (`conpty_teardown_worker`) |
 | unnamed | `stats::panel` | private-bytes sample (`private_bytes_mb`, console-host count) while the stats pane is open |
@@ -43,9 +46,16 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
 
 - OSC 7501 keeps `blocked` and its permission/question/auth kind distinct from idle; OSC `9;4`
   preserves busy, stopped, and paused so status can recognize agent waits for input.
+- OSC 133 (`A/B/C/D[;exit_code]`) is parsed in `osc.rs` with bounded per-pane command marks (200 cap)
+  for `Ctrl+Shift+Up`/`Down` navigation, `Ctrl+K` "Copy last command output", and 2 px left-gutter
+  exit-status marks (`view.rs`). Opt-in interactive PowerShell runtime hook (`shell_integration`,
+  default on) never touches `$PROFILE` or agent launchers.
 - The raw-byte scanner tracks DECSET 9001 beside OSC state and exposes it through the session
-  snapshot. The focused view pairs `Event::Text` with key-down events so composed characters and
-  AltGr text are encoded once; clipboard events are single-source and Alt+Tab/focus-transition
+  snapshot. Keyboard encoding (`bindings.rs` + patched `vendor/alacritty_terminal`) implements the
+  full Kitty keyboard protocol flag stack (`CSI >/</=/? u`, flags 1/2/4/8/16) while preserving
+  `win32-input-mode` precedence, real IME `Preedit`/`Commit` with an inline preedit box, Windows
+  `AltGr`/dead-key recovery via `ToUnicodeEx`, numpad identity (`DECKPAM`, Kitty, `win32-input-mode`),
+  and left/right modifier bits. Clipboard events are single-source and Alt+Tab/focus-transition
   input stays out of the PTY.
 - Each shell spawn reads and merges expanded HKLM/HKCU values (System `PATH` before User `PATH`),
   restores essential session variables, and excludes parent-terminal markers. The patched PTY env
@@ -111,7 +121,11 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
 - Centre: the tab's split tree (`pane_tree::render_layout`). The one in-memory `FileViewer` is
   hosted by a `(tab id, pane id)` and splits only that terminal leaf (below it under 260 px);
   pane zoom preserves the viewer inside its host.
-- `changes::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
+- `git_watch::GitWatch` follows the active tab's project key (footer, tab-bar button, changes pane).
+- `agent_history.rs` loads **Previous** session metadata (OpenCode, Copilot, Junie, Antigravity)
+  off-thread, follows live sessions across `/new`/`/clear`/`/resume`, and uses exclusive-claim
+  sibling exclusion for multi-tab same-project agents.
+- `usage_limits.rs` drives the tab-bar agent quota icons and popover (`agy`, `copilot`).
 - Right pane slot (`app::RightPane`): Changes, Stats (`stats/`), or Settings; the latest opener
   replaces the other right-column panel. The viewer is independent and can coexist.
 - The viewer can hold a capped, read-only scrollback snapshot in memory; it is never written to a
@@ -159,6 +173,8 @@ Shell spawn  -> fresh clean env -> ConPTY lpEnvironment (does not inherit Ankar'
 ## Groups
 
 `persist::project_key_for(cwd)`: git root above the cwd (home never counts), else the cwd.
+On Windows, grouping normalizes `/` vs `\`, trailing `\`, and ASCII case while preserving
+on-disk casing for display.
 `sidebar::project_group_key`: last folder of that path, a drive root is `C:`. OSC 7 updates the
 cwd of every tab each frame, and the group follows.
 
@@ -172,7 +188,6 @@ cwd of every tab each frame, and the group follows.
 
 ## Memory
 
-See `docs/ram.md` (2026-12-06 baseline: Home 80.5, 1 tab 83.6, 3 tabs 96.3 private MB, exe
-12.1 MiB; idle ~0.8% of one core). Main costs: egui/glow base, scrollback grids (default 2000
+See `docs/ram.md` (v0.4.0 baseline on `4d5cd4f`, 2026-12-26: cold 3-tab `129.9 MB` Private / `144.2 MB` WS; warm 3-tab **`75.7 MB`** Private / **`76.5 MB`** WS / `0%` idle CPU). Main costs: egui/glow base, scrollback grids (default 2000
 lines), syntect per viewer open (syntax set freed after the coloured lines are kept).
 `term_fonts.rs` lists GDI family names (monospace first) and reads bytes only for the selected face into egui. Dev `--screenshot` in `main.rs` (`--page`, `--lang`, `--open-menu`, `--sidebar-view`, `--demo-tabs`) exits after two frames without autosave (`docs/harness/screenshots.md`).

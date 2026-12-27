@@ -1,86 +1,68 @@
-# Sidebar features (origin/main)
+# Sidebar features (v0.4.0)
 
-Inventory of sidebar behaviour on `origin/main` (`src/sidebar.rs`, `src/files.rs`, `src/launchers.rs`, and the sidebar width / profile menu in `src/app.rs`). Step 3 ticks each box when that behaviour is back.
+Live sidebar behaviour across `src/sidebar/mod.rs`, `src/sidebar/rows.rs`,
+`src/agent_history.rs`, `src/files.rs`, `src/launchers.rs`, and `src/app.rs`.
 
-The column is flush to the left edge (width clamps 220–420). The hide toggle is in the sidebar top row. New session is a full-width outline pill. Rows, launchers, and archived follow the mockup: 20 px logos, `2m · working` subtitles, wrapping launcher pills, archived drawer with a count.
+The column is flush to the left edge (width clamps **220–420 px**, saved on drag release).
+The hide toggle sits in the sidebar top row. **New session** is a full-width outline pill.
 
 ## New session
 
-- [x] New session row: pen icon, "New session" label, and the chord `Ctrl+Shift+T` (shrinks to `⇧^T`, then drops, when the label would collide)
-- [x] Clicking New session opens a tab with the default shell profile in the active directory
+- [x] New session row: pen icon, "New session" label, and `Ctrl+Shift+T` (shrinks to `⇧^T`, then drops, when narrow)
+- [x] Clicking New session opens a tab with the default shell profile in the resolved new-tab directory
 - [x] Right-click New session: "New session in folder"
-- [x] Folder-plus button beside New session (tooltip "New session in folder") toggles the directory picker
-- [x] Directory picker: search field, arrow keys, Enter, Ctrl+Enter for a new session, Esc, "Open here", and a hint line; choosing a folder spawns a terminal or a launcher there
-- [x] Ctrl+Shift+N opens the profile menu (shell profiles, launchers, recent directories); Esc closes it
+- [x] Folder-plus button beside New session toggles the directory picker (`dir-picker-list` worker thread)
+- [x] Directory picker: search field, arrow keys, Enter, Ctrl+Enter for a new session, Esc, "Open here"; spawns a terminal or launcher there
+- [x] `Ctrl+Shift+N` opens the profile menu (shell profiles, launchers, recent directories); Esc closes it
 
 ## Sessions / Files
 
-- [x] Sessions | Files icon switch at the top of the column, with hover tips
-- [x] Files view: the top-row hide control hides the whole sidebar
+- [x] Sessions | Files icon switch at the top of the column with hover tips (550 ms dot-matrix morph on `TITLE_MORPH`, snaps under Reduced animations)
+- [x] Hide control hides the whole sidebar; title-bar reopen button appears when hidden
 - [x] Files tree opens at the active tab's cwd and follows that tab; parent, home, current-tab folder, and refresh
-- [x] Browse-only tree; gitignored names are dimmed
+- [x] Browse-only tree; gitignored names dimmed; `show_hidden_files` hides dot-prefixed and Windows hidden entries
+- [x] `open_files_in` opens files in `AnkarViewer`, `DefaultApp`, or `CustomEditor` (`files_custom_editor`)
 - [x] Right-click a folder: "New terminal here", one "Open <launcher> here" per launcher, "Reveal in Explorer", "Copy path"
-- [x] Right-click a file: the same menu with the parent as cwd, plus "Open"
-- [x] Spawning uses `open_tab` / `run_launcher` (WSL profiles rewrite to `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path)
+- [x] Right-click a file: same menu with the parent as cwd, plus "Open"
+- [x] WSL profiles rewrite paths to `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path
 
 ## Search and filters
 
-- [x] Search field with a search icon and the "Search agents" hint
-- [x] Ctrl+Shift+L focuses search; the chord chip shows while the field is hovered or focused
-- [x] Esc while search is focused clears the query and drops focus
-- [x] Clicking the search row focuses the field
-- [x] Search matches the shown name, title, command, and project key (case-insensitive)
-- [x] Filter pills All / Waiting / Working, each with a live count
-- [x] Clicking a pill filters the list to that status (All shows every session)
+- [x] Search field with search icon and "Search agents" hint
+- [x] `Ctrl+Shift+L` focuses search; Esc clears query and drops focus
+- [x] Search matches shown name, title, command, and project key (case-insensitive)
+- [x] Filter pills: **All / Waiting / Working / Idle**, each with a live count (drops to counts when narrow)
 
-## Groups and rows
+## Groups, rows, and Previous history
 
-- [x] Sessions are grouped by the project folder (git root, else cwd); a drive root shows as `C:`
-- [x] Pinned sessions sit in a Pinned group first; that header does not collapse
-- [x] Project groups follow, pinned projects first, then alphabetical
-- [x] Clicking a project header collapses or expands it; the set is saved in config
-- [x] A collapsed group hides its rows
-- [x] Group titles are small dim uppercase with a chevron, and ellipsize to the column
-- [x] Clicking a row selects that session and leaves Home
-- [x] The selected row uses `#181818`; hover uses the hover fill
-- [x] Double-click a row to rename; the context menu also has Rename
-- [x] Rename is an inline field: Enter or blur commits a non-empty name (title follows), Esc cancels
-- [x] Context menu: Rename, Pin or Unpin, Archive, Close
-- [x] Hovering a row shows pin and archive buttons (tooltips Pin/Unpin and Archive)
-- [x] Pin moves the session into the pinned block and is saved with pinned session names
-- [x] Archive removes the session, stores it, and writes `sessions.json`
-- [x] Close removes the session
-- [x] Relative time in the subtitle (`2m · working`, `s` / `m` / `h` / `d`), refreshed about once a second
-- [x] Subtitle: `{age} ·` activity when it is not a path, otherwise working / idle / waiting / done / exited (code)
-- [x] Status glyph on the right, vertically centred: idle is a gray dot, working is three static dots, waiting is a red dot, finished is a ring. Hover replaces it with pin and archive
-- [x] Agent logo (~20 px), or a fallback icon, on the left of the row
-- [x] Status glyphs are static. The subtitle clock repaints about once a second
-- [x] The session list scrolls inside the column
+- [x] Sessions group by project folder (git root else cwd); drive roots show as `C:`
+- [x] Windows project grouping is case-insensitive (normalizes `/` vs `\` and trailing `\`, preserving on-disk casing for display)
+- [x] Pinned sessions sit in a Pinned group first (non-collapsible); project groups follow (pinned first, then alphabetical)
+- [x] Clicking a project header expands or collapses it (`expanded_projects` / `collapsed_groups`)
+- [x] Clicking a row selects that session and leaves Home; selected uses `#181818`
+- [x] Double-click or context menu Rename edits inline (Enter/blur commits, Esc cancels)
+- [x] Context menu: Rename, Pin/Unpin, Archive, Close; hover shows pin and archive buttons
+- [x] Subtitle: `{age} ·` activity (or working / idle / waiting / done / exited); ages > 1 m tick once per minute; no repaint while unfocused
+- [x] Project-tree session rows show a 14 px agent logo between the status dot and title (plain shells keep no gap)
+- [x] Working dots play a gentle 1.2 s wave while visible, focused, not minimized, and animations are on (0% idle CPU otherwise)
+- [x] **Previous** / **Anteriores** list under expanded projects: lazy off-thread metadata for OpenCode, Copilot, Junie, and Antigravity (`src/agent_history.rs`), 5-then-all expansion, hides open sessions, validated one-click resume
+- [x] Live session tracking follows each agent across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or unambiguous folder match), updating titles unless hand-renamed and moving old sessions back to **Previous**
+- [x] Exclusive-claim sibling session exclusion prevents multi-tab same-project agents (`agy`, Junie, Copilot, OpenCode) from grabbing the same session
 
 ## Launchers
 
-- [x] Launcher pills above Archived, one per configured launcher (eight by default), wrapping to the width
-- [x] Real logo (~20 px, same atlas as Home), or a tinted fallback glyph; not-installed logos are dimmed
-- [x] No badge ring on launcher icons (a ring drew past the glyph)
-- [x] Hover tooltip is the launcher name plus its command
-- [x] Hover draws a highlight behind the pill
-- [x] Click runs the launcher in the active tab's cwd
-- [x] A missing launcher opens a PowerShell tab that says it is not installed
-- [x] A pill wider than the row ellipsizes; pills stay inside the column
+- [x] Launcher pills above Archived (8 defaults, individually toggleable in Settings), wrapping to width
+- [x] Real logo or tinted fallback glyph; not-installed logos dimmed; hover tooltip shows name + command
+- [x] Click runs the launcher in the active tab's cwd; missing launcher opens a PowerShell tab explaining it is not installed
 
 ## Archived
 
-- [x] Archived footer row: chevron, "Archived", and the count when there is at least one
-- [x] Clicking the row opens or closes the drawer
-- [x] The drawer slides up over the session list (150 ms ease-out)
-- [x] Header "Archived (N)", a close control, and Esc close the drawer
-- [x] Empty drawer says there are no archived sessions
-- [x] Each archived row can restore (command tabs reopen via their program; others via the profile and keep the saved name)
-- [x] Delete asks Yes / No; Yes removes the archived session
+- [x] Archived footer row with chevron and count; drawer slides up (150 ms ease-out); Esc or close control dismisses
+- [x] Empty drawer states there are no archived sessions
+- [x] Restore reopens command tabs via their program or others via profile keeping saved name; Delete confirms Yes / No
 
 ## Chrome
 
-- [x] Drag the right edge to resize the column; width clamps to 220–420 px and is saved when the drag stops
-- [x] Ctrl+Shift+B shows or hides the column; the control sits on the sidebar top row
+- [x] Drag the right edge to resize (220–420 px, saved on drag stop)
+- [x] `Ctrl+Shift+B` toggles sidebar; `Ctrl+Shift+O` switches to Files
 - [x] Focusable controls draw the keyboard focus ring
-- [x] Ctrl+Shift+O switches to the Files sidebar

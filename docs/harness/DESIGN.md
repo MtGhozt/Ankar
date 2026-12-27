@@ -33,8 +33,8 @@ Shared pattern: **outline track** (1 px `BORDER`, 8–12 px corner radius), **bl
 | Where | Module | Notes |
 |---|---|---|
 | Settings (cursor shape, scroll bar, range pills, …) | `settings_controls::segmented` | **~26 px** tall; 8 px outer radius; **~10 px** inner segment pad; `#181818` selected thumb |
-| Sidebar Sessions / Files | `sidebar.rs` | Pill track; icon + label; scales down when narrow |
-| Sidebar session filters (All / Waiting / …) | `sidebar.rs` | Equal-width segments; label + count; status marks in the label row |
+| Sidebar Sessions / Files | `sidebar/mod.rs` | Pill track; icon + label; scales down when narrow |
+| Sidebar session filters (All / Waiting / …) | `sidebar/mod.rs` | Equal-width segments; label + count; status marks in the label row |
 
 Title tabs use a separate mockup: `#111` track with a light active pill (not the sliding-thumb control).
 
@@ -52,7 +52,7 @@ Full-page under the tab bar: the sessions sidebar hides while Settings is open (
 
 | Region | Size / rule | Content |
 |---|---|---|
-| Left nav | **200 px** | Dot-matrix **SETTINGS**, subtitle, **Search settings** pill, seven categories (icon + label; Keyboard shows a **24** badge) |
+| Left nav | **200 px** | Dot-matrix **SETTINGS**, subtitle, **Search settings** pill, seven categories (icon + label; Keyboard shows a **29** badge) |
 | Nav gap | **28 px** | Black gutter between nav and page |
 | Page column | `settings_content_panel`; min **420 px** wide | Category title, one-line subtitle, **Reset section** outline pill (top right on category pages; **Reset all** on Keyboard) |
 | Scroll body | Thin floating scroll bar | Dim **uppercase** section labels; rows separated by 1 px `BORDER` hairlines |
@@ -72,11 +72,11 @@ Shared kit for every settings row: title left, optional muted subtitle, control 
 | `toggle` | **36×20 px**; knob **6 px** radius | **ON:** `#EDEDED` track, black knob. **OFF:** black track, 1 px `#262626`, `#4A4A4A` knob. **150 ms** slide |
 | `select` / outline controls | **~28 px** tall | `select` **140×28**; search pill and outline buttons match `CTRL_H` |
 | `slider` | **120×18 px** track; value label right | 1 px track + **6 px** knob |
-| `search_pill` / nav search | **28 px** tall; `RADIUS_PILL` | Search icon inset; optional tail count (e.g. **24 shortcuts**) |
+| `search_pill` / nav search | **28 px** tall; `RADIUS_PILL` | Search icon inset; optional tail count (e.g. **29 shortcuts**) |
 | `swatches` | **22 px** circles | Selected swatch gets white ring |
 | `key_cap` | **20 px** tall, min **22 px** wide, **4 px** gap, radius **4 px** | Mono keyboard table chips |
 | `outline_button` | `RADIUS_PILL` | Icon left of label (Reset section / Reset all) |
-| `underline_text` | ~**160 px** | Files ignore pattern; 1 px bottom line |
+| `underline_text` | ~**160 px** | Startup/new-tab custom path, word separators, custom editor; 1 px bottom line |
 | `danger_text` | — | **Reset all settings** (red, confirm) on Updates |
 
 Appearance adds a bounded **Preview** box (outline, live caption) above the color/font rows. Keyboard: full-width shortcut search, two-column grouped table, **Ctrl+Tab behavior** segmented row under the table.
@@ -142,7 +142,7 @@ Centre: cluster-sized `#111` tab track and pills (see **Pills**). Right: changes
 
 The column is flush to the window (`#000` / `SIDEBAR_BG`), width **220–420** px (persisted). **1 px** `BORDER` on the right edge against the pane only.
 
-- **Title:** dot-matrix **SESSIONS** or **FILES** (UI language, uppercased); switching plays a **250 ms** dot-matrix morph (**Reduced** UI animations keeps a **200 ms** cross-fade); repaints only while animating.
+- **Title:** dot-matrix **SESSIONS** or **FILES** (UI language, uppercased); switching plays a **550 ms** dot-matrix morph (**Reduced** UI animations snaps instantly); repaints only while animating.
 - **Switch:** segmented Sessions / Files (see above) and a black circle hide control.
 - **New session:** full-width outline pill; folder segment opens the directory picker.
 - **Search:** underline field; filter segmented row (All / Waiting / Working / Idle).

@@ -1,5 +1,7 @@
 # midterm 1:1 — visual spec for Ankar
 
+> **Superseded historical reference.** Ankar now follows the pure-black Nothing-inspired design system in [`docs/harness/DESIGN.md`](../../harness/DESIGN.md). Keep this file only for mockup asset provenance.
+
 Target: Ankar must look **identical** to midudev's *midterm* terminal screenshot. Personal styling comes later.
 
 ## Files

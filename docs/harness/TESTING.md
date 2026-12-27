@@ -11,7 +11,7 @@ cargo test
 Run all three before every code commit. `cargo test` is a debug build: egui/epaint debug
 asserts only fire there, so a release-only check is not enough.
 
-As of v0.4.0 the crate ships **507** unit tests (`cargo test -- --list`).
+As of v0.4.0 the crate ships **507** passing unit tests (511 total with 4 `#[ignore]` tests; `cargo test -- --list`).
 
 ## What to test, and how
 
@@ -46,8 +46,12 @@ As of v0.4.0 the crate ships **507** unit tests (`cargo test -- --list`).
   row divider lines share one right edge per column (Keyboard: left and right shortcut columns).
 - Terminal behaviour: drive `alacritty_terminal` directly with `ansi::Processor` on a `Term`
   and an mpsc event proxy; assert on the events and replies (see backend.rs tests).
-- Private-mode/key encoding tests live in `terminal/osc.rs` and `terminal/bindings.rs`; registry
-  environment merge, expansion, filtering, and per-spawn PATH refresh are pure tests in `shell.rs`.
+- Private-mode/key encoding tests live in `terminal/osc.rs` (including OSC 133 marks) and
+  `terminal/bindings.rs` (Kitty keyboard stack, `win32-input-mode`, AltGr/dead-key, numpad,
+  left/right modifiers); PowerShell OSC 133 hook, registry environment merge, expansion, filtering,
+  and per-spawn PATH refresh are pure tests in `shell.rs`.
+- Async ConPTY spawn/cleanup tests live in `layout.rs`; multi-tab sibling session exclusion and
+  live session tracking tests live in `agent_history.rs`.
 - Painting: build shapes with the same helpers `paint_grid` uses and assert on rects and
   colours (see view.rs tests); compare in device pixels.
 - File system: create a unique dir under `std::env::temp_dir()` (include the process id) and
@@ -76,11 +80,15 @@ out.textures_delta.clear(); // dropping pending deltas panics in debug
 
 ## Ignored tests
 
-- `conpty_passes_the_osc_11_background_query_through` spawns a real ConPTY:
+- `conpty_passes_the_osc_11_background_query_through` (`terminal/osc.rs`) spawns a real ConPTY:
   `cargo test conpty_passes -- --ignored`. Green with the vendored dll that build.rs copies;
   red on the inbox ConPTY.
-- `real_repo_changes_and_diffs_load` runs git on this checkout and checks every diff's added
-  lines match numstat: `cargo test real_repo -- --ignored --nocapture`.
+- `close_session_reaps_its_console_host` (`terminal/backend.rs`) spawns a real ConPTY and asserts
+  the console host is reaped on close.
+- `real_repo_changes_and_diffs_load` (`changes.rs`) runs git on this checkout and checks every
+  diff's added lines match numstat: `cargo test real_repo -- --ignored --nocapture`.
+- `real_data_antigravity_and_copilot_totals` (`stats/loader.rs`) reads local Antigravity and
+  Copilot metadata stores on the developer machine.
 
 ## What tests cannot show
 

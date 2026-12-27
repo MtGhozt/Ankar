@@ -14,7 +14,6 @@ behaviour in `FEATURES.md`).
 ## Next
 
 - Persist the viewer split ratio across restarts; viewer host and scrollback remain runtime-only.
-- `dir_picker::list` still reads the directory on the UI thread (open and each navigation).
 - Signed installer (Authenticode / SignPath) so SmartScreen stops warning.
 
 ## Ideas (not scheduled)
@@ -26,11 +25,8 @@ behaviour in `FEATURES.md`).
 - Window pops were not reproduced. Minimized or tiny frames never resize the terminals; a DPI
   change applies the new grid at once. If pops remain, the log says when.
 - Discard all keeps untracked files (`git reset --hard`); revert deletes one untracked file.
-- Sidebar has no Idle filter pill: the filter bar keeps a fixed natural width.
 - Status: a TUI that keeps printing while idle stays Working until `waiting_timeout_secs`.
-- RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); 3-tab idle is 91.1 MB
-  (`docs/ram.md`). The glow/GL window step (~64 MB on the test GPU) has no further cut.
-- Spec says palette on Ctrl+K; the binding is Ctrl+Shift+K (Ctrl+K belongs to shells).
-- Group keys are case-sensitive; collapsed groups saved in lowercase need re-collapsing.
+- RAM: 10-tab idle exceeds the 3-tab goal (141.2 MB private); v0.4.0 warm 3-tab idle is **75.7 MB**
+  Private (`docs/ram.md`). The glow/GL window step (~64 MB on the test GPU) has no further cut.
 - Stats AGENTS subline shows "N agents" — no real concurrency metric yet.
 - Agents without local token metadata (cursor-agent, Ankar-only tabs) show "Tokens not available" when filtered and a muted exclusion note in totals and MODELS.

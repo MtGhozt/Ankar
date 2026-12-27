@@ -11,6 +11,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - TERM=xterm-256color, COLORTERM=truecolor, COLORFGBG=15;0, TERM_PROGRAM=Ankar + version.
 - Replies: OSC 4/10/11/12, OSC 7501 `?` capability probe, DA1/DA2, XTVERSION, text-area size (all logged at debug). Cursor from
   DECSCUSR, OSC 12/112, DECTCEM. Box/block/braille drawn as snapped geometry; bold never dims.
+- Shell integration (OSC 133): parses `A/B/C/D[;exit_code]` with bounded per-pane command marks (200 cap), opt-in interactive PowerShell runtime hook (`shell_integration`, preserves `$?`/`$LASTEXITCODE`, never touches `$PROFILE` or agent launchers), `Ctrl+Shift+Up`/`Down` navigation, `Ctrl+K` "Copy last command output", and 2 px left-gutter marks (gray for 0/unknown, muted amber for non-zero).
+- Keyboard & input: complete Kitty keyboard protocol flag stack (`CSI >/</=/? u`, progressive enhancement flags 1/2/4/8/16, fixed `push_keyboard_mode` overflow in vendored `alacritty_terminal`, keeps `win32-input-mode` precedence), real IME `Preedit`/`Commit` handling with minimal inline preedit box, Windows `AltGr`/dead-key recovery via `ToUnicodeEx` (Spanish/LatAm `@`, `ñ`, `á`, `\`, `{}` without triggering shortcuts), numpad identity (`DECKPAM`, Kitty, `win32-input-mode`), and left/right modifier bits.
 - Windows `win32-input-mode` (DECSET 9001) encodes key presses and releases, including Escape,
   Tab, and Ctrl Unicode values; composed text and paste are forwarded once without duplicates.
 - Copy/cut chords are sent once; Alt+Tab and focus-transition input stay out of the PTY. AltGr
@@ -71,9 +73,10 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Idle cost: no redraw timer while unfocused; git refreshes on work-tree/`.git` changes (60 s
   fallback while focused). Cursor blinks while focused (`cursor_blink`), steady after 10 s idle.
 - Restore from `sessions.json` (autosave every 30 s when dirty); window rect from `window.json`
-  (off-screen rects recentre). Only the active tab spawns at startup; others on a worker.
-- CLI: `ankar [PATH]` opens that directory focused; `--version` / `--help` print to the parent
-  console in release.
+  (off-screen rects recentre). ConPTY sessions spawn asynchronously off the UI thread (`ankar-spawn-<id>`)
+  with a clean placeholder and safe close-while-starting cleanup; fallback shell resolution handles clean-slate startup.
+- CLI: `ankar [PATH]` opens that directory focused (sanitizes Explorer drive roots like `C:\` and spaces);
+  `--version` / `--help` print to the parent console in release.
 - Archive, launchers row, palette entries per agent CLI (quoted per shell).
 
 ## Sidebar
@@ -87,7 +90,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   list (OpenCode, Copilot, Junie, Antigravity metadata only, loaded off-thread on open, 5 then View all,
   hides open sessions) that resumes validated session ids on click. Running tabs follow their agent's
   current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or
-  unambiguous single-tab folder match, with short post-turn re-checks for late DB writes), update titles unless hand-renamed, and move the old session
+  unambiguous single-tab folder match with exclusive-claim sibling exclusion for multi-tab same-project agents, plus short post-turn re-checks for late DB writes), update titles unless hand-renamed, and move the old session
   back to **Previous**. Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
   drops to counts when narrow. Launcher pills wrap; opening one shows a loader until output or
   10 s.
@@ -132,9 +135,10 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Icon-only controls have tooltips with their chord (EN/ES). Modals (Settings, palette, paste
   confirm, update popover): Tab moves focus, Enter activates, Esc closes.
 - Settings (gear or Ctrl+,): full page, search, seven categories (Appearance, Terminal, Sessions
-  & Sidebar, Notifications, Keyboard, Files, Updates & About), ~84 rows plus launcher toggles.
+  & Sidebar, Notifications, Keyboard, Files, Updates & About), plus launcher toggles.
   Highlights: live preview, font picker, window opacity 70–100 % and Mica/Acrylic, Start with
-  Windows, 25 rebindable chords (`[shortcuts]`, rebound chords never reach the PTY), Reset all
+  Windows, 28 rebindable chords (29 rows total in `shortcuts.rs`, including `Ctrl+Shift+Up`/`Down`
+  and `Copy last command output`; rebound chords never reach the PTY), Reset all
   keeps pins/archive/launchers. English / Español. Checklist in `docs/settings.md`.
 - Command palette (Ctrl+Shift+K; Ctrl+K too): fixed-size popup, lists every app command from `shortcuts.rs` (with current overrides; disabled items dimmed; `Ctrl+Shift+W` labels as Close pane / Cerrar panel and matches `split`/`unsplit`/`dividir` when split), plus scrollback viewer, log folder, color check, tabs, profiles, launchers and archived. Bilingual EN/ES word-order search; runs through the shared shortcut dispatcher with pane focus restored.
 - Stats (Ctrl+Shift+I): read-only local usage in the right pane (OpenCode, Antigravity, Copilot CLI, Claude Code, Junie, cursor-agent, Ankar). Range Today/7/30/90/All, KPIs, tokens by day, 7×24 heatmap, MODELS, coloured BY AGENT bars (click filters; unknown agents say "Tokens not available" and add a muted exclusion note), 1/2/4 columns by width.
@@ -146,7 +150,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - `scripts\build-dist.cmd` → `dist\Ankar-Setup-<version>.exe` + `SHA256SUMS.txt`.
 - Per-user NSIS wizard (EN/ES) into `%LOCALAPPDATA%\Ankar`: Core, optional PATH
   (`--path-add/--path-remove`, remembered for silent updates), desktop shortcut, Explorer
-  **Open in Ankar**. `/S` silent; `/S /RELAUNCH` restarts Ankar after an update. Uninstall keeps
+  **Open in Ankar** (folders and drive roots via `Drive\shell\Ankar`). `/S` silent; `/S /RELAUNCH`
+  restarts Ankar after an update; uninstall waits for running exe unlock. Uninstall keeps
   `%APPDATA%\ankar`.
 - Optional GitHub update check, **Update & Restart** (SHA-256 verified).
 - Portable: `portable.txt` beside `ankar.exe` keeps state in `data\` there; no auto-check or
