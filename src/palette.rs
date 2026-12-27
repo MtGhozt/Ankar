@@ -627,7 +627,7 @@ fn build_groups(
     }
 
     let mut launchers = Vec::new();
-    for l in &config.launchers {
+    for l in config.launchers.iter().filter(|l| l.enabled) {
         let search_text = l.name.to_lowercase();
         if matches_query(q, &search_text) {
             launchers.push(PaletteItem {
@@ -1159,5 +1159,21 @@ mod tests {
                 assert!(!item.enabled, "{action:?} should be disabled without marks");
             }
         }
+    }
+
+    #[test]
+    fn disabled_launcher_is_omitted_from_palette() {
+        let ws = crate::layout::tests::bare(&[("a", false)]);
+        let mut cfg = Config::default();
+        let disabled = cfg.launchers[0].name.clone();
+        cfg.launchers[0].enabled = false;
+        let groups = build_groups(&ws, &cfg, &[], "", Language::En);
+        let launcher_labels: Vec<&str> = groups
+            .iter()
+            .filter(|g| g.heading == t(Language::En, Key::Launchers))
+            .flat_map(|g| &g.items)
+            .map(|i| i.label.as_str())
+            .collect();
+        assert!(!launcher_labels.contains(&disabled.as_str()));
     }
 }

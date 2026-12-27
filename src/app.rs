@@ -109,6 +109,8 @@ pub struct AnkarApp {
     /// Tab id before the last change. Ctrl+Tab "most recent" swaps with it.
     tab_prev: Option<u64>,
     tab_seen: Option<u64>,
+    /// Last `(showing_home, active_tab_id)` seen while updating; closes full-page Settings on change.
+    settings_seen: Option<(bool, Option<u64>)>,
     /// Pending confirmation dialog for closing a running pane/tab, archiving, or quitting.
     pending_close: Option<crate::close_confirm::PendingClose>,
     /// Set right before Ankar itself sends `ViewportCommand::Close`.
@@ -518,6 +520,7 @@ impl AnkarApp {
             shot_done: None,
             tab_prev: None,
             tab_seen,
+            settings_seen: None,
             pending_close,
             allow_close: false,
         })
@@ -1803,7 +1806,10 @@ impl eframe::App for AnkarApp {
                             }
                             ui.separator();
                             ui.label(ui_theme::text_sub(t(self.config.language, Msg::Launchers)));
-                            let launchers = self.config.launchers.clone();
+                            let launchers: Vec<_> = launchers::enabled_launchers(&self.config)
+                                .into_iter()
+                                .cloned()
+                                .collect();
                             let cwd = self.workspace.active_tab().and_then(|t| t.cwd.clone());
                             for launcher in &launchers {
                                 if ui
@@ -1865,6 +1871,15 @@ impl eframe::App for AnkarApp {
         if self.workspace.tabs.is_empty() {
             self.workspace.showing_home = true;
         }
+        let seen = (
+            self.workspace.showing_home,
+            self.workspace.active_tab().map(|t| t.id),
+        );
+        if self.settings.open && settings_closes_on_workspace_change(self.settings_seen, seen) {
+            self.settings.close();
+            self.pane_tab = None;
+        }
+        self.settings_seen = Some(seen);
         let show_shell_footer = !self.workspace.showing_home
             && self
                 .workspace
@@ -3023,7 +3038,11 @@ fn dispatch_shortcut_action(
         }
         Action::Settings => settings.toggle(),
         Action::ToggleSidebar => sidebar.show = !sidebar.show,
-        Action::ScrollbackSearch => search.toggle(),
+        Action::ScrollbackSearch => {
+            if !workspace.showing_home {
+                search.toggle();
+            }
+        }
         Action::PrevCommand => {
             if !workspace.showing_home {
                 if let Some(sess) = workspace
@@ -3074,8 +3093,10 @@ fn dispatch_shortcut_action(
             sidebar.search_focus = true;
         }
         Action::PinActive => {
-            workspace.toggle_pin_active(&mut config.pinned_sessions);
-            pinned = true;
+            if !workspace.showing_home {
+                workspace.toggle_pin_active(&mut config.pinned_sessions);
+                pinned = true;
+            }
         }
         Action::NewTabMenu => *show_menu = !*show_menu,
         Action::SaveWorkspace => {
@@ -3092,17 +3113,29 @@ fn dispatch_shortcut_action(
             }
         }
         Action::SplitRight => {
-            let _ = workspace.split_focused(ctx, SplitDir::Vertical, &default_shell);
+            if !workspace.showing_home {
+                let _ = workspace.split_focused(ctx, SplitDir::Vertical, &default_shell);
+            }
         }
         Action::SplitDown => {
-            let _ = workspace.split_focused(ctx, SplitDir::Horizontal, &default_shell);
+            if !workspace.showing_home {
+                let _ = workspace.split_focused(ctx, SplitDir::Horizontal, &default_shell);
+            }
         }
         Action::TogglePaneZoom => workspace.toggle_pane_zoom_active(),
         Action::AgentStats => stats.toggle(),
         Action::NextTab => step_tab(workspace, 1, behavior, tab_prev, tab_seen),
         Action::PrevTab => step_tab(workspace, -1, behavior, tab_prev, tab_seen),
-        Action::NextPane => workspace.focus_next_pane(),
-        Action::PrevPane => workspace.focus_prev_pane(),
+        Action::NextPane => {
+            if !workspace.showing_home {
+                workspace.focus_next_pane();
+            }
+        }
+        Action::PrevPane => {
+            if !workspace.showing_home {
+                workspace.focus_prev_pane();
+            }
+        }
         Action::JumpTab => {
             if let Some(n) = shortcuts::digit(key) {
                 let idx = (n as usize) - 1;
@@ -3120,6 +3153,13 @@ fn dispatch_shortcut_action(
         Action::OpenLink => {}
     }
     pinned
+}
+
+fn settings_closes_on_workspace_change(
+    prev: Option<(bool, Option<u64>)>,
+    now: (bool, Option<u64>),
+) -> bool {
+    prev.is_some_and(|p| p != now)
 }
 
 fn focus_tab(workspace: &mut Workspace, idx: usize, tab_prev: &mut Option<u64>, tab_seen: &mut Option<u64>) {
@@ -3357,6 +3397,81 @@ mod tests {
         step_tab(&mut ws, 1, MostRecent, &mut prev, &mut seen);
         assert_eq!(ws.active_tab, 0);
         assert_eq!(ws.tabs[ws.active_tab].title, "b");
+    }
+
+    #[test]
+    fn settings_closes_only_after_workspace_changes() {
+        assert!(!settings_closes_on_workspace_change(None, (false, Some(1))));
+        assert!(!settings_closes_on_workspace_change(
+            Some((false, Some(1))),
+            (false, Some(1))
+        ));
+        assert!(settings_closes_on_workspace_change(
+            Some((false, Some(1))),
+            (false, Some(2))
+        ));
+        assert!(settings_closes_on_workspace_change(
+            Some((true, Some(1))),
+            (false, Some(1))
+        ));
+    }
+
+    #[test]
+    fn home_guards_terminal_shortcuts() {
+        let mut ws = crate::layout::tests::bare(&[("a", false)]);
+        ws.showing_home = true;
+        let focused_before = ws.tabs[0].focused_pane;
+        let ctx = Context::default();
+        let mut menu = false;
+        let mut sidebar = SidebarState::default();
+        let mut palette = CommandPalette::default();
+        let mut settings = SettingsModal::default();
+        let mut stats = StatsPanel::new(Arc::new(Mutex::new(AnkarStatsStore::default())));
+        let mut search = TermSearch::default();
+        let mut hints_state = None;
+        let mut hints_active = false;
+        let mut hint_requested = false;
+        let mut cfg = crate::config::Config::default();
+        let mut tab_prev = None;
+        let mut tab_seen = None;
+        let mut close_request = None;
+        let mut font_zoom = None;
+
+        for action in [
+            Action::PinActive,
+            Action::SplitRight,
+            Action::SplitDown,
+            Action::NextPane,
+            Action::PrevPane,
+            Action::ScrollbackSearch,
+        ] {
+            let pinned = dispatch_shortcut_action(
+                &ctx,
+                action,
+                Key::Space,
+                &mut ws,
+                &mut menu,
+                &mut sidebar,
+                &mut palette,
+                &mut settings,
+                &mut stats,
+                &mut search,
+                &mut hints_state,
+                &mut hints_active,
+                &mut hint_requested,
+                &mut cfg,
+                &mut tab_prev,
+                &mut tab_seen,
+                &mut close_request,
+                &mut font_zoom,
+            );
+            assert!(!pinned, "{action:?} must not pin while Home is visible");
+        }
+        assert!(!ws.tabs[0].pinned);
+        assert!(matches!(ws.tabs[0].layout, crate::layout::LayoutNode::Leaf(_)));
+        assert!(ws.tabs[0].pending_panes.is_empty());
+        assert_eq!(ws.tabs[0].focused_pane, focused_before);
+        assert!(!search.is_open());
     }
 
     #[test]

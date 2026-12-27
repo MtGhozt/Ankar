@@ -49,11 +49,21 @@ fn spawn_from_tree(ctx: &egui::Context, workspace: &mut Workspace, config: &Conf
             let _ = workspace.open_tab(ctx, &profile, Some(cwd));
         }
         FileTreeSpawn::Launcher { index, cwd } => {
-            if let Some(launcher) = config.launchers.get(index) {
+            if let Some(launcher) = launchers::enabled_launchers(config).get(index).copied() {
                 let _ = launchers::run_launcher(ctx, workspace, launcher, Some(cwd));
             }
         }
     }
+}
+
+fn strip_launchers(config: &Config) -> Vec<crate::config::Launcher> {
+    if !config.show_launchers {
+        return Vec::new();
+    }
+    launchers::enabled_launchers(config)
+        .into_iter()
+        .cloned()
+        .collect()
 }
 
 /// Sessions | Files pill and the hide toggle.
@@ -515,7 +525,8 @@ pub fn draw(
         Stroke::new(1.0, ui_theme::BORDER),
     );
     let divider_archived_y = sidebar_rect.bottom() - ARCHIVED_BAND;
-    let launcher_names: Vec<String> = config.launchers.iter().map(|l| l.name.clone()).collect();
+    let strip = strip_launchers(config);
+    let launcher_names: Vec<String> = strip.iter().map(|l| l.name.clone()).collect();
     let launcher_avail = (sidebar_rect.width() - SHELL_PAD * 2.0).max(0.0);
     let launcher_widths = launcher_pill_widths(ui, &launcher_names);
     let launcher_rows = if launcher_names.is_empty() {
@@ -644,7 +655,10 @@ pub fn draw(
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area);
         child.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
-        let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
+        let launcher_names: Vec<&str> = launchers::enabled_launchers(config)
+            .into_iter()
+            .map(|l| l.name.as_str())
+            .collect();
         if let Some(spawn) = files.draw(&mut child, &launcher_names, config.language) {
             spawn_from_tree(ui.ctx(), workspace, config, spawn);
         }
@@ -1113,13 +1127,8 @@ pub fn draw(
     ui.scope_builder(egui::UiBuilder::new().max_rect(launcher_rect), |ui| {
         ui.set_clip_rect(launcher_rect.intersect(panel));
         ui.set_width(ui.available_width());
-        let launchers = config.launchers.clone();
         let cwd = workspace.active_tab().and_then(|t| t.cwd.clone());
-        if !config.show_launchers {
-            return;
-        }
-        let n = launchers.len();
-        if n == 0 {
+        if strip.is_empty() {
             return;
         }
         let top = launcher_rect.top() + 6.0;
@@ -1128,12 +1137,9 @@ pub fn draw(
             let mut x = left;
             let y = top + r_i as f32 * (LAUNCHER_H + PILL_GAP);
             for &idx in &packed.indices {
-                let Some(launcher) = launchers.get(idx) else {
+                let Some(launcher) = strip.get(idx) else {
                     continue;
                 };
-                if !crate::settings_logic::launcher_enabled(&launchers, idx) {
-                    continue;
-                }
                 let natural = launcher_widths.get(idx).copied().unwrap_or(0.0);
                 let w = if packed.ellipsis {
                     launcher_avail
@@ -1298,7 +1304,10 @@ pub fn draw(
     }
     if sidebar.new_session_picker.is_open() {
         let anchor = folder_rect.left_bottom() + Vec2::new(0.0, 4.0);
-        let launcher_names: Vec<&str> = config.launchers.iter().map(|l| l.name.as_str()).collect();
+        let launcher_names: Vec<&str> = launchers::enabled_launchers(config)
+            .into_iter()
+            .map(|l| l.name.as_str())
+            .collect();
         if let Some(DirPickerChoice::Spawn(spawn)) = sidebar
             .new_session_picker
             .show(ui.ctx(), anchor, folder_rect, None, &launcher_names, config.language)
@@ -2824,5 +2833,23 @@ mod tests {
         assert_eq!(collapsed_project_groups(&ws, &[]), vec!["Alpha", "Beta"]);
         assert_eq!(collapsed_project_groups(&ws, &["alpha".into()]), vec!["Beta"]);
         assert!(collapsed_project_groups(&ws, &["Alpha".into(), "Beta".into()]).is_empty());
+    }
+
+    #[test]
+    fn strip_launchers_hides_when_toggled_off_or_all_disabled() {
+        let mut cfg = Config::default();
+        assert!(!strip_launchers(&cfg).is_empty());
+        cfg.show_launchers = false;
+        assert!(strip_launchers(&cfg).is_empty());
+        cfg.show_launchers = true;
+        let disabled = cfg.launchers[0].name.clone();
+        cfg.launchers[0].enabled = false;
+        let kept_list = strip_launchers(&cfg);
+        let kept: Vec<&str> = kept_list.iter().map(|l| l.name.as_str()).collect();
+        assert!(!kept.contains(&disabled.as_str()));
+        for l in &mut cfg.launchers {
+            l.enabled = false;
+        }
+        assert!(strip_launchers(&cfg).is_empty());
     }
 }

@@ -3,6 +3,10 @@ use crate::layout::Workspace;
 use crate::shell::ShellKind;
 use std::path::PathBuf;
 
+pub fn enabled_launchers(config: &crate::config::Config) -> Vec<&Launcher> {
+    config.launchers.iter().filter(|l| l.enabled).collect()
+}
+
 /// PowerShell `-Command` script: call operator plus quoted command and args.
 pub fn launcher_powershell_script(command: &str, args: &[String]) -> String {
     let cmd = ShellKind::quote_powershell_literal(command);
@@ -153,5 +157,19 @@ mod tests {
             }
         }
         true
+    }
+
+    #[test]
+    fn enabled_launchers_filters_disabled_entries() {
+        let mut cfg = crate::config::Config::default();
+        assert!(cfg.launchers.len() >= 2);
+        let disabled = cfg.launchers[0].name.clone();
+        cfg.launchers[0].enabled = false;
+        let names: Vec<&str> = super::enabled_launchers(&cfg)
+            .into_iter()
+            .map(|l| l.name.as_str())
+            .collect();
+        assert!(!names.contains(&disabled.as_str()));
+        assert_eq!(names.len(), cfg.launchers.len() - 1);
     }
 }

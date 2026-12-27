@@ -637,7 +637,7 @@ fn launcher_grid(
     logos: &mut LogoAtlas,
     content_w: f32,
 ) {
-    let launchers = &config.launchers;
+    let launchers = crate::launchers::enabled_launchers(config);
     if launchers.is_empty() {
         return;
     }
@@ -659,7 +659,7 @@ fn launcher_grid(
                 if i >= launchers.len() {
                     break;
                 }
-                let launcher = &launchers[i];
+                let launcher = launchers[i];
                 let label = launcher.name.clone();
                 let resp = launcher_cell(ui, logos, launcher, cell_w);
                 if resp.clicked() {

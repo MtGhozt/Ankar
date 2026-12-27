@@ -1,6 +1,6 @@
 //! Pure settings helpers (paths, thresholds, reset, startup Run value).
 
-use crate::config::{Config, Launcher, NewTabDirectory, StartupDirectory};
+use crate::config::{Config, NewTabDirectory, StartupDirectory};
 use std::path::{Path, PathBuf};
 
 pub const SYNTAX_THEMES: &[&str] = &[
@@ -156,10 +156,6 @@ pub fn reset_all_settings(mut cfg: Config) -> Config {
     };
     fresh.collapsed_groups = collapsed_groups;
     fresh
-}
-
-pub fn launcher_enabled(launchers: &[Launcher], index: usize) -> bool {
-    launchers.get(index).is_some_and(|l| l.enabled)
 }
 
 #[cfg(test)]
