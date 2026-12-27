@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 0.4.0 — 2026-12-26
+
+- **Shell integration (OSC 133):** Parses `OSC 133` `A/B/C/D[;exit_code]` with bounded per-pane command marks (200 cap), opt-in interactive PowerShell runtime hook (preserves `$?`/`$LASTEXITCODE`, never touches `$PROFILE` or agent launchers), `Ctrl+Shift+Up`/`Down` command navigation, `Ctrl+K` "Copy last command output", subtle 2 px left-gutter marks (gray for 0/unknown, muted amber for non-zero), and Settings -> Terminal toggle.
+- **Keyboard & input:** Complete Kitty keyboard protocol flag stack (`CSI >/</=/? u`, progressive enhancement flags 1/2/4/8/16, fixed vendored `push_keyboard_mode` overflow bug, keeps `win32-input-mode` precedence), real IME `Preedit`/`Commit` handling with minimal inline preedit box, Windows `AltGr`/dead-key recovery via `ToUnicodeEx` (Spanish/LatAm `@`, `ñ`, `á`, `\`, `{}` without triggering shortcuts), numpad identity (`DECKPAM`, Kitty, `win32-input-mode`), and left/right modifier bits.
+- **Startup & sessions:** Asynchronous ConPTY spawn off the UI thread (clean placeholder + safe close-while-starting cleanup), exclusive-claim sibling session exclusion for multi-tab `agy`/Junie in the same project, CLI path sanitization for Explorer drive roots (`C:\`) and spaces, fallback shell resolution on clean-slate startup, and NSIS `Drive\shell\Ankar` + uninstall unlock-wait hardening.
+- **Tests:** 507 passing tests (including Windows 8.3 temp-path canonicalization in CI).
+
 ## 0.3.0 — 2026-12-25
 
 - **Settings:** Wired terminal (`copy_on_select`, `right_click`, `word_separators`), files/viewer (`show_hidden_files`, `show_line_numbers`, `word_wrap`, `open_files_in` with `files_custom_editor`, dark-only `syntax_theme`), and notification (`in_app_toasts`, `toast_duration_secs`) options; removed dead `auto_archive_idle` and `Ignore pattern` controls and added `new_tab_custom_path` input when `new_tab_directory = custom`.

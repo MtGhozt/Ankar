@@ -328,3 +328,12 @@ No ~50 MB Rust-side regression exists. Prompt 98's **141.9 MB** Private (and Pro
 | Warm launch #3 (3 tabs) | **91.6** | **84.0** | **0%** |
 
 Warm 3-tab Private (**91.6 MB**) is **8.4 MB under the `<100 MB` target**, matching Prompt 48 (`91.1 MB`) and Prompt 52 (`92.3 MB`).
+
+## v0.4.0 (2026-12-26, prompt 104)
+
+Isolated portable 3-tab run on `4d5cd4f` (10 s settle + 5 s idle):
+
+| Scenario | ankar Private | ankar WS | Idle CPU (5 s) |
+|---|---:|---:|---:|
+| Cold 3-tab launch #1 | 129.9 | 144.2 | 0% (`0.000s` delta) |
+| Warm 3-tab launch #2 | **75.7** | **76.5** | **0% (`0.000s` delta)** |
