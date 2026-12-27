@@ -631,6 +631,15 @@ pub struct TerminalSession {
     spawned_ms: i64,
     /// Agent name while the launch loader should run. Cleared on first output or after 10 s.
     launch_label: Option<String>,
+    /// Active IME composition text shown inline near the terminal cursor.
+    ime_preedit: Option<ImePreedit>,
+}
+
+/// Active IME preedit state for one terminal pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImePreedit {
+    pub text: String,
+    pub active_range: Option<std::ops::Range<usize>>,
 }
 
 pub(crate) fn is_submit_bytes(bytes: &[u8]) -> bool {
@@ -958,6 +967,7 @@ impl TerminalSession {
             spawned_at: started_at,
             spawned_ms: jiff::Timestamp::now().as_millisecond(),
             launch_label: None,
+            ime_preedit: None,
         })
     }
 
@@ -1259,6 +1269,18 @@ impl TerminalSession {
 
     pub fn clear_pressed_keys(&mut self) {
         self.pressed_keys.clear();
+    }
+
+    pub fn ime_preedit(&self) -> Option<&ImePreedit> {
+        self.ime_preedit.as_ref()
+    }
+
+    pub fn set_ime_preedit(&mut self, preedit: Option<ImePreedit>) {
+        self.ime_preedit = preedit;
+    }
+
+    pub fn clear_ime_preedit(&mut self) {
+        self.ime_preedit = None;
     }
 
     fn write_now(&mut self, bytes: Vec<u8>) {

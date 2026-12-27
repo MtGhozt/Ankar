@@ -234,13 +234,22 @@ fn resolve(def: &Def, overrides: &BTreeMap<String, Vec<String>>) -> Binding {
     }
 }
 
+pub fn is_altgr_suppress(modifiers: Modifiers) -> bool {
+    crate::terminal::bindings::is_windows_altgr_active(modifiers)
+}
+
+#[cfg(test)]
+fn is_altgr_suppress_with(modifiers: Modifiers, right_alt_down: bool) -> bool {
+    modifiers.ctrl && modifiers.alt && right_alt_down
+}
+
 impl Keymap {
     pub fn rows(&self) -> &[Binding] {
         &self.rows
     }
 
     pub fn is_app_chord(&self, modifiers: Modifiers, key: Key, pressed: bool, dump: bool) -> bool {
-        if !pressed {
+        if !pressed || is_altgr_suppress(modifiers) {
             return false;
         }
         if dump && key == Key::G && mods_match(&Chord { ctrl: true, shift: true, alt: false, key: Key::G }, &modifiers) {
@@ -303,6 +312,9 @@ impl Keymap {
     }
 
     fn owner(&self, modifiers: Modifiers, key: Key) -> Option<Action> {
+        if is_altgr_suppress(modifiers) {
+            return None;
+        }
         self.rows.iter().find_map(|row| row.hit(modifiers, key).then_some(row.action))
     }
 
@@ -496,7 +508,9 @@ fn consume_chord_event(i: &mut egui::InputState, mods: Modifiers, key: Key) -> O
         else {
             return true;
         };
-        let hit = (*logical == key || *physical_key == Some(key)) && modifiers.matches_logically(mods);
+        let hit = !is_altgr_suppress(*modifiers)
+            && (*logical == key || *physical_key == Some(key))
+            && modifiers.matches_logically(mods);
         if hit {
             repeat_only = Some(repeat_only.unwrap_or(true) && *repeat);
         }
@@ -626,6 +640,8 @@ mod tests {
         assert_eq!(map.conflict(Action::NextCommand, next_cmd), None);
         assert_eq!(poll_once(&map, mods(true, true, false), Key::ArrowUp, true), (Some(Action::PrevCommand), true));
         assert_eq!(poll_once(&map, mods(true, true, false), Key::ArrowDown, true), (Some(Action::NextCommand), true));
+        assert!(is_altgr_suppress_with(mods(true, false, true), true));
+        assert!(!is_altgr_suppress_with(mods(true, false, true), false));
     }
 
     #[test]

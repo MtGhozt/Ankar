@@ -1,8 +1,8 @@
-use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell, VisibleCommandMark};
+use super::backend::{CellMetrics, ImePreedit, ResizeState, TerminalSession, VisibleCell, VisibleCommandMark};
 use super::cursor_blink;
 use super::bindings::{
-    ctrl_v_bytes, is_modifier_key, kitty_key_bytes, map_key, win32_input_bytes, win32_text_bytes,
-    KeyAction, KeyEventKind,
+    ctrl_v_bytes, is_modifier_key, kitty_key_bytes, map_key, resolve_altgr_char,
+    win32_input_bytes, win32_text_bytes, KeyAction, KeyEventKind,
 };
 use super::clipboard_image::ClipboardImage;
 use super::hints::{self, HintOutcome, HintState, HintTarget};
@@ -1009,9 +1009,78 @@ fn show_paste_confirm(
     choice
 }
 
-fn pair_win32_text(events: &[egui::Event]) -> (Vec<Option<String>>, Vec<bool>) {
+fn apply_ime_event(preedit: &mut Option<ImePreedit>, event: &egui::ImeEvent) -> Option<String> {
+    match event {
+        #[allow(deprecated)]
+        egui::ImeEvent::Enabled => None,
+        #[allow(deprecated)]
+        egui::ImeEvent::Disabled => {
+            *preedit = None;
+            None
+        }
+        egui::ImeEvent::Preedit {
+            text,
+            active_range_chars,
+        } => {
+            *preedit = if text.is_empty() {
+                None
+            } else {
+                Some(ImePreedit {
+                    text: text.clone(),
+                    active_range: active_range_chars.clone(),
+                })
+            };
+            None
+        }
+        egui::ImeEvent::Commit(text) => {
+            *preedit = None;
+            (!text.is_empty()).then(|| text.clone())
+        }
+        egui::ImeEvent::DeleteSurrounding { .. } => None,
+    }
+}
+
+/// Marks `Event::Text` entries that duplicate an `ImeEvent::Commit` in the same frame.
+fn dedup_ime_text_events(events: &[egui::Event]) -> Vec<bool> {
+    let mut commits: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for ev in events {
+        if let egui::Event::Ime(egui::ImeEvent::Commit(s)) = ev {
+            if !s.is_empty() {
+                *commits.entry(s.as_str()).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut skip = vec![false; events.len()];
+    if commits.is_empty() {
+        return skip;
+    }
+    for (i, ev) in events.iter().enumerate() {
+        if let egui::Event::Text(t) = ev {
+            if let Some(count) = commits.get_mut(t.as_str()) {
+                if *count > 0 {
+                    *count -= 1;
+                    skip[i] = true;
+                }
+            }
+        }
+    }
+    skip
+}
+
+fn encode_committed_text(text: &str, win32_input_mode: bool) -> Vec<u8> {
+    if win32_input_mode {
+        text.chars()
+            .flat_map(|ch| win32_text_bytes(ch, egui::Modifiers::NONE))
+            .collect()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+fn pair_win32_text(events: &[egui::Event], ime_skip: &[bool]) -> (Vec<Option<String>>, Vec<bool>) {
     let mut key_text = vec![None; events.len()];
-    let mut consumed = vec![false; events.len()];
+    let mut consumed = ime_skip.to_vec();
+    consumed.resize(events.len(), false);
     for (index, event) in events.iter().enumerate() {
         let egui::Event::Key {
             key,
@@ -1319,9 +1388,28 @@ fn handle_input(
         .any(|event| matches!(event, egui::Event::WindowFocused(true)));
     if !keyboard_focus || !ui.input(|i| i.focused) || focus_restored {
         session.clear_pressed_keys();
+        session.clear_ime_preedit();
     }
     if !keyboard_focus || !ui.input(|i| i.focused) {
         return;
+    }
+    {
+        let snap = session.snapshot();
+        let row = (snap.cursor.line.0 + snap.display_offset as i32)
+            .clamp(0, snap.size.num_lines.saturating_sub(1) as i32);
+        let col = snap.cursor.column.0 as u16;
+        let ppp = ui.ctx().pixels_per_point();
+        let x = ui_theme::term_col_x(content.min.x, col, ppp);
+        let y = ui_theme::term_row_top(content.min.y, row, ppp);
+        let cursor_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(2.0, ui_theme::cell_h()));
+        ui.output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
+                rect: content,
+                cursor_rect,
+                should_interrupt_composition: false,
+            });
+        });
     }
     let alt_tab_in_frame = events.iter().any(|event| {
         matches!(
@@ -1341,11 +1429,12 @@ fn handle_input(
     let ctrl_v_handled = !paste_open
         && forward_plain_ctrl_v(ui, session, mode, confirm_multiline, &events);
 
+    let ime_skip = dedup_ime_text_events(&events);
     let kitty_active = !win32_input_mode && mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
     let (win32_text, consumed_text) = if win32_input_mode || kitty_active {
-        pair_win32_text(&events)
+        pair_win32_text(&events, &ime_skip)
     } else {
-        (vec![None; events.len()], vec![false; events.len()])
+        (vec![None; events.len()], ime_skip)
     };
     let text_metadata: Vec<_> = events
         .iter()
@@ -1372,6 +1461,14 @@ fn handle_input(
                         paste_image_or_key(ui, session, mode, Some(ClipboardImage::Pixels(image)));
                     }
                     safe::PasteAction::Text => ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+                }
+            }
+            egui::Event::Ime(ime_ev) => {
+                let mut cur = session.ime_preedit().cloned();
+                let committed = apply_ime_event(&mut cur, &ime_ev);
+                session.set_ime_preedit(cur);
+                if let Some(text) = committed {
+                    session.write(encode_committed_text(&text, win32_input_mode));
                 }
             }
             egui::Event::Text(text) => {
@@ -1449,6 +1546,24 @@ fn handle_input(
                 let dump = std::env::var("ANKAR_CELLDUMP").ok().as_deref() == Some("1");
                 if chords.is_app_chord(modifiers, key, pressed, dump) {
                     continue;
+                }
+                if session.ime_preedit().is_some() {
+                    continue;
+                }
+                if pressed && modifiers.ctrl && modifiers.alt && win32_text[event_index].is_none() {
+                    if let Some(ch) = resolve_altgr_char(key, physical_key, modifiers) {
+                        if win32_input_mode {
+                            let s = ch.to_string();
+                            session.write_key(
+                                physical_key.unwrap_or(key),
+                                true,
+                                win32_key_record(key, physical_key, Some(&s), true, modifiers),
+                            );
+                        } else {
+                            session.write(ch.to_string().into_bytes());
+                        }
+                        continue;
+                    }
                 }
                 if kitty_active {
                     let kind = if !pressed {
@@ -2317,7 +2432,68 @@ fn paint_grid(
         );
     }
 
+    if let Some(preedit) = session.ime_preedit() {
+        paint_ime_preedit(
+            ui,
+            &mut shapes,
+            response.rect,
+            origin,
+            display_offset,
+            grid.cursor,
+            font_id,
+            preedit,
+            ppp,
+        );
+    }
+
     painter.extend(shapes);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_ime_preedit(
+    ui: &Ui,
+    shapes: &mut Vec<Shape>,
+    pane_rect: Rect,
+    origin: Pos2,
+    display_offset: i32,
+    cursor: Point,
+    font_id: &FontId,
+    preedit: &ImePreedit,
+    ppp: f32,
+) {
+    if preedit.text.is_empty() {
+        return;
+    }
+    let galley = ui.painter().layout_no_wrap(preedit.text.clone(), font_id.clone(), ui_theme::TEXT);
+    let pad_x = 4.0;
+    let pad_y = 1.0;
+    let row = cursor.line.0 + display_offset;
+    let col = cursor.column.0 as u16;
+    let mut x = ui_theme::term_col_x(origin.x, col, ppp);
+    let mut y = ui_theme::term_row_top(origin.y, row, ppp);
+    let w = galley.size().x + pad_x * 2.0;
+    let h = galley.size().y + pad_y * 2.0;
+    if x + w > pane_rect.right() - 2.0 {
+        x = (pane_rect.right() - 2.0 - w).max(pane_rect.left() + 2.0);
+    }
+    if y + h > pane_rect.bottom() - 2.0 {
+        y = (pane_rect.bottom() - 2.0 - h).max(pane_rect.top() + 2.0);
+    }
+    let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
+    shapes.push(Shape::rect_filled(rect, CornerRadius::ZERO, ui_theme::BG));
+    shapes.push(Shape::rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    ));
+    let text_pos = Pos2::new(rect.left() + pad_x, rect.top() + pad_y);
+    shapes.push(Shape::galley(text_pos, galley, ui_theme::TEXT));
+    let line_y = rect.bottom() - 1.5;
+    shapes.push(Shape::LineSegment {
+        points: [Pos2::new(text_pos.x, line_y), Pos2::new(rect.right() - pad_x, line_y)],
+        stroke: Stroke::new(1.0, ui_theme::TEXT_MUTED),
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3110,7 +3286,7 @@ mod tests {
             egui::Event::Text("ñ".into()),
             key(egui::Key::N, false),
         ];
-        let (paired, consumed) = pair_win32_text(&events);
+        let (paired, consumed) = pair_win32_text(&events, &[]);
         assert_eq!(paired[2].as_deref(), Some("ñ"));
         assert!(consumed[3]);
         assert_eq!(paired.iter().filter(|text| text.is_some()).count(), 1);
@@ -3134,7 +3310,7 @@ mod tests {
             },
             egui::Event::Text("@".into()),
         ];
-        let (paired, consumed) = pair_win32_text(&events);
+        let (paired, consumed) = pair_win32_text(&events, &[]);
         assert_eq!(paired[0].as_deref(), Some("@"));
         assert!(consumed[1]);
     }
@@ -3205,10 +3381,68 @@ mod tests {
             event(egui::Key::AltLeft, egui::Modifiers::ALT),
             egui::Event::Text("@".into()),
         ];
-        let (paired, consumed) = pair_win32_text(&events);
+        let (paired, consumed) = pair_win32_text(&events, &[]);
         assert!(paired[0].is_none());
         assert!(!consumed[1]);
         assert!(!alt_text_has_character_key(&events, 1));
+    }
+
+    #[test]
+    fn ime_lifecycle_dedup_and_accent_encoding() {
+        let mut preedit = None;
+        assert_eq!(
+            apply_ime_event(
+                &mut preedit,
+                &egui::ImeEvent::Preedit {
+                    text: "kanji".into(),
+                    active_range_chars: Some(0..5),
+                }
+            ),
+            None
+        );
+        assert_eq!(preedit.as_ref().map(|p| p.text.as_str()), Some("kanji"));
+        assert_eq!(
+            apply_ime_event(&mut preedit, &egui::ImeEvent::Commit("áéíóúñ".into())),
+            Some("áéíóúñ".into())
+        );
+        assert!(preedit.is_none());
+
+        // Empty preedit and Disabled both clear cleanly.
+        preedit = Some(ImePreedit { text: "x".into(), active_range: None });
+        apply_ime_event(&mut preedit, &egui::ImeEvent::Preedit { text: String::new(), active_range_chars: None });
+        assert!(preedit.is_none());
+        preedit = Some(ImePreedit { text: "x".into(), active_range: None });
+        #[allow(deprecated)]
+        apply_ime_event(&mut preedit, &egui::ImeEvent::Disabled);
+        assert!(preedit.is_none());
+
+        // Dedup removes only the matching Text event for a Commit in the same frame.
+        let events = [
+            egui::Event::Ime(egui::ImeEvent::Commit("á".into())),
+            egui::Event::Text("á".into()),
+            egui::Event::Text("á".into()),
+        ];
+        assert_eq!(dedup_ime_text_events(&events), vec![false, true, false]);
+
+        // Normal & Kitty encode UTF-8; win32 encodes UTF-16 key records.
+        assert_eq!(encode_committed_text("ñ", false), "ñ".as_bytes());
+        assert_eq!(encode_committed_text("ñ", true), win32_text_bytes('ñ', egui::Modifiers::NONE));
+    }
+
+    #[test]
+    fn ime_preedit_box_paints_bg_fill_and_border() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0));
+        let preedit = ImePreedit { text: "漢字".into(), active_range: Some(0..2) };
+        let mut shapes = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(pane), ..Default::default() }, |ui| {
+            let font_id = FontId::new(12.0, FONT_FAMILY);
+            paint_ime_preedit(ui, &mut shapes, pane, Pos2::new(12.0, 0.0), 0, Point::new(Line(0), Column(0)), &font_id, &preedit, 1.0);
+        });
+        out.textures_delta.clear();
+        assert!(shapes.iter().any(|s| matches!(s, Shape::Rect(r) if r.fill == ui_theme::BG && r.stroke.color == ui_theme::BORDER || r.fill == ui_theme::BG)));
+        assert!(shapes.iter().any(|s| matches!(s, Shape::Rect(r) if r.stroke.color == ui_theme::BORDER)));
     }
 
     #[test]

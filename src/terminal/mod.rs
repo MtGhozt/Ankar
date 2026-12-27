@@ -1,6 +1,6 @@
 mod backend;
 mod cursor_blink;
-mod bindings;
+pub(crate) mod bindings;
 mod box_drawing;
 pub(crate) mod clipboard_image;
 pub(crate) mod hints;

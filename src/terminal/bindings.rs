@@ -25,7 +25,58 @@ pub fn win32_input_bytes(
     modifiers: Modifiers,
 ) -> Vec<u8> {
     let key = physical_key.unwrap_or(key);
-    let (vk, scan, enhanced) = match key {
+    let (vk, scan, enhanced) = win32_vk_scan(key);
+    let unicode = if pressed {
+        unicode
+            .or(match key {
+                Key::Backspace => Some('\x08'),
+                Key::Tab => Some('\t'),
+                Key::Enter => Some('\r'),
+                Key::Escape => Some('\x1b'),
+                Key::Space if !modifiers.ctrl && !modifiers.alt => Some(' '),
+                _ => None,
+            })
+            .or_else(|| {
+                if modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                    if key == Key::Space {
+                        Some('\0')
+                    } else {
+                        ctrl_char(key).map(char::from)
+                    }
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    };
+    // ConPTY reads a VK=0 record as a NUL keypress (PSReadLine draws `^@`).
+    if vk == 0 {
+        return unicode.map_or_else(Vec::new, |ch| win32_text_bytes(ch, modifiers));
+    }
+    let mut control_state = 0;
+    if modifiers.alt {
+        control_state |= 0x0002;
+    }
+    if modifiers.ctrl {
+        control_state |= 0x0008;
+    }
+    if modifiers.shift {
+        control_state |= 0x0010;
+    }
+    if enhanced {
+        control_state |= 0x0100;
+    }
+    unicode
+        .map(|ch| ch.encode_utf16(&mut [0; 2]).to_vec())
+        .unwrap_or_else(|| vec![0])
+        .into_iter()
+        .flat_map(|unicode| win32_sequence(vk, scan, unicode, pressed, control_state))
+        .collect()
+}
+
+fn win32_vk_scan(key: Key) -> (u32, u32, bool) {
+    match key {
         Key::A => (0x41, 0x1e, false),
         Key::B => (0x42, 0x30, false),
         Key::C => (0x43, 0x2e, false),
@@ -102,54 +153,106 @@ pub fn win32_input_bytes(
         Key::PageUp => (0x21, 0x49, true),
         Key::PageDown => (0x22, 0x51, true),
         _ => (0, 0, false),
-    };
-    let unicode = if pressed {
-        unicode
-            .or(match key {
-                Key::Backspace => Some('\x08'),
-                Key::Tab => Some('\t'),
-                Key::Enter => Some('\r'),
-                Key::Escape => Some('\x1b'),
-                Key::Space if !modifiers.ctrl && !modifiers.alt => Some(' '),
-                _ => None,
-            })
-            .or_else(|| {
-                if modifiers.ctrl && !modifiers.alt && !modifiers.shift {
-                    if key == Key::Space {
-                        Some('\0')
-                    } else {
-                        ctrl_char(key).map(char::from)
+    }
+}
+
+#[cfg(windows)]
+fn is_vk_down(vk: i32) -> bool {
+    // SAFETY: GetKeyState is a pure Win32 query on the calling thread's key state.
+    unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
+/// True on Windows when `Ctrl+Alt` comes from physical Right Alt (`AltGr`).
+pub fn is_windows_altgr_active(modifiers: Modifiers) -> bool {
+    #[cfg(windows)]
+    {
+        modifiers.ctrl
+            && modifiers.alt
+            && is_vk_down(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RMENU as i32)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = modifiers;
+        false
+    }
+}
+
+fn resolve_altgr_char_fallback(key: Key, physical_key: Option<Key>) -> Option<char> {
+    if physical_key == Some(key) {
+        return None;
+    }
+    match key {
+        Key::OpenCurlyBracket => Some('{'),
+        Key::CloseCurlyBracket => Some('}'),
+        Key::OpenBracket => Some('['),
+        Key::CloseBracket => Some(']'),
+        Key::Pipe => Some('|'),
+        Key::Backslash => Some('\\'),
+        Key::Backtick => Some('`'),
+        Key::Plus => Some('+'),
+        Key::Minus => Some('-'),
+        Key::Slash => Some('/'),
+        Key::Questionmark => Some('?'),
+        Key::Exclamationmark => Some('!'),
+        Key::Colon => Some(':'),
+        Key::Semicolon => Some(';'),
+        Key::Quote => Some('\''),
+        _ => None,
+    }
+}
+
+/// Recovers the AltGr character (e.g. `@`, `\`, `|`, `{`, `}`, `[`, `]`, `~`) when
+/// `egui-winit` suppressed `Event::Text` because `Ctrl` was held.
+/// Uses `ToUnicodeEx` flag `4` so OS dead-key state is never mutated.
+pub fn resolve_altgr_char(key: Key, physical_key: Option<Key>, modifiers: Modifiers) -> Option<char> {
+    if !(modifiers.ctrl && modifiers.alt) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        if is_vk_down(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RMENU as i32) {
+            let (vk, scan, _) = win32_vk_scan(physical_key.unwrap_or(key));
+            if vk != 0 {
+                let mut state = [0u8; 256];
+                let ok = unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardState(
+                        state.as_mut_ptr(),
+                    )
+                };
+                if ok != 0 {
+                    // Ensure Ctrl+Alt bits match AltGr for ToUnicodeEx translation.
+                    state[windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL as usize] |= 0x80;
+                    state[windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_MENU as usize] |= 0x80;
+                    if modifiers.shift {
+                        state[windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT as usize] |= 0x80;
                     }
-                } else {
-                    None
+                    let mut buf = [0u16; 8];
+                    let layout = unsafe {
+                        windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(0)
+                    };
+                    let n = unsafe {
+                        windows_sys::Win32::UI::Input::KeyboardAndMouse::ToUnicodeEx(
+                            vk,
+                            scan,
+                            state.as_ptr(),
+                            buf.as_mut_ptr(),
+                            buf.len() as i32,
+                            4,
+                            layout,
+                        )
+                    };
+                    if n == 1 {
+                        if let Some(ch) = char::from_u32(buf[0] as u32) {
+                            if !ch.is_control() {
+                                return Some(ch);
+                            }
+                        }
+                    }
                 }
-            })
-    } else {
-        None
-    };
-    // ConPTY reads a VK=0 record as a NUL keypress (PSReadLine draws `^@`).
-    if vk == 0 {
-        return unicode.map_or_else(Vec::new, |ch| win32_text_bytes(ch, modifiers));
+            }
+        }
     }
-    let mut control_state = 0;
-    if modifiers.alt {
-        control_state |= 0x0002;
-    }
-    if modifiers.ctrl {
-        control_state |= 0x0008;
-    }
-    if modifiers.shift {
-        control_state |= 0x0010;
-    }
-    if enhanced {
-        control_state |= 0x0100;
-    }
-    unicode
-        .map(|ch| ch.encode_utf16(&mut [0; 2]).to_vec())
-        .unwrap_or_else(|| vec![0])
-        .into_iter()
-        .flat_map(|unicode| win32_sequence(vk, scan, unicode, pressed, control_state))
-        .collect()
+    resolve_altgr_char_fallback(key, physical_key)
 }
 
 pub fn win32_text_bytes(unicode: char, modifiers: Modifiers) -> Vec<u8> {
