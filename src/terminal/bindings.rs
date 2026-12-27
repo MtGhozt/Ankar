@@ -16,6 +16,308 @@ pub enum KeyAction {
     None,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModifierSides {
+    pub left_ctrl: bool,
+    pub right_ctrl: bool,
+    pub left_alt: bool,
+    pub right_alt: bool,
+    pub left_shift: bool,
+    pub right_shift: bool,
+    pub super_key: bool,
+}
+
+impl ModifierSides {
+    pub fn from_modifiers(m: Modifiers) -> Self {
+        Self {
+            left_ctrl: m.ctrl || m.command,
+            right_ctrl: false,
+            left_alt: m.alt,
+            right_alt: false,
+            left_shift: m.shift,
+            right_shift: false,
+            super_key: m.mac_cmd,
+        }
+    }
+
+    /// Queries Windows left/right modifier state only when encoding a live modified key event.
+    pub fn resolve(m: Modifiers) -> Self {
+        let mut sides = Self::from_modifiers(m);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+            };
+            if m.ctrl || m.command {
+                let lc = is_vk_down(VK_LCONTROL as i32);
+                let rc = is_vk_down(VK_RCONTROL as i32);
+                if lc || rc {
+                    sides.left_ctrl = lc;
+                    sides.right_ctrl = rc;
+                }
+            }
+            if m.alt {
+                let la = is_vk_down(VK_LMENU as i32);
+                let ra = is_vk_down(VK_RMENU as i32);
+                if la || ra {
+                    sides.left_alt = la;
+                    sides.right_alt = ra;
+                }
+            }
+            if m.shift {
+                let ls = is_vk_down(VK_LSHIFT as i32);
+                let rs = is_vk_down(VK_RSHIFT as i32);
+                if ls || rs {
+                    sides.left_shift = ls;
+                    sides.right_shift = rs;
+                }
+            }
+        }
+        sides
+    }
+}
+
+/// Windows `dwControlKeyState` bits preserving distinct left/right Ctrl and Alt.
+pub fn win32_control_key_state(sides: ModifierSides, enhanced: bool) -> u32 {
+    let mut state = 0u32;
+    if sides.right_alt {
+        state |= 0x0001; // RIGHT_ALT_PRESSED
+    }
+    if sides.left_alt {
+        state |= 0x0002; // LEFT_ALT_PRESSED
+    }
+    if sides.right_ctrl {
+        state |= 0x0004; // RIGHT_CTRL_PRESSED
+    }
+    if sides.left_ctrl {
+        state |= 0x0008; // LEFT_CTRL_PRESSED
+    }
+    if sides.left_shift || sides.right_shift {
+        state |= 0x0010; // SHIFT_PRESSED
+    }
+    if enhanced {
+        state |= 0x0100; // ENHANCED_KEY
+    }
+    state
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumpadKey {
+    Num0,
+    Num1,
+    Num2,
+    Num3,
+    Num4,
+    Num5,
+    Num6,
+    Num7,
+    Num8,
+    Num9,
+    Decimal,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Enter,
+}
+
+impl NumpadKey {
+    fn ascii(self) -> char {
+        match self {
+            Self::Num0 => '0',
+            Self::Num1 => '1',
+            Self::Num2 => '2',
+            Self::Num3 => '3',
+            Self::Num4 => '4',
+            Self::Num5 => '5',
+            Self::Num6 => '6',
+            Self::Num7 => '7',
+            Self::Num8 => '8',
+            Self::Num9 => '9',
+            Self::Decimal => '.',
+            Self::Add => '+',
+            Self::Subtract => '-',
+            Self::Multiply => '*',
+            Self::Divide => '/',
+            Self::Enter => '\r',
+        }
+    }
+
+    fn deckpam_seq(self) -> &'static [u8] {
+        match self {
+            Self::Num0 => b"\x1bOp",
+            Self::Num1 => b"\x1bOq",
+            Self::Num2 => b"\x1bOr",
+            Self::Num3 => b"\x1bOs",
+            Self::Num4 => b"\x1bOt",
+            Self::Num5 => b"\x1bOu",
+            Self::Num6 => b"\x1bOv",
+            Self::Num7 => b"\x1bOw",
+            Self::Num8 => b"\x1bOx",
+            Self::Num9 => b"\x1bOy",
+            Self::Decimal => b"\x1bOn",
+            Self::Enter => b"\x1bOM",
+            Self::Multiply => b"\x1bOj",
+            Self::Add => b"\x1bOk",
+            Self::Subtract => b"\x1bOm",
+            Self::Divide => b"\x1bOo",
+        }
+    }
+
+    fn kitty_codepoint(self) -> u32 {
+        match self {
+            Self::Num0 => 57399,
+            Self::Num1 => 57400,
+            Self::Num2 => 57401,
+            Self::Num3 => 57402,
+            Self::Num4 => 57403,
+            Self::Num5 => 57404,
+            Self::Num6 => 57405,
+            Self::Num7 => 57406,
+            Self::Num8 => 57407,
+            Self::Num9 => 57408,
+            Self::Decimal => 57409,
+            Self::Divide => 57410,
+            Self::Multiply => 57411,
+            Self::Subtract => 57412,
+            Self::Add => 57413,
+            Self::Enter => 57414,
+        }
+    }
+
+    fn win32_vk_scan(self) -> (u32, u32, bool) {
+        match self {
+            Self::Num0 => (0x60, 0x52, false),
+            Self::Num1 => (0x61, 0x4f, false),
+            Self::Num2 => (0x62, 0x50, false),
+            Self::Num3 => (0x63, 0x51, false),
+            Self::Num4 => (0x64, 0x4b, false),
+            Self::Num5 => (0x65, 0x4c, false),
+            Self::Num6 => (0x66, 0x4d, false),
+            Self::Num7 => (0x67, 0x47, false),
+            Self::Num8 => (0x68, 0x48, false),
+            Self::Num9 => (0x69, 0x49, false),
+            Self::Multiply => (0x6a, 0x37, false),
+            Self::Add => (0x6b, 0x4e, false),
+            Self::Subtract => (0x6d, 0x4a, false),
+            Self::Decimal => (0x6e, 0x53, false),
+            Self::Divide => (0x6f, 0x35, true),
+            Self::Enter => (0x0d, 0x1c, true),
+        }
+    }
+}
+
+/// Detects whether a live `egui::Event::Key` originated on the Windows numpad.
+pub fn detect_windows_numpad_key(key: Key, physical_key: Option<Key>) -> Option<NumpadKey> {
+    #[cfg(windows)]
+    {
+        let (vk, np) = match physical_key.unwrap_or(key) {
+            Key::Num0 => (0x60, NumpadKey::Num0),
+            Key::Num1 => (0x61, NumpadKey::Num1),
+            Key::Num2 => (0x62, NumpadKey::Num2),
+            Key::Num3 => (0x63, NumpadKey::Num3),
+            Key::Num4 => (0x64, NumpadKey::Num4),
+            Key::Num5 => (0x65, NumpadKey::Num5),
+            Key::Num6 => (0x66, NumpadKey::Num6),
+            Key::Num7 => (0x67, NumpadKey::Num7),
+            Key::Num8 => (0x68, NumpadKey::Num8),
+            Key::Num9 => (0x69, NumpadKey::Num9),
+            Key::Period => (0x6e, NumpadKey::Decimal),
+            Key::Plus => (0x6b, NumpadKey::Add),
+            Key::Minus => (0x6d, NumpadKey::Subtract),
+            Key::Slash => (0x6f, NumpadKey::Divide),
+            _ => return None,
+        };
+        is_vk_down(vk).then_some(np)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (key, physical_key);
+        None
+    }
+}
+
+/// Detects unpaired `Event::Text("*")` / `Event::Text(".")` from `NumpadMultiply`/`NumpadDecimal`.
+pub fn detect_windows_numpad_text_key(text: &str) -> Option<NumpadKey> {
+    #[cfg(windows)]
+    {
+        match text {
+            "*" if is_vk_down(0x6a) => Some(NumpadKey::Multiply),
+            "." if is_vk_down(0x6e) => Some(NumpadKey::Decimal),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        None
+    }
+}
+
+pub fn map_numpad_key(np: NumpadKey, modifiers: Modifiers, mode: TermMode) -> Vec<u8> {
+    if mode.contains(TermMode::APP_KEYPAD) && !modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+        return np.deckpam_seq().to_vec();
+    }
+    vec![np.ascii() as u8]
+}
+
+pub fn kitty_numpad_bytes(
+    np: NumpadKey,
+    kind: KeyEventKind,
+    modifiers: Modifiers,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
+    if !mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) {
+        return None;
+    }
+    let report_events = mode.contains(TermMode::REPORT_EVENT_TYPES);
+    let report_all = mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC);
+    let report_text = mode.contains(TermMode::REPORT_ASSOCIATED_TEXT);
+    if kind == KeyEventKind::Release && !report_events {
+        return None;
+    }
+    let mod_bits = kitty_mod_bits(modifiers);
+    let non_press = report_events && kind != KeyEventKind::Press;
+    if !(report_all || mod_bits != 0 || non_press || mode.contains(TermMode::DISAMBIGUATE_ESC_CODES)) {
+        return None;
+    }
+    let ev_suffix = if report_events {
+        match kind {
+            KeyEventKind::Press => "",
+            KeyEventKind::Repeat => ":2",
+            KeyEventKind::Release => ":3",
+        }
+    } else {
+        ""
+    };
+    let text = (report_text && kind != KeyEventKind::Release && np != NumpadKey::Enter)
+        .then(|| np.ascii().to_string());
+    Some(format_kitty_csi_u(
+        np.kitty_codepoint(),
+        None,
+        None,
+        mod_bits,
+        ev_suffix,
+        text.as_deref(),
+    ))
+}
+
+pub fn win32_numpad_bytes(
+    np: NumpadKey,
+    unicode: Option<char>,
+    pressed: bool,
+    sides: ModifierSides,
+) -> Vec<u8> {
+    let (vk, scan, enhanced) = np.win32_vk_scan();
+    let ch = pressed.then(|| unicode.unwrap_or_else(|| np.ascii()));
+    let control_state = win32_control_key_state(sides, enhanced);
+    ch.map(|c| c.encode_utf16(&mut [0; 2]).to_vec())
+        .unwrap_or_else(|| vec![0])
+        .into_iter()
+        .flat_map(|u| win32_sequence(vk, scan, u, pressed, control_state))
+        .collect()
+}
+
 /// Encode a Win32 console key event using the Windows virtual-key and set-1 scan codes.
 pub fn win32_input_bytes(
     key: Key,
@@ -23,6 +325,24 @@ pub fn win32_input_bytes(
     unicode: Option<char>,
     pressed: bool,
     modifiers: Modifiers,
+) -> Vec<u8> {
+    win32_input_bytes_with_sides(
+        key,
+        physical_key,
+        unicode,
+        pressed,
+        modifiers,
+        ModifierSides::from_modifiers(modifiers),
+    )
+}
+
+pub fn win32_input_bytes_with_sides(
+    key: Key,
+    physical_key: Option<Key>,
+    unicode: Option<char>,
+    pressed: bool,
+    modifiers: Modifiers,
+    sides: ModifierSides,
 ) -> Vec<u8> {
     let key = physical_key.unwrap_or(key);
     let (vk, scan, enhanced) = win32_vk_scan(key);
@@ -52,21 +372,9 @@ pub fn win32_input_bytes(
     };
     // ConPTY reads a VK=0 record as a NUL keypress (PSReadLine draws `^@`).
     if vk == 0 {
-        return unicode.map_or_else(Vec::new, |ch| win32_text_bytes(ch, modifiers));
+        return unicode.map_or_else(Vec::new, |ch| win32_text_bytes_with_sides(ch, sides));
     }
-    let mut control_state = 0;
-    if modifiers.alt {
-        control_state |= 0x0002;
-    }
-    if modifiers.ctrl {
-        control_state |= 0x0008;
-    }
-    if modifiers.shift {
-        control_state |= 0x0010;
-    }
-    if enhanced {
-        control_state |= 0x0100;
-    }
+    let control_state = win32_control_key_state(sides, enhanced);
     unicode
         .map(|ch| ch.encode_utf16(&mut [0; 2]).to_vec())
         .unwrap_or_else(|| vec![0])
@@ -256,16 +564,11 @@ pub fn resolve_altgr_char(key: Key, physical_key: Option<Key>, modifiers: Modifi
 }
 
 pub fn win32_text_bytes(unicode: char, modifiers: Modifiers) -> Vec<u8> {
-    let mut control_state = 0;
-    if modifiers.alt {
-        control_state |= 0x0002;
-    }
-    if modifiers.ctrl {
-        control_state |= 0x0008;
-    }
-    if modifiers.shift {
-        control_state |= 0x0010;
-    }
+    win32_text_bytes_with_sides(unicode, ModifierSides::from_modifiers(modifiers))
+}
+
+pub fn win32_text_bytes_with_sides(unicode: char, sides: ModifierSides) -> Vec<u8> {
+    let control_state = win32_control_key_state(sides, false);
     unicode
         .encode_utf16(&mut [0; 2])
         .iter()
@@ -960,5 +1263,54 @@ mod tests {
         // Win32 input mode wins when active (precedence checked at caller).
         let w32 = win32_input_bytes(Key::Escape, None, None, true, Modifiers::NONE);
         assert!(w32.ends_with(b"_"));
+    }
+
+    #[test]
+    fn numpad_encoding_normal_deckpam_kitty_and_win32() {
+        // Normal mode (DECPNM).
+        assert_eq!(map_numpad_key(NumpadKey::Num5, Modifiers::NONE, TermMode::empty()), b"5");
+        assert_eq!(map_numpad_key(NumpadKey::Add, Modifiers::NONE, TermMode::empty()), b"+");
+        assert_eq!(map_numpad_key(NumpadKey::Enter, Modifiers::NONE, TermMode::empty()), b"\r");
+
+        // Application keypad mode (DECKPAM).
+        let app = TermMode::APP_KEYPAD;
+        assert_eq!(map_numpad_key(NumpadKey::Num0, Modifiers::NONE, app), b"\x1bOp");
+        assert_eq!(map_numpad_key(NumpadKey::Num9, Modifiers::NONE, app), b"\x1bOy");
+        assert_eq!(map_numpad_key(NumpadKey::Decimal, Modifiers::NONE, app), b"\x1bOn");
+        assert_eq!(map_numpad_key(NumpadKey::Multiply, Modifiers::NONE, app), b"\x1bOj");
+        assert_eq!(map_numpad_key(NumpadKey::Add, Modifiers::NONE, app), b"\x1bOk");
+        assert_eq!(map_numpad_key(NumpadKey::Subtract, Modifiers::NONE, app), b"\x1bOm");
+        assert_eq!(map_numpad_key(NumpadKey::Divide, Modifiers::NONE, app), b"\x1bOo");
+        assert_eq!(map_numpad_key(NumpadKey::Enter, Modifiers::NONE, app), b"\x1bOM");
+
+        // Kitty mode: 57399..=57414 with events & associated text.
+        let all = TermMode::KITTY_KEYBOARD_PROTOCOL;
+        assert_eq!(kitty_numpad_bytes(NumpadKey::Num0, KeyEventKind::Press, Modifiers::NONE, all).as_deref(), Some(b"\x1b[57399;;48u".as_slice()));
+        assert_eq!(kitty_numpad_bytes(NumpadKey::Add, KeyEventKind::Release, Modifiers::NONE, all).as_deref(), Some(b"\x1b[57413;1:3u".as_slice()));
+        assert_eq!(kitty_numpad_bytes(NumpadKey::Enter, KeyEventKind::Press, Modifiers::SHIFT, all).as_deref(), Some(b"\x1b[57414;2u".as_slice()));
+
+        // Win32 input mode: exact VKs and ENHANCED_KEY for Divide / Enter.
+        let none = ModifierSides::default();
+        assert_eq!(win32_numpad_bytes(NumpadKey::Num0, None, true, none), b"\x1b[96;82;48;1;0;1_");
+        assert_eq!(win32_numpad_bytes(NumpadKey::Add, None, true, none), b"\x1b[107;78;43;1;0;1_");
+        assert_eq!(win32_numpad_bytes(NumpadKey::Subtract, None, true, none), b"\x1b[109;74;45;1;0;1_");
+        assert_eq!(win32_numpad_bytes(NumpadKey::Multiply, None, true, none), b"\x1b[106;55;42;1;0;1_");
+        assert_eq!(win32_numpad_bytes(NumpadKey::Decimal, None, true, none), b"\x1b[110;83;46;1;0;1_");
+        assert_eq!(win32_numpad_bytes(NumpadKey::Divide, None, true, none), b"\x1b[111;53;47;1;256;1_");
+        assert_eq!(win32_numpad_bytes(NumpadKey::Enter, None, true, none), b"\x1b[13;28;13;1;256;1_");
+    }
+
+    #[test]
+    fn modifier_sides_map_left_right_and_altgr_bits() {
+        let rc_ra = ModifierSides { right_ctrl: true, right_alt: true, ..Default::default() };
+        assert_eq!(win32_control_key_state(rc_ra, false), 0x0004 | 0x0001);
+        let altgr = ModifierSides { left_ctrl: true, right_alt: true, ..Default::default() };
+        assert_eq!(win32_control_key_state(altgr, false), 0x0008 | 0x0001);
+        let lc_la_s = ModifierSides { left_ctrl: true, left_alt: true, right_shift: true, ..Default::default() };
+        assert_eq!(win32_control_key_state(lc_la_s, true), 0x0008 | 0x0002 | 0x0010 | 0x0100);
+        assert_eq!(
+            win32_input_bytes_with_sides(Key::Num2, Some(Key::Num2), Some('@'), true, Modifiers::CTRL | Modifiers::ALT, altgr),
+            b"\x1b[50;3;64;1;9;1_"
+        );
     }
 }

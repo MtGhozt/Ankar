@@ -602,6 +602,8 @@ pub struct TerminalSession {
     win32_input_mode: Arc<AtomicBool>,
     /// Win32 key presses sent to this pane, so stray releases stay out of the PTY.
     pressed_keys: std::collections::HashSet<egui::Key>,
+    /// Numpad keys currently held, keyed by egui Key so releases retain numpad identity.
+    pressed_numpad: std::collections::HashMap<egui::Key, super::bindings::NumpadKey>,
     /// Last cell/button reported for motion, so pixels inside one cell stay quiet.
     last_motion: Option<(u16, u16, u8)>,
     /// Process id of the shell (ConPTY child), root of the tree `procs` walks.
@@ -946,6 +948,7 @@ impl TerminalSession {
             clipboard,
             win32_input_mode,
             pressed_keys: Default::default(),
+            pressed_numpad: Default::default(),
             last_motion: None,
             shell_pid,
             id,
@@ -1269,6 +1272,15 @@ impl TerminalSession {
 
     pub fn clear_pressed_keys(&mut self) {
         self.pressed_keys.clear();
+        self.pressed_numpad.clear();
+    }
+
+    pub fn remember_numpad_press(&mut self, key: egui::Key, np: super::bindings::NumpadKey) {
+        self.pressed_numpad.insert(key, np);
+    }
+
+    pub fn take_numpad_release(&mut self, key: egui::Key) -> Option<super::bindings::NumpadKey> {
+        self.pressed_numpad.remove(&key)
     }
 
     pub fn ime_preedit(&self) -> Option<&ImePreedit> {

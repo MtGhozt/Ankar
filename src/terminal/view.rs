@@ -1,8 +1,10 @@
 use super::backend::{CellMetrics, ImePreedit, ResizeState, TerminalSession, VisibleCell, VisibleCommandMark};
 use super::cursor_blink;
 use super::bindings::{
-    ctrl_v_bytes, is_modifier_key, kitty_key_bytes, map_key, resolve_altgr_char,
-    win32_input_bytes, win32_text_bytes, KeyAction, KeyEventKind,
+    ctrl_v_bytes, detect_windows_numpad_key, detect_windows_numpad_text_key, is_modifier_key,
+    kitty_key_bytes, kitty_numpad_bytes, map_key, map_numpad_key, resolve_altgr_char,
+    win32_input_bytes, win32_input_bytes_with_sides, win32_numpad_bytes, win32_text_bytes,
+    win32_text_bytes_with_sides, KeyAction, KeyEventKind, ModifierSides,
 };
 use super::clipboard_image::ClipboardImage;
 use super::hints::{self, HintOutcome, HintState, HintTarget};
@@ -1157,6 +1159,24 @@ fn ctrl_key_bytes(key: egui::Key, legacy: u8, win32_input_mode: bool) -> Vec<u8>
     ctrl_key_bytes_for_mode(key, legacy, win32_input_mode, TermMode::empty())
 }
 
+fn win32_key_record_with_sides(
+    key: egui::Key,
+    physical_key: Option<egui::Key>,
+    text: Option<&str>,
+    pressed: bool,
+    modifiers: egui::Modifiers,
+    sides: ModifierSides,
+) -> Vec<u8> {
+    let mut chars = text.into_iter().flat_map(str::chars);
+    let mut bytes =
+        win32_input_bytes_with_sides(key, physical_key, chars.next(), pressed, modifiers, sides);
+    for ch in chars {
+        bytes.extend(win32_text_bytes_with_sides(ch, sides));
+    }
+    bytes
+}
+
+#[cfg(test)]
 fn win32_key_record(
     key: egui::Key,
     physical_key: Option<egui::Key>,
@@ -1164,12 +1184,14 @@ fn win32_key_record(
     pressed: bool,
     modifiers: egui::Modifiers,
 ) -> Vec<u8> {
-    let mut chars = text.into_iter().flat_map(str::chars);
-    let mut bytes = win32_input_bytes(key, physical_key, chars.next(), pressed, modifiers);
-    for ch in chars {
-        bytes.extend(win32_text_bytes(ch, modifiers));
-    }
-    bytes
+    win32_key_record_with_sides(
+        key,
+        physical_key,
+        text,
+        pressed,
+        modifiers,
+        ModifierSides::from_modifiers(modifiers),
+    )
 }
 
 fn is_alt_tab_key(key: egui::Key, modifiers: egui::Modifiers) -> bool {
@@ -1485,9 +1507,21 @@ fn handle_input(
                 if (text_modifiers.ctrl || text_modifiers.command) && !text_modifiers.alt {
                     continue;
                 }
+                if let Some(np) = detect_windows_numpad_text_key(&text) {
+                    if win32_input_mode {
+                        let sides = ModifierSides::resolve(text_modifiers);
+                        session.write(win32_numpad_bytes(np, text.chars().next(), true, sides));
+                    } else if let Some(bytes) = kitty_numpad_bytes(np, KeyEventKind::Press, text_modifiers, mode) {
+                        session.write(bytes);
+                    } else {
+                        session.write(map_numpad_key(np, text_modifiers, mode));
+                    }
+                    continue;
+                }
                 if win32_input_mode {
+                    let sides = ModifierSides::resolve(text_modifiers);
                     for ch in text.chars() {
-                        session.write(win32_text_bytes(ch, text_modifiers));
+                        session.write(win32_text_bytes_with_sides(ch, sides));
                     }
                 } else if text_modifiers.alt && !text_modifiers.ctrl {
                     let mut buf = vec![0x1b];
@@ -1550,14 +1584,57 @@ fn handle_input(
                 if session.ime_preedit().is_some() {
                     continue;
                 }
+                let sides = ModifierSides::resolve(modifiers);
+                let phys_or_key = physical_key.unwrap_or(key);
+                let numpad = if pressed {
+                    let np = detect_windows_numpad_key(key, physical_key);
+                    if let Some(np) = np {
+                        session.remember_numpad_press(phys_or_key, np);
+                    }
+                    np
+                } else {
+                    session.take_numpad_release(phys_or_key)
+                };
+                if let Some(np) = numpad {
+                    if win32_input_mode {
+                        let ch = win32_text[event_index].as_deref().and_then(|t| t.chars().next());
+                        session.write_key(
+                            phys_or_key,
+                            pressed,
+                            win32_numpad_bytes(np, ch, pressed, sides),
+                        );
+                        continue;
+                    }
+                    if kitty_active {
+                        let kind = if !pressed {
+                            KeyEventKind::Release
+                        } else if repeat {
+                            KeyEventKind::Repeat
+                        } else {
+                            KeyEventKind::Press
+                        };
+                        if let Some(bytes) = kitty_numpad_bytes(np, kind, modifiers, mode) {
+                            if !pressed {
+                                session.write_keep_selection(bytes);
+                            } else {
+                                session.write(bytes);
+                            }
+                            continue;
+                        }
+                    }
+                    if pressed {
+                        session.write(map_numpad_key(np, modifiers, mode));
+                    }
+                    continue;
+                }
                 if pressed && modifiers.ctrl && modifiers.alt && win32_text[event_index].is_none() {
                     if let Some(ch) = resolve_altgr_char(key, physical_key, modifiers) {
                         if win32_input_mode {
                             let s = ch.to_string();
                             session.write_key(
-                                physical_key.unwrap_or(key),
+                                phys_or_key,
                                 true,
-                                win32_key_record(key, physical_key, Some(&s), true, modifiers),
+                                win32_key_record_with_sides(key, physical_key, Some(&s), true, modifiers, sides),
                             );
                         } else {
                             session.write(ch.to_string().into_bytes());
@@ -1587,9 +1664,9 @@ fn handle_input(
                     KeyAction::Bytes(_) | KeyAction::None if win32_input_mode => {
                         let text = win32_text[event_index].as_deref();
                         session.write_key(
-                            physical_key.unwrap_or(key),
+                            phys_or_key,
                             pressed,
-                            win32_key_record(key, physical_key, text, pressed, modifiers),
+                            win32_key_record_with_sides(key, physical_key, text, pressed, modifiers, sides),
                         );
                     }
                     KeyAction::Bytes(bytes) => session.write(bytes),
