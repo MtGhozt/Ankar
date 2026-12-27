@@ -1133,4 +1133,34 @@ mod tests {
         assert!(cfg.shell_integration);
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn e2e_corrupt_config_file_stays_byte_for_byte_untouched_on_reset_and_paste_guard() {
+        let root = std::env::temp_dir().join(format!("ankar-corrupt-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let cfg_path = root.join("config.toml");
+        let corrupt_bytes = b"font_size = [broken\n";
+        fs::write(&cfg_path, corrupt_bytes).unwrap();
+
+        let (mut cfg, err) = Config::load_or_create_at(&cfg_path).unwrap();
+        let load_failed = err.is_some();
+        assert!(load_failed, "corrupt config must report a load error");
+
+        // Mirror ResetAllSettings guard in app.rs.
+        cfg = crate::settings_logic::reset_all_settings(std::mem::take(&mut cfg));
+        if !load_failed {
+            let _ = fs::write(&cfg_path, toml::to_string(&cfg).unwrap());
+        }
+        assert_eq!(fs::read(&cfg_path).unwrap(), corrupt_bytes);
+
+        // Mirror multiline-paste "Don't ask again" guard.
+        cfg.confirm_multiline_paste = true;
+        if !load_failed {
+            let _ = fs::write(&cfg_path, toml::to_string(&cfg).unwrap());
+        }
+        assert_eq!(fs::read(&cfg_path).unwrap(), corrupt_bytes);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

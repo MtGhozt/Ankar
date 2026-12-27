@@ -804,6 +804,122 @@ mod tests {
         assert!(pane.loading.is_none(), "diffs for this generation are already loaded");
     }
 
+    #[test]
+    fn e2e_changes_pane_commit_confirm_cancel_and_close_frees_diffs() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let snap = GitSnapshot {
+            root: None,
+            branch: Some("main".into()),
+            changes: Some(Arc::new(vec![FileChange {
+                path: "src/a.rs".into(),
+                code: " M".into(),
+                added: Some(1),
+                removed: Some(0),
+            }])),
+            generation: 1,
+        };
+        let mut diffs = HashMap::new();
+        diffs.insert("src/a.rs".to_owned(), parse_unified("@@ -1,1 +1,2 @@\n x\n+y\n"));
+        let git = GitWatch::default();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let frame = |pane: &mut ChangesPane, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = pane.draw(ui, rect, &snap, &git);
+            });
+            out.textures_delta.clear();
+            out
+        };
+        let press = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+
+        let mut pane = ChangesPane::default();
+        pane.open_here();
+        assert!(pane.open);
+        pane.diffs = Some((1, diffs));
+
+        // Commit message cancel via Escape.
+        pane.commit_msg = Some("wip".into());
+        frame(&mut pane, press(egui::Key::Escape));
+        assert!(pane.commit_msg.is_none());
+
+        // Commit message submit via Enter.
+        pane.commit_msg = Some("feat: e2e".into());
+        pane.focus_commit = true;
+        frame(&mut pane, Vec::new());
+        frame(&mut pane, press(egui::Key::Enter));
+        assert!(pane.commit_msg.is_none());
+
+        // Confirm Push / Revert / DiscardAll cancel via Escape.
+        for job in [
+            Job::Push,
+            Job::Revert(FileChange {
+                path: "src/a.rs".into(),
+                code: " M".into(),
+                added: Some(1),
+                removed: Some(0),
+            }),
+            Job::DiscardAll,
+        ] {
+            pane.confirm = Some(job);
+            frame(&mut pane, press(egui::Key::Escape));
+            assert!(pane.confirm.is_none());
+        }
+
+        // Confirm Push accepts click on its button.
+        pane.confirm = Some(Job::Push);
+        let out = frame(&mut pane, Vec::new());
+        let btn_pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(ts) if ts.galley.job.text == "Push" => {
+                    Some(ts.pos + ts.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("Push confirm button");
+        frame(&mut pane, vec![egui::Event::PointerMoved(btn_pos)]);
+        frame(
+            &mut pane,
+            vec![egui::Event::PointerButton {
+                pos: btn_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame(
+            &mut pane,
+            vec![egui::Event::PointerButton {
+                pos: btn_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(pane.confirm.is_none());
+
+        pane.close();
+        assert!(!pane.open);
+        assert!(pane.diffs.is_none());
+        assert!(pane.commit_msg.is_none());
+        assert!(pane.confirm.is_none());
+    }
+
     /// Needs git and this checkout: `cargo test real_repo -- --ignored --nocapture`.
     #[test]
     #[ignore]

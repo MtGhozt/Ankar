@@ -973,4 +973,31 @@ mod tests {
         let lower = text.to_ascii_lowercase();
         assert!(!lower.contains("cmd /c") && !lower.contains("-command"));
     }
+
+    #[test]
+    fn e2e_home_unfocused_does_not_repaint_quickly() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = crate::layout::tests::bare(&[("a", false)]);
+        let mut cfg = Config::default();
+        let mut sidebar = SidebarState::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+        let mut delay = std::time::Duration::ZERO;
+        for _ in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(960.0, 700.0))),
+                focused: false,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                draw(ui, &mut ws, &mut cfg, &mut sidebar, &mut logos, false);
+            });
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(
+            delay >= std::time::Duration::from_secs(5),
+            "unfocused Home scheduled repaint_delay={delay:?}"
+        );
+    }
 }

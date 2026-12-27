@@ -1294,4 +1294,67 @@ mod tests {
             assert!(rect.bottom() <= screen.bottom() + 0.5, "got {rect:?}");
         }
     }
+
+    #[test]
+    fn e2e_usage_popover_open_close_restores_focus() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900.0, 600.0));
+        let anchor = Rect::from_min_size(egui::pos2(700.0, 6.0), Vec2::splat(22.0));
+        let stats = Arc::new(Mutex::new(AnkarStatsStore::default()));
+        let mut usage = UsageLimits::new(stats);
+        usage.load_sample();
+        usage.open_anchor = anchor;
+        let config = Config::default();
+        let mut logos = logos::LogoAtlas::new(&ctx, Vec::new());
+
+        let mut run = |usage: &mut UsageLimits, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                usage.draw_popover(ui.ctx(), &config, &mut logos);
+            });
+            out.textures_delta.clear();
+        };
+
+        run(&mut usage, Vec::new());
+        assert!(usage.popover_open());
+        assert!(is_open(&ctx));
+
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("dummy_focus")));
+        run(
+            &mut usage,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!usage.popover_open());
+        assert!(!is_open(&ctx));
+        assert!(ctx.memory(|m| m.focused()).is_none(), "closing popover surrenders focus");
+
+        // Reopen and close via outside click.
+        usage.open_agent = Some(HistoryAgent::Antigravity);
+        usage.just_opened = true;
+        run(&mut usage, Vec::new());
+        assert!(usage.popover_open());
+        run(
+            &mut usage,
+            vec![egui::Event::PointerButton {
+                pos: egui::pos2(20.0, 20.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!usage.popover_open());
+        assert!(!is_open(&ctx));
+    }
 }

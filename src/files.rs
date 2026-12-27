@@ -2178,4 +2178,63 @@ mod tests {
         let cmd = custom_editor_command("notepad.exe", &["/A".into()], Path::new(r"C:\tmp\a.rs"));
         assert_eq!(cmd.get_program(), "notepad.exe");
     }
+
+    #[test]
+    fn e2e_viewer_draw_pane_paints_configured_font_size_for_file_and_scrollback() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 400.0));
+        let find_font_size = |viewer: &mut FileViewer, needle: &str| {
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = viewer.draw_pane(ui, rect);
+            });
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(ts) if ts.galley.job.text.contains(needle) => {
+                    ts.galley.job.sections.first().map(|sec| sec.format.font_id.size)
+                }
+                _ => None,
+            })
+        };
+
+        let mut cfg = crate::config::Config {
+            viewer_font_size: 18.0,
+            ..Default::default()
+        };
+        let mut viewer = FileViewer {
+            pane_open: true,
+            open_file: Some(PathBuf::from("a.rs")),
+            content: FileContent::Ready(highlight_lines(
+                Path::new("a.rs"),
+                "let font_check = 1;\n",
+                true,
+                "base16-ocean.dark",
+                18.0,
+            )),
+            ..Default::default()
+        };
+        viewer.sync_config(&ctx, &cfg);
+        assert_eq!(find_font_size(&mut viewer, "font_check"), Some(18.0));
+
+        cfg.viewer_font_size = 0.0;
+        cfg.font_size = 14.0;
+        viewer.sync_config(&ctx, &cfg);
+        assert_eq!(find_font_size(&mut viewer, "font_check"), Some(14.0));
+
+        viewer.open_text_in_pane(&ctx, "Scrollback".into(), "line_one\nscrollback_marker\n".into());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !matches!(viewer.content, FileContent::Ready(_)) && std::time::Instant::now() < deadline {
+            viewer.poll_load();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(find_font_size(&mut viewer, "scrollback_marker"), Some(14.0));
+
+        cfg.viewer_font_size = 16.0;
+        viewer.sync_config(&ctx, &cfg);
+        assert_eq!(find_font_size(&mut viewer, "scrollback_marker"), Some(16.0));
+    }
 }

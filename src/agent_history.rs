@@ -1502,4 +1502,97 @@ mod tests {
         r.cancel(HistoryAgent::Antigravity);
         assert_eq!(r.next_wakeup(t0), None);
     }
+
+    #[test]
+    fn e2e_restored_hidden_tabs_new_session_switch_and_delayed_rechecks() {
+        use std::time::{Duration, Instant};
+        let mut ws = crate::layout::tests::bare(&[("Tab1", false), ("Tab2", false)]);
+        ws.tabs[0].resumed_session_id = Some("ses_a".into());
+        ws.tabs[1].resumed_session_id = Some("ses_b".into());
+        let tab2_id = ws.tabs[1].id;
+        let tab2_pane = ws.tabs[1].focused_pane;
+        ws.tabs[1]
+            .pending_panes
+            .insert(tab2_pane, crate::layout::PaneSpawnState::Starting);
+        let sess2 = crate::terminal::TerminalSession::spawn_test_harness();
+        ws.attach_restored(tab2_id, tab2_pane, sess2);
+        assert_eq!(
+            ws.tabs[1].sessions[&tab2_pane]
+                .agent()
+                .resolved_session_id
+                .as_deref(),
+            Some("ses_b")
+        );
+
+        let now_ms = 2_000_000_i64;
+        let cwd = PathBuf::from(r"C:\Work\App");
+        let sessions = vec![
+            AgentSession {
+                agent: HistoryAgent::Antigravity,
+                id: "ses_a".into(),
+                title: "First".into(),
+                has_title: true,
+                cwd: cwd.clone(),
+                group_key: "App".into(),
+                updated_ms: now_ms - 5000,
+                active_pids: Vec::new(),
+            },
+            AgentSession {
+                agent: HistoryAgent::Antigravity,
+                id: "ses_b".into(),
+                title: "Sibling".into(),
+                has_title: true,
+                cwd: cwd.clone(),
+                group_key: "App".into(),
+                updated_ms: now_ms - 1000,
+                active_pids: Vec::new(),
+            },
+        ];
+        let q1 = PaneSessionQuery {
+            tab_id: ws.tabs[0].id,
+            pane_id: ws.tabs[0].focused_pane,
+            agent: HistoryAgent::Antigravity,
+            group_key: "App".into(),
+            cwd: cwd.clone(),
+            agent_pids: Vec::new(),
+            agent_started_ms: now_ms - 10_000,
+            reported_id: None,
+            reported_title: None,
+            current_session_id: Some("ses_a".into()),
+            last_submit_ms: None,
+        };
+        let q2 = PaneSessionQuery {
+            tab_id: tab2_id,
+            pane_id: tab2_pane,
+            agent: HistoryAgent::Antigravity,
+            group_key: "App".into(),
+            cwd: cwd.clone(),
+            agent_pids: Vec::new(),
+            agent_started_ms: now_ms - 10_000,
+            reported_id: Some("ses_b".into()),
+            reported_title: None,
+            current_session_id: Some("ses_b".into()),
+            last_submit_ms: None,
+        };
+        let all = [q1.clone(), q2];
+        let picked = resolve_pane_session(&q1, &all, &sessions);
+        assert_eq!(picked.map(|s| s.id), Some("ses_a".into()));
+
+        // Simulate /new switching tab1 to ses_c while tab2 keeps ses_b.
+        assert!(ws.tabs[0].apply_session_update(
+            HistoryAgent::Antigravity,
+            "ses_c".into(),
+            Some("Fresh turn".into()),
+        ));
+        assert_eq!(ws.tabs[0].resumed_session_id.as_deref(), Some("ses_c"));
+        assert_eq!(ws.tabs[0].shown_name(), "Fresh turn");
+        assert_eq!(ws.tabs[1].resumed_session_id.as_deref(), Some("ses_b"));
+
+        let mut rechecks = SessionRechecks::default();
+        let t0 = Instant::now();
+        rechecks.schedule_after_turn_end(HistoryAgent::Antigravity, t0);
+        assert_eq!(rechecks.take_due(t0 + Duration::from_secs(2)), vec![HistoryAgent::Antigravity]);
+        assert_eq!(rechecks.take_due(t0 + Duration::from_secs(5)), vec![HistoryAgent::Antigravity]);
+        assert_eq!(rechecks.next_wakeup(t0 + Duration::from_secs(5)), None);
+    }
 }

@@ -1216,4 +1216,31 @@ mod tests {
         assert!(ws.tabs[0].sessions[&pane_id].last_command_output().is_none());
         assert!(!enabled_in_palette(&ws));
     }
+
+    #[test]
+    fn e2e_every_shortcut_action_wired_in_en_and_es() {
+        let ws = crate::layout::tests::bare(&[("shell", false)]);
+        let config = Config::default();
+        let map = shortcuts::keymap(&config.shortcuts);
+        for lang in [Language::En, Language::Es] {
+            let groups = build_groups(&ws, &config, &[], "", lang);
+            let present: Vec<ShortcutAction> = groups
+                .iter()
+                .flat_map(|g| &g.items)
+                .filter_map(|item| match item.action {
+                    PaletteAction::Shortcut(a) => Some(a),
+                    _ => None,
+                })
+                .collect();
+            for row in map.rows() {
+                let in_menu = present.contains(&row.action);
+                let excluded = EXCLUDED_ACTIONS.contains(&row.action);
+                assert!(
+                    in_menu ^ excluded,
+                    "lang={lang:?} action={:?}: in_menu={in_menu}, excluded={excluded}",
+                    row.action
+                );
+            }
+        }
+    }
 }

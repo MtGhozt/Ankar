@@ -4582,4 +4582,46 @@ mod tests {
         let sent = String::from_utf8_lossy(&session.test_drain_sent()).into_owned();
         assert!(sent.starts_with("\x1b[<64;") && sent.ends_with('M'), "got {sent:?}");
     }
+
+    #[test]
+    fn e2e_terminal_unfocused_with_blink_does_not_repaint_quickly() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut session = TerminalSession::spawn_test_harness();
+        let mut cfg = crate::config::Config {
+            cursor_blink: true,
+            ..Default::default()
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 300.0));
+        let mut open_file = None;
+        let mut delay = std::time::Duration::ZERO;
+        for _ in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                focused: false,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = TerminalView::show(
+                    ui,
+                    &mut session,
+                    true,
+                    12.0,
+                    None,
+                    None,
+                    false,
+                    &mut open_file,
+                    Language::En,
+                    &mut cfg,
+                    true,
+                );
+            });
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(
+            delay >= std::time::Duration::from_secs(5),
+            "unfocused terminal scheduled repaint_delay={delay:?}"
+        );
+    }
 }

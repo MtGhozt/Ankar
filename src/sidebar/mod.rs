@@ -2852,4 +2852,89 @@ mod tests {
         }
         assert!(strip_launchers(&cfg).is_empty());
     }
+
+    #[test]
+    fn e2e_sidebar_draw_hides_launchers_with_zero_gap_and_omits_disabled_pills() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = empty_workspace();
+        ws.tabs.push(sample_tab(1, "Alpha"));
+        let mut sidebar = SidebarState::default();
+        let mut files = FileViewer::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+
+        let mut texts_for = |cfg: &mut Config| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(300.0, 700.0))),
+                focused: true,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                draw(ui, &mut ws, cfg, &mut sidebar, &mut files, &mut logos, false);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(ts) => Some(ts.galley.job.text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut hidden_cfg = Config {
+            show_launchers: false,
+            ..Config::default()
+        };
+        let hidden_texts = texts_for(&mut hidden_cfg);
+        assert_eq!(launcher_block_height(0), 0.0);
+        for l in &hidden_cfg.launchers {
+            assert!(!hidden_texts.iter().any(|t| t == &l.name), "hidden launcher {:?} painted", l.name);
+        }
+
+        let mut partial_cfg = Config::default();
+        let disabled = partial_cfg.launchers[0].name.clone();
+        let enabled = partial_cfg.launchers[1].name.clone();
+        partial_cfg.launchers[0].enabled = false;
+        let partial_texts = texts_for(&mut partial_cfg);
+        assert!(!partial_texts.iter().any(|t| t == &disabled), "disabled launcher painted");
+        assert!(partial_texts.iter().any(|t| t == &enabled), "enabled launcher missing");
+    }
+
+    #[test]
+    fn e2e_sidebar_unfocused_and_minimized_do_not_repaint_quickly() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = empty_workspace();
+        let mut tab = sample_tab(1, "Worker");
+        tab.status = SessionStatus::Active;
+        ws.tabs.push(tab);
+        let mut cfg = Config::default();
+        let mut sidebar = SidebarState::default();
+        let mut files = FileViewer::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+
+        for (focused, size) in [
+            (false, Vec2::new(300.0, 700.0)),
+            (true, Vec2::ZERO),
+        ] {
+            let mut delay = Duration::ZERO;
+            for _ in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    focused,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    draw(ui, &mut ws, &mut cfg, &mut sidebar, &mut files, &mut logos, false);
+                });
+                out.textures_delta.clear();
+                delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            }
+            assert!(
+                delay >= Duration::from_secs(5),
+                "focused={focused} size={size:?} scheduled repaint_delay={delay:?}"
+            );
+        }
+    }
 }
