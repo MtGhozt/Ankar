@@ -423,6 +423,7 @@ impl Workspace {
             o.cursor_shape,
             o.cursor_blink,
             &o.accent,
+            o.shell_integration,
         )
     }
 

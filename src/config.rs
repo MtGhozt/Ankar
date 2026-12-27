@@ -318,6 +318,9 @@ pub struct Config {
     /// OSC 52 may write the clipboard (capped). Reads from the program are always refused.
     #[serde(default = "default_true")]
     pub osc52_write: bool,
+    /// Inject opt-in OSC 133 shell integration hooks for interactive PowerShell tabs.
+    #[serde(default = "default_true")]
+    pub shell_integration: bool,
     /// HTTPS GET of the GitHub releases API at startup, at most once a day.
     #[serde(default = "default_true")]
     pub check_updates: bool,
@@ -470,6 +473,7 @@ impl Default for Config {
             cursor_blink: true,
             confirm_multiline_paste: false,
             osc52_write: true,
+            shell_integration: true,
             check_updates: true,
             collapsed_groups: Vec::new(),
             log_level: "info".into(),
@@ -622,6 +626,7 @@ pub struct TermSpawnOpts {
     pub cursor_shape: CursorShapePref,
     pub cursor_blink: bool,
     pub accent: String,
+    pub shell_integration: bool,
 }
 
 impl From<&Config> for TermSpawnOpts {
@@ -631,6 +636,7 @@ impl From<&Config> for TermSpawnOpts {
             cursor_shape: c.cursor_shape,
             cursor_blink: c.cursor_blink,
             accent: c.accent.clone(),
+            shell_integration: c.shell_integration,
         }
     }
 }
@@ -1097,5 +1103,20 @@ mod tests {
         let decoded: Config = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded.new_tab_directory, NewTabDirectory::Custom);
         assert_eq!(decoded.new_tab_custom_path, r"C:\Projects");
+    }
+
+    #[test]
+    fn shell_integration_defaults_true_and_round_trips() {
+        assert!(Config::default().shell_integration);
+        let missing: Config = toml::from_str("").unwrap();
+        assert!(missing.shell_integration);
+
+        let disabled = Config {
+            shell_integration: false,
+            ..Config::default()
+        };
+        let encoded = toml::to_string(&disabled).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert!(!decoded.shell_integration);
     }
 }

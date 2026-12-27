@@ -598,6 +598,7 @@ impl AnkarApp {
                         term_spawn.cursor_shape,
                         term_spawn.cursor_blink,
                         &term_spawn.accent,
+                        term_spawn.shell_integration,
                     ) {
                         Ok(session) => {
                             let _ = tx.send(RestoredPane {

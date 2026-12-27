@@ -96,6 +96,10 @@ pub struct ShellProfile {
 /// Windows PowerShell 5.1's quote strip leave `$` and the OSC bytes intact.
 const POWERSHELL_CWD_HOOK: &str = "$global:__ankarPrompt=$function:prompt; function global:prompt { $text = if ($global:__ankarPrompt) { & $global:__ankarPrompt }; $loc = $executionContext.SessionState.Path.CurrentLocation; if ($loc.Provider.Name -eq 'FileSystem') { $p = $loc.ProviderPath; $e = [char]27; $g = [char]7; $u = ([uri]$p).AbsoluteUri; try { [Console]::Write(('{0}]9;9;{1}{2}{0}]7;{3}{2}' -f $e, $p, $g, $u)); $Host.UI.RawUI.WindowTitle = $p } catch { } }; $text }";
 
+/// Opt-in OSC 133 + CWD wrapper for interactive PowerShell. Same quoting rule: no `"` or `\n`.
+/// Preserves `$?` and `$LASTEXITCODE`, and skips OSC 133 if the user prompt already emits it.
+const POWERSHELL_INTEGRATION_HOOK: &str = "$global:__ankarRan=$false; $global:__ankarNative133=$false; $global:__ankarPrompt=$function:prompt; function global:prompt { $__ok=$?; $__ec=$global:LASTEXITCODE; $e=[char]27; $g=[char]7; $loc=$executionContext.SessionState.Path.CurrentLocation; if ($loc.Provider.Name -eq 'FileSystem') { $p=$loc.ProviderPath; $u=([uri]$p).AbsoluteUri; try { [Console]::Write(('{0}]9;9;{1}{2}{0}]7;{3}{2}' -f $e,$p,$g,$u)); $Host.UI.RawUI.WindowTitle=$p } catch { } }; $global:LASTEXITCODE=$__ec; if (-not $__ok) { $null=Get-Variable -Name __ankarNoSuch -ErrorAction Ignore }; $text=if ($global:__ankarPrompt) { & $global:__ankarPrompt }; $s=if ($null -eq $text) { '' } else { [string]$text }; if ($s.Contains(($e+']133;')) -or ($global:__ankarPrompt -and $global:__ankarPrompt.ToString().Contains(']133;'))) { $global:__ankarNative133=$true } else { $global:__ankarNative133=$false; $pre=''; if ($global:__ankarRan) { $global:__ankarRan=$false; $code=if ($__ok) { 0 } elseif ($null -ne $__ec -and $__ec -ne 0) { $__ec } else { 1 }; $pre='{0}]133;D;{1}{2}' -f $e,$code,$g }; $s='{0}{1}]133;A{2}{3}{1}]133;B{2}' -f $pre,$e,$g,$s }; $global:LASTEXITCODE=$__ec; $s }; if ($function:PSConsoleHostReadLine -and -not $global:__ankarReadLine -and -not $function:PSConsoleHostReadLine.ToString().Contains(']133;')) { $global:__ankarReadLine=$function:PSConsoleHostReadLine; function global:PSConsoleHostReadLine { $line=& $global:__ankarReadLine; if (-not $global:__ankarNative133 -and -not [string]::IsNullOrWhiteSpace($line)) { $global:__ankarRan=$true; try { [Console]::Write(('{0}]133;C{1}' -f [char]27,[char]7)) } catch { } }; $line } }";
+
 /// Bash runs this before each prompt. `printf` interprets `\033` in the format string.
 const WSL_CWD_HOOK: &str = r#"printf '\033]9;9;%s\007' "$PWD"; printf '\033]0;%s\007' "$PWD""#;
 
@@ -348,6 +352,48 @@ pub fn powershell_args() -> Vec<String> {
         "-Command".into(),
         POWERSHELL_CWD_HOOK.into(),
     ]
+}
+
+pub fn powershell_integration_args() -> Vec<String> {
+    vec![
+        "-NoLogo".into(),
+        "-NoExit".into(),
+        "-Command".into(),
+        POWERSHELL_INTEGRATION_HOOK.into(),
+    ]
+}
+
+pub fn is_powershell_program(program: &str) -> bool {
+    program.rsplit(['\\', '/']).next().is_some_and(|name| {
+        name.eq_ignore_ascii_case("pwsh.exe")
+            || name.eq_ignore_ascii_case("pwsh")
+            || name.eq_ignore_ascii_case("powershell.exe")
+            || name.eq_ignore_ascii_case("powershell")
+    })
+}
+
+/// True only for interactive PowerShell shells with no custom command or file invocation.
+pub fn is_interactive_powershell(program: &str, args: &[String]) -> bool {
+    if !is_powershell_program(program) {
+        return false;
+    }
+    args.is_empty()
+        || (args.len() == 1 && args[0].eq_ignore_ascii_case("-NoLogo"))
+        || args == powershell_args()
+        || args == powershell_integration_args()
+}
+
+/// Applies the opt-in OSC 133 hook only to interactive PowerShell spawns.
+pub fn resolve_spawn_args(program: &str, args: &[String], shell_integration: bool) -> Vec<String> {
+    if is_interactive_powershell(program, args) {
+        if shell_integration {
+            powershell_integration_args()
+        } else {
+            powershell_args()
+        }
+    } else {
+        args.to_vec()
+    }
 }
 
 /// cmd `PROMPT` value. `$E` is ESC; `$P` is the cwd. Prepended so a custom prompt still shows.
@@ -970,5 +1016,42 @@ mod tests {
     #[test]
     fn win_path_to_wsl_rejects_unc() {
         assert_eq!(win_path_to_wsl(r"\\server\share\dir"), None);
+    }
+
+    #[test]
+    fn powershell_integration_hook_is_argv_safe_and_guards_double_wrap() {
+        let args = super::powershell_integration_args();
+        assert_eq!(&args[..3], ["-NoLogo", "-NoExit", "-Command"]);
+        let script = &args[3];
+        assert!(!script.contains(['"', '\\', '\r', '\n']), "{script}");
+        for needle in ["133;A", "133;B", "133;C", "133;D", "$global:LASTEXITCODE", "$?", "]133;"] {
+            assert!(script.contains(needle), "missing {needle}");
+        }
+    }
+
+    #[test]
+    fn resolve_spawn_args_wraps_only_interactive_powershell() {
+        let plain = super::powershell_args();
+        let integrated = super::powershell_integration_args();
+        assert_eq!(super::resolve_spawn_args("pwsh.exe", &plain, true), integrated);
+        assert_eq!(
+            super::resolve_spawn_args(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", &[], true),
+            integrated
+        );
+        assert_eq!(
+            super::resolve_spawn_args("pwsh", &["-NoLogo".into()], true),
+            integrated
+        );
+        assert_eq!(super::resolve_spawn_args("pwsh.exe", &integrated, false), plain);
+
+        let agent = vec!["-NoLogo".into(), "-Command".into(), "& 'claude'".into()];
+        assert_eq!(super::resolve_spawn_args("pwsh.exe", &agent, true), agent);
+        let msg = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), "Write-Host hi".into()];
+        assert_eq!(super::resolve_spawn_args("pwsh.exe", &msg, true), msg);
+        let file = vec!["-File".into(), "script.ps1".into()];
+        assert_eq!(super::resolve_spawn_args("powershell.exe", &file, true), file);
+        assert_eq!(super::resolve_spawn_args("cmd.exe", &[], true), Vec::<String>::new());
+        assert_eq!(super::resolve_spawn_args("wsl.exe", &[], true), Vec::<String>::new());
+        assert_eq!(super::resolve_spawn_args("bash.exe", &[], true), Vec::<String>::new());
     }
 }

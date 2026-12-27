@@ -455,6 +455,7 @@ fn spawn_panes(
             term_spawn.cursor_shape,
             term_spawn.cursor_blink,
             &term_spawn.accent,
+            term_spawn.shell_integration,
         ) {
             Ok(session) => {
                 sessions.insert(pane.pane_id, session);

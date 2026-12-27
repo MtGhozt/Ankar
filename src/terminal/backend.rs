@@ -524,6 +524,7 @@ pub struct TerminalSession {
     spawn_cursor_blink: bool,
     word_separators: String,
     spawn_accent: String,
+    spawn_shell_integration: bool,
     scrollback_lines: usize,
     history_capped: bool,
     /// Program and args from `spawn`, so Enter can start the same process again.
@@ -560,6 +561,7 @@ impl TerminalSession {
         cursor_shape: crate::config::CursorShapePref,
         cursor_blink: bool,
         accent: &str,
+        shell_integration: bool,
     ) -> anyhow::Result<Self> {
         let mut env = crate::shell::child_environment();
         env.extend([
@@ -601,8 +603,12 @@ impl TerminalSession {
                 crate::shell::wsl_prompt_command(existing.as_deref()),
             );
         }
+        let effective_args = crate::shell::resolve_spawn_args(program, args, shell_integration);
+        if shell_integration && crate::shell::is_interactive_powershell(program, args) {
+            env.insert("ANKAR_SHELL_INTEGRATION".to_owned(), "1".to_owned());
+        }
         let pty_config = tty::Options {
-            shell: Some(tty::Shell::new(program.to_string(), args.to_vec())),
+            shell: Some(tty::Shell::new(program.to_string(), effective_args)),
             working_directory: cwd.clone(),
             env,
             #[cfg(windows)]
@@ -850,6 +856,7 @@ impl TerminalSession {
             spawn_cursor_blink: cursor_blink,
             word_separators,
             spawn_accent: accent.to_string(),
+            spawn_shell_integration: shell_integration,
             scrollback_lines: history,
             history_capped: false,
             program: program.to_string(),
@@ -899,6 +906,7 @@ impl TerminalSession {
             self.spawn_cursor_shape,
             self.spawn_cursor_blink,
             &self.spawn_accent,
+            self.spawn_shell_integration,
         ) {
             Ok(mut fresh) => {
                 fresh.launch_cwd = launch_cwd;
@@ -2164,6 +2172,7 @@ mod tests {
             crate::config::CursorShapePref::Block,
             false,
             "#EDEDED",
+            true,
         )
         .expect("spawn cmd");
         let mut spawned = baseline;
