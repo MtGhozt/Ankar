@@ -85,7 +85,7 @@ pub enum PaneSpawnState {
 }
 
 pub enum SpawnOutcome {
-    Ready(TerminalSession),
+    Ready(Box<TerminalSession>),
     Failed(String),
 }
 
@@ -439,7 +439,7 @@ impl Workspace {
                     &opts.accent,
                     opts.shell_integration,
                 ) {
-                    Ok(session) => SpawnOutcome::Ready(session),
+                    Ok(session) => SpawnOutcome::Ready(Box::new(session)),
                     Err(e) => SpawnOutcome::Failed(e.to_string()),
                 };
                 let _ = tx.send(SpawnResult {
@@ -475,7 +475,7 @@ impl Workspace {
                     if let Some(id) = tab.resumed_session_id.clone() {
                         session.set_resolved_session_id(Some(id));
                     }
-                    tab.sessions.insert(res.pane_id, session);
+                    tab.sessions.insert(res.pane_id, *session);
                 }
             }
             SpawnOutcome::Failed(msg) => {
