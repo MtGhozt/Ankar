@@ -246,7 +246,7 @@ where
                     "--path-remove needs a directory"
                 });
             };
-            let dir = dir.as_ref().to_string_lossy().into_owned();
+            let dir = sanitize_cli_path(dir.as_ref()).to_string_lossy().into_owned();
             if dir.is_empty() {
                 return Cli::Fail("directory is empty");
             }
@@ -256,11 +256,19 @@ where
                 Cli::PathRemove(dir)
             };
         }
+        if arg == "--" {
+            if let Some(val) = iter.next() {
+                if dir.is_none() && shot_out.is_none() {
+                    dir = Some(sanitize_cli_path(val.as_ref()));
+                }
+            }
+            break;
+        }
         if text.starts_with('-') {
             continue;
         }
         if dir.is_none() && shot_out.is_none() {
-            let p = PathBuf::from(arg);
+            let p = sanitize_cli_path(arg);
             if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png")) {
                 shot_out = Some(p);
             } else {
@@ -412,6 +420,18 @@ fn attach_parent_console() {
             }
         }
     }
+}
+
+/// Cleans Explorer `"%V"` path artifacts (surrounding quotes, trailing `"` from `C:\"`).
+fn sanitize_cli_path(raw: &OsStr) -> PathBuf {
+    let text = raw.to_string_lossy();
+    let trimmed = text.trim();
+    let unquoted = trimmed.trim_matches('"').trim();
+    let bytes = unquoted.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return PathBuf::from(format!("{}\\", unquoted));
+    }
+    PathBuf::from(unquoted)
 }
 
 /// Drop the `\\?\` verbatim prefix `fs::canonicalize` adds on Windows.
@@ -851,5 +871,24 @@ mod tests {
 
         assert!(resolve_launch_dir(Path::new("missing-ankar-dir"), &root).is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sanitize_cli_path_handles_spaces_quotes_and_explorer_drive_root() {
+        assert_eq!(sanitize_cli_path(OsStr::new(r"C:\Program Files\My App")), PathBuf::from(r"C:\Program Files\My App"));
+        assert_eq!(sanitize_cli_path(OsStr::new(r#""C:\My Folder""#)), PathBuf::from(r"C:\My Folder"));
+        assert_eq!(sanitize_cli_path(OsStr::new(r#"C:\""#)), PathBuf::from(r"C:\"));
+        assert_eq!(sanitize_cli_path(OsStr::new(r#"C:""#)), PathBuf::from(r"C:\"));
+        assert_eq!(sanitize_cli_path(OsStr::new(r"C:\")), PathBuf::from(r"C:\"));
+        assert_eq!(sanitize_cli_path(OsStr::new(r#"C:\My Folder""#)), PathBuf::from(r"C:\My Folder"));
+        assert_eq!(sanitize_cli_path(OsStr::new(r"C:\My Folder\")), PathBuf::from(r"C:\My Folder\"));
+        assert_eq!(
+            parse_cli(["--", r"-leading-dash-dir"]),
+            Cli::Run {
+                window_size: None,
+                dir: Some(PathBuf::from("-leading-dash-dir")),
+                demo_tabs: 0,
+            }
+        );
     }
 }

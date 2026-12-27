@@ -394,7 +394,11 @@ impl Workspace {
             }
         }
         if ws.tabs.is_empty() {
-            let profile = ws.profile_by_id(default_shell);
+            let profile = crate::shell::resolve_runnable_profile(
+                &ws.profiles,
+                default_shell,
+                crate::shell::program_exists,
+            );
             ws.open_tab(ctx, &profile, initial_cwd)?;
             if !corrupt {
                 ws.dirty = false;

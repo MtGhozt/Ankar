@@ -536,6 +536,60 @@ pub fn default_profile() -> ShellProfile {
     ShellProfile::powershell()
 }
 
+/// Checks whether a shell executable exists on disk or on `PATH`.
+pub fn program_exists(program: &str) -> bool {
+    let p = std::path::Path::new(program);
+    if program.contains(['/', '\\']) {
+        return p.is_file();
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(program);
+            if candidate.is_file() {
+                return true;
+            }
+            #[cfg(windows)]
+            if p.extension().is_none() && dir.join(format!("{program}.exe")).is_file() {
+                return true;
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let sys32 = PathBuf::from(root).join("System32");
+        if sys32.join(program).is_file()
+            || (p.extension().is_none() && sys32.join(format!("{program}.exe")).is_file())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolves a profile for startup, falling back to PowerShell or cmd.exe if its binary is missing.
+pub fn resolve_runnable_profile(
+    profiles: &[ShellProfile],
+    id: &str,
+    exists: impl Fn(&str) -> bool,
+) -> ShellProfile {
+    let chosen = profile_for_id(profiles, id);
+    if exists(&chosen.program) {
+        return chosen;
+    }
+    let ps = ShellProfile::powershell();
+    if exists(&ps.program) {
+        return ps;
+    }
+    let mut cmd = ShellProfile::cmd();
+    if let Some(comspec) = std::env::var_os("COMSPEC").map(PathBuf::from) {
+        let comspec_s = comspec.to_string_lossy().into_owned();
+        if exists(&comspec_s) {
+            cmd.program = comspec_s;
+        }
+    }
+    cmd
+}
+
 /// `C:\foo` or `C:/foo` → `/mnt/c/foo`. UNC and non-drive paths return `None`.
 pub fn win_path_to_wsl(path: &str) -> Option<String> {
     let path = path.trim();
@@ -1053,5 +1107,19 @@ mod tests {
         assert_eq!(super::resolve_spawn_args("cmd.exe", &[], true), Vec::<String>::new());
         assert_eq!(super::resolve_spawn_args("wsl.exe", &[], true), Vec::<String>::new());
         assert_eq!(super::resolve_spawn_args("bash.exe", &[], true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn resolve_runnable_profile_falls_back_when_default_shell_is_missing() {
+        let builtins = list_profiles();
+        let fallback_ps = super::resolve_runnable_profile(&builtins, "wsl:Missing", |p| {
+            p.to_ascii_lowercase().contains("powershell") || p.to_ascii_lowercase().contains("pwsh")
+        });
+        assert_eq!(fallback_ps.id, "powershell");
+
+        let fallback_cmd = super::resolve_runnable_profile(&builtins, "wsl:Missing", |p| {
+            p.to_ascii_lowercase().contains("cmd.exe")
+        });
+        assert_eq!(fallback_cmd.id, "cmd");
     }
 }

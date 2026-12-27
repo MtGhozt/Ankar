@@ -1119,4 +1119,16 @@ mod tests {
         let decoded: Config = toml::from_str(&encoded).unwrap();
         assert!(!decoded.shell_integration);
     }
+
+    #[test]
+    fn clean_slate_load_or_create_creates_nested_dir_and_default_config() {
+        let root = std::env::temp_dir().join(format!("ankar-clean-slate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cfg_path = root.join("nested").join("config.toml");
+        let (cfg, err) = Config::load_or_create_at(&cfg_path).unwrap();
+        assert!(err.is_none());
+        assert!(cfg_path.is_file());
+        assert!(cfg.shell_integration);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -236,6 +236,20 @@ Function un.CloseRunningAnkar
   nsExec::ExecToStack 'taskkill /F /IM ankar.exe'
   Pop $0
   Pop $1
+  IfFileExists "$INSTDIR\ankar.exe" 0 un_close_done
+  StrCpy $R8 0
+un_close_try:
+  ClearErrors
+  FileOpen $R9 "$INSTDIR\ankar.exe" a
+  IfErrors un_close_sleep
+  FileClose $R9
+  Goto un_close_done
+un_close_sleep:
+  IntCmp $R8 50 un_close_done
+  Sleep 200
+  IntOp $R8 $R8 + 1
+  Goto un_close_try
+un_close_done:
 FunctionEnd
 
 Function .onInstSuccess
@@ -248,18 +262,23 @@ relaunch_done:
 FunctionEnd
 
 Function WriteExplorerMenu
+  ; ankar.exe sanitizes Explorer's drive-root `C:\"` trailing-backslash quote artifact.
   WriteRegStr HKCU "Software\Classes\Directory\shell\Ankar" "" "$(ANKAR_CTX)"
   WriteRegStr HKCU "Software\Classes\Directory\shell\Ankar" "Icon" "$INSTDIR\ankar.exe,0"
   WriteRegStr HKCU "Software\Classes\Directory\shell\Ankar\command" "" '"$INSTDIR\ankar.exe" "%V"'
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Ankar" "" "$(ANKAR_CTX)"
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Ankar" "Icon" "$INSTDIR\ankar.exe,0"
   WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Ankar\command" "" '"$INSTDIR\ankar.exe" "%V"'
+  WriteRegStr HKCU "Software\Classes\Drive\shell\Ankar" "" "$(ANKAR_CTX)"
+  WriteRegStr HKCU "Software\Classes\Drive\shell\Ankar" "Icon" "$INSTDIR\ankar.exe,0"
+  WriteRegStr HKCU "Software\Classes\Drive\shell\Ankar\command" "" '"$INSTDIR\ankar.exe" "%V"'
 FunctionEnd
 
 !macro ANKAR_REMOVE_EXPLORER UN
 Function ${UN}RemoveExplorerMenu
   DeleteRegKey HKCU "Software\Classes\Directory\shell\Ankar"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\Ankar"
+  DeleteRegKey HKCU "Software\Classes\Drive\shell\Ankar"
 FunctionEnd
 !macroend
 !insertmacro ANKAR_REMOVE_EXPLORER ""
