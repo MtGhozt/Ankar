@@ -63,8 +63,9 @@ impl SettingsModal {
             });
             if config.startup_directory == StartupDirectory::Custom {
                 ctl::row(ui, t(lang, Key::SetCustomStartupPath), "", |ui| {
-                    let _ = ctl::underline_text(ui, &mut config.startup_custom_path, t(lang, Key::SetHintPath));
-                    self.dirty = true;
+                    if ctl::underline_text(ui, &mut config.startup_custom_path, t(lang, Key::SetHintPath)).changed() {
+                        self.dirty = true;
+                    }
                 });
             }
         }

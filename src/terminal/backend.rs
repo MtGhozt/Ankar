@@ -583,6 +583,7 @@ pub struct TerminalSession {
     exited: Arc<AtomicBool>,
     last_output: Arc<Mutex<Instant>>,
     bell: Arc<AtomicBool>,
+    bell_ui: Arc<AtomicBool>,
     visible: Arc<AtomicBool>,
     /// Latest absolute directory from OSC title (shell integration).
     cwd: Arc<Mutex<Option<PathBuf>>>,
@@ -775,6 +776,8 @@ impl TerminalSession {
         let exited_flag = exited.clone();
         let bell = Arc::new(AtomicBool::new(false));
         let bell_flag = bell.clone();
+        let bell_ui = Arc::new(AtomicBool::new(false));
+        let bell_ui_flag = bell_ui.clone();
         let last_output = Arc::new(Mutex::new(Instant::now()));
         let last_output_flag = last_output.clone();
         let pty_byte = Arc::new(AtomicBool::new(false));
@@ -836,6 +839,7 @@ impl TerminalSession {
                         }
                         Event::Bell => {
                             bell_flag.store(true, Ordering::SeqCst);
+                            bell_ui_flag.store(true, Ordering::SeqCst);
                             if visible_flag.load(Ordering::Relaxed) {
                                 crate::window_watch::wake(&ctx);
                             }
@@ -939,6 +943,7 @@ impl TerminalSession {
             exited,
             last_output,
             bell,
+            bell_ui,
             visible,
             cwd: cwd_state,
             launch_cwd,
@@ -1144,6 +1149,11 @@ impl TerminalSession {
     /// Returns true once if a BEL was received since the last call.
     pub fn saw_bell(&self) -> bool {
         self.bell.swap(false, Ordering::SeqCst)
+    }
+
+    /// Separate UI bell flag so status tracking never steals visual/sound bells from the view.
+    pub fn take_bell_for_ui(&self) -> bool {
+        self.bell_ui.swap(false, Ordering::SeqCst)
     }
 
     pub fn cwd(&self) -> Option<PathBuf> {

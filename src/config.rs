@@ -372,7 +372,8 @@ pub struct Config {
     pub show_launchers: bool,
     #[serde(default = "default_true")]
     pub show_status_glyphs: bool,
-    #[serde(default)]
+    /// Deprecated/ignored: kept only so older config.toml files still parse cleanly.
+    #[serde(default, skip_serializing)]
     pub auto_archive_idle: AutoArchiveIdle,
     #[serde(default = "default_true")]
     pub show_home_tab: bool,

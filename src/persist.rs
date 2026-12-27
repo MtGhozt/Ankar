@@ -186,6 +186,18 @@ fn restore_spawn_plan(active: usize, tab_count: usize) -> (Vec<usize>, Vec<usize
 /// `corrupt` is true when the JSON did not parse — caller must not overwrite
 /// until the user makes a structural change. Hidden tabs are fully built here;
 /// only their PTYs are deferred.
+pub(crate) fn last_used_cwd_from_json(text: &str) -> Option<PathBuf> {
+    let saved: SavedWorkspace = serde_json::from_str(text).ok()?;
+    let tab = saved.tabs.get(saved.active_tab).or_else(|| saved.tabs.first())?;
+    tab.cwd.clone().filter(|p| p.is_dir())
+}
+
+pub fn last_used_cwd() -> Option<PathBuf> {
+    let path = crate::config::Config::sessions_path().ok()?;
+    let text = fs::read_to_string(path).ok()?;
+    last_used_cwd_from_json(&text)
+}
+
 pub fn load_workspace(
     _ctx: &Context,
     profiles: &[ShellProfile],
@@ -944,6 +956,47 @@ mod tests {
         assert_eq!(round.tabs.len(), 1);
         let json = serde_json::to_string(&round).unwrap();
         assert!(!json.contains("Home"));
+    }
+
+    #[test]
+    fn last_used_cwd_reads_active_tab_dir_and_skips_missing() {
+        let dir = std::env::temp_dir().join(format!("ankar-last-cwd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let make = |active: usize, cwd: Option<&Path>| {
+            serde_json::to_string(&SavedWorkspace {
+                active_tab: active,
+                tabs: vec![SavedTab {
+                    title: "pwsh".into(),
+                    profile_id: "pwsh".into(),
+                    cwd: cwd.map(Path::to_path_buf),
+                    layout: SavedLayout::Leaf {
+                        id: 1,
+                        profile_id: "pwsh".into(),
+                        cwd: cwd.map(Path::to_path_buf),
+                        command: None,
+                        program: None,
+                        args: vec![],
+                    },
+                    focused_pane: 1,
+                    command: None,
+                    program: None,
+                    args: vec![],
+                    session_name: "s".into(),
+                    pinned: false,
+                    custom_title: None,
+                    agent: None,
+                    resumed_session_id: None,
+                }],
+                archived: vec![],
+                expanded_projects: vec![],
+            })
+            .unwrap()
+        };
+        assert_eq!(last_used_cwd_from_json(&make(0, Some(&dir))), Some(dir.clone()));
+        assert_eq!(last_used_cwd_from_json(&make(0, Some(&dir.join("missing")))), None);
+        assert_eq!(last_used_cwd_from_json("not json"), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn saved_leaves(node: &SavedLayout) -> Vec<SavedLayout> {

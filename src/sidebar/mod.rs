@@ -472,6 +472,22 @@ impl SidebarState {
     }
 }
 
+pub fn collapsed_project_groups(workspace: &Workspace, expanded_projects: &[String]) -> Vec<String> {
+    let mut groups: BTreeMap<String, String> = BTreeMap::new();
+    for tab in &workspace.tabs {
+        if tab.pinned {
+            continue;
+        }
+        let label = project_group_key(&tab.project_key);
+        if expanded_projects.iter().any(|g| same_project_group(g, &label)) {
+            continue;
+        }
+        let id = project_group_id(&label);
+        groups.entry(id).or_insert(label);
+    }
+    groups.into_values().collect()
+}
+
 pub use rows::archive_tab_by_id;
 
 pub fn draw(
@@ -2796,5 +2812,16 @@ mod tests {
         assert_eq!(vis_lower[0].id, "id-prev");
         assert_eq!(vis_upper.len(), 1);
         assert_eq!(vis_upper[0].id, "id-prev");
+    }
+
+    #[test]
+    fn collapsed_project_groups_tracks_unexpanded_projects() {
+        let mut ws = crate::layout::tests::bare(&[("a", false), ("b", false), ("p", true)]);
+        ws.tabs[0].project_key = r"C:\Work\Alpha".into();
+        ws.tabs[1].project_key = r"C:\Work\Beta".into();
+        ws.tabs[2].project_key = r"C:\Work\Pinned".into();
+        assert_eq!(collapsed_project_groups(&ws, &[]), vec!["Alpha", "Beta"]);
+        assert_eq!(collapsed_project_groups(&ws, &["alpha".into()]), vec!["Beta"]);
+        assert!(collapsed_project_groups(&ws, &["Alpha".into(), "Beta".into()]).is_empty());
     }
 }

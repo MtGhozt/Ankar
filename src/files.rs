@@ -195,7 +195,14 @@ impl FileViewer {
 
 impl FileViewer {
     pub fn sync_config(&mut self, ctx: &egui::Context, config: &crate::config::Config) {
+        let prev_font = self.content_font_size();
         self.sync_viewer_font(config.viewer_font_size, config.font_size);
+        let next_font = self.content_font_size();
+        if (next_font - prev_font).abs() > f32::EPSILON {
+            if let FileContent::Ready(text) = &mut self.content {
+                rescale_highlighted_text(text, next_font);
+            }
+        }
         self.show_hidden_files = config.show_hidden_files;
         self.show_line_numbers = config.show_line_numbers;
         self.word_wrap = config.word_wrap;
@@ -288,10 +295,11 @@ impl FileViewer {
         self.scroll_id = None;
         let ctx = ctx.clone();
         let theme_name = self.syntax_theme.clone();
+        let font_size = self.content_font_size();
         std::thread::spawn(move || {
             let content = match read_file_capped(&path) {
                 Ok((text, truncated)) => {
-                    FileContent::Ready(highlight_lines(&path, &text, truncated, &theme_name))
+                    FileContent::Ready(highlight_lines(&path, &text, truncated, &theme_name, font_size))
                 }
                 Err(e) => FileContent::Error(format!("Failed to read file: {e}")),
             };
@@ -309,7 +317,11 @@ impl FileViewer {
             Ok(result) => {
                 self.load_rx = None;
                 if result.generation == self.generation {
-                    self.content = result.content;
+                    let mut content = result.content;
+                    if let FileContent::Ready(text) = &mut content {
+                        rescale_highlighted_text(text, self.content_font_size());
+                    }
+                    self.content = content;
                 }
             }
             Err(TryRecvError::Empty) => {}
@@ -499,8 +511,9 @@ impl FileViewer {
         let (tx, rx) = mpsc::channel();
         self.load_rx = Some(rx);
         let ctx = ctx.clone();
+        let font_size = self.content_font_size();
         std::thread::spawn(move || {
-            let content = FileContent::Ready(plain_scrollback_content(&text));
+            let content = FileContent::Ready(plain_scrollback_content(&text, font_size));
             if tx.send(LoadResult { generation, content }).is_ok() {
                 ctx.request_repaint();
             }
@@ -1320,7 +1333,28 @@ fn draw_tree(
     }
 }
 
-fn highlight_lines(path: &Path, text: &str, truncated: bool, theme_name: &str) -> HighlightedText {
+fn rescale_highlighted_text(text: &mut HighlightedText, font_size: f32) {
+    for line in &mut text.lines {
+        let needs = line
+            .sections
+            .iter()
+            .any(|s| (s.format.font_id.size - font_size).abs() > f32::EPSILON);
+        if needs {
+            let job = Arc::make_mut(line);
+            for section in &mut job.sections {
+                section.format.font_id.size = font_size;
+            }
+        }
+    }
+}
+
+fn highlight_lines(
+    path: &Path,
+    text: &str,
+    truncated: bool,
+    theme_name: &str,
+    font_size: f32,
+) -> HighlightedText {
     // The full syntax set is only needed while colouring. Drop it before the lines are kept.
     let ss = SyntaxSet::load_defaults_newlines();
     let resolved = crate::settings_logic::resolve_syntax_theme(theme_name);
@@ -1337,7 +1371,7 @@ fn highlight_lines(path: &Path, text: &str, truncated: bool, theme_name: &str) -
         .find_syntax_by_extension(ext)
         .unwrap_or_else(|| ss.find_syntax_plain_text());
     let mut h = HighlightLines::new(syntax, &theme);
-    let font = FontId::monospace(CONTENT_FONT_SIZE);
+    let font = FontId::monospace(font_size);
     let format = |color| TextFormat {
         font_id: font.clone(),
         color,
@@ -1373,7 +1407,7 @@ fn highlight_lines(path: &Path, text: &str, truncated: bool, theme_name: &str) -
         lines.push(Arc::new(job));
     }
     if truncated {
-        lines.push(Arc::new(truncation_line()));
+        lines.push(Arc::new(truncation_line(font_size)));
     }
     HighlightedText { lines, max_cols }
 }
@@ -1391,9 +1425,9 @@ fn cap_scrollback_text(text: &str) -> (String, bool) {
     (lines[first..].join("\n"), truncated)
 }
 
-fn plain_scrollback_content(text: &str) -> HighlightedText {
+fn plain_scrollback_content(text: &str, font_size: f32) -> HighlightedText {
     let (tail, truncated) = cap_scrollback_text(text);
-    let font = FontId::monospace(CONTENT_FONT_SIZE);
+    let font = FontId::monospace(font_size);
     let format = TextFormat {
         font_id: font,
         color: ui_theme::TEXT,
@@ -1408,20 +1442,20 @@ fn plain_scrollback_content(text: &str) -> HighlightedText {
         lines.push(Arc::new(job));
     }
     if truncated {
-        let marker = truncation_line();
+        let marker = truncation_line(font_size);
         max_cols = max_cols.max(marker.text.chars().count());
         lines.insert(0, Arc::new(marker));
     }
     HighlightedText { lines, max_cols }
 }
 
-fn truncation_line() -> LayoutJob {
+fn truncation_line(font_size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.append(
         "… truncated …",
         0.0,
         TextFormat {
-            font_id: FontId::monospace(CONTENT_FONT_SIZE),
+            font_id: FontId::monospace(font_size),
             color: ui_theme::TEXT_MUTED,
             ..Default::default()
         },
@@ -1452,7 +1486,7 @@ mod tests {
             .map(|line| format!("line{line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let text = plain_scrollback_content(&source);
+        let text = plain_scrollback_content(&source, CONTENT_FONT_SIZE);
         assert_eq!(text.lines.len(), MAX_FILE_LINES + 1);
         assert_eq!(text.lines[0].text, "… truncated …");
         assert_eq!(text.lines[1].text, "line2");
@@ -1649,7 +1683,7 @@ mod tests {
             .map(|line| format!("line-{line:03}"))
             .collect::<Vec<_>>()
             .join("\n");
-        plain_scrollback_content(&text)
+        plain_scrollback_content(&text, CONTENT_FONT_SIZE)
     }
 
     #[test]
@@ -1954,7 +1988,7 @@ mod tests {
                 pane_open: true,
                 document_title: Some("sample.rs".into()),
                 show_line_numbers,
-                content: FileContent::Ready(plain_scrollback_content("alpha\nbeta\ngamma")),
+                content: FileContent::Ready(plain_scrollback_content("alpha\nbeta\ngamma", CONTENT_FONT_SIZE)),
                 ..FileViewer::default()
             };
             let mut texts = Vec::new();
@@ -1991,7 +2025,7 @@ mod tests {
                 pane_open: true,
                 document_title: Some("long.txt".into()),
                 word_wrap,
-                content: FileContent::Ready(plain_scrollback_content(&long_line)),
+                content: FileContent::Ready(plain_scrollback_content(&long_line, CONTENT_FONT_SIZE)),
                 ..FileViewer::default()
             };
             let raw = egui::RawInput {
@@ -2079,11 +2113,44 @@ mod tests {
             "base16-ocean.dark"
         );
         let code = "fn main() { let x = 42; println!(\"{x}\"); }\n";
-        let ocean = highlight_lines(Path::new("a.rs"), code, false, "base16-ocean.dark");
-        let solar = highlight_lines(Path::new("a.rs"), code, false, "Solarized (dark)");
+        let ocean = highlight_lines(Path::new("a.rs"), code, false, "base16-ocean.dark", CONTENT_FONT_SIZE);
+        let solar = highlight_lines(Path::new("a.rs"), code, false, "Solarized (dark)", CONTENT_FONT_SIZE);
         let colors_of = |h: &HighlightedText| -> Vec<Color32> {
             h.lines[0].sections.iter().map(|s| s.format.color).collect()
         };
         assert_ne!(colors_of(&ocean), colors_of(&solar));
+    }
+
+    #[test]
+    fn viewer_font_size_scales_highlighted_and_scrollback_layouts() {
+        let code = "let x = 1;\n";
+        let mut viewer = FileViewer::default();
+        viewer.content = FileContent::Ready(highlight_lines(
+            Path::new("a.rs"),
+            code,
+            true,
+            "base16-ocean.dark",
+            12.0,
+        ));
+        let cfg = crate::config::Config {
+            viewer_font_size: 18.0,
+            ..Default::default()
+        };
+        viewer.sync_config(&egui::Context::default(), &cfg);
+        if let FileContent::Ready(text) = &viewer.content {
+            for line in &text.lines {
+                for sec in &line.sections {
+                    assert_eq!(sec.format.font_id.size, 18.0);
+                }
+            }
+        } else {
+            panic!("expected ready content");
+        }
+        let sb = plain_scrollback_content("hello\nworld", 20.0);
+        for line in &sb.lines {
+            for sec in &line.sections {
+                assert_eq!(sec.format.font_id.size, 20.0);
+            }
+        }
     }
 }

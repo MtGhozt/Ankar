@@ -167,6 +167,7 @@ pub(crate) fn render_layout(
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
+    can_save_config: bool,
     tab_id: u64,
     viewer: &mut crate::files::FileViewer,
 ) -> bool {
@@ -236,6 +237,7 @@ pub(crate) fn render_layout(
             open_file,
             lang,
             config,
+            can_save_config,
             tab_id,
             viewer,
         );
@@ -271,6 +273,7 @@ pub(crate) fn render_layout(
             zoomed_pane,
             lang,
             config,
+            can_save_config,
             tab_id,
             viewer,
         );
@@ -344,6 +347,7 @@ fn render_node_zoomed(
     open_file: &mut Option<(PathBuf, Option<u32>)>,
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
+    can_save_config: bool,
     tab_id: u64,
     viewer: &mut crate::files::FileViewer,
 ) {
@@ -379,6 +383,7 @@ fn render_node_zoomed(
                             open_file,
                             lang,
                             config,
+                            can_save_config,
                         );
                         if response.clicked() || (focus_on_hover && response.hovered()) {
                             viewer.pane_focused = false;
@@ -421,6 +426,7 @@ fn render_node_zoomed(
                 open_file,
                 lang,
                 config,
+                can_save_config,
                 tab_id,
                 viewer,
             );
@@ -442,6 +448,7 @@ fn render_node_zoomed(
                 open_file,
                 lang,
                 config,
+                can_save_config,
                 tab_id,
                 viewer,
             );
@@ -519,6 +526,7 @@ fn render_node(
     zoomed_pane: &mut Option<u64>,
     lang: crate::i18n::Language,
     config: &mut crate::config::Config,
+    can_save_config: bool,
     tab_id: u64,
     viewer: &mut crate::files::FileViewer,
 ) {
@@ -552,6 +560,7 @@ fn render_node(
                             open_file,
                             lang,
                             config,
+                            can_save_config,
                         );
                         if response.clicked() || (focus_on_hover && response.hovered()) {
                             viewer.pane_focused = false;
@@ -685,6 +694,7 @@ fn render_node(
                 zoomed_pane,
                 lang,
                 config,
+                can_save_config,
                 tab_id,
                 viewer,
             );
@@ -710,6 +720,7 @@ fn render_node(
                 zoomed_pane,
                 lang,
                 config,
+                can_save_config,
                 tab_id,
                 viewer,
             );

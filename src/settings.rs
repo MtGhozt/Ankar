@@ -451,50 +451,89 @@ impl SettingsModal {
     }
 
     fn reset_section(&mut self, config: &mut Config) {
+        let def = Config::default();
         match self.section {
             Section::Appearance => {
-                config.font_size = ui_theme::DEFAULT_TERM_FONT;
-                config.accent = "#EDEDED".into();
-                config.terminal_font = "Hack".into();
-                config.line_height = 1.2;
-                config.cursor_shape = CursorShapePref::Block;
-                config.cursor_blink = false;
-                config.terminal_padding = 12.0;
-                config.default_sidebar_width = 300.0;
-                config.sidebar_width = Config::clamp_sidebar_width(300.0);
-                config.dim_inactive_panes = true;
-                config.focus_pane_on_hover = false;
-                config.ui_animations = UiAnimations::On;
-                config.window_opacity = 100.0;
-                config.window_backdrop = WindowBackdrop::None;
-                self.dirty = true;
+                config.font_size = def.font_size;
+                config.accent = def.accent;
+                config.terminal_font = def.terminal_font;
+                config.line_height = def.line_height;
+                config.cursor_shape = def.cursor_shape;
+                config.cursor_blink = def.cursor_blink;
+                config.language = def.language;
+                config.terminal_padding = def.terminal_padding;
+                config.default_sidebar_width = def.default_sidebar_width;
+                config.sidebar_width = Config::clamp_sidebar_width(def.default_sidebar_width);
+                config.dim_inactive_panes = def.dim_inactive_panes;
+                config.focus_pane_on_hover = def.focus_pane_on_hover;
+                config.ui_animations = def.ui_animations;
+                config.window_opacity = def.window_opacity;
+                config.window_backdrop = def.window_backdrop;
             }
             Section::Terminal => {
-                config.confirm_multiline_paste = false;
-                config.shell_integration = true;
-                self.dirty = true;
+                config.default_shell = def.default_shell;
+                config.startup_directory = def.startup_directory;
+                config.startup_custom_path = def.startup_custom_path;
+                config.new_tab_directory = def.new_tab_directory;
+                config.new_tab_custom_path = def.new_tab_custom_path;
+                config.scrollback_lines = def.scrollback_lines;
+                config.scroll_speed = def.scroll_speed;
+                config.copy_on_select = def.copy_on_select;
+                config.right_click = def.right_click;
+                config.confirm_multiline_paste = def.confirm_multiline_paste;
+                config.osc52_write = def.osc52_write;
+                config.shell_integration = def.shell_integration;
+                config.mouse_reporting = def.mouse_reporting;
+                config.alternate_scroll = def.alternate_scroll;
+                config.word_separators = def.word_separators;
+                config.bell = def.bell;
+                config.confirm_close_running = def.confirm_close_running;
+                config.warn_quit_running = def.warn_quit_running;
+            }
+            Section::Sessions => {
+                config.restore_sessions_on_start = def.restore_sessions_on_start;
+                config.new_tab_placement = def.new_tab_placement;
+                config.sidebar_default_view = def.sidebar_default_view;
+                config.group_sessions_by_project = def.group_sessions_by_project;
+                config.show_pinned_section = def.show_pinned_section;
+                config.show_launchers = def.show_launchers;
+                config.show_status_glyphs = def.show_status_glyphs;
+                config.waiting_timeout_secs = def.waiting_timeout_secs;
+                config.show_home_tab = def.show_home_tab;
+                for l in &mut config.launchers {
+                    l.enabled = true;
+                }
             }
             Section::Notifications => {
-                config.notifications = true;
-                self.dirty = true;
+                config.in_app_toasts = def.in_app_toasts;
+                config.toast_duration_secs = def.toast_duration_secs;
+                config.notifications = def.notifications;
+                config.notify_only_unfocused = def.notify_only_unfocused;
+                config.notify_agent_waiting = def.notify_agent_waiting;
+                config.notify_long_job_finished = def.notify_long_job_finished;
+                config.long_job_threshold_secs = def.long_job_threshold_secs;
             }
             Section::Files => {
-                config.osc52_write = true;
-                self.dirty = true;
+                config.open_files_in = def.open_files_in;
+                config.files_custom_editor = def.files_custom_editor;
+                config.syntax_theme = def.syntax_theme;
+                config.show_hidden_files = def.show_hidden_files;
+                config.show_line_numbers = def.show_line_numbers;
+                config.word_wrap = def.word_wrap;
+                config.viewer_font_size = def.viewer_font_size;
             }
             Section::Updates => {
-                config.check_updates = true;
-                self.dirty = true;
+                config.check_updates = def.check_updates;
+                config.log_level = def.log_level;
             }
             Section::Keyboard => {
                 config.shortcuts.clear();
-                config.ctrl_tab_behavior = CtrlTabBehavior::NextPrevious;
+                config.ctrl_tab_behavior = def.ctrl_tab_behavior;
                 self.rebind = None;
                 self.rebind_conflict = None;
-                self.dirty = true;
             }
-            Section::Sessions => {}
         }
+        self.dirty = true;
     }
 
     fn draw_appearance(
@@ -1349,5 +1388,154 @@ mod tests {
             assert!(!m.dirty);
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn custom_startup_path_does_not_mark_dirty_when_unchanged() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut updates = crate::update::UpdateState::load();
+        let mut cfg = Config {
+            startup_directory: crate::config::StartupDirectory::Custom,
+            startup_custom_path: r"C:\Work".into(),
+            ..Config::default()
+        };
+        let mut m = SettingsModal {
+            open: true,
+            section: Section::Terminal,
+            ..SettingsModal::default()
+        };
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 900.0));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+            m.draw_pane(ui, rect, &mut cfg, &[], std::path::Path::new(""), false, &mut updates, false);
+        });
+        out.textures_delta.clear();
+        assert!(!m.dirty, "unchanged Custom startup path must not rewrite config.toml every frame");
+    }
+
+    #[test]
+    fn reset_section_restores_all_seven_categories_to_config_defaults() {
+        use crate::config::*;
+        let def = Config::default();
+        let mut cfg = Config {
+            // Appearance
+            font_size: 20.0,
+            accent: "#0F8CEC".into(),
+            terminal_font: "Consolas".into(),
+            line_height: 1.8,
+            cursor_shape: CursorShapePref::Bar,
+            cursor_blink: !def.cursor_blink,
+            language: if def.language == Language::En { Language::Es } else { Language::En },
+            terminal_padding: 20.0,
+            default_sidebar_width: 380.0,
+            sidebar_width: 380.0,
+            dim_inactive_panes: !def.dim_inactive_panes,
+            focus_pane_on_hover: !def.focus_pane_on_hover,
+            ui_animations: UiAnimations::Reduced,
+            window_opacity: 80.0,
+            window_backdrop: WindowBackdrop::Mica,
+            // Terminal
+            default_shell: "cmd".into(),
+            startup_directory: StartupDirectory::Custom,
+            startup_custom_path: r"C:\Start".into(),
+            new_tab_directory: NewTabDirectory::Custom,
+            new_tab_custom_path: r"C:\New".into(),
+            scrollback_lines: 9999,
+            scroll_speed: 9,
+            copy_on_select: !def.copy_on_select,
+            right_click: RightClickMode::Paste,
+            confirm_multiline_paste: !def.confirm_multiline_paste,
+            osc52_write: !def.osc52_write,
+            shell_integration: !def.shell_integration,
+            mouse_reporting: !def.mouse_reporting,
+            alternate_scroll: !def.alternate_scroll,
+            word_separators: "x".into(),
+            bell: BellMode::Visual,
+            confirm_close_running: !def.confirm_close_running,
+            warn_quit_running: !def.warn_quit_running,
+            // Sessions
+            restore_sessions_on_start: !def.restore_sessions_on_start,
+            new_tab_placement: NewTabPlacement::AtEnd,
+            sidebar_default_view: SidebarDefaultView::Files,
+            group_sessions_by_project: !def.group_sessions_by_project,
+            show_pinned_section: !def.show_pinned_section,
+            show_launchers: !def.show_launchers,
+            show_status_glyphs: !def.show_status_glyphs,
+            waiting_timeout_secs: 123,
+            show_home_tab: !def.show_home_tab,
+            // Notifications
+            in_app_toasts: !def.in_app_toasts,
+            toast_duration_secs: 12,
+            notifications: !def.notifications,
+            notify_only_unfocused: !def.notify_only_unfocused,
+            notify_agent_waiting: !def.notify_agent_waiting,
+            notify_long_job_finished: !def.notify_long_job_finished,
+            long_job_threshold_secs: 120,
+            // Files
+            open_files_in: OpenFilesIn::DefaultApp,
+            files_custom_editor: "code".into(),
+            syntax_theme: "Solarized (dark)".into(),
+            show_hidden_files: !def.show_hidden_files,
+            show_line_numbers: !def.show_line_numbers,
+            word_wrap: !def.word_wrap,
+            viewer_font_size: 18.0,
+            // Updates
+            check_updates: !def.check_updates,
+            log_level: "debug".into(),
+            // Keyboard
+            ctrl_tab_behavior: CtrlTabBehavior::MostRecent,
+            ..Config::default()
+        };
+        cfg.launchers[0].enabled = false;
+        cfg.shortcuts.insert(Action::NewSession.id().into(), vec!["Ctrl+Shift+Y".into()]);
+
+        let mut m = SettingsModal::default();
+        m.section = Section::Appearance;
+        m.reset_section(&mut cfg);
+        assert_eq!(cfg.font_size, def.font_size);
+        assert_eq!(cfg.cursor_blink, def.cursor_blink);
+        assert_eq!(cfg.language, def.language);
+        assert_eq!(cfg.window_backdrop, def.window_backdrop);
+        assert_eq!(cfg.default_shell, "cmd", "other sections untouched");
+
+        m.section = Section::Terminal;
+        m.reset_section(&mut cfg);
+        assert_eq!(cfg.default_shell, def.default_shell);
+        assert_eq!(cfg.bell, def.bell);
+        assert_eq!(cfg.scrollback_lines, def.scrollback_lines);
+        assert_eq!(cfg.osc52_write, def.osc52_write);
+        assert_eq!(cfg.waiting_timeout_secs, 123, "other sections untouched");
+
+        m.section = Section::Sessions;
+        m.reset_section(&mut cfg);
+        assert_eq!(cfg.waiting_timeout_secs, def.waiting_timeout_secs);
+        assert_eq!(cfg.show_home_tab, def.show_home_tab);
+        assert!(cfg.launchers.iter().all(|l| l.enabled));
+        assert_eq!(cfg.notifications, !def.notifications, "other sections untouched");
+
+        m.section = Section::Notifications;
+        m.reset_section(&mut cfg);
+        assert_eq!(cfg.notifications, def.notifications);
+        assert_eq!(cfg.in_app_toasts, def.in_app_toasts);
+        assert_eq!(cfg.long_job_threshold_secs, def.long_job_threshold_secs);
+        assert_eq!(cfg.open_files_in, OpenFilesIn::DefaultApp, "other sections untouched");
+
+        m.section = Section::Files;
+        m.reset_section(&mut cfg);
+        assert_eq!(cfg.open_files_in, def.open_files_in);
+        assert_eq!(cfg.viewer_font_size, def.viewer_font_size);
+        assert_eq!(cfg.syntax_theme, def.syntax_theme);
+        assert_eq!(cfg.log_level, "debug", "other sections untouched");
+
+        m.section = Section::Updates;
+        m.reset_section(&mut cfg);
+        assert_eq!(cfg.check_updates, def.check_updates);
+        assert_eq!(cfg.log_level, def.log_level);
+        assert_eq!(cfg.ctrl_tab_behavior, CtrlTabBehavior::MostRecent, "other sections untouched");
+
+        m.section = Section::Keyboard;
+        m.reset_section(&mut cfg);
+        assert!(cfg.shortcuts.is_empty());
+        assert_eq!(cfg.ctrl_tab_behavior, def.ctrl_tab_behavior);
     }
 }

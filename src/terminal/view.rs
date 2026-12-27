@@ -102,6 +102,7 @@ impl TerminalView {
         open_file: &mut Option<(PathBuf, Option<u32>)>,
         lang: Language,
         config: &mut crate::config::Config,
+        can_save_config: bool,
     ) -> egui::Response {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -221,7 +222,7 @@ impl TerminalView {
             lang,
             config,
         );
-        finish_paste_confirm(ui, session, lang, config);
+        finish_paste_confirm(ui, session, lang, config, can_save_config);
         finish_external_url_confirm(ui, session, lang);
         if !hints_open && response.clicked() {
             if let Some(link) = &hover {
@@ -282,6 +283,42 @@ impl TerminalView {
         }
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
+        }
+        if session.take_bell_for_ui() {
+            match config.bell {
+                crate::config::BellMode::Off => {}
+                crate::config::BellMode::Sound => play_system_bell(),
+                crate::config::BellMode::Visual => {
+                    let now = ui.input(|i| i.time);
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(bell_flash_store(session.id()), now + BELL_FLASH_SECS);
+                    });
+                }
+            }
+        }
+        let bell_id = bell_flash_store(session.id());
+        if let Some(deadline) = ui.ctx().data(|d| d.get_temp::<f64>(bell_id)) {
+            let now = ui.input(|i| i.time);
+            let reduced = ui_theme::motion::reduced_motion();
+            if config.bell == crate::config::BellMode::Visual {
+                if let Some(alpha) = visual_bell_alpha(now, deadline, reduced) {
+                    ui.painter().rect_stroke(
+                        response.rect,
+                        CornerRadius::ZERO,
+                        Stroke::new(2.0, ui_theme::TEXT.gamma_multiply(alpha)),
+                        egui::StrokeKind::Inside,
+                    );
+                    if reduced {
+                        ui.ctx().request_repaint_after(Duration::from_secs_f64((deadline - now).max(0.01)));
+                    } else {
+                        ui.ctx().request_repaint_after(Duration::from_millis(32));
+                    }
+                } else {
+                    ui.ctx().data_mut(|d| d.remove::<f64>(bell_id));
+                }
+            } else {
+                ui.ctx().data_mut(|d| d.remove::<f64>(bell_id));
+            }
         }
         if let Some(name) = session.launch_loader() {
             paint_launch_loader(ui, response.rect, &name, config);
@@ -932,11 +969,53 @@ enum PasteChoice {
     Drop,
 }
 
+const BELL_FLASH_SECS: f64 = 0.18;
+
+fn bell_flash_store(session_id: u64) -> egui::Id {
+    egui::Id::unique(("ankar_bell_flash", session_id))
+}
+
+fn visual_bell_alpha(now: f64, deadline: f64, reduced_motion: bool) -> Option<f32> {
+    if now >= deadline {
+        return None;
+    }
+    if reduced_motion {
+        return Some(0.35);
+    }
+    Some(((deadline - now) / BELL_FLASH_SECS).clamp(0.0, 1.0) as f32 * 0.35)
+}
+
+fn play_system_bell() {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBeep(uType: u32) -> i32;
+        }
+        // SAFETY: MessageBeep(MB_OK) plays the default Windows system beep with no pointers.
+        unsafe {
+            let _ = MessageBeep(0);
+        }
+    }
+}
+
+fn persist_dont_ask_paste(
+    config: &mut crate::config::Config,
+    can_save: bool,
+    save: impl FnOnce(&crate::config::Config),
+) {
+    config.confirm_multiline_paste = false;
+    if can_save {
+        save(config);
+    }
+}
+
 fn finish_paste_confirm(
     ui: &mut Ui,
     session: &mut TerminalSession,
     lang: Language,
     config: &mut crate::config::Config,
+    can_save_config: bool,
 ) {
     let id = paste_store(session.id());
     let Some(mut pending) = ui.ctx().data(|d| d.get_temp::<PendingPaste>(id)) else {
@@ -949,8 +1028,9 @@ fn finish_paste_confirm(
         }
         PasteChoice::Commit => {
             if pending.dont_ask {
-                config.confirm_multiline_paste = false;
-                let _ = config.save();
+                persist_dont_ask_paste(config, can_save_config, |cfg| {
+                    let _ = cfg.save();
+                });
             }
             let mode = session.snapshot().mode;
             commit_paste(session, mode, &pending.text);
@@ -4207,5 +4287,33 @@ mod tests {
         assert_eq!(mouse_report_wheel_button(Vec2::new(0.0, -1.0), egui::Modifiers::NONE), Some(65));
         assert_eq!(mouse_report_wheel_button(Vec2::new(0.0, 1.0), egui::Modifiers::COMMAND), None);
         assert_eq!(mouse_report_wheel_button(Vec2::new(1.0, 0.0), egui::Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn visual_bell_alpha_fades_respects_reduced_motion_and_stops_at_deadline() {
+        let deadline = 10.0 + BELL_FLASH_SECS;
+        assert!((visual_bell_alpha(10.0, deadline, false).unwrap() - 0.35).abs() < 1e-4);
+        let mid = visual_bell_alpha(10.0 + BELL_FLASH_SECS * 0.5, deadline, false).unwrap();
+        assert!(mid > 0.1 && mid < 0.25, "mid fade alpha: {mid}");
+        assert_eq!(visual_bell_alpha(deadline, deadline, false), None);
+        assert_eq!(visual_bell_alpha(10.0 + BELL_FLASH_SECS * 0.5, deadline, true), Some(0.35));
+        assert_eq!(visual_bell_alpha(deadline, deadline, true), None);
+    }
+
+    #[test]
+    fn corrupt_config_blocks_multiline_paste_save() {
+        let mut cfg = crate::config::Config {
+            confirm_multiline_paste: true,
+            ..Default::default()
+        };
+        let mut saved = false;
+        persist_dont_ask_paste(&mut cfg, false, |_| saved = true);
+        assert!(!cfg.confirm_multiline_paste);
+        assert!(!saved, "corrupt config must not be overwritten");
+
+        cfg.confirm_multiline_paste = true;
+        persist_dont_ask_paste(&mut cfg, true, |_| saved = true);
+        assert!(!cfg.confirm_multiline_paste);
+        assert!(saved);
     }
 }

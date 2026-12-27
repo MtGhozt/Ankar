@@ -217,11 +217,12 @@ impl AnkarApp {
             cc.egui_ctx.pixels_per_point()
         );
         let term_spawn = crate::config::TermSpawnOpts::from(&config);
+        let last_used = persist::last_used_cwd();
         let startup_cwd = launch_dir.clone().or_else(|| {
             crate::settings_logic::resolve_startup_cwd(
                 config.startup_directory,
                 dirs::home_dir().as_deref(),
-                None,
+                last_used.as_deref(),
                 &config.startup_custom_path,
             )
         });
@@ -717,6 +718,8 @@ impl AnkarApp {
         }
         let config_path = Config::config_path().unwrap_or_default();
         let can_save = !self.config_load_failed;
+        self.config.collapsed_groups =
+            sidebar::collapsed_project_groups(&self.workspace, &self.sidebar.expanded_projects);
         let area = ui.available_rect_before_wrap();
         let esc_ok = !self.popup_blocks_settings_esc();
         let (closed, action) = self.settings.draw_pane(
@@ -760,7 +763,10 @@ impl AnkarApp {
                 self.config = crate::settings_logic::reset_all_settings(std::mem::take(&mut self.config));
                 self.workspace.new_tab_placement = self.config.new_tab_placement;
                 sync_appearance_runtime(ctx, &self.config);
-                let _ = self.config.save();
+                refresh_terminal_accent(&mut self.workspace, &self.config.accent);
+                if !self.config_load_failed {
+                    let _ = self.config.save();
+                }
             }
             SettingsAction::Close => {}
         }
@@ -1019,6 +1025,8 @@ impl AnkarApp {
         }
         self.font_save_due = None;
         if !self.config_load_failed {
+            self.config.collapsed_groups =
+                sidebar::collapsed_project_groups(&self.workspace, &self.sidebar.expanded_projects);
             let _ = self.config.save();
         }
     }
@@ -2027,6 +2035,7 @@ impl eframe::App for AnkarApp {
                             &mut open_file,
                             ui_lang,
                             &mut self.config,
+                            !self.config_load_failed,
                             slot,
                             &mut self.files,
                         );
@@ -2099,6 +2108,10 @@ impl eframe::App for AnkarApp {
                     RightPane::Settings => {
                         let config_path = Config::config_path().unwrap_or_default();
                         let can_save = !self.config_load_failed;
+                        self.config.collapsed_groups = sidebar::collapsed_project_groups(
+                            &self.workspace,
+                            &self.sidebar.expanded_projects,
+                        );
                         let esc_ok = !self.popup_blocks_settings_esc();
                         let (closed, action) = self.settings.draw_pane(
                             ui,
@@ -2217,6 +2230,8 @@ impl eframe::App for AnkarApp {
             );
         }
         if !self.config_load_failed {
+            self.config.collapsed_groups =
+                sidebar::collapsed_project_groups(&self.workspace, &self.sidebar.expanded_projects);
             let _ = self.config.save();
         }
         if let Some(geom) = self.window_geom {
