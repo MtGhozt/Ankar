@@ -18,7 +18,13 @@ update check (Settings toggle).
 | Path | What lives there |
 |---|---|
 | `src/main.rs` | entry point, logging setup, window options, build mark |
+| `src/agent_history.rs` | Previous agent session readers (OpenCode, Copilot, Junie, Antigravity), live tracking, multi-tab sibling exclusion |
 | `src/app.rs` | `AnkarApp`: frame loop, panels, shortcuts, zoom; `RightPane` (viewer/changes/stats/settings slot) |
+| `src/changes.rs` | diff parsing and changes pane (commit/push/PR/revert/discard) |
+| `src/close_confirm.rs` | running pane/tab/quit confirmation gate and dialog copy |
+| `src/dotmatrix.rs` | 5×7 circle bitmap font and dot-matrix morphs |
+| `src/git_watch.rs` | `ReadDirectoryChangesW` git status watcher off the UI thread |
+| `src/layout_guard.rs` | headless egui bounds/overlap layout tests |
 | `src/pane_tree.rs` | split-tree painting: panes, zoom chip, dividers, file-drop highlight |
 | `src/tab_bar.rs` | tab strip, caption buttons, chromeless edge resize |
 | `src/sidebar/` | `mod.rs`: sidebar chrome, filters, search, launchers, Sessions/Files switch; `rows.rs`: project/session/archived rows, rename, context menu |
@@ -26,7 +32,7 @@ update check (Settings toggle).
 | `src/files.rs` | file tree (browse only) and the read-only viewer pane |
 | `src/footer.rs`, `src/gitinfo.rs` | shell footer chips; git branch, changed files, +/- counts |
 | `src/dir_picker.rs` | in-app cd picker above the footer's cwd chip |
-| `src/changes.rs` | git watcher, diff parsing, changes pane (commit/push/PR/revert/discard) |
+| `src/changes.rs` | diff parsing and changes pane (commit/push/PR/revert/discard) |
 | `src/inbox.rs` | notifications inbox panel |
 | `src/window_watch.rs` | window focus/DPI/size log; holds terminal resizes on bogus frames |
 | `src/folder_pick.rs` | native folder dialog on a worker thread |
@@ -35,7 +41,7 @@ update check (Settings toggle).
 | `src/persist.rs` | `sessions.json`, project keys (git root else cwd) |
 | `src/config.rs` | `config.toml` under `%APPDATA%\ankar` (release) or `Ankar-dev` (debug) |
 | `src/logging.rs` | `ankar-log.txt` in that folder; ConPTY dll lookup |
-| `src/settings.rs`, `src/shortcuts.rs` | settings modal (Ctrl+,); shortcut reference table |
+| `src/settings.rs`, `src/settings_controls.rs`, `src/settings_logic.rs`, `src/settings_pages.rs`, `src/shortcuts.rs` | full-page Settings (Ctrl+,), control kit, helpers, category pages; rebindable shortcut table (29 rows) |
 | `src/shell.rs`, `src/launchers.rs` | shell profiles, spawn quoting; sidebar launcher row |
 | `src/home.rs`, `src/sysinfo.rs` | Home tab surface; cached CPU/RAM/disk for Home |
 | `src/i18n.rs` | UI strings (English / Español) |
@@ -44,18 +50,22 @@ update check (Settings toggle).
 | `src/logos.rs` | branding glyphs in chrome |
 | `src/palette.rs` | command palette (Ctrl+Shift+K) |
 | `src/color_check.rs` | framebuffer read-back of known colours (palette debug command) |
-| `src/terminal/backend.rs` | `TerminalSession`: PTY, event thread, query replies, snapshot |
-| `src/terminal/osc.rs` | raw-byte scanner: OSC 7501/7/12, XTVERSION, query logging |
+| `src/term_fonts.rs` | GDI font enumeration and on-demand terminal face loading |
+| `src/usage_limits.rs` | tab-bar agent quota icons and popover (agy, copilot) |
+| `src/win_effect.rs`, `src/win_startup.rs` | layered opacity / DWM Mica & Acrylic; HKCU Run startup toggle |
+| `src/terminal/backend.rs` | `TerminalSession`: async ConPTY spawn, PTY/event threads, query replies, OSC 133 marks, snapshot |
+| `src/terminal/osc.rs` | raw-byte scanner: OSC 133/7501/7/12/8, DECSET 9001, XTVERSION, query logging |
+| `src/terminal/clipboard_image.rs`, `src/terminal/cursor_blink.rs`, `src/terminal/hints.rs` | clipboard image PNG paste; focus-aware cursor blink; Ctrl+Shift+Space hint mode |
 | `src/terminal/safe.rs` | paste sanitizer, OSC title/notice caps, link allowlists |
 | `src/terminal/links.rs` | URL/file link detection in the grid |
 | `src/terminal/search.rs` | in-pane scrollback search |
-| `src/terminal/bindings.rs` | key/modifier routing for the terminal view |
-| `src/terminal/view.rs` | grid painting, cursor, keyboard and mouse input |
+| `src/terminal/bindings.rs` | key/modifier routing (win32-input-mode, Kitty flag stack, AltGr, numpad, L/R modifiers) |
+| `src/terminal/view.rs` | grid painting, OSC 133 gutter marks, IME preedit box, cursor, keyboard & mouse input |
 | `src/terminal/box_drawing.rs` | box/block/braille glyph geometry, pixel-snapped |
 | `src/terminal/resize.rs` | resize debounce and the held frame after a resize |
 | `src/terminal/theme.rs`, `src/ui_theme.rs` | terminal palette; UI colours, fonts, icons |
 | `src/stats/` | local usage stats panel (read-only metadata) |
-| `build.rs`, `vendor/conpty/` | Microsoft ConPTY copied beside `ankar.exe` |
+| `build.rs`, `vendor/conpty/`, `vendor/alacritty_terminal/` | Microsoft ConPTY copied beside `ankar.exe`; patched Kitty stack & ConPTY env |
 | `docs/ram.md` | RAM measurements and method |
 | `docs/harness/` | this harness |
 

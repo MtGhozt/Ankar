@@ -2,17 +2,21 @@
 
 A clean desktop terminal for Windows. Fast, local-only, no accounts, no telemetry, no AI.
 
-Built for running and organizing terminal agents (OpenCode, cursor-agent, gemini, …) per project.
+Built for running and organizing terminal agents (OpenCode, Junie, Copilot CLI, Antigravity (`agy`), Claude Code, cursor-agent, …) per project.
 
 ## Features
 
 - Tabs and split panes (horizontal / vertical)
-- Shell profiles: PowerShell, cmd, WSL (distros via `wsl -l -q`)
+- Shell profiles: PowerShell, cmd, Git Bash (when installed), WSL (distros via `wsl -l -q`)
 - Session sidebar grouped by project folder, with pins and archives
 - Session restore from `%APPDATA%\ankar\sessions.json`
 - New-session folder picker: Enter or click to browse; **Open here** or Ctrl+Enter to start; header and row menus match the Files tree
 - Status detection: active / waiting / finished + Windows toasts when unfocused
-- Midterm-style UI: pure black terminal, gray chrome, project-grouped session sidebar
+- Pure-black Nothing-inspired UI, project-grouped session sidebar (case-insensitive on Windows), lazy Previous session history (OpenCode, Copilot, Junie, Antigravity) with one-click resume and multi-tab sibling exclusion
+- Shell integration (OSC 133): opt-in interactive PowerShell prompt/command marks, `Ctrl+Shift+Up`/`Down` navigation, `Ctrl+K` "Copy last command output", and 2 px left-gutter exit-status marks
+- Keyboard & input: full Kitty keyboard protocol flag stack + Windows `win32-input-mode`, IME preedit/commit, Windows `AltGr`/dead-key fidelity, numpad identity, and left/right modifier bits
+- Hyperlinks & hints: OSC 8 hyperlinks, Ctrl+Click URLs/paths, keyboard hint mode (`Ctrl+Shift+Space`), and regex scrollback search (`Ctrl+Shift+F`)
+- Asynchronous ConPTY startup off the UI thread, tab-bar agent usage limit icons (`agy`, `copilot`), local read-only Usage stats (`Ctrl+Shift+I`), and portable mode (`portable.txt`)
 - Configurable launchers (sidebar icon row + palette; Lucide icon + color per launcher)
 - Command palette (`Ctrl+K` or `Ctrl+Shift+K`); settings modal (title-bar gear or `Ctrl+,`)
 - Read-only project file viewer with syntect highlighting; Files tree right-click (New terminal here, Open per launcher, Reveal, Copy path; files also Open) — WSL default profiles get `/mnt/<drive>/…`; PowerShell, cmd, and launchers keep the Windows path
@@ -29,7 +33,7 @@ Coding agents working on this repo start at [`AGENTS.md`](AGENTS.md).
 
 Download `Ankar-Setup-0.4.0.exe` from [GitHub Releases](https://github.com/MtGhozt/ankar/releases) and run it. Windows SmartScreen may warn because the installer is unsigned—choose **More info** → **Run anyway**. With **Check for updates** on in Settings (default), Ankar can notice a newer release and install it via **Update & Restart** from the tab-bar pill; you can still install from Releases anytime.
 
-The setup wizard (English or Español) installs per-user to `%LOCALAPPDATA%\Ankar` by default. **Core** is required (`ankar.exe`, bundled ConPTY, Start menu shortcut). Optional components: add the install folder to your user **PATH**, a **desktop** shortcut, and an Explorer folder context entry **Open in Ankar**. Finish can launch Ankar. Silent install: `Ankar-Setup-<version>.exe /S`. Uninstall removes the install folder only; settings and sessions under `%APPDATA%\ankar` are kept.
+The setup wizard (English or Español) installs per-user to `%LOCALAPPDATA%\Ankar` by default. **Core** is required (`ankar.exe`, bundled ConPTY, Start menu shortcut). Optional components: add the install folder to your user **PATH**, a **desktop** shortcut, and an Explorer folder and drive-root context entry **Open in Ankar** (`Drive\shell\Ankar`). Finish can launch Ankar. Silent install: `Ankar-Setup-<version>.exe /S`. Uninstall removes the install folder only; settings and sessions under `%APPDATA%\ankar` are kept.
 
 ### Command line
 
@@ -96,15 +100,16 @@ On first launch, Ankar copies `config.toml` and `sessions.json` from `%APPDATA%\
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Shift+T` | New tab (default shell) |
-| `Ctrl+Shift+W` | Close focused pane (or tab) |
+| `Ctrl+Shift+W` | Close focused pane (or tab); labelled "Close pane" when split |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Alt+←` `↑` `↓` `→` | Focus previous / next pane |
 | `Ctrl+Shift+D` | Split vertical |
 | `Ctrl+Shift+E` | Split horizontal |
-| `Ctrl+K` / `Ctrl+Shift+K` | Command palette (consumed by Ankar, not sent to the shell) |
+| `Ctrl+K` / `Ctrl+Shift+K` | Command palette (consumed by Ankar; also provides "Copy last command output", rebindable in Settings → Keyboard) |
 | `Ctrl+,` | Settings & shortcuts (title-bar gear) |
 | `Ctrl+Shift+B` | Toggle sessions sidebar |
 | `Ctrl+Shift+F` | Search scrollback in the focused pane |
+| `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Previous / next command (OSC 133) |
 | `Ctrl+Shift+Space` | Keyboard hint mode (type label to copy, `Shift`+label to open) |
 | `Ctrl+Shift+O` | Show Files sidebar |
 | `Ctrl+Shift+Z` | Toggle pane zoom (focused split fills tab) |
@@ -142,7 +147,10 @@ accent = "#EDEDED"
 # Scrollback lines per terminal (default 2000; hard cap 50000)
 scrollback_lines = 2000
 
-sidebar_width = 280.0
+# Opt-in interactive PowerShell OSC 133 shell integration
+shell_integration = true
+
+sidebar_width = 300.0
 dim_inactive_panes = true
 
 pinned_projects = []
