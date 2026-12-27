@@ -636,6 +636,8 @@ pub struct TerminalSession {
     launch_label: Option<String>,
     /// Active IME composition text shown inline near the terminal cursor.
     ime_preedit: Option<ImePreedit>,
+    #[cfg(test)]
+    sent_log: Option<Arc<Mutex<Vec<u8>>>>,
 }
 
 /// Active IME preedit state for one terminal pane.
@@ -975,6 +977,8 @@ impl TerminalSession {
             spawned_ms: jiff::Timestamp::now().as_millisecond(),
             launch_label: None,
             ime_preedit: None,
+            #[cfg(test)]
+            sent_log: None,
         })
     }
 
@@ -1262,6 +1266,12 @@ impl TerminalSession {
         if let Some((_, typed)) = self.pending_pastes.back_mut() {
             typed.extend(bytes);
         } else {
+            #[cfg(test)]
+            if let Some(log) = &self.sent_log {
+                if let Ok(mut g) = log.lock() {
+                    g.extend_from_slice(&bytes);
+                }
+            }
             self.notifier.notify(bytes);
         }
     }
@@ -1276,6 +1286,12 @@ impl TerminalSession {
         } else if let Some((_, typed)) = self.pending_pastes.back_mut() {
             typed.extend(bytes);
         } else {
+            #[cfg(test)]
+            if let Some(log) = &self.sent_log {
+                if let Ok(mut g) = log.lock() {
+                    g.extend_from_slice(&bytes);
+                }
+            }
             self.notifier.notify(bytes);
         }
     }
@@ -1313,6 +1329,12 @@ impl TerminalSession {
         if is_submit_bytes(&bytes) {
             self.last_submit = Some(Instant::now());
             self.last_submit_ms = Some(jiff::Timestamp::now().as_millisecond());
+        }
+        #[cfg(test)]
+        if let Some(log) = &self.sent_log {
+            if let Ok(mut g) = log.lock() {
+                g.extend_from_slice(&bytes);
+            }
         }
         self.notifier.notify(bytes);
         let mut term = self.term.lock();
@@ -1605,6 +1627,12 @@ impl TerminalSession {
             motion,
             modifiers,
         ) {
+            #[cfg(test)]
+            if let Some(log) = &self.sent_log {
+                if let Ok(mut g) = log.lock() {
+                    g.extend_from_slice(&bytes);
+                }
+            }
             self.notifier.notify(bytes);
         }
     }
@@ -1951,6 +1979,52 @@ fn col_of_char(
         seen += 1;
     }
     grid.columns() as u16
+}
+
+#[cfg(test)]
+impl TerminalSession {
+    pub(crate) fn spawn_test_harness() -> Self {
+        let mut s = Self::spawn(
+            9000,
+            Context::default(),
+            "cmd.exe",
+            &["/c".into(), "exit".into()],
+            None,
+            1000,
+            crate::config::CursorShapePref::Block,
+            false,
+            "#EDEDED",
+            false,
+        )
+        .expect("spawn test harness");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !s.is_exited() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        s.exited.store(false, Ordering::SeqCst);
+        s.win32_input_mode.store(false, Ordering::SeqCst);
+        s.sent_log = Some(Arc::new(Mutex::new(Vec::new())));
+        s.test_feed_bytes(b"\x1bc");
+        s
+    }
+
+    pub(crate) fn test_feed_bytes(&mut self, bytes: &[u8]) {
+        {
+            let mut term = self.term.lock();
+            let mut parser: alacritty_terminal::vte::ansi::Processor =
+                alacritty_terminal::vte::ansi::Processor::new();
+            let mut scanner = Osc133StreamScanner::new();
+            advance_term_with_osc133(&mut scanner, &mut parser, &mut term, &self.command_marks, bytes);
+        }
+        self.sync();
+    }
+
+    pub(crate) fn test_drain_sent(&self) -> Vec<u8> {
+        let Some(log) = &self.sent_log else {
+            return Vec::new();
+        };
+        log.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
+    }
 }
 
 impl Drop for TerminalSession {

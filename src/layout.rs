@@ -1874,4 +1874,65 @@ pub(crate) mod tests {
             crate::config::CursorShapePref::Bar
         );
     }
+
+    #[test]
+    fn e2e_starting_pane_split_zoom_resize_close_and_late_ready_arrival() {
+        let ctx = egui::Context::default();
+        let mut ws = bare(&[("a", false)]);
+        let tab_id = ws.tabs[0].id;
+        let p1 = ws.tabs[0].focused_pane;
+        ws.tabs[0].pending_panes.insert(p1, PaneSpawnState::Starting);
+
+        let mut profile = crate::shell::ShellProfile::cmd();
+        profile.id = "testsh".into();
+        profile.args = vec!["/c".into(), "exit".into()];
+        ws.profiles.push(profile);
+        ws.tabs[0].profile_id = "testsh".into();
+
+        ws.split_focused(&ctx, SplitDir::Vertical, "testsh").unwrap();
+        let p2 = ws.tabs[0].focused_pane;
+        assert_ne!(p1, p2);
+        assert_eq!(ws.tabs[0].pending_panes.get(&p1), Some(&PaneSpawnState::Starting));
+        assert_eq!(ws.tabs[0].pending_panes.get(&p2), Some(&PaneSpawnState::Starting));
+
+        ws.toggle_pane_zoom_active();
+        assert_eq!(ws.tabs[0].zoomed_pane, Some(p2));
+        ws.toggle_pane_zoom_active();
+        assert_eq!(ws.tabs[0].zoomed_pane, None);
+
+        assert!(ws.close_pane_by_id(tab_id, p2));
+        assert!(!ws.tabs[0].pending_panes.contains_key(&p2));
+        assert!(!ws.tabs[0].pane_launch.contains_key(&p2));
+        assert_eq!(ws.tabs[0].focused_pane, p1);
+
+        let late = TerminalSession::spawn_test_harness();
+        assert!(!ws.apply_spawn_result(SpawnResult {
+            tab_id,
+            pane_id: p2,
+            launch_label: None,
+            outcome: SpawnOutcome::Ready(Box::new(late)),
+        }));
+        assert!(!ws.tabs[0].sessions.contains_key(&p2));
+
+        let ready = TerminalSession::spawn_test_harness();
+        assert!(ws.apply_spawn_result(SpawnResult {
+            tab_id,
+            pane_id: p1,
+            launch_label: None,
+            outcome: SpawnOutcome::Ready(Box::new(ready)),
+        }));
+        assert!(!ws.tabs[0].pending_panes.contains_key(&p1));
+        ws.tabs[0]
+            .sessions
+            .get_mut(&p1)
+            .unwrap()
+            .resize(
+                640.0,
+                320.0,
+                crate::terminal::CellMetrics {
+                    width: 8.0,
+                    height: 16.0,
+                },
+            );
+    }
 }

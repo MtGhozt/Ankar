@@ -464,8 +464,30 @@ fn win32_vk_scan(key: Key) -> (u32, u32, bool) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_VK_DOWN: std::cell::RefCell<Option<Vec<i32>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_vk_down<R>(vks: &[i32], f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<Vec<i32>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            TEST_VK_DOWN.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = TEST_VK_DOWN.with(|c| c.borrow_mut().replace(vks.to_vec()));
+    let _guard = Guard(prev);
+    f()
+}
+
 #[cfg(windows)]
 fn is_vk_down(vk: i32) -> bool {
+    #[cfg(test)]
+    if let Some(hit) = TEST_VK_DOWN.with(|c| c.borrow().as_ref().map(|v| v.contains(&vk))) {
+        return hit;
+    }
     // SAFETY: GetKeyState is a pure Win32 query on the calling thread's key state.
     unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) as u16 & 0x8000) != 0 }
 }

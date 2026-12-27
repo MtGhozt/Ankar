@@ -4312,4 +4312,274 @@ mod tests {
         assert!(!cfg.confirm_multiline_paste);
         assert!(saved);
     }
+
+    fn run_handle_input_frame(
+        ctx: &egui::Context,
+        session: &mut TerminalSession,
+        events: Vec<egui::Event>,
+        focused: bool,
+        cfg: &crate::config::Config,
+    ) -> egui::FullOutput {
+        let content = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 300.0));
+        let raw = egui::RawInput {
+            screen_rect: Some(content),
+            focused,
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let resp = ui.interact(content, egui::Id::unique("e2e_term"), Sense::click_and_drag());
+            handle_input(
+                ui,
+                &resp,
+                session,
+                12.0,
+                focused,
+                false,
+                false,
+                content,
+                None,
+                Language::En,
+                cfg,
+            );
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn e2e_kitty_ctrl_shift_copy_paste_do_not_send_csi_u() {
+        let ctx = egui::Context::default();
+        let cfg = crate::config::Config::default();
+        let mut session = TerminalSession::spawn_test_harness();
+        session.test_feed_bytes(b"hello world\r\n\x1b[>1u");
+        assert!(session.snapshot().mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL));
+        let cs = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+
+        let copy_events = vec![
+            egui::Event::Key {
+                key: egui::Key::C,
+                physical_key: Some(egui::Key::C),
+                pressed: true,
+                repeat: false,
+                modifiers: cs,
+            },
+            egui::Event::Key {
+                key: egui::Key::C,
+                physical_key: Some(egui::Key::C),
+                pressed: false,
+                repeat: false,
+                modifiers: cs,
+            },
+        ];
+        session.start_selection(1.0, 1.0, alacritty_terminal::selection::SelectionType::Simple);
+        session.update_selection(80.0, 1.0);
+        let out = run_handle_input_frame(&ctx, &mut session, copy_events, true, &cfg);
+        assert!(session.test_drain_sent().is_empty(), "Ctrl+Shift+C must not send CSI u");
+        assert!(out.platform_output.commands.iter().any(|c| {
+            matches!(c, egui::OutputCommand::CopyText(t) if t.contains("hello"))
+        }), "expected CopyText command for selection");
+
+        let paste_events = vec![
+            egui::Event::Key {
+                key: egui::Key::V,
+                physical_key: Some(egui::Key::V),
+                pressed: true,
+                repeat: false,
+                modifiers: cs,
+            },
+            egui::Event::Key {
+                key: egui::Key::V,
+                physical_key: Some(egui::Key::V),
+                pressed: false,
+                repeat: false,
+                modifiers: cs,
+            },
+        ];
+        let _ = run_handle_input_frame(&ctx, &mut session, paste_events, true, &cfg);
+        assert!(session.test_drain_sent().is_empty(), "Ctrl+Shift+V must not send CSI u");
+    }
+
+    #[test]
+    fn e2e_non_win32_numpad_and_altgr_emit_once() {
+        let ctx = egui::Context::default();
+        let cfg = crate::config::Config::default();
+        let mut session = TerminalSession::spawn_test_harness();
+
+        crate::terminal::bindings::with_test_vk_down(&[0x65], || {
+            let events = vec![
+                egui::Event::Key {
+                    key: egui::Key::Num5,
+                    physical_key: Some(egui::Key::Num5),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("5".into()),
+            ];
+            let _ = run_handle_input_frame(&ctx, &mut session, events, true, &cfg);
+        });
+        assert_eq!(session.test_drain_sent(), b"5", "numpad 5 must emit exactly once");
+
+        let altgr = egui::Modifiers {
+            ctrl: true,
+            alt: true,
+            command: true,
+            ..Default::default()
+        };
+        let _ = run_handle_input_frame(
+            &ctx,
+            &mut session,
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::Num2,
+                    physical_key: Some(egui::Key::Num2),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: altgr,
+                },
+                egui::Event::Text("@".into()),
+            ],
+            true,
+            &cfg,
+        );
+        assert_eq!(session.test_drain_sent(), b"@", "AltGr @ must emit exactly once");
+
+        let _ = run_handle_input_frame(
+            &ctx,
+            &mut session,
+            vec![
+                egui::Event::Key {
+                    key: egui::Key::Semicolon,
+                    physical_key: Some(egui::Key::Semicolon),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: altgr,
+                },
+                egui::Event::Text("ñ".into()),
+            ],
+            true,
+            &cfg,
+        );
+        assert_eq!(session.test_drain_sent(), "ñ".as_bytes(), "AltGr ñ must emit exactly once");
+    }
+
+    #[test]
+    fn e2e_ime_preedit_suppresses_keys_commits_once_and_clears_on_blur() {
+        let ctx = egui::Context::default();
+        let cfg = crate::config::Config::default();
+        let mut session = TerminalSession::spawn_test_harness();
+
+        let _ = run_handle_input_frame(
+            &ctx,
+            &mut session,
+            vec![
+                egui::Event::Ime(egui::ImeEvent::Preedit {
+                    text: "ni".into(),
+                    active_range_chars: None,
+                }),
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: Some(egui::Key::A),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            true,
+            &cfg,
+        );
+        assert_eq!(session.ime_preedit().map(|p| p.text.as_str()), Some("ni"));
+        assert!(session.test_drain_sent().is_empty(), "key press during preedit is suppressed");
+
+        let _ = run_handle_input_frame(
+            &ctx,
+            &mut session,
+            vec![
+                egui::Event::Ime(egui::ImeEvent::Commit("你".into())),
+                egui::Event::Text("你".into()),
+            ],
+            true,
+            &cfg,
+        );
+        assert!(session.ime_preedit().is_none());
+        assert_eq!(session.test_drain_sent(), "你".as_bytes(), "IME commit dedups duplicate Text");
+
+        let _ = run_handle_input_frame(
+            &ctx,
+            &mut session,
+            vec![egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: "ha".into(),
+                active_range_chars: None,
+            })],
+            true,
+            &cfg,
+        );
+        assert!(session.ime_preedit().is_some());
+
+        let _ = run_handle_input_frame(
+            &ctx,
+            &mut session,
+            vec![egui::Event::WindowFocused(false)],
+            false,
+            &cfg,
+        );
+        assert!(session.ime_preedit().is_none(), "blur clears IME preedit");
+    }
+
+    #[test]
+    fn e2e_alt_screen_wheel_and_mouse_report_guards() {
+        let ctx = egui::Context::default();
+        let mut session = TerminalSession::spawn_test_harness();
+        session.test_feed_bytes(b"\x1b[?1049h\x1b[?1007h");
+        let mode = session.snapshot().mode;
+        assert!(mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL));
+
+        handle_wheel(
+            &mut session,
+            mode,
+            egui::MouseWheelUnit::Line,
+            Vec2::new(0.0, 1.0),
+            12.0,
+            3,
+            true,
+        );
+        assert_eq!(session.test_drain_sent(), b"\x1b[A\x1b[A\x1b[A");
+
+        session.test_feed_bytes(b"\x1b[?1000h\x1b[?1006h");
+        let content = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 300.0));
+        let send_wheel = |session: &mut TerminalSession, delta: Vec2, modifiers: egui::Modifiers| {
+            let raw = egui::RawInput {
+                screen_rect: Some(content),
+                events: vec![
+                    egui::Event::PointerMoved(content.center()),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Line,
+                        delta,
+                        phase: egui::TouchPhase::Move,
+                        modifiers,
+                        source: egui::MouseWheelSource::Wheel,
+                    },
+                ],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let resp = ui.interact(content, egui::Id::unique("e2e_mouse_wheel"), Sense::hover());
+                handle_mouse_report(ui, &resp, session, content, None);
+            });
+            out.textures_delta.clear();
+        };
+
+        // Prime hover state.
+        send_wheel(&mut session, Vec2::ZERO, egui::Modifiers::NONE);
+        send_wheel(&mut session, Vec2::new(0.0, 1.0), egui::Modifiers::COMMAND);
+        assert!(session.test_drain_sent().is_empty(), "Ctrl+Wheel must not leak to TUI");
+
+        send_wheel(&mut session, Vec2::new(1.0, 0.0), egui::Modifiers::NONE);
+        assert!(session.test_drain_sent().is_empty(), "horizontal wheel must not leak");
+
+        send_wheel(&mut session, Vec2::new(0.0, 1.0), egui::Modifiers::NONE);
+        let sent = String::from_utf8_lossy(&session.test_drain_sent()).into_owned();
+        assert!(sent.starts_with("\x1b[<64;") && sent.ends_with('M'), "got {sent:?}");
+    }
 }

@@ -1176,4 +1176,44 @@ mod tests {
             .collect();
         assert!(!launcher_labels.contains(&disabled.as_str()));
     }
+
+    #[test]
+    fn e2e_osc133_cycle_jump_copy_and_alt_screen_disables_palette_action() {
+        let mut session = crate::terminal::TerminalSession::spawn_test_harness();
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"\x1b]133;A\x07$ \x1b]133;B\x07echo first\r\n\x1b]133;C\x07first line\r\n\x1b]133;D;0\x07");
+        for i in 0..30 {
+            stream.extend_from_slice(format!("pad {i}\r\n").as_bytes());
+        }
+        stream.extend_from_slice(b"\x1b]133;A\x07$ \x1b]133;B\x07echo err\r\n\x1b]133;C\x07err line\r\n\x1b]133;D;1\x07");
+        session.test_feed_bytes(&stream);
+
+        assert!(session.has_command_marks());
+        assert_eq!(session.last_command_output().as_deref(), Some("err line"));
+        assert!(session.jump_command(true), "should jump to earlier command mark");
+        assert!(session.jump_command(false), "should jump back toward latest mark");
+
+        let mut ws = crate::layout::tests::bare(&[("shell", false)]);
+        let pane_id = ws.tabs[0].focused_pane;
+        ws.tabs[0].sessions.insert(pane_id, session);
+        let cfg = Config::default();
+
+        let enabled_in_palette = |ws: &Workspace| {
+            build_groups(ws, &cfg, &[], "", Language::En)
+                .iter()
+                .flat_map(|g| &g.items)
+                .find(|i| matches!(i.action, PaletteAction::Shortcut(ShortcutAction::CopyLastCommandOutput)))
+                .expect("CopyLastCommandOutput item")
+                .enabled
+        };
+        assert!(enabled_in_palette(&ws));
+
+        ws.tabs[0]
+            .sessions
+            .get_mut(&pane_id)
+            .unwrap()
+            .test_feed_bytes(b"\x1b[?1049h");
+        assert!(ws.tabs[0].sessions[&pane_id].last_command_output().is_none());
+        assert!(!enabled_in_palette(&ws));
+    }
 }

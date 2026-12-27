@@ -13,6 +13,8 @@ pub mod theme;
 mod view;
 
 pub use backend::{join_conpty_teardown_workers, visible_grid_dump, TerminalSession};
+#[cfg(test)]
+pub use backend::CellMetrics;
 pub use osc::{AgentState, BlockedKind, Progress};
 pub use resize::hold_layout;
 pub(crate) use hints::HintState;
