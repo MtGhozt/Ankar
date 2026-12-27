@@ -467,6 +467,20 @@ fn action_enabled(action: ShortcutAction, workspace: &Workspace, config: &Config
                     .and_then(|tab| tab.sessions.get(&tab.focused_pane))
                     .is_some_and(|s| !s.is_exited())
         }
+        ShortcutAction::PrevCommand | ShortcutAction::NextCommand => {
+            !workspace.showing_home
+                && workspace
+                    .active_tab()
+                    .and_then(|tab| tab.sessions.get(&tab.focused_pane))
+                    .is_some_and(|s| s.has_command_marks())
+        }
+        ShortcutAction::CopyLastCommandOutput => {
+            !workspace.showing_home
+                && workspace
+                    .active_tab()
+                    .and_then(|tab| tab.sessions.get(&tab.focused_pane))
+                    .is_some_and(|s| s.has_copyable_command_output())
+        }
         ShortcutAction::ZoomIn => config.font_size < ui_theme::MAX_TERM_FONT,
         ShortcutAction::ZoomOut => config.font_size > ui_theme::MIN_TERM_FONT,
         ShortcutAction::ResetZoom => {
@@ -1109,6 +1123,41 @@ mod tests {
                 assert_eq!(close_split.shortcut, "Ctrl+Shift+W");
             }
             ws.tabs[0].layout = crate::layout::LayoutNode::Leaf(1);
+        }
+    }
+
+    #[test]
+    fn command_mark_actions_appear_in_palette_en_es_and_are_disabled_without_marks() {
+        let ws = crate::layout::tests::bare(&[("Shell", false)]);
+        let config = Config::default();
+        for (lang, prev, next, copy) in [
+            (
+                Language::En,
+                "Previous command",
+                "Next command",
+                "Copy last command output",
+            ),
+            (
+                Language::Es,
+                "Comando anterior",
+                "Comando siguiente",
+                "Copiar salida del último comando",
+            ),
+        ] {
+            let groups = build_groups(&ws, &config, &[], "", lang);
+            let items: Vec<&PaletteItem> = groups.iter().flat_map(|g| &g.items).collect();
+            for (action, label) in [
+                (ShortcutAction::PrevCommand, prev),
+                (ShortcutAction::NextCommand, next),
+                (ShortcutAction::CopyLastCommandOutput, copy),
+            ] {
+                let item = items
+                    .iter()
+                    .find(|i| matches!(i.action, PaletteAction::Shortcut(a) if a == action))
+                    .unwrap_or_else(|| panic!("missing {action:?} in {lang:?}"));
+                assert_eq!(item.label, label);
+                assert!(!item.enabled, "{action:?} should be disabled without marks");
+            }
         }
     }
 }

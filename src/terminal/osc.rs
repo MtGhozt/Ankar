@@ -174,6 +174,33 @@ impl CommandMarks {
     }
 }
 
+/// Target `display_offset` to jump to the previous or next command mark, clamped cleanly to
+/// the oldest/newest mark and `0..=history_size`.
+pub fn target_command_jump(
+    marks: &[CommandMark],
+    viewport_top_abs: i64,
+    total_scrolled: i64,
+    history_size: usize,
+    prev: bool,
+) -> Option<usize> {
+    if marks.is_empty() {
+        return None;
+    }
+    let mark = if prev {
+        marks
+            .iter()
+            .rev()
+            .find(|m| m.prompt_line < viewport_top_abs)
+            .or_else(|| marks.first())?
+    } else {
+        marks
+            .iter()
+            .find(|m| m.prompt_line > viewport_top_abs)
+            .or_else(|| marks.last())?
+    };
+    Some((total_scrolled - mark.prompt_line).clamp(0, history_size as i64) as usize)
+}
+
 /// Stateful OSC 133 scanner paired with `Processor::advance` so each mark records the exact
 /// cursor line where the sequence ended.
 #[derive(Default)]
@@ -1257,5 +1284,32 @@ mod tests {
         assert_eq!(store.len(), MAX_COMMAND_MARKS);
         assert_eq!(store.marks().front().unwrap().prompt_line, 100);
         assert_eq!(store.marks().back().unwrap().prompt_line, 498);
+    }
+
+    #[test]
+    fn target_command_jump_steps_and_clamps() {
+        let mk = |line: i64| CommandMark {
+            prompt_line: line,
+            input_line: None,
+            output_line: None,
+            output_col: None,
+            end_line: None,
+            end_col: None,
+            exit_code: Some(0),
+            finished: true,
+        };
+        assert_eq!(target_command_jump(&[], 10, 20, 20, true), None);
+        let marks = [mk(4), mk(10), mk(18)];
+        // From viewport top 20 (bottom): prev -> 18 (offset 2), next -> clamps to 18 (offset 2).
+        assert_eq!(target_command_jump(&marks, 20, 20, 20, true), Some(2));
+        assert_eq!(target_command_jump(&marks, 20, 20, 20, false), Some(2));
+        // From 18: prev -> 10 (offset 10), next -> clamps to 18 (offset 2).
+        assert_eq!(target_command_jump(&marks, 18, 20, 20, true), Some(10));
+        assert_eq!(target_command_jump(&marks, 18, 20, 20, false), Some(2));
+        // From 4 (oldest): prev -> clamps to 4 (offset 16), next -> 10 (offset 10).
+        assert_eq!(target_command_jump(&marks, 4, 20, 20, true), Some(16));
+        assert_eq!(target_command_jump(&marks, 4, 20, 20, false), Some(10));
+        // Clamped to history_size when mark is older than available scrollback.
+        assert_eq!(target_command_jump(&marks, 4, 20, 12, true), Some(12));
     }
 }

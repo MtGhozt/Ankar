@@ -471,6 +471,7 @@ impl SettingsModal {
             }
             Section::Terminal => {
                 config.confirm_multiline_paste = false;
+                config.shell_integration = true;
                 self.dirty = true;
             }
             Section::Notifications => {
@@ -861,6 +862,7 @@ fn catalog(lang: Language) -> Vec<(Section, String)> {
         (Section::Appearance, t(lang, Key::Language).into()),
         (Section::Terminal, t(lang, Key::DefaultProfile).into()),
         (Section::Terminal, t(lang, Key::ConfirmMultilinePaste).into()),
+        (Section::Terminal, t(lang, Key::SetShellIntegration).into()),
         (Section::Sessions, t(lang, Key::SetPinnedSessions).into()),
         (Section::Sessions, t(lang, Key::SetPinsHint).into()),
         (Section::Notifications, t(lang, Key::SetDesktopNotifications).into()),
@@ -1310,6 +1312,42 @@ mod tests {
             assert_eq!(has_label(crate::config::NewTabDirectory::SameAsCurrent), (false, false));
             assert_eq!(has_label(crate::config::NewTabDirectory::Home), (false, false));
             assert_eq!(has_label(crate::config::NewTabDirectory::Custom), (true, false));
+        }
+    }
+
+    #[test]
+    fn shell_integration_toggle_renders_without_clipping_in_en_and_es() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut updates = crate::update::UpdateState::load();
+        for lang in [Language::En, Language::Es] {
+            let mut cfg = Config {
+                language: lang,
+                ..Config::default()
+            };
+            let mut m = SettingsModal {
+                open: true,
+                section: Section::Terminal,
+                ..SettingsModal::default()
+            };
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 900.0));
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                m.draw_pane(ui, rect, &mut cfg, &[], std::path::Path::new(""), true, &mut updates, false);
+            });
+            let target = t(lang, Key::SetShellIntegration);
+            let label = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(txt) if txt.galley.job.text == target => Some(txt),
+                _ => None,
+            });
+            let txt = label.unwrap_or_else(|| panic!("missing {target:?} in {lang:?}"));
+            let right = txt.pos.x + txt.galley.rect.width();
+            assert!(right <= rect.right() + 0.5, "label clipped: {right} > {}", rect.right());
+            assert!(!m.dirty);
+            out.textures_delta.clear();
         }
     }
 }

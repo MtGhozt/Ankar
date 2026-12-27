@@ -154,6 +154,18 @@ impl SettingsModal {
                 },
             );
         }
+        if show(t(lang, Key::SetShellIntegration)) {
+            ctl::row(
+                ui,
+                t(lang, Key::SetShellIntegration),
+                t(lang, Key::SetShellIntegrationSub),
+                |ui| {
+                    if ctl::toggle(ui, &mut config.shell_integration) {
+                        self.dirty = true;
+                    }
+                },
+            );
+        }
         if show(t(lang, Key::SetMouseReporting)) {
             ctl::row(ui, t(lang, Key::SetMouseReporting), t(lang, Key::SetMouseReportingSub), |ui| {
                 if ctl::toggle(ui, &mut config.mouse_reporting) {

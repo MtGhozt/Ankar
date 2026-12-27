@@ -1,5 +1,6 @@
 use super::osc::{
-    advance_term_with_osc133, AgentInfo, CommandMarks, Osc133StreamScanner, OscTap,
+    advance_term_with_osc133, target_command_jump, AgentInfo, CommandMark, CommandMarks,
+    Osc133StreamScanner, OscTap,
 };
 use super::search::{find_matches, GridHit, SearchScan, REGEX_MATCH_CAP};
 use super::resize::{grid_size, hold_frame, ResizeDebouncer};
@@ -132,6 +133,87 @@ fn append_scrollback_line(
         *last_nonempty_end = text.len();
     }
     line.clear();
+}
+
+/// Extracts output text between a completed command's `C` and `D` marks, joining wrapped lines
+/// and trimming trailing empty lines. Returns `None` if scrolled off or empty.
+pub(crate) fn extract_command_output<T: EventListener>(
+    term: &Term<T>,
+    mark: &CommandMark,
+) -> Option<String> {
+    if !mark.finished {
+        return None;
+    }
+    let raw_start = mark.output_line?;
+    let raw_end = mark.end_line?;
+    let grid = term.grid();
+    let cols = grid.columns();
+    if cols == 0 || raw_end < raw_start {
+        return None;
+    }
+    let total = grid.total_scrolled();
+    let min_abs = total + grid.topmost_line().0 as i64;
+    let max_abs = total + grid.bottommost_line().0 as i64;
+    if raw_end < min_abs || raw_start > max_abs {
+        return None;
+    }
+    let start_abs = raw_start.max(min_abs);
+    let end_abs = raw_end.min(max_abs);
+    let start_col = if start_abs == raw_start {
+        mark.output_col.unwrap_or(0).min(cols)
+    } else {
+        0
+    };
+    let end_col = if end_abs == raw_end {
+        mark.end_col.unwrap_or(0).min(cols)
+    } else {
+        cols
+    };
+
+    let mut text = String::new();
+    let mut logical = String::new();
+    let mut has_line = false;
+    let mut last_nonempty_end = 0;
+
+    if start_abs == end_abs {
+        let row = &grid[Line((start_abs - total) as i32)];
+        for col in start_col..end_col {
+            let cell = &row[Column(col)];
+            if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                logical.push(cell.c);
+            }
+        }
+        append_scrollback_line(&mut text, &mut logical, &mut has_line, &mut last_nonempty_end);
+    } else {
+        for abs_line in start_abs..end_abs {
+            let row = &grid[Line((abs_line - total) as i32)];
+            let c0 = if abs_line == start_abs { start_col } else { 0 };
+            for col in c0..cols {
+                let cell = &row[Column(col)];
+                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    logical.push(cell.c);
+                }
+            }
+            if !row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+                append_scrollback_line(&mut text, &mut logical, &mut has_line, &mut last_nonempty_end);
+            }
+        }
+        if end_col > 0 {
+            let row = &grid[Line((end_abs - total) as i32)];
+            for col in 0..end_col {
+                let cell = &row[Column(col)];
+                if !cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    logical.push(cell.c);
+                }
+            }
+            append_scrollback_line(&mut text, &mut logical, &mut has_line, &mut last_nonempty_end);
+        } else if !logical.is_empty() {
+            append_scrollback_line(&mut text, &mut logical, &mut has_line, &mut last_nonempty_end);
+        }
+    }
+
+    text.truncate(last_nonempty_end);
+    (!text.is_empty()).then_some(text)
 }
 
 pub(crate) fn child_exit_log_message(
@@ -271,11 +353,19 @@ pub struct VisibleCell {
     pub flags: Flags,
 }
 
+/// Visible OSC 133 command mark projected into the current viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisibleCommandMark {
+    pub row: u16,
+    pub exit_code: Option<i32>,
+}
+
 /// Reusable viewport snapshot — capacity ≈ cols×lines, cleared each sync.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub cells: Vec<VisibleCell>,
     pub osc8_links: Vec<Osc8Span>,
+    pub command_marks: Vec<VisibleCommandMark>,
     pub cursor: Point,
     /// DECSCUSR shape; `Hidden` when DECTCEM is off.
     pub cursor_shape: CursorShape,
@@ -295,6 +385,7 @@ impl Default for Snapshot {
         Self {
             cells: Vec::new(),
             osc8_links: Vec::new(),
+            command_marks: Vec::new(),
             cursor: Point::new(Line(0), Column(0)),
             cursor_shape: CursorShape::Hidden,
             cursor_blinking: true,
@@ -954,6 +1045,8 @@ impl TerminalSession {
         self.snapshot.cells.shrink_to(0);
         self.snapshot.osc8_links.clear();
         self.snapshot.osc8_links.shrink_to(0);
+        self.snapshot.command_marks.clear();
+        self.snapshot.command_marks.shrink_to(0);
         self.cap_hidden_scrollback();
     }
 
@@ -1265,6 +1358,27 @@ impl TerminalSession {
 
         let selection = content.selection;
         collect_osc8_spans(&term, &mut self.snapshot.osc8_links);
+        self.snapshot.command_marks.clear();
+        if !content.mode.contains(TermMode::ALT_SCREEN) {
+            let grid = term.grid();
+            let total = grid.total_scrolled();
+            let min_abs = total - grid.history_size() as i64;
+            let screen_lines = grid.screen_lines() as i64;
+            let offset = content.display_offset as i64;
+            if let Ok(mut marks) = self.command_marks.lock() {
+                marks.sync_clear_epoch(term.mark_clear_epoch());
+                marks.evict_before(min_abs);
+                for m in marks.marks() {
+                    let row = (m.prompt_line - total) + offset;
+                    if (0..screen_lines).contains(&row) {
+                        self.snapshot.command_marks.push(VisibleCommandMark {
+                            row: row as u16,
+                            exit_code: m.exit_code,
+                        });
+                    }
+                }
+            }
+        }
         for indexed in content.display_iter {
             let flags = indexed.flags;
             if flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -1475,6 +1589,93 @@ impl TerminalSession {
         if delta != 0 {
             term.scroll_display(Scroll::Delta(delta));
         }
+    }
+
+    pub fn has_command_marks(&self) -> bool {
+        let term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        let grid = term.grid();
+        let min_abs = grid.total_scrolled() - grid.history_size() as i64;
+        self.command_marks
+            .lock()
+            .is_ok_and(|mut marks| {
+                marks.sync_clear_epoch(term.mark_clear_epoch());
+                marks.evict_before(min_abs);
+                !marks.is_empty()
+            })
+    }
+
+    pub fn has_copyable_command_output(&self) -> bool {
+        let term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        let grid = term.grid();
+        let total = grid.total_scrolled();
+        let min_abs = total + grid.topmost_line().0 as i64;
+        let max_abs = total + grid.bottommost_line().0 as i64;
+        self.command_marks.lock().is_ok_and(|mut marks| {
+            marks.sync_clear_epoch(term.mark_clear_epoch());
+            marks.evict_before(min_abs);
+            marks.marks().iter().rev().any(|m| {
+                m.finished
+                    && m.output_line
+                        .zip(m.end_line)
+                        .is_some_and(|(s, e)| e >= s && e >= min_abs && s <= max_abs)
+            })
+        })
+    }
+
+    /// Jumps the viewport to the previous (`prev = true`) or next OSC 133 command prompt.
+    pub fn jump_command(&mut self, prev: bool) -> bool {
+        let mut term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        let total = term.grid().total_scrolled();
+        let history = term.grid().history_size();
+        let min_abs = total - history as i64;
+        let viewport_top_abs = total - term.grid().display_offset() as i64;
+        let target = {
+            let Ok(mut marks) = self.command_marks.lock() else {
+                return false;
+            };
+            marks.sync_clear_epoch(term.mark_clear_epoch());
+            marks.evict_before(min_abs);
+            let slice: Vec<CommandMark> = marks.marks().iter().copied().collect();
+            target_command_jump(&slice, viewport_top_abs, total, history, prev)
+        };
+        let Some(target_offset) = target else {
+            return false;
+        };
+        let delta = target_offset as i32 - term.grid().display_offset() as i32;
+        if delta != 0 {
+            term.scroll_display(Scroll::Delta(delta));
+        }
+        true
+    }
+
+    /// Returns the trimmed output text between the most recent completed command's C and D marks.
+    pub fn last_command_output(&self) -> Option<String> {
+        let term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let min_abs = term.grid().total_scrolled() - term.grid().history_size() as i64;
+        let mark = {
+            let mut marks = self.command_marks.lock().ok()?;
+            marks.sync_clear_epoch(term.mark_clear_epoch());
+            marks.evict_before(min_abs);
+            marks
+                .marks()
+                .iter()
+                .rev()
+                .copied()
+                .find(|m| m.finished && m.output_line.is_some() && m.end_line.is_some())?
+        };
+        extract_command_output(&term, &mark)
     }
 
     /// Match positions in the grid already held by this session. The line strings
@@ -2593,5 +2794,59 @@ mod tests {
         term.set_options(term_config(100, CursorShape::Block, true, "-/ "));
         assert_eq!(select_at(&mut term, 1), "foo");
         assert_eq!(select_at(&mut term, 5), "bar");
+    }
+
+    #[test]
+    fn extract_command_output_handles_multiline_wrap_and_scrolled_off() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let (tx, _rx) = mpsc::channel();
+        let mut term = Term::new(
+            term_config(10, CursorShape::Block, true, alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS),
+            &TermSize::new(20, 6),
+            EventProxy(tx),
+        );
+        let mut proc = Processor::new();
+        let mut scanner = Osc133StreamScanner::new();
+        let marks = Mutex::new(CommandMarks::default());
+
+        // Multi-line output with trailing blank line.
+        advance_term_with_osc133(
+            &mut scanner,
+            &mut proc,
+            &mut term,
+            &marks,
+            b"\x1b]133;A\x07PS> \x1b]133;B\x07cmd\r\n\x1b]133;C\x07line1\r\nline2   \r\n\r\n\x1b]133;D;0\x07",
+        );
+        let m1 = *marks.lock().unwrap().marks().back().unwrap();
+        assert_eq!(extract_command_output(&term, &m1).as_deref(), Some("line1\nline2"));
+
+        // Single-line output without trailing newline (end_col > 0).
+        advance_term_with_osc133(
+            &mut scanner,
+            &mut proc,
+            &mut term,
+            &marks,
+            b"\x1b]133;A\x07PS> \x1b]133;C\x07inline\x1b]133;D;0\x07",
+        );
+        let m2 = *marks.lock().unwrap().marks().back().unwrap();
+        assert_eq!(extract_command_output(&term, &m2).as_deref(), Some("inline"));
+
+        // Empty output returns None.
+        advance_term_with_osc133(
+            &mut scanner,
+            &mut proc,
+            &mut term,
+            &marks,
+            b"\r\n\x1b]133;A\x07PS> \x1b]133;C\x07\x1b]133;D;0\x07",
+        );
+        let m3 = *marks.lock().unwrap().marks().back().unwrap();
+        assert_eq!(extract_command_output(&term, &m3), None);
+
+        // Push m1 completely out of scrollback: returns None without panicking.
+        for _ in 0..30 {
+            advance_term_with_osc133(&mut scanner, &mut proc, &mut term, &marks, b"\r\nfiller");
+        }
+        assert_eq!(extract_command_output(&term, &m1), None);
     }
 }

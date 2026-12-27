@@ -20,6 +20,9 @@ pub enum Action {
     TogglePaneZoom,
     CommandPalette,
     ScrollbackSearch,
+    PrevCommand,
+    NextCommand,
+    CopyLastCommandOutput,
     HintMode,
     FilesSidebar,
     ToggleSidebar,
@@ -44,6 +47,8 @@ impl Action {
                 | Action::PrevTab
                 | Action::NextPane
                 | Action::PrevPane
+                | Action::PrevCommand
+                | Action::NextCommand
                 | Action::ZoomIn
                 | Action::ZoomOut
         )
@@ -64,6 +69,9 @@ impl Action {
             Action::TogglePaneZoom => "toggle_pane_zoom",
             Action::CommandPalette => "command_palette",
             Action::ScrollbackSearch => "scrollback_search",
+            Action::PrevCommand => "prev_command",
+            Action::NextCommand => "next_command",
+            Action::CopyLastCommandOutput => "copy_last_command_output",
             Action::HintMode => "hint_mode",
             Action::FilesSidebar => "files_sidebar",
             Action::ToggleSidebar => "toggle_sidebar",
@@ -147,6 +155,9 @@ const DEFS: &[Def] = &[
     Def { action: Action::Settings, group: Group::Views, label: StrKey::Settings, kind: Kind::Keys, defaults: &["Ctrl+,"], shown: &["Ctrl+,"] },
     Def { action: Action::CommandPalette, group: Group::Nav, label: StrKey::CommandPalette, kind: Kind::Keys, defaults: &["Ctrl+K", "Ctrl+Shift+K"], shown: &["Ctrl+K", "Ctrl+Shift+K"] },
     Def { action: Action::ScrollbackSearch, group: Group::Nav, label: StrKey::ScrollbackSearch, kind: Kind::Keys, defaults: &["Ctrl+Shift+F"], shown: &["Ctrl+Shift+F"] },
+    Def { action: Action::PrevCommand, group: Group::Nav, label: StrKey::PrevCommand, kind: Kind::Keys, defaults: &["Ctrl+Shift+Up"], shown: &["Ctrl+Shift+Up"] },
+    Def { action: Action::NextCommand, group: Group::Nav, label: StrKey::NextCommand, kind: Kind::Keys, defaults: &["Ctrl+Shift+Down"], shown: &["Ctrl+Shift+Down"] },
+    Def { action: Action::CopyLastCommandOutput, group: Group::Nav, label: StrKey::CopyLastCommandOutput, kind: Kind::Keys, defaults: &[], shown: &[] },
     Def { action: Action::HintMode, group: Group::Nav, label: StrKey::HintMode, kind: Kind::Keys, defaults: &["Ctrl+Shift+Space"], shown: &["Ctrl+Shift+Space"] },
     Def { action: Action::FilesSidebar, group: Group::Nav, label: StrKey::FilesSidebar, kind: Kind::Keys, defaults: &["Ctrl+Shift+O"], shown: &["Ctrl+Shift+O"] },
     Def { action: Action::ToggleSidebar, group: Group::Nav, label: StrKey::ToggleSidebar, kind: Kind::Keys, defaults: &["Ctrl+Shift+B"], shown: &["Ctrl+Shift+B"] },
@@ -609,6 +620,12 @@ mod tests {
         assert_eq!(map.conflict(Action::HintMode, hints), None);
         assert!(map.is_app_chord(mods(true, true, false), Key::Space, true, false));
         assert_eq!(press(&map, mods(true, true, false), Key::Space), Some(Action::HintMode));
+        let prev_cmd = parse_chord("Ctrl+Shift+Up").unwrap();
+        let next_cmd = parse_chord("Ctrl+Shift+Down").unwrap();
+        assert_eq!(map.conflict(Action::PrevCommand, prev_cmd), None);
+        assert_eq!(map.conflict(Action::NextCommand, next_cmd), None);
+        assert_eq!(poll_once(&map, mods(true, true, false), Key::ArrowUp, true), (Some(Action::PrevCommand), true));
+        assert_eq!(poll_once(&map, mods(true, true, false), Key::ArrowDown, true), (Some(Action::NextCommand), true));
     }
 
     #[test]

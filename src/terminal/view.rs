@@ -1,4 +1,4 @@
-use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell};
+use super::backend::{CellMetrics, ResizeState, TerminalSession, VisibleCell, VisibleCommandMark};
 use super::cursor_blink;
 use super::bindings::{
     ctrl_v_bytes, is_modifier_key, map_key, win32_input_bytes, win32_text_bytes, KeyAction,
@@ -2001,6 +2001,40 @@ fn search_counter(painter: &egui::Painter, rect: Rect, text: &str) {
     painter.galley(pos, galley, ui_theme::TEXT_MUTED);
 }
 
+fn paint_command_marks(
+    shapes: &mut Vec<Shape>,
+    pane_rect: Rect,
+    origin_y: f32,
+    marks: &[VisibleCommandMark],
+    ppp: f32,
+) {
+    if marks.is_empty() {
+        return;
+    }
+    let ok_color = ui_theme::TEXT_FAINT;
+    // Muted amber for failed commands — never ui_theme::NEEDS (#E5312B).
+    let fail_color = Color32::from_rgb(0xC4, 0xA8, 0x82);
+    let x0 = pane_rect.left() + 2.0;
+    let x1 = x0 + 2.0;
+    let (sx0, sx1) = px_span(x0, x1, ppp);
+    for mark in marks {
+        let y0 = ui_theme::term_row_top(origin_y, mark.row as i32, ppp);
+        let y1 = ui_theme::term_row_top(origin_y, mark.row as i32 + 1, ppp);
+        let (ty0, ty1) = if y1 - y0 >= 6.0 {
+            (y0 + 2.0, y1 - 2.0)
+        } else {
+            (y0, y1)
+        };
+        let (sy0, sy1) = px_span(ty0, ty1, ppp);
+        let color = if mark.exit_code.is_some_and(|c| c != 0) {
+            fail_color
+        } else {
+            ok_color
+        };
+        push_solid_rect(shapes, Rect::from_min_max(Pos2::new(sx0, sy0), Pos2::new(sx1, sy1)), color);
+    }
+}
+
 fn paint_search_hits(
     shapes: &mut Vec<Shape>,
     origin: Pos2,
@@ -2133,6 +2167,7 @@ fn paint_grid(
         &colors,
         ppp,
     );
+    paint_command_marks(&mut shapes, response.rect, origin.y, &grid.command_marks, ppp);
     paint_search_hits(
         &mut shapes,
         origin,

@@ -2973,6 +2973,37 @@ fn dispatch_shortcut_action(
         Action::Settings => settings.toggle(),
         Action::ToggleSidebar => sidebar.show = !sidebar.show,
         Action::ScrollbackSearch => search.toggle(),
+        Action::PrevCommand => {
+            if !workspace.showing_home {
+                if let Some(sess) = workspace
+                    .active_tab_mut()
+                    .and_then(|t| t.sessions.get_mut(&t.focused_pane))
+                {
+                    let _ = sess.jump_command(true);
+                }
+            }
+        }
+        Action::NextCommand => {
+            if !workspace.showing_home {
+                if let Some(sess) = workspace
+                    .active_tab_mut()
+                    .and_then(|t| t.sessions.get_mut(&t.focused_pane))
+                {
+                    let _ = sess.jump_command(false);
+                }
+            }
+        }
+        Action::CopyLastCommandOutput => {
+            if !workspace.showing_home {
+                if let Some(text) = workspace
+                    .active_tab()
+                    .and_then(|t| t.sessions.get(&t.focused_pane))
+                    .and_then(|s| s.last_command_output())
+                {
+                    ctx.copy_text(text);
+                }
+            }
+        }
         Action::HintMode => {
             *hints_active_this_frame = true;
             if hints.is_some() {
