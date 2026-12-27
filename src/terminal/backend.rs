@@ -612,6 +612,8 @@ pub struct TerminalSession {
     pty_thread: Option<PtyThread>,
     /// When the user last sent Enter: work starts with a submitted command or prompt.
     last_submit: Option<Instant>,
+    /// Unix epoch ms when the user last sent Enter (used for multi-tab `/new` disambiguation).
+    last_submit_ms: Option<i64>,
     last_input: Instant,
     pub colors: TermColors,
     spawn_cursor_shape: crate::config::CursorShapePref,
@@ -954,6 +956,7 @@ impl TerminalSession {
             id,
             pty_thread: Some(pty_thread),
             last_submit: None,
+            last_submit_ms: None,
             last_input: Instant::now(),
             colors,
             spawn_cursor_shape: cursor_shape,
@@ -1034,6 +1037,10 @@ impl TerminalSession {
 
     pub fn last_submit(&self) -> Option<Instant> {
         self.last_submit
+    }
+
+    pub fn last_submit_ms(&self) -> Option<i64> {
+        self.last_submit_ms
     }
 
     pub fn spawned_ms(&self) -> i64 {
@@ -1302,6 +1309,7 @@ impl TerminalSession {
         self.last_input = Instant::now();
         if is_submit_bytes(&bytes) {
             self.last_submit = Some(Instant::now());
+            self.last_submit_ms = Some(jiff::Timestamp::now().as_millisecond());
         }
         self.notifier.notify(bytes);
         let mut term = self.term.lock();

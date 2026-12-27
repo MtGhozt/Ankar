@@ -84,6 +84,10 @@ pub struct PaneSessionQuery {
     pub agent_started_ms: i64,
     pub reported_id: Option<String>,
     pub reported_title: Option<String>,
+    /// Session id already claimed by this pane (resumed or previously resolved).
+    pub current_session_id: Option<String>,
+    /// Unix epoch ms of the last Enter sent to this pane (for `/new` disambiguation).
+    pub last_submit_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,16 +154,107 @@ pub fn resolve_pane_session(
         }
     }
 
+    let same_project = |a: &PaneSessionQuery, b: &PaneSessionQuery| {
+        same_folder(&a.cwd, &b.cwd) || sidebar::same_project_group(&a.group_key, &b.group_key)
+    };
     let same_agent_here = all_queries
         .iter()
-        .filter(|q| {
-            q.agent == query.agent
-                && (same_folder(&q.cwd, &query.cwd)
-                    || sidebar::same_project_group(&q.group_key, &query.group_key))
-        })
+        .filter(|q| q.agent == query.agent && same_project(q, query))
         .count();
     if same_agent_here != 1 {
-        return None;
+        let mut claimed_by_siblings = std::collections::HashSet::new();
+        let mut has_unclaimed_sibling = false;
+        for q in all_queries {
+            if (q.tab_id == query.tab_id && q.pane_id == query.pane_id)
+                || q.agent != query.agent
+                || !same_project(q, query)
+            {
+                continue;
+            }
+            let mut sibling_claimed = false;
+            if let Some(id) = q.reported_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                claimed_by_siblings.insert(id);
+                sibling_claimed = true;
+            }
+            if let Some(id) = q
+                .current_session_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                claimed_by_siblings.insert(id);
+                sibling_claimed = true;
+            }
+            if !q.agent_pids.is_empty() {
+                for s in sessions {
+                    if s.agent == q.agent && s.active_pids.iter().any(|p| q.agent_pids.contains(p))
+                    {
+                        claimed_by_siblings.insert(s.id.as_str());
+                        sibling_claimed = true;
+                    }
+                }
+            }
+            if !sibling_claimed {
+                has_unclaimed_sibling = true;
+            }
+        }
+
+        if let Some(cur_id) = query
+            .current_session_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            if let Some(sub_ms) = query.last_submit_ms {
+                let threshold = sub_ms.max(query.agent_started_ms);
+                let mut newer = sessions.iter().filter(|s| {
+                    s.agent == query.agent
+                        && same_folder(&s.cwd, &query.cwd)
+                        && s.id != cur_id
+                        && !claimed_by_siblings.contains(s.id.as_str())
+                        && s.updated_ms >= threshold
+                });
+                if let Some(first) = newer.next() {
+                    if newer.next().is_none() {
+                        return Some(ResolvedSession {
+                            id: first.id.clone(),
+                            title: first.has_title.then(|| first.title.clone()),
+                        });
+                    }
+                }
+            }
+            if claimed_by_siblings.contains(cur_id) {
+                return None;
+            }
+            return sessions
+                .iter()
+                .find(|s| s.agent == query.agent && s.id == cur_id)
+                .map(|s| ResolvedSession {
+                    id: s.id.clone(),
+                    title: s.has_title.then(|| s.title.clone()),
+                });
+        }
+
+        // When another sibling tab in the same project is also unclaimed, refuse to guess.
+        if has_unclaimed_sibling {
+            return None;
+        }
+        let min_ms = query
+            .last_submit_ms
+            .map(|s| s.max(query.agent_started_ms))
+            .unwrap_or(query.agent_started_ms);
+        let mut unclaimed = sessions.iter().filter(|s| {
+            s.agent == query.agent
+                && same_folder(&s.cwd, &query.cwd)
+                && !claimed_by_siblings.contains(s.id.as_str())
+                && s.updated_ms >= min_ms
+        });
+        let first = unclaimed.next()?;
+        if unclaimed.next().is_some() {
+            return None;
+        }
+        return Some(ResolvedSession {
+            id: first.id.clone(),
+            title: first.has_title.then(|| first.title.clone()),
+        });
     }
 
     sessions
@@ -1225,6 +1320,8 @@ mod tests {
                 agent_started_ms,
                 reported_id: reported_id.map(str::to_string),
                 reported_title: None,
+                current_session_id: None,
+                last_submit_ms: None,
             }
         };
 
@@ -1289,6 +1386,8 @@ mod tests {
             agent_started_ms: 200,
             reported_id: None,
             reported_title: None,
+            current_session_id: None,
+            last_submit_ms: None,
         };
         let q_lower = PaneSessionQuery {
             tab_id: 2,
@@ -1300,6 +1399,8 @@ mod tests {
             agent_started_ms: 200,
             reported_id: None,
             reported_title: None,
+            current_session_id: None,
+            last_submit_ms: None,
         };
         assert!(same_folder(
             Path::new(r"C:\Programacion\Terminal"),
@@ -1308,6 +1409,61 @@ mod tests {
         assert!(resolve_pane_session(&q_upper, &[q_upper.clone(), q_lower], &sessions).is_none());
         let picked = resolve_pane_session(&q_upper, std::slice::from_ref(&q_upper), &sessions).unwrap();
         assert_eq!(picked.id, "agy-1");
+    }
+
+    #[test]
+    fn multi_tab_excludes_claimed_sibling_sessions_and_handles_new() {
+        let sess = |agent, id: &str, title: &str, updated_ms| AgentSession {
+            agent,
+            id: id.into(),
+            title: title.into(),
+            has_title: true,
+            cwd: PathBuf::from(r"C:\dev\proj"),
+            group_key: "proj".into(),
+            updated_ms,
+            active_pids: vec![],
+        };
+        let mk_q = |tab_id, agent, started, cur: Option<&str>, submit: Option<i64>| PaneSessionQuery {
+            tab_id,
+            pane_id: tab_id,
+            agent,
+            group_key: "proj".into(),
+            cwd: PathBuf::from(r"C:\dev\proj"),
+            agent_pids: vec![],
+            agent_started_ms: started,
+            reported_id: None,
+            reported_title: None,
+            current_session_id: cur.map(str::to_string),
+            last_submit_ms: submit,
+        };
+
+        for agent in [HistoryAgent::Antigravity, HistoryAgent::Junie] {
+            let sessions = vec![
+                sess(agent, "ses_1", "First", 200),
+                sess(agent, "ses_2", "Second", 300),
+            ];
+            let t1 = mk_q(1, agent, 100, Some("ses_1"), None);
+            let t2 = mk_q(2, agent, 150, None, None);
+            let all = [t1.clone(), t2.clone()];
+
+            // Tab 1 keeps ses_1; Tab 2 binds sole unclaimed ses_2 (never steals ses_1).
+            assert_eq!(resolve_pane_session(&t1, &all, &sessions).unwrap().id, "ses_1");
+            assert_eq!(resolve_pane_session(&t2, &all, &sessions).unwrap().id, "ses_2");
+
+            // Tab 2 submits /new producing a single newer unclaimed ses_3 -> switches to ses_3.
+            let mut sessions_new = sessions.clone();
+            sessions_new.push(sess(agent, "ses_3", "Fresh", 500));
+            let t2_bound = mk_q(2, agent, 150, Some("ses_2"), Some(400));
+            let all_new = [t1.clone(), t2_bound.clone()];
+            assert_eq!(resolve_pane_session(&t1, &all_new, &sessions_new).unwrap().id, "ses_1");
+            assert_eq!(resolve_pane_session(&t2_bound, &all_new, &sessions_new).unwrap().id, "ses_3");
+
+            // Ambiguity guard: 2 unclaimed newer sessions -> keep existing / leave unmatched.
+            sessions_new.push(sess(agent, "ses_4", "AlsoFresh", 550));
+            assert_eq!(resolve_pane_session(&t2_bound, &all_new, &sessions_new).unwrap().id, "ses_2");
+            let t2_unmatched = mk_q(2, agent, 400, None, Some(400));
+            assert!(resolve_pane_session(&t2_unmatched, &[t1, t2_unmatched.clone()], &sessions_new).is_none());
+        }
     }
 
     #[test]

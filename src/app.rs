@@ -1171,6 +1171,11 @@ impl AnkarApp {
                     agent_started_ms: info.agent_started_ms.unwrap_or_else(|| session.spawned_ms()),
                     reported_id: info.session_id.clone(),
                     reported_title: info.title.clone(),
+                    current_session_id: tab
+                        .resumed_session_id
+                        .clone()
+                        .or_else(|| info.current_session_id().map(str::to_string)),
+                    last_submit_ms: session.last_submit_ms(),
                 });
             }
         }
@@ -1179,10 +1184,23 @@ impl AnkarApp {
             let mut any_changed = false;
             let mut resolved_primary_count = 0usize;
             let mut titled_primary_count = 0usize;
-            for q in queries.iter().filter(|q| q.agent == agent) {
-                let Some(resolved) = resolve_pane_session(q, &queries, &fresh) else {
+            let mut order: Vec<usize> = queries
+                .iter()
+                .enumerate()
+                .filter(|(_, q)| q.agent == agent)
+                .map(|(i, _)| i)
+                .collect();
+            // Resolve already-claimed tabs first so unmatched siblings cannot steal their session.
+            order.sort_by_key(|&i| {
+                let q = &queries[i];
+                u8::from(q.reported_id.is_none() && q.current_session_id.is_none())
+            });
+            for idx in order {
+                let Some(resolved) = resolve_pane_session(&queries[idx], &queries, &fresh) else {
                     continue;
                 };
+                queries[idx].current_session_id = Some(resolved.id.clone());
+                let q = &queries[idx];
                 let Some(tab) = self.workspace.tabs.iter_mut().find(|t| t.id == q.tab_id) else {
                     continue;
                 };
