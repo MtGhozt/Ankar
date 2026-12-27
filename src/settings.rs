@@ -1489,8 +1489,10 @@ mod tests {
         cfg.launchers[0].enabled = false;
         cfg.shortcuts.insert(Action::NewSession.id().into(), vec!["Ctrl+Shift+Y".into()]);
 
-        let mut m = SettingsModal::default();
-        m.section = Section::Appearance;
+        let mut m = SettingsModal {
+            section: Section::Appearance,
+            ..Default::default()
+        };
         m.reset_section(&mut cfg);
         assert_eq!(cfg.font_size, def.font_size);
         assert_eq!(cfg.cursor_blink, def.cursor_blink);

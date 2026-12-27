@@ -2135,14 +2135,16 @@ mod tests {
     #[test]
     fn viewer_font_size_scales_highlighted_and_scrollback_layouts() {
         let code = "let x = 1;\n";
-        let mut viewer = FileViewer::default();
-        viewer.content = FileContent::Ready(highlight_lines(
-            Path::new("a.rs"),
-            code,
-            true,
-            "base16-ocean.dark",
-            12.0,
-        ));
+        let mut viewer = FileViewer {
+            content: FileContent::Ready(highlight_lines(
+                Path::new("a.rs"),
+                code,
+                true,
+                "base16-ocean.dark",
+                12.0,
+            )),
+            ..Default::default()
+        };
         let cfg = crate::config::Config {
             viewer_font_size: 18.0,
             ..Default::default()
