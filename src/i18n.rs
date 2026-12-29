@@ -432,6 +432,9 @@ pub enum Key {
     UsageLocalPcNote,
     UsageNoLocalModels,
     UpdatePortableDisabled,
+    VoiceRecordPrompt,
+    VoiceChat,
+    VoiceInput,
 }
 
 #[cfg(test)]
@@ -825,6 +828,9 @@ const ALL: &[Key] = &[
     Key::UsageLocalPcNote,
     Key::UsageNoLocalModels,
     Key::UpdatePortableDisabled,
+    Key::VoiceRecordPrompt,
+    Key::VoiceChat,
+    Key::VoiceInput,
 ];
 
 impl Key {
@@ -1367,6 +1373,9 @@ fn row(key: Key) -> (&'static str, &'static str) {
             "Disabled in portable mode",
             "Desactivado en modo portable",
         ),
+        Key::VoiceRecordPrompt => ("Record prompt (F5)", "Grabar prompt (F5)"),
+        Key::VoiceChat => ("Voice chat (/voice)", "Voice chat (/voice)"),
+        Key::VoiceInput => ("Voice input (/voice)", "Entrada por voz (/voice)"),
     }
 }
 
