@@ -269,13 +269,6 @@ impl SettingsModal {
                 }
             });
         }
-        if show(t(lang, Key::SetShowPinnedSection)) {
-            ctl::row(ui, t(lang, Key::SetShowPinnedSection), "", |ui| {
-                if ctl::toggle(ui, &mut config.show_pinned_section) {
-                    self.dirty = true;
-                }
-            });
-        }
         if show(t(lang, Key::SetShowLaunchers)) {
             ctl::row(ui, t(lang, Key::SetShowLaunchers), t(lang, Key::SetShowLaunchersSub), |ui| {
                 if ctl::toggle(ui, &mut config.show_launchers) {

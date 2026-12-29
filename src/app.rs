@@ -387,11 +387,9 @@ impl AnkarApp {
         if shot_sidebar_projects_expanded {
             let mut keys: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
             for tab in workspace.tabs.iter() {
-                if !tab.pinned {
-                    let label = sidebar::project_group_key(&tab.project_key);
-                    keys.entry(sidebar::project_group_id(&label))
-                        .or_insert(label);
-                }
+                let label = sidebar::project_group_key(&tab.project_key);
+                keys.entry(sidebar::project_group_id(&label))
+                    .or_insert(label);
             }
             sidebar_expanded_projects = keys.into_values().collect();
         }

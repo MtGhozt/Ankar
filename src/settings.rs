@@ -495,7 +495,6 @@ impl SettingsModal {
                 config.new_tab_placement = def.new_tab_placement;
                 config.sidebar_default_view = def.sidebar_default_view;
                 config.group_sessions_by_project = def.group_sessions_by_project;
-                config.show_pinned_section = def.show_pinned_section;
                 config.show_launchers = def.show_launchers;
                 config.show_status_glyphs = def.show_status_glyphs;
                 config.waiting_timeout_secs = def.waiting_timeout_secs;
@@ -1458,7 +1457,6 @@ mod tests {
             new_tab_placement: NewTabPlacement::AtEnd,
             sidebar_default_view: SidebarDefaultView::Files,
             group_sessions_by_project: !def.group_sessions_by_project,
-            show_pinned_section: !def.show_pinned_section,
             show_launchers: !def.show_launchers,
             show_status_glyphs: !def.show_status_glyphs,
             waiting_timeout_secs: 123,

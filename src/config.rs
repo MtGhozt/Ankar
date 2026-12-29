@@ -366,7 +366,9 @@ pub struct Config {
     pub sidebar_default_view: SidebarDefaultView,
     #[serde(default = "default_true")]
     pub group_sessions_by_project: bool,
-    #[serde(default = "default_true")]
+    /// Deprecated/ignored: kept only so older config.toml files still parse cleanly.
+    #[allow(dead_code)]
+    #[serde(default, skip_serializing)]
     pub show_pinned_section: bool,
     #[serde(default = "default_true")]
     pub show_launchers: bool,

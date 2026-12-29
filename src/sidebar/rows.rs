@@ -335,50 +335,6 @@ pub(super) fn draw_project_row(
     }
 }
 
-pub(super) fn draw_group_header(
-    ui: &mut Ui,
-    name: &str,
-    open_t: f32,
-    interactive: bool,
-    mut on_toggle: impl FnMut(),
-) {
-    let row = ui.available_rect_before_wrap();
-    let (hdr_rect, resp) = ui.allocate_exact_size(Vec2::new(row.width(), GROUP_H), Sense::click());
-    let painter = ui.painter();
-    let font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
-    let y = hdr_rect.center().y;
-    let mut x = hdr_rect.left() + ui_theme::CHROME_INSET;
-    if interactive {
-        let slot = 14.0;
-        paint_chevron(
-            painter,
-            egui::pos2(x + slot * 0.5, y),
-            open_t,
-            ui_theme::TEXT_MUTED,
-        );
-        x += slot + 6.0;
-    }
-    let max_w = (hdr_rect.right() - ui_theme::CHROME_INSET - x).max(0.0);
-    let shown = ellipsize(ui, &name.to_uppercase(), font.clone(), max_w);
-    painter.text(
-        egui::pos2(x, y),
-        Align2::LEFT_CENTER,
-        shown,
-        font,
-        ui_theme::TEXT_MUTED,
-    );
-    // Press frame, so the section starts closing before the button goes up.
-    let (pressed, released) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.any_released()));
-    let act = if pressed && released {
-        resp.clicked()
-    } else {
-        pressed && resp.is_pointer_button_down_on()
-    };
-    if interactive && act {
-        on_toggle();
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionMenuItem {
     Rename,
@@ -736,7 +692,14 @@ pub(super) fn draw_session_row(
                 );
             }
         }
-        let title_color = if selected || tab.unseen {
+        if tab.pinned {
+            let bar = Rect::from_min_max(
+                egui::pos2(bg.left() + 2.0, bg.top() + 7.0),
+                egui::pos2(bg.left() + 4.0, bg.bottom() - 7.0),
+            );
+            painter.rect_filled(bar, CornerRadius::same(1), ui_theme::NEEDS);
+        }
+        let title_color = if selected || tab.unseen || tab.pinned {
             ui_theme::TEXT
         } else {
             ui_theme::TEXT_MUTED
@@ -797,22 +760,23 @@ pub(super) fn draw_session_row(
         }
 
         if sidebar.rename_idx != Some(idx) {
-            let pin_reserve = if !tree_row && tab.pinned { 16.0 } else { 0.0 };
+            let age_right = row_rect.right() - STATUS_INSET;
             let age_w = if tree_row && !row_hovered {
                 painter
                     .layout_no_wrap(age.clone(), age_font.clone(), ui_theme::TEXT_MUTED)
                     .size()
                     .x
-                    + 4.0
             } else {
                 0.0
             };
-            let title = ellipsize(
-                ui,
-                tab.shown_name(),
-                title_font.clone(),
-                (text_w - pin_reserve - age_w).max(0.0),
-            );
+            let title_max = if tree_row && !row_hovered {
+                let right_reserve = age_w + if tab.pinned { 22.0 } else { 6.0 };
+                (age_right - right_reserve - text_left).max(0.0)
+            } else {
+                let pin_reserve = if !tree_row && tab.pinned { 18.0 } else { 0.0 };
+                (text_w - pin_reserve).max(0.0)
+            };
+            let title = ellipsize(ui, tab.shown_name(), title_font.clone(), title_max);
             painter.text(
                 egui::pos2(text_left, title_y),
                 Align2::LEFT_CENTER,
@@ -820,26 +784,37 @@ pub(super) fn draw_session_row(
                 title_font.clone(),
                 title_color,
             );
-            if !tree_row && tab.pinned {
+            if tree_row && !row_hovered {
+                if tab.pinned {
+                    let pin_x = age_right - age_w - 11.0;
+                    if pin_x - 6.0 >= text_left {
+                        painter.text(
+                            egui::pos2(pin_x, title_y),
+                            Align2::CENTER_CENTER,
+                            Icon::Pin.codepoint().to_string(),
+                            FontId::new(12.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                            ui_theme::NEEDS,
+                        );
+                    }
+                }
+                painter.text(
+                    egui::pos2(age_right, title_y),
+                    Align2::RIGHT_CENTER,
+                    age,
+                    age_font,
+                    ui_theme::TEXT_MUTED,
+                );
+            } else if !tree_row && tab.pinned {
                 let tw = painter
                     .layout_no_wrap(title, title_font.clone(), ui_theme::TEXT)
                     .size()
                     .x;
                 painter.text(
-                    egui::pos2(text_left + tw + 4.0, title_y),
+                    egui::pos2(text_left + tw + 5.0, title_y),
                     Align2::LEFT_CENTER,
                     Icon::Pin.codepoint().to_string(),
-                    FontId::new(11.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-                    ui_theme::TEXT_MUTED,
-                );
-            }
-            if tree_row && !row_hovered {
-                painter.text(
-                    egui::pos2(row_rect.right() - STATUS_INSET, title_y),
-                    Align2::RIGHT_CENTER,
-                    age,
-                    age_font,
-                    ui_theme::TEXT_MUTED,
+                    FontId::new(12.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                    ui_theme::NEEDS,
                 );
             }
         }
@@ -860,6 +835,11 @@ pub(super) fn draw_session_row(
             } else {
                 Icon::Pin
             };
+            let pin_color = if tab.pinned {
+                ui_theme::NEEDS
+            } else {
+                ui_theme::TEXT_MUTED
+            };
             painter.text(
                 archive_r.center(),
                 Align2::CENTER_CENTER,
@@ -872,7 +852,7 @@ pub(super) fn draw_session_row(
                 Align2::CENTER_CENTER,
                 pin_ic.codepoint().to_string(),
                 FontId::new(14.0, FontFamily::Name(ui_theme::FONT_ICONS.into())),
-                ui_theme::TEXT_MUTED,
+                pin_color,
             );
         }
     }

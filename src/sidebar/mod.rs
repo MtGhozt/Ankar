@@ -485,9 +485,6 @@ impl SidebarState {
 pub fn collapsed_project_groups(workspace: &Workspace, expanded_projects: &[String]) -> Vec<String> {
     let mut groups: BTreeMap<String, String> = BTreeMap::new();
     for tab in &workspace.tabs {
-        if tab.pinned {
-            continue;
-        }
         let label = project_group_key(&tab.project_key);
         if expanded_projects.iter().any(|g| same_project_group(g, &label)) {
             continue;
@@ -829,7 +826,6 @@ pub fn draw(
     let q = sidebar.search.to_lowercase();
     let filter = sidebar.filter;
     let mut group_indices: Vec<usize> = Vec::new();
-    let mut pinned: Vec<usize> = Vec::new();
     for (i, tab) in workspace.tabs.iter().enumerate() {
         if !matches_filter(tab.status, filter) {
             continue;
@@ -847,13 +843,10 @@ pub fn draw(
                 continue;
             }
         }
-        if tab.pinned {
-            pinned.push(i);
-        } else {
-            group_indices.push(i);
-        }
+        group_indices.push(i);
     }
-    let groups = group_project_tabs(&workspace.tabs, group_indices);
+    let flat = !config.group_sessions_by_project;
+    let groups = group_project_tabs(&workspace.tabs, group_indices.iter().copied());
 
     let list_rect = Rect::from_min_max(
         egui::pos2(sidebar_rect.left(), list_top),
@@ -875,9 +868,9 @@ pub fn draw(
             .max_height(list_rect.height())
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if config.show_pinned_section && !pinned.is_empty() {
-                    draw_group_header(ui, t(config.language, Key::Pinned), 1.0, false, || {});
-                    for i in &pinned {
+                if flat {
+                    group_indices.sort_by_key(|i| !workspace.tabs[*i].pinned);
+                    for i in &group_indices {
                         let force_menu = sidebar.shot_force_session_menu && *i == workspace.active_tab;
                         draw_session_row(
                             ui,
@@ -897,6 +890,7 @@ pub fn draw(
                             false,
                         );
                     }
+                    return;
                 }
 
                 let mut keys: Vec<String> = groups.keys().cloned().collect();
@@ -910,8 +904,7 @@ pub fn draw(
                     }
                 });
 
-                let flat = !config.group_sessions_by_project;
-                if !flat && !keys.is_empty() {
+                if !keys.is_empty() {
                     let mut add_folder = false;
                     draw_projects_section_header(ui, config.language, &mut add_folder);
                     if add_folder {
@@ -2830,9 +2823,79 @@ mod tests {
         ws.tabs[0].project_key = r"C:\Work\Alpha".into();
         ws.tabs[1].project_key = r"C:\Work\Beta".into();
         ws.tabs[2].project_key = r"C:\Work\Pinned".into();
-        assert_eq!(collapsed_project_groups(&ws, &[]), vec!["Alpha", "Beta"]);
-        assert_eq!(collapsed_project_groups(&ws, &["alpha".into()]), vec!["Beta"]);
-        assert!(collapsed_project_groups(&ws, &["Alpha".into(), "Beta".into()]).is_empty());
+        assert_eq!(collapsed_project_groups(&ws, &[]), vec!["Alpha", "Beta", "Pinned"]);
+        assert_eq!(collapsed_project_groups(&ws, &["alpha".into()]), vec!["Beta", "Pinned"]);
+        assert!(collapsed_project_groups(&ws, &["Alpha".into(), "Beta".into(), "Pinned".into()]).is_empty());
+    }
+
+    #[test]
+    fn pinned_session_stays_inside_its_project_with_red_pin_and_no_pinned_section() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = empty_workspace();
+        let mut t1 = sample_tab(1, "Unpinned Alpha");
+        t1.project_key = r"C:\Work\Alpha".into();
+        let mut t2 = sample_tab(2, "Pinned Alpha");
+        t2.project_key = r"C:\Work\Alpha".into();
+        t2.pinned = true;
+        ws.tabs.push(t1);
+        ws.tabs.push(t2);
+        ws.active_tab = 0;
+
+        let mut cfg = Config {
+            language: crate::i18n::Language::Es,
+            ..Config::default()
+        };
+        let mut sidebar = SidebarState::default();
+        sidebar.expanded_projects.push("Alpha".into());
+        let mut files = FileViewer::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(300.0, 700.0))),
+            focused: true,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            draw(ui, &mut ws, &mut cfg, &mut sidebar, &mut files, &mut logos, false);
+        });
+        out.textures_delta.clear();
+
+        let pin_glyph = Icon::Pin.codepoint().to_string();
+        let mut saw_fijadas = false;
+        let mut pinned_y = None;
+        let mut unpinned_y = None;
+        let mut project_y = None;
+        let mut saw_red_pin = false;
+        for clipped in &out.shapes {
+            if let egui::Shape::Text(ts) = &clipped.shape {
+                let text = ts.galley.text();
+                if text == "FIJADAS" || text == "PINNED" {
+                    saw_fijadas = true;
+                }
+                if text == "Alpha" {
+                    project_y = Some(ts.pos.y);
+                }
+                if text == "Pinned Alpha" {
+                    pinned_y = Some(ts.pos.y);
+                }
+                if text == "Unpinned Alpha" {
+                    unpinned_y = Some(ts.pos.y);
+                }
+                if text == pin_glyph && ts.override_text_color.or_else(|| ts.galley.rows.first().and_then(|r| r.glyphs.first().map(|_| ts.galley.job.sections.first().map(|s| s.format.color))).flatten()) == Some(ui_theme::NEEDS) {
+                    saw_red_pin = true;
+                }
+            }
+        }
+        assert!(!saw_fijadas, "separate FIJADAS/PINNED section must not render");
+        let (py, pin_y, unpin_y) = (
+            project_y.expect("project row rendered"),
+            pinned_y.expect("pinned session rendered inside project"),
+            unpinned_y.expect("unpinned session rendered inside project"),
+        );
+        assert!(pin_y > py, "pinned session sits below its project header");
+        assert!(pin_y < unpin_y, "pinned session sorts first within its project");
+        assert!(saw_red_pin, "pinned session paints a red pin marker");
     }
 
     #[test]
