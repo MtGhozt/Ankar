@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 0.4.1 — 2026-12-29
+
+- **Sidebar:** Pinned sessions stay inside their project (sorted first, red left accent bar + red pin marker; removed the separate Pinned section and deprecated `show_pinned_section`).
+- **Tab bar:** Subtle project subtitle below each tab title (omitted when identical to the title) and a faint 1 px hairline divider between tabs of different projects.
+- **File viewer:** Binary file type detection (magic bytes, extension, image dimensions, file size), inline PNG preview (decoded off-thread, 16 MB / 2048 px cap, freed on close), metadata card with Open/Reveal actions for other binaries, and localized viewer menu.
+- **Files:** Fixed `Reveal in Explorer` and default-app opening falling back to Documents/OneDrive on forward-slash (`/`) or `\\?\` Windows paths.
+
 ## 0.4.0 — 2026-12-26
 
 - **Shell integration (OSC 133):** Parses `OSC 133` `A/B/C/D[;exit_code]` with bounded per-pane command marks (200 cap), opt-in interactive PowerShell runtime hook (preserves `$?`/`$LASTEXITCODE`, never touches `$PROFILE` or agent launchers), `Ctrl+Shift+Up`/`Down` command navigation, `Ctrl+K` "Copy last command output" (disabled on alt-screen), subtle 2 px left-gutter marks (gray for 0/unknown, muted amber for non-zero), and Settings -> Terminal toggle.
