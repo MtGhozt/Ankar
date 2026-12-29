@@ -441,7 +441,9 @@ fn card_grid(
     let min_w = if pinned_section { 148.0 } else { 200.0 };
     let gap = 10.0;
     let cols = ((content_w + gap) / (min_w + gap)).floor().max(1.0) as usize;
-    let card_w = ((content_w - gap * (cols.saturating_sub(1)) as f32) / cols as f32).max(min_w);
+    let card_w = ((content_w - gap * (cols.saturating_sub(1)) as f32) / cols as f32)
+        .max(min_w)
+        .min(content_w);
 
     let mut i = 0;
     while i < cards.len() {
@@ -519,18 +521,25 @@ fn project_card(ui: &mut Ui, card: &ProjectCard, pinned: bool, width: f32) -> eg
         painter.circle_filled(dot, 3.5, ui_theme::NEEDS);
         name_x += 12.0;
     }
+    let name_font = FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional);
+    let name_max_w = (rect.right() - pad - name_x).max(0.0);
+    let shown_name = crate::sidebar::ellipsize(ui, &card.name, name_font.clone(), name_max_w);
+    let sub_font = FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional);
+    let sub_max_w = (rect.right() - pad - (rect.left() + pad)).max(0.0);
+    let shown_sub = crate::sidebar::ellipsize(ui, &card.subline, sub_font.clone(), sub_max_w);
+    let painter = ui.painter();
     painter.text(
         egui::pos2(name_x, rect.top() + pad),
         Align2::LEFT_TOP,
-        &card.name,
-        FontId::new(ui_theme::SIZE_UI, FontFamily::Proportional),
+        &shown_name,
+        name_font,
         ui_theme::TEXT,
     );
     painter.text(
         egui::pos2(rect.left() + pad, rect.top() + pad + 22.0),
         Align2::LEFT_TOP,
-        &card.subline,
-        FontId::new(ui_theme::SIZE_UI_SMALL, FontFamily::Proportional),
+        &shown_sub,
+        sub_font,
         ui_theme::TEXT_MUTED,
     );
     resp
@@ -999,5 +1008,93 @@ mod tests {
             delay >= std::time::Duration::from_secs(5),
             "unfocused Home scheduled repaint_delay={delay:?}"
         );
+    }
+
+    #[test]
+    fn home_project_card_ellipsizes_long_title_and_subtitle_inside_card() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let long_title = "Actualizar indicador de elementos fijados en el panel principal";
+        let mut ws = crate::layout::tests::bare(&[
+            (long_title, true),
+            ("Implementar sincronizacion en tiempo real de sesiones largas", false),
+        ]);
+        ws.tabs[0].project_key = r"C:\Work\ProyectoConNombreMuyLargoParaSublinea".into();
+        ws.tabs[1].project_key = r"C:\Work\OtroProyectoConNombreExtenso".into();
+        let mut cfg = Config::default();
+        cfg.pinned_projects
+            .push("ProyectoFijadoConNombreExtremadamenteLargoParaTarjeta".into());
+        let mut sidebar = SidebarState::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+
+        for win_w in [900.0_f32, 1280.0_f32] {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(win_w, 720.0),
+                )),
+                focused: false,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                draw(ui, &mut ws, &mut cfg, &mut sidebar, &mut logos, false);
+            });
+            out.textures_delta.clear();
+
+            let mut card_rects = Vec::new();
+            let mut text_shapes: Vec<(egui::Rect, String)> = Vec::new();
+            fn collect(
+                shape: &egui::Shape,
+                cards: &mut Vec<egui::Rect>,
+                texts: &mut Vec<(egui::Rect, String)>,
+            ) {
+                match shape {
+                    egui::Shape::Vec(v) => {
+                        for s in v {
+                            collect(s, cards, texts);
+                        }
+                    }
+                    egui::Shape::Rect(r) => {
+                        if (r.rect.height() - 68.0).abs() < 1.0 && r.stroke.width > 0.0 {
+                            cards.push(r.rect);
+                        }
+                    }
+                    egui::Shape::Text(t) => {
+                        texts.push((t.visual_bounding_rect(), t.galley.text().to_string()));
+                    }
+                    _ => {}
+                }
+            }
+            for cs in &out.shapes {
+                collect(&cs.shape, &mut card_rects, &mut text_shapes);
+            }
+            assert!(
+                card_rects.len() >= 3,
+                "expected pinned + recent cards at width {win_w}, got {}",
+                card_rects.len()
+            );
+            let mut saw_ellipsized = false;
+            for (trect, text) in &text_shapes {
+                let cy = trect.center().y;
+                if let Some(card) = card_rects
+                    .iter()
+                    .find(|c| cy >= c.min.y && cy <= c.max.y && trect.min.x >= c.min.x - 1.0 && trect.min.x <= c.max.x)
+                {
+                    assert!(
+                        trect.max.x <= card.max.x - 10.0,
+                        "card text {text:?} overflowed card at width {win_w}: text_max_x={} card_max_x={}",
+                        trect.max.x,
+                        card.max.x
+                    );
+                    if text.contains('…') && text.starts_with("Actualizar") {
+                        saw_ellipsized = true;
+                    }
+                }
+            }
+            assert!(
+                saw_ellipsized,
+                "expected long title to be ellipsized with '…' at width {win_w}"
+            );
+        }
     }
 }

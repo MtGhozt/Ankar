@@ -2104,7 +2104,7 @@ fn paint_status_change(
     }
 }
 
-fn ellipsize(ui: &Ui, text: &str, font_id: FontId, max_width: f32) -> String {
+pub(crate) fn ellipsize(ui: &Ui, text: &str, font_id: FontId, max_width: f32) -> String {
     if max_width <= 0.0 {
         return String::new();
     }

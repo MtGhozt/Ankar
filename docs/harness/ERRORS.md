@@ -259,3 +259,7 @@ Several gaps blocked live updates after `/new`: (1) `TerminalSession::write_now`
 ## Reveal in Explorer opened Documents/OneDrive instead of selecting the file
 
 `explorer_reveal_argv` passed raw `path.display()` to `explorer.exe /select,"..."`, keeping forward slashes (`/`) from `file://` links or terminal output and `\\?\` verbatim prefixes from `std::fs::canonicalize`. Explorer does not recognize those inside `/select,` and falls back to the user's default Documents/OneDrive folder. Now `normalize_explorer_path` converts `/` to `\`, strips `\\?\` / `\\?\UNC\`, collapses duplicate separators, and trims trailing `\` except on drive roots; `reveal_in_explorer` and `open_with_default_app` also canonicalize first (falling back to the raw path). Test: `explorer_reveal_argv_normalizes_forward_slashes_and_verbatim_prefixes`.
+
+## Home dashboard cards overflowed on long titles
+
+`home::project_card` painted `&card.name` and `&card.subline` with unconstrained `painter.text(...)`, so long session titles spilled outside the card's right border, and `card_grid` used `.max(min_w)` without clamping to `content_w`. Now `project_card` ellipsizes both lines with `sidebar::ellipsize` to `rect.right() - pad - x`, and `card_grid` clamps `card_w` with `.min(content_w)`. Test: `home_project_card_ellipsizes_long_title_and_subtitle_inside_card`.
