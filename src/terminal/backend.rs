@@ -647,12 +647,49 @@ pub struct ImePreedit {
     pub active_range: Option<std::ops::Range<usize>>,
 }
 
+fn is_kitty_plain_enter(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 4 <= bytes.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'[' {
+            let start = i + 2;
+            if let Some(rel_end) = bytes[start..].iter().position(|&b| b == b'u') {
+                let body = &bytes[start..start + rel_end];
+                if let Ok(s) = std::str::from_utf8(body) {
+                    let mut parts = s.split(';');
+                    let key = parts.next().unwrap_or("");
+                    let mods = parts.next();
+                    let _text = parts.next();
+                    let extra = parts.next();
+                    let is_enter = key == "13" || key == "57414";
+                    let plain_press = matches!(mods, None | Some("") | Some("1") | Some("1:1"));
+                    if is_enter && plain_press && extra.is_none() {
+                        return true;
+                    }
+                }
+                i = start + rel_end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(crate) fn is_submit_bytes(bytes: &[u8]) -> bool {
     const WIN32_ENTER_PRESS: &[u8] = b"\x1b[13;28;13;1;0;1_";
+    const WIN32_NUMPAD_ENTER_PRESS: &[u8] = b"\x1b[13;28;13;1;256;1_";
+    const DECKPAM_NUMPAD_ENTER: &[u8] = b"\x1bOM";
     bytes.contains(&b'\r')
         || bytes
             .windows(WIN32_ENTER_PRESS.len())
             .any(|w| w == WIN32_ENTER_PRESS)
+        || bytes
+            .windows(WIN32_NUMPAD_ENTER_PRESS.len())
+            .any(|w| w == WIN32_NUMPAD_ENTER_PRESS)
+        || bytes
+            .windows(DECKPAM_NUMPAD_ENTER.len())
+            .any(|w| w == DECKPAM_NUMPAD_ENTER)
+        || is_kitty_plain_enter(bytes)
 }
 
 impl TerminalSession {
@@ -2889,9 +2926,21 @@ mod tests {
         assert!(is_submit_bytes(b"\r"));
         assert!(is_submit_bytes(b"hello\r"));
         assert!(is_submit_bytes(b"\x1b[13;28;13;1;0;1_"));
+        assert!(is_submit_bytes(b"\x1b[13;28;13;1;256;1_"), "Win32 numpad Enter");
+        assert!(is_submit_bytes(b"\x1bOM"), "DECKPAM numpad Enter");
+        assert!(is_submit_bytes(b"\x1b[13u"), "Kitty plain Enter");
+        assert!(is_submit_bytes(b"\x1b[13;1u"), "Kitty plain Enter with mod 1");
+        assert!(is_submit_bytes(b"\x1b[13;1:1u"), "Kitty plain Enter press");
+        assert!(is_submit_bytes(b"\x1b[13;1:1;13u"), "Kitty Enter press with text");
+        assert!(is_submit_bytes(b"\x1b[57414u"), "Kitty numpad Enter");
+        assert!(is_submit_bytes(b"\x1b[57414;1:1u"), "Kitty numpad Enter press");
         assert!(!is_submit_bytes(b"\x1b[13;28;13;0;0;1_"), "key release");
         assert!(!is_submit_bytes(b"\x1b[13;28;13;1;16;1_"), "Shift+Enter");
         assert!(!is_submit_bytes(b"\x1b[13;28;13;1;2;1_"), "Alt+Enter");
+        assert!(!is_submit_bytes(b"\x1b[13;2u"), "Kitty Shift+Enter");
+        assert!(!is_submit_bytes(b"\x1b[13;3u"), "Kitty Alt+Enter");
+        assert!(!is_submit_bytes(b"\x1b[13;5u"), "Kitty Ctrl+Enter");
+        assert!(!is_submit_bytes(b"\x1b[13;1:3u"), "Kitty Enter release");
         assert!(!is_submit_bytes(b"hello"));
     }
 

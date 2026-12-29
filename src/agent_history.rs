@@ -112,6 +112,17 @@ pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
     !na.is_empty() && na == nb
 }
 
+/// Compare a session timestamp against a millisecond threshold, tolerating whole-second
+/// truncation on real epoch timestamps (`>= 1_000_000_000_000` with `updated_ms % 1000 == 0`).
+pub(crate) fn meets_threshold(updated_ms: i64, threshold_ms: i64) -> bool {
+    let eff = if updated_ms >= 1_000_000_000_000 && updated_ms % 1000 == 0 {
+        (threshold_ms / 1000) * 1000
+    } else {
+        threshold_ms
+    };
+    updated_ms >= eff
+}
+
 /// Resolve the current session for a running agent pane.
 /// Priority: (1) OSC 7501 `reported_id`, (2) PID-tied lock file (`active_pids`),
 /// (3) newest session in the same folder updated `>= agent_started_ms`, ONLY when exactly one
@@ -210,7 +221,7 @@ pub fn resolve_pane_session(
                         && same_folder(&s.cwd, &query.cwd)
                         && s.id != cur_id
                         && !claimed_by_siblings.contains(s.id.as_str())
-                        && s.updated_ms >= threshold
+                        && meets_threshold(s.updated_ms, threshold)
                 });
                 if let Some(first) = newer.next() {
                     if newer.next().is_none() {
@@ -218,6 +229,40 @@ pub fn resolve_pane_session(
                             id: first.id.clone(),
                             title: first.has_title.then(|| first.title.clone()),
                         });
+                    }
+                }
+                // Fallback when the user pressed Enter again (e.g. tool approval) after `/new`
+                // before the new session's DB timestamp advanced past the second Enter.
+                if let Some(cur_ms) = sessions
+                    .iter()
+                    .find(|s| s.agent == query.agent && s.id == cur_id)
+                    .map(|s| s.updated_ms)
+                {
+                    if sub_ms > cur_ms {
+                        let sibling_submitted = all_queries.iter().any(|q| {
+                            !(q.tab_id == query.tab_id && q.pane_id == query.pane_id)
+                                && q.agent == query.agent
+                                && same_project(q, query)
+                                && q.last_submit_ms.is_some_and(|ms| ms > cur_ms)
+                        });
+                        if !sibling_submitted {
+                            let mut after_cur = sessions.iter().filter(|s| {
+                                s.agent == query.agent
+                                    && same_folder(&s.cwd, &query.cwd)
+                                    && s.id != cur_id
+                                    && !claimed_by_siblings.contains(s.id.as_str())
+                                    && s.updated_ms > cur_ms
+                                    && meets_threshold(s.updated_ms, query.agent_started_ms)
+                            });
+                            if let Some(first) = after_cur.next() {
+                                if after_cur.next().is_none() {
+                                    return Some(ResolvedSession {
+                                        id: first.id.clone(),
+                                        title: first.has_title.then(|| first.title.clone()),
+                                    });
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -245,7 +290,7 @@ pub fn resolve_pane_session(
             s.agent == query.agent
                 && same_folder(&s.cwd, &query.cwd)
                 && !claimed_by_siblings.contains(s.id.as_str())
-                && s.updated_ms >= min_ms
+                && meets_threshold(s.updated_ms, min_ms)
         });
         let first = unclaimed.next()?;
         if unclaimed.next().is_some() {
@@ -262,7 +307,7 @@ pub fn resolve_pane_session(
         .filter(|s| {
             s.agent == query.agent
                 && same_folder(&s.cwd, &query.cwd)
-                && s.updated_ms >= query.agent_started_ms
+                && meets_threshold(s.updated_ms, query.agent_started_ms)
         })
         .max_by_key(|s| s.updated_ms)
         .map(|s| ResolvedSession {
@@ -287,11 +332,12 @@ pub(crate) struct SessionRechecks {
 }
 
 impl SessionRechecks {
-    /// Schedule two one-shot deferred re-checks (+2 s, +5 s) for late DB writes/title updates.
+    /// Schedule three bounded one-shot deferred re-checks (+2 s, +5 s, +12 s) for late DB writes/title updates.
     pub fn schedule_after_turn_end(&mut self, agent: HistoryAgent, now: std::time::Instant) {
-        let mut slots = std::collections::VecDeque::with_capacity(2);
+        let mut slots = std::collections::VecDeque::with_capacity(3);
         slots.push_back(now + std::time::Duration::from_secs(2));
         slots.push_back(now + std::time::Duration::from_secs(5));
+        slots.push_back(now + std::time::Duration::from_secs(12));
         self.pending.insert(agent, slots);
     }
 
@@ -1467,6 +1513,73 @@ mod tests {
     }
 
     #[test]
+    fn resolve_pane_session_handles_second_precision_timestamps_and_extra_enter() {
+        let sess = |id: &str, title: &str, updated_ms| AgentSession {
+            agent: HistoryAgent::Antigravity,
+            id: id.into(),
+            title: title.into(),
+            has_title: true,
+            cwd: PathBuf::from(r"C:\dev\proj"),
+            group_key: "proj".into(),
+            updated_ms,
+            active_pids: vec![],
+        };
+        let mk_q = |tab_id, started, cur: Option<&str>, submit: Option<i64>| PaneSessionQuery {
+            tab_id,
+            pane_id: tab_id,
+            agent: HistoryAgent::Antigravity,
+            group_key: "proj".into(),
+            cwd: PathBuf::from(r"C:\dev\proj"),
+            agent_pids: vec![],
+            agent_started_ms: started,
+            reported_id: None,
+            reported_title: None,
+            current_session_id: cur.map(str::to_string),
+            last_submit_ms: submit,
+        };
+
+        // Second-precision timestamp (..5000 ms) matches submit later in the same second (..5850 ms),
+        // while a session from the previous second (..4000 ms) is rejected.
+        let base = 1_700_000_000_000_i64;
+        let sec_sessions = vec![
+            sess("ses_prev", "Prev", base + 4_000),
+            sess("ses_same", "SameSec", base + 5_000),
+        ];
+        let q_single = mk_q(1, base + 5_850, None, Some(base + 5_850));
+        assert_eq!(
+            resolve_pane_session(&q_single, std::slice::from_ref(&q_single), &sec_sessions)
+                .unwrap()
+                .id,
+            "ses_same"
+        );
+        let q_only_prev = mk_q(1, base + 5_850, None, Some(base + 5_850));
+        assert!(resolve_pane_session(&q_only_prev, std::slice::from_ref(&q_only_prev), &sec_sessions[..1]).is_none());
+
+        // Multi-tab: Tab 2 ran /new (creating ses_3 at 400) then pressed Enter again at 450 (e.g. approval).
+        let multi = vec![
+            sess("ses_1", "First", 200),
+            sess("ses_2", "Second", 300),
+            sess("ses_3", "Fresh", 400),
+        ];
+        let t1_idle = mk_q(1, 100, Some("ses_1"), None);
+        let t2_extra_enter = mk_q(2, 150, Some("ses_2"), Some(450));
+        assert_eq!(
+            resolve_pane_session(&t2_extra_enter, &[t1_idle.clone(), t2_extra_enter.clone()], &multi)
+                .unwrap()
+                .id,
+            "ses_3"
+        );
+        // If Tab 1 also submitted after ses_2's updated_ms, ambiguity guard keeps ses_2.
+        let t1_also_submitted = mk_q(1, 100, Some("ses_1"), Some(420));
+        assert_eq!(
+            resolve_pane_session(&t2_extra_enter, &[t1_also_submitted, t2_extra_enter.clone()], &multi)
+                .unwrap()
+                .id,
+            "ses_2"
+        );
+    }
+
+    #[test]
     fn normalize_epoch_and_sqlite_timestamp_formats() {
         assert_eq!(normalize_epoch_to_ms(0), 0);
         assert_eq!(normalize_epoch_to_ms(1_700_000_000), 1_700_000_000_000);
@@ -1496,7 +1609,12 @@ mod tests {
             Some(Duration::from_secs(3))
         );
         assert_eq!(r.take_due(t0 + Duration::from_secs(5)), vec![HistoryAgent::Antigravity]);
-        assert_eq!(r.next_wakeup(t0 + Duration::from_secs(5)), None);
+        assert_eq!(
+            r.next_wakeup(t0 + Duration::from_secs(5)),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(r.take_due(t0 + Duration::from_secs(12)), vec![HistoryAgent::Antigravity]);
+        assert_eq!(r.next_wakeup(t0 + Duration::from_secs(12)), None);
 
         r.schedule_after_turn_end(HistoryAgent::Antigravity, t0);
         r.cancel(HistoryAgent::Antigravity);
@@ -1593,6 +1711,7 @@ mod tests {
         rechecks.schedule_after_turn_end(HistoryAgent::Antigravity, t0);
         assert_eq!(rechecks.take_due(t0 + Duration::from_secs(2)), vec![HistoryAgent::Antigravity]);
         assert_eq!(rechecks.take_due(t0 + Duration::from_secs(5)), vec![HistoryAgent::Antigravity]);
-        assert_eq!(rechecks.next_wakeup(t0 + Duration::from_secs(5)), None);
+        assert_eq!(rechecks.take_due(t0 + Duration::from_secs(12)), vec![HistoryAgent::Antigravity]);
+        assert_eq!(rechecks.next_wakeup(t0 + Duration::from_secs(12)), None);
     }
 }

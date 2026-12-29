@@ -11,7 +11,7 @@ cargo test
 Run all three before every code commit. `cargo test` is a debug build: egui/epaint debug
 asserts only fire there, so a release-only check is not enough.
 
-As of v0.4.1 the crate ships **560** passing unit tests (564 total with 4 `#[ignore]` tests; `cargo test -- --list`).
+As of v0.4.1 the crate ships **565** passing unit tests (569 total with 4 `#[ignore]` tests; `cargo test -- --list`).
 
 ## What to test, and how
 
@@ -50,8 +50,9 @@ As of v0.4.1 the crate ships **560** passing unit tests (564 total with 4 `#[ign
   `terminal/bindings.rs` (Kitty keyboard stack, `win32-input-mode`, AltGr/dead-key, numpad,
   left/right modifiers); PowerShell OSC 133 hook, registry environment merge, expansion, filtering,
   and per-spawn PATH refresh are pure tests in `shell.rs`.
-- Async ConPTY spawn/cleanup tests live in `layout.rs`; multi-tab sibling session exclusion and
-  live session tracking tests live in `agent_history.rs`.
+- Async ConPTY spawn/cleanup and agent resume-launch sync tests live in `layout.rs` / `persist.rs`;
+  multi-tab sibling session exclusion, timestamp/submit matching, and live session tracking tests live in
+  `agent_history.rs`, `terminal/osc.rs`, and `terminal/backend.rs`; Home card overflow is guarded in `home.rs`.
 - Headless E2E interaction tests (`e2e_*`) cover Kitty `Ctrl+Shift+C`/`V`, non-win32 numpad/`AltGr`
   single-echo, IME preedit/commit/blur, alt-screen wheel & mouse-report guards (`terminal/view.rs`),
   OSC 133 cycle & alt-screen palette disable (`palette.rs`), async `Starting` pane lifecycle

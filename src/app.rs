@@ -88,8 +88,10 @@ pub struct AnkarApp {
     pending_cd: Option<(u64, u64, PathBuf, PathBuf, std::time::Instant)>,
     /// Project key per cwd, so cwd changes and the per-frame footer lookup skip the `.git` walk.
     project_keys: std::collections::HashMap<PathBuf, String>,
-    /// One-shot deferred session history re-checks after a turn ends (empty when idle).
+    /// One-shot deferred session history re-checks after a turn ends or submit (empty when idle).
     session_rechecks: crate::agent_history::SessionRechecks,
+    /// Last observed submit epoch ms per `(tab_id, pane_id)` so `/new` triggers a check even without an LLM turn.
+    last_seen_submit_ms: std::collections::HashMap<(u64, u64), i64>,
     /// Debug colour check in flight: swatch origin, and the flag the screenshot callback sets.
     color_check: Option<(egui::Pos2, Option<Arc<std::sync::atomic::AtomicBool>>)>,
     /// Hidden tabs' consoles, started on the frame after the window is up.
@@ -508,6 +510,7 @@ impl AnkarApp {
             pending_cd: None,
             project_keys: Default::default(),
             session_rechecks: Default::default(),
+            last_seen_submit_ms: Default::default(),
             color_check: None,
             deferred_spawns,
             restore_rx: None,
@@ -1138,9 +1141,41 @@ impl AnkarApp {
             }
         }
 
-        // 2. Request off-thread per-agent history checks on turn start/end or OSC session switch.
+        // 2. Request off-thread per-agent history checks on turn start/end, new submit (e.g. `/new`), or OSC switch.
+        let mut submitted_agents: Vec<HistoryAgent> = Vec::new();
+        let mut live_panes: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        for tab in &self.workspace.tabs {
+            for (&pane_id, session) in &tab.sessions {
+                live_panes.insert((tab.id, pane_id));
+                let Some(sub_ms) = session.last_submit_ms() else {
+                    continue;
+                };
+                let prev = self.last_seen_submit_ms.get(&(tab.id, pane_id)).copied().unwrap_or(0);
+                if sub_ms > prev {
+                    self.last_seen_submit_ms.insert((tab.id, pane_id), sub_ms);
+                    let info = session.agent();
+                    if let Some(agent) = info
+                        .agent_name
+                        .as_deref()
+                        .and_then(HistoryAgent::from_name)
+                        .or_else(|| crate::usage_limits::history_agent_for_tab(tab))
+                    {
+                        if !submitted_agents.contains(&agent) {
+                            submitted_agents.push(agent);
+                        }
+                    }
+                }
+            }
+        }
+        self.last_seen_submit_ms.retain(|k, _| live_panes.contains(k));
+
         let now = std::time::Instant::now();
-        for &agent in turn_events.ended.iter().chain(osc_switched_agents.iter()) {
+        for &agent in turn_events
+            .ended
+            .iter()
+            .chain(osc_switched_agents.iter())
+            .chain(submitted_agents.iter())
+        {
             self.session_rechecks.schedule_after_turn_end(agent, now);
         }
         for agent in turn_events
@@ -1148,6 +1183,7 @@ impl AnkarApp {
             .iter()
             .chain(turn_events.ended.iter())
             .chain(osc_switched_agents.iter())
+            .chain(submitted_agents.iter())
         {
             self.sidebar.history.request_agent_check(ctx, *agent);
         }
@@ -1200,14 +1236,24 @@ impl AnkarApp {
         for (agent, fresh) in ready {
             let mut any_switched = false;
             let mut any_changed = false;
+            let mut total_primary_count = 0usize;
             let mut resolved_primary_count = 0usize;
             let mut titled_primary_count = 0usize;
+            let mut any_awaiting_post_submit = false;
             let mut order: Vec<usize> = queries
                 .iter()
                 .enumerate()
                 .filter(|(_, q)| q.agent == agent)
                 .map(|(i, _)| i)
                 .collect();
+            for &idx in &order {
+                let q = &queries[idx];
+                if let Some(tab) = self.workspace.tabs.iter().find(|t| t.id == q.tab_id) {
+                    if q.pane_id == tab.focused_pane || tab.sessions.len() == 1 {
+                        total_primary_count += 1;
+                    }
+                }
+            }
             // Resolve already-claimed tabs first so unmatched siblings cannot steal their session.
             order.sort_by_key(|&i| {
                 let q = &queries[i];
@@ -1242,6 +1288,10 @@ impl AnkarApp {
                             }
                         }
                     }
+                    let matched_updated_ms = fresh
+                        .iter()
+                        .find(|s| s.agent == agent && s.id == resolved.id)
+                        .map(|s| s.updated_ms);
                     let prev_id = tab.resumed_session_id.clone();
                     let prev_title = tab.session_title.clone();
                     let switched = tab.apply_session_update(agent, resolved.id, resolved.title);
@@ -1252,6 +1302,10 @@ impl AnkarApp {
                     if switched {
                         self.status.reset_tab_turn(tab.id);
                         any_switched = true;
+                    } else if let (Some(sub), Some(upd)) = (q.last_submit_ms, matched_updated_ms) {
+                        if !crate::agent_history::meets_threshold(upd, sub) {
+                            any_awaiting_post_submit = true;
+                        }
                     }
                     if tab.session_title.as_deref().is_some_and(|s| !s.is_empty()) {
                         titled_primary_count += 1;
@@ -1270,8 +1324,10 @@ impl AnkarApp {
                 self.sidebar.history.merge_agent(agent, fresh);
             }
             if (any_switched || any_changed)
-                && resolved_primary_count > 0
-                && titled_primary_count == resolved_primary_count
+                && total_primary_count > 0
+                && resolved_primary_count == total_primary_count
+                && titled_primary_count == total_primary_count
+                && !any_awaiting_post_submit
             {
                 self.session_rechecks.cancel(agent);
             }

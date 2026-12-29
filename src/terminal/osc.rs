@@ -748,8 +748,15 @@ fn apply_report(info: &mut AgentInfo, report: &str) {
             } else {
                 None
             };
+            let switched_id = id
+                .as_deref()
+                .is_some_and(|new_id| info.session_id.as_deref() != Some(new_id));
             info.session_id = id.or(info.session_id.take());
-            info.title = title.or(info.title.take());
+            info.title = if switched_id {
+                title
+            } else {
+                title.or(info.title.take())
+            };
         }
         None => {}
     }
@@ -1131,6 +1138,18 @@ mod tests {
     #[test]
     fn plain_ptys_stay_none() {
         assert!(scan(&[b"hello\x1b[31mworld\x1b[0m\x1b]0;title\x07"]).state.is_none());
+    }
+
+    #[test]
+    fn osc_7501_session_switch_without_title_clears_stale_title() {
+        // "Old" in base64 is "T2xk".
+        let a = scan(&[b"\x1b]7501;state=idle:id=ses_1:title=T2xk\x07\x1b]7501;state=working:id=ses_1\x07"]);
+        assert_eq!(a.session_id.as_deref(), Some("ses_1"));
+        assert_eq!(a.title.as_deref(), Some("Old"), "same session keeps title");
+
+        let b = scan(&[b"\x1b]7501;state=idle:id=ses_1:title=T2xk\x07\x1b]7501;state=idle:id=ses_2\x07"]);
+        assert_eq!(b.session_id.as_deref(), Some("ses_2"));
+        assert_eq!(b.title, None, "switching to a new session id must drop stale title");
     }
 
     #[test]

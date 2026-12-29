@@ -50,7 +50,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 
 - Home tab: permanent, leftmost, not a shell (no ConPTY, not saved). Clock, greeting, prompt row
   (Enter runs the line in a new tab in the active cwd), PINNED (pinned sessions, then projects),
-  RECENT, a Waiting dot on cards, launcher grid. Closing the last tab shows Home.
+  RECENT, a Waiting dot on cards (long card titles/subtitles ellipsize inside card bounds), launcher grid. Closing the last tab shows Home.
 - Splits (Ctrl+Shift+D / E), Alt+arrows focus, Ctrl+Shift+W close, pane zoom (Ctrl+Shift+Z).
 - Closing or archiving a running pane/tab, or quitting Ankar with running sessions, asks first (`confirm_close_running`, `warn_quit_running`); working/needs-you/unknown agents use distinct text, reported-idle agents close directly, and Cancel has initial focus.
 - Tab bar: double-click renames in place (pill widens to at least 172 px, frameless field;
@@ -90,7 +90,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   list (OpenCode, Copilot, Junie, Antigravity metadata only, loaded off-thread on open, 5 then View all,
   hides open sessions) that resumes validated session ids on click. Running tabs follow their agent's
   current session across `/new`, `/clear`, and `/resume` (OSC 7501, Copilot `inuse.<pid>.lock`, or
-  unambiguous single-tab folder match with exclusive-claim sibling exclusion for multi-tab same-project agents, plus short post-turn re-checks for late DB writes), update titles unless hand-renamed, and move the old session
+  unambiguous single-tab folder match with exclusive-claim sibling exclusion for multi-tab same-project agents, plus bounded post-submit/post-turn re-checks for late DB writes), update titles unless hand-renamed, keep command-launched agent args synced so restarts resume the current conversation, and move the old session
   back to **Previous**. Search (Ctrl+Shift+L); All/Waiting/Working/Idle filter
   drops to counts when narrow. Launcher pills wrap; opening one shows a loader until output or
   10 s.
