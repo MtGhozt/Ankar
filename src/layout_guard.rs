@@ -73,11 +73,14 @@ mod tests {
 
     fn workspace() -> Workspace {
         let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
+        let mut t3 = tab(3, "shell", SessionStatus::Idle);
+        t3.project_key = r"C:\Work\PlataformaJuegos".into();
+        t3.cwd = Some(PathBuf::from(r"C:\Work\PlataformaJuegos"));
         Workspace {
             tabs: vec![
                 tab(1, "opencode", SessionStatus::Waiting),
                 tab(2, "cursor", SessionStatus::Active),
-                tab(3, "shell", SessionStatus::Idle),
+                t3,
             ],
             active_tab: 0,
             showing_home: false,
@@ -383,6 +386,8 @@ mod tests {
         ];
         ws.active_tab = 0;
         let mut sidebar = SidebarState::default();
+        ws.tabs[0].pinned = true;
+        sidebar.expanded_projects.push("alpha-project".into());
         sidebar.show_archived = true;
         sidebar.archived.push(crate::persist::ArchivedSession {
             name: "archived-opencode-session-long-name".into(),

@@ -19,8 +19,14 @@ const TOGGLE_TABS_GAP: f32 = 8.0;
 
 /// Tab pill width clamps (title-sized pills inside the track).
 const TAB_FONT: f32 = ui_theme::SIZE_UI + 1.0;
-const TAB_PILL_H: f32 = 28.0;
+const TAB_STACK_TITLE_FONT: f32 = 11.5;
+const TAB_PROJECT_FONT: f32 = 9.0;
+const TAB_PILL_H: f32 = 31.0;
 const TAB_PAD_X: f32 = 14.0;
+const PROJECT_SEP_W: f32 = 5.0;
+const TAB_PROJECT_INACTIVE: Color32 = Color32::from_rgb(0x68, 0x68, 0x68);
+const TAB_PROJECT_ACTIVE: Color32 = ui_theme::TEXT_FAINT;
+const PROJECT_SEP_COLOR: Color32 = Color32::from_rgb(0x2E, 0x2E, 0x2E);
 /// Logo + gaps + horizontal padding. Close X is not reserved until hover (see paint).
 const TAB_PILL_CHROME: f32 = TAB_PAD_X * 2.0 + 16.0 + 4.0;
 const TAB_PILL_MIN: f32 = 96.0;
@@ -226,19 +232,28 @@ pub(crate) fn draw_tab_bar(
         } else {
             0.0
         };
+        let tab_projects: Vec<Option<String>> = workspace
+            .tabs
+            .iter()
+            .map(tab_project_subtitle)
+            .collect();
         let pill_ws: Vec<f32> = workspace
             .tabs
             .iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(i, tab)| {
                 if bar_edit.id == Some(tab.id) {
-                    rename_pill_width(session_pill_width(ui, &bar_edit.buf))
+                    rename_pill_width(session_pill_width(ui, &bar_edit.buf, None))
                 } else {
-                    session_pill_width(ui, tab.bar_title())
+                    session_pill_width(ui, tab.bar_title(), tab_projects[i].as_deref())
                 }
             })
             .collect();
+        let sep_count = (1..workspace.tabs.len())
+            .filter(|&i| tab_project_boundary(&workspace.tabs, i))
+            .count();
         let plus_w = 26.0;
-        let inner_w = home_w + pill_ws.iter().sum::<f32>() + plus_w;
+        let inner_w = home_w + pill_ws.iter().sum::<f32>() + sep_count as f32 * PROJECT_SEP_W + plus_w;
         let cluster_w = inner_w + TRACK_PAD * 2.0;
         let lead = (ui.available_width() - cluster_w).max(0.0) * 0.5;
         ui.add_space(lead);
@@ -302,6 +317,17 @@ pub(crate) fn draw_tab_bar(
         }
 
         for (i, tab) in workspace.tabs.iter().enumerate() {
+            if tab_project_boundary(&workspace.tabs, i) {
+                let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(PROJECT_SEP_W, track_h), Sense::hover());
+                let neighbors_active = !workspace.showing_home && (active == i || active + 1 == i);
+                if !neighbors_active {
+                    ui.painter().vline(
+                        sep_rect.center().x,
+                        (sep_rect.top() + 7.0)..=(sep_rect.bottom() - 7.0),
+                        Stroke::new(1.0, PROJECT_SEP_COLOR),
+                    );
+                }
+            }
             let pill_w = pill_ws[i];
             let selected = !workspace.showing_home && i == active;
             let (icon, color, logo_key) = crate::logos::agent_visual(tab, config);
@@ -416,13 +442,20 @@ pub(crate) fn draw_tab_bar(
                 );
                 let title_x = icon_center_x + 8.0 + 4.0;
                 let title_color_use = if selected { title_color } else { muted_title };
+                let proj_color = if selected {
+                    TAB_PROJECT_ACTIVE
+                } else {
+                    TAB_PROJECT_INACTIVE
+                };
                 paint_tab_title(
                     ui,
                     full_title,
+                    tab_projects[i].as_deref(),
                     rect,
                     title_x,
                     title_right,
                     title_color_use,
+                    proj_color,
                     tab_hovered,
                     tab.id,
                 );
@@ -909,14 +942,49 @@ pub(crate) fn marquee_offset(t: f32, text_w: f32, visible_w: f32) -> f32 {
     }
 }
 
+pub(crate) fn tab_project_subtitle(tab: &crate::layout::Tab) -> Option<String> {
+    let proj = sidebar::project_group_key(&tab.project_key);
+    if sidebar::same_project_group(tab.bar_title(), &proj) {
+        None
+    } else {
+        Some(proj)
+    }
+}
+
+pub(crate) fn tab_project_boundary(tabs: &[crate::layout::Tab], index: usize) -> bool {
+    if index == 0 || index >= tabs.len() {
+        return false;
+    }
+    let prev = sidebar::project_group_key(&tabs[index - 1].project_key);
+    let curr = sidebar::project_group_key(&tabs[index].project_key);
+    !sidebar::same_project_group(&prev, &curr)
+}
+
+pub(crate) fn stacked_line_tops(pill: egui::Rect, title_h: f32, proj_h: f32) -> (f32, f32) {
+    let room = pill.height() - title_h - proj_h;
+    let gap = if room >= 2.0 {
+        1.0
+    } else if room >= 1.0 {
+        0.5
+    } else {
+        0.0
+    };
+    let total = title_h + gap + proj_h;
+    let title_y = pill.center().y - total * 0.5;
+    let proj_y = title_y + title_h + gap;
+    (title_y, proj_y)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_tab_title(
     ui: &egui::Ui,
     title: &str,
+    project: Option<&str>,
     pill: egui::Rect,
     title_x: f32,
     title_right: f32,
     color: Color32,
+    project_color: Color32,
     hovered: bool,
     tab_id: u64,
 ) {
@@ -924,6 +992,55 @@ fn paint_tab_title(
     if visible_w <= 0.0 {
         return;
     }
+    if let Some(proj) = project {
+        let title_font = egui::FontId::proportional(TAB_STACK_TITLE_FONT);
+        let proj_font = egui::FontId::proportional(TAB_PROJECT_FONT);
+        let full_galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), title_font.clone(), color));
+        let shown_proj = ellipsize_with_font(ui, proj, proj_font.clone(), visible_w);
+        let proj_galley = ui.fonts_mut(|f| f.layout_no_wrap(shown_proj, proj_font, project_color));
+        let (title_y, proj_y) = stacked_line_tops(pill, full_galley.size().y, proj_galley.size().y);
+        let text_w = full_galley.size().x;
+        let title_clip = egui::Rect::from_min_max(
+            egui::pos2(title_x, pill.top() + 1.0),
+            egui::pos2(title_right, proj_y),
+        );
+        let title_painter = ui.painter().with_clip_rect(title_clip);
+        match tab_title_layout(text_w, visible_w) {
+            TabTitleLayout::Fit => {
+                title_painter.galley(egui::pos2(title_x, title_y), full_galley, color);
+            }
+            TabTitleLayout::Truncate if hovered => {
+                let hover_id = ui.scope_id().with(("tab_marquee", tab_id));
+                let now = ui.input(|i| i.time);
+                let elapsed = ui.data_mut(|d| {
+                    let start: &mut Option<f64> = d.get_temp_mut_or_default(hover_id);
+                    if start.is_none() {
+                        *start = Some(now);
+                    }
+                    (now - start.unwrap()) as f32
+                });
+                let offset = marquee_offset(elapsed, text_w, visible_w);
+                title_painter.galley(egui::pos2(title_x + offset, title_y), full_galley, color);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(32));
+            }
+            TabTitleLayout::Truncate => {
+                ui.data_mut(|d| d.remove::<Option<f64>>(ui.scope_id().with(("tab_marquee", tab_id))));
+                let shown = ellipsize_with_font(ui, title, title_font.clone(), visible_w);
+                let galley = ui.fonts_mut(|f| f.layout_no_wrap(shown, title_font, color));
+                title_painter.galley(egui::pos2(title_x, title_y), galley, color);
+            }
+        }
+        let proj_clip = egui::Rect::from_min_max(
+            egui::pos2(title_x, proj_y),
+            egui::pos2(title_right, pill.bottom() - 1.0),
+        );
+        ui.painter()
+            .with_clip_rect(proj_clip)
+            .galley(egui::pos2(title_x, proj_y), proj_galley, project_color);
+        return;
+    }
+
     let font = egui::FontId::proportional(TAB_FONT);
     let full_galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font.clone(), color));
     let text_w = full_galley.size().x;
@@ -955,7 +1072,7 @@ fn paint_tab_title(
         }
         TabTitleLayout::Truncate => {
             ui.data_mut(|d| d.remove::<Option<f64>>(ui.scope_id().with(("tab_marquee", tab_id))));
-            let shown = ellipsize_title(ui, title, visible_w);
+            let shown = ellipsize_with_font(ui, title, font.clone(), visible_w);
             let galley = ui.fonts_mut(|f| f.layout_no_wrap(shown, font, color));
             let y = title_baseline_center(pill, &galley);
             painter.galley(egui::pos2(title_x, y), galley, color);
@@ -1249,16 +1366,15 @@ fn plus_in_track(ui: &mut egui::Ui, track_h: f32, tip: &str) -> egui::Response {
     resp.on_hover_text(tip)
 }
 
-fn ellipsize_title(ui: &egui::Ui, title: &str, max_w: f32) -> String {
-    let font = egui::FontId::proportional(TAB_FONT);
+fn ellipsize_with_font(ui: &egui::Ui, text: &str, font: egui::FontId, max_w: f32) -> String {
     let fits = |s: &str| {
         let galley = ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), ui_theme::TEXT));
         galley.size().x <= max_w
     };
-    if fits(title) {
-        return title.to_owned();
+    if fits(text) {
+        return text.to_owned();
     }
-    let mut s = title.to_owned();
+    let mut s = text.to_owned();
     while s.len() > 1 {
         s.pop();
         let candidate = format!("{s}…");
@@ -1275,10 +1391,26 @@ fn home_pill_width(ui: &egui::Ui, label: &str) -> f32 {
     (TAB_PAD_X + galley.size().x + TAB_PAD_X).clamp(52.0, TAB_PILL_MAX)
 }
 
-fn session_pill_width(ui: &egui::Ui, title: &str) -> f32 {
-    let font = egui::FontId::proportional(TAB_FONT);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font, ui_theme::TEXT));
-    (TAB_PILL_CHROME + galley.size().x).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
+fn session_pill_width(ui: &egui::Ui, title: &str, project: Option<&str>) -> f32 {
+    let text_w = if let Some(proj) = project {
+        let title_font = egui::FontId::proportional(TAB_STACK_TITLE_FONT);
+        let proj_font = egui::FontId::proportional(TAB_PROJECT_FONT);
+        let title_w = ui
+            .fonts_mut(|f| f.layout_no_wrap(title.to_owned(), title_font, ui_theme::TEXT))
+            .size()
+            .x;
+        let proj_w = ui
+            .fonts_mut(|f| f.layout_no_wrap(proj.to_owned(), proj_font, ui_theme::TEXT))
+            .size()
+            .x;
+        title_w.max(proj_w)
+    } else {
+        let font = egui::FontId::proportional(TAB_FONT);
+        ui.fonts_mut(|f| f.layout_no_wrap(title.to_owned(), font, ui_theme::TEXT))
+            .size()
+            .x
+    };
+    (TAB_PILL_CHROME + text_w).clamp(TAB_PILL_MIN, TAB_PILL_MAX)
 }
 
 /// Pill width while renaming: roomy enough that the field never scrolls the first letters away.
@@ -1302,6 +1434,38 @@ mod tests {
         assert_eq!(waiting_badge_color(true, true), ui_theme::WAITING);
         assert_eq!(waiting_badge_color(false, false), ui_theme::TEXT_MUTED);
         assert_eq!(waiting_badge_color(false, true), ui_theme::TEXT);
+    }
+
+    #[test]
+    fn tab_project_subtitle_hides_when_same_as_title() {
+        let mut ws = crate::layout::tests::bare(&[("antigravity", false), ("Terminal", false)]);
+        ws.tabs[0].project_key = r"C:\Programacion\terminal".into();
+        ws.tabs[1].project_key = r"C:\Programacion\terminal".into();
+        assert_eq!(tab_project_subtitle(&ws.tabs[0]).as_deref(), Some("terminal"));
+        assert_eq!(tab_project_subtitle(&ws.tabs[1]), None);
+    }
+
+    #[test]
+    fn tab_project_boundary_detects_project_changes() {
+        let mut ws = crate::layout::tests::bare(&[("a", false), ("b", false), ("c", false)]);
+        ws.tabs[0].project_key = r"C:\Programacion\terminal".into();
+        ws.tabs[1].project_key = "c:/programacion/Terminal".into();
+        ws.tabs[2].project_key = r"C:\Work\PlataformaJuegos".into();
+        assert!(!tab_project_boundary(&ws.tabs, 0));
+        assert!(!tab_project_boundary(&ws.tabs, 1));
+        assert!(tab_project_boundary(&ws.tabs, 2));
+        assert!(!tab_project_boundary(&ws.tabs, 3));
+    }
+
+    #[test]
+    fn stacked_line_tops_stay_inside_pill_without_overlap() {
+        let pill = egui::Rect::from_min_size(egui::pos2(0.0, 3.0), Vec2::new(140.0, TAB_PILL_H));
+        let title_h = 14.0;
+        let proj_h = 11.0;
+        let (title_y, proj_y) = stacked_line_tops(pill, title_h, proj_h);
+        assert!(title_y >= pill.top(), "title top {title_y} above pill {}", pill.top());
+        assert!(proj_y >= title_y + title_h, "lines overlap: title ends {} proj starts {proj_y}", title_y + title_h);
+        assert!(proj_y + proj_h <= pill.bottom(), "project bottom {} past pill {}", proj_y + proj_h, pill.bottom());
     }
 
     #[test]
