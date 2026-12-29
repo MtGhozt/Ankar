@@ -461,11 +461,7 @@ impl FileViewer {
     fn open_clicked_file(&mut self, ctx: &egui::Context, path: PathBuf) {
         match plan_file_open(self.open_files_in, &self.files_custom_editor, &path) {
             FileOpenTarget::AnkarViewer(p) => self.open_in_pane(ctx, p, None),
-            FileOpenTarget::DefaultApp(p) => {
-                if let Err(e) = crate::procs::explorer().arg(&p).spawn() {
-                    log::warn!("open default app {}: {e}", p.display());
-                }
-            }
+            FileOpenTarget::DefaultApp(p) => open_with_default_app(&p),
             FileOpenTarget::CustomEditor {
                 program,
                 args,
@@ -856,25 +852,72 @@ fn ellipsize_start(s: &str, max_chars: usize) -> String {
     format!("…{}", s.chars().skip(n - keep).collect::<String>())
 }
 
-/// One `explorer.exe` argument. A folder is a plain path (`Command::arg` quotes it). A file is
-/// `/select,"…"`. A quote in the path is backslash-escaped so it cannot close that argument.
-fn explorer_reveal_argv(path: &Path, is_dir: bool) -> String {
-    let displayed: String = path
+/// Normalize a path for `explorer.exe`: Windows backslashes, no `\\?\` verbatim prefix,
+/// and no trailing backslash except on a drive root (`C:\`).
+fn normalize_explorer_path(path: &Path) -> String {
+    let raw: String = path
         .display()
         .to_string()
         .chars()
         .filter(|c| *c != '\r' && *c != '\n')
+        .map(|c| if c == '/' { '\\' } else { c })
         .collect();
-    if is_dir {
-        displayed
+    let (is_unc, rest) = if let Some(s) = raw.strip_prefix(r"\\?\UNC\") {
+        (true, s)
+    } else if let Some(s) = raw.strip_prefix(r"\\?\") {
+        (s.starts_with(r"\\"), s)
     } else {
-        let escaped = displayed.replace('"', "\\\"");
+        (raw.starts_with(r"\\"), raw.as_str())
+    };
+    let mut collapsed = String::with_capacity(rest.len() + if is_unc { 2 } else { 0 });
+    if is_unc {
+        collapsed.push_str(r"\\");
+    }
+    let body = if is_unc { rest.trim_start_matches('\\') } else { rest };
+    let mut prev_slash = false;
+    for ch in body.chars() {
+        if ch == '\\' {
+            if !prev_slash {
+                collapsed.push(ch);
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    let bytes = collapsed.as_bytes();
+    let is_drive_root = bytes.len() == 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\';
+    if !is_drive_root && collapsed.len() > 2 {
+        while collapsed.ends_with('\\') {
+            let b = collapsed.as_bytes();
+            if b.len() == 3 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+                break;
+            }
+            collapsed.pop();
+        }
+    }
+    collapsed
+}
+
+/// One `explorer.exe` argument. A folder is a plain path (`Command::arg` quotes it). A file is
+/// `/select,"…"`. A quote in the path is backslash-escaped so it cannot close that argument.
+fn explorer_reveal_argv(path: &Path, is_dir: bool) -> String {
+    let normalized = normalize_explorer_path(path);
+    if is_dir {
+        normalized
+    } else {
+        let escaped = normalized.replace('"', "\\\"");
         format!("/select,\"{escaped}\"")
     }
 }
 
 fn reveal_in_explorer(path: &Path, is_dir: bool) {
-    let arg = explorer_reveal_argv(path, is_dir);
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let arg = explorer_reveal_argv(&resolved, is_dir);
     let mut cmd = crate::procs::explorer();
     #[cfg(windows)]
     {
@@ -887,6 +930,14 @@ fn reveal_in_explorer(path: &Path, is_dir: bool) {
     }
     if let Err(e) = cmd.spawn() {
         log::warn!("reveal {}: {e}", path.display());
+    }
+}
+
+fn open_with_default_app(path: &Path) {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let arg = explorer_reveal_argv(&resolved, true);
+    if let Err(e) = crate::procs::explorer().arg(arg).spawn() {
+        log::warn!("open default app {}: {e}", path.display());
     }
 }
 
@@ -1898,6 +1949,30 @@ mod tests {
         assert!(arg.contains("calc.txt"), "{arg}");
         let folder_arg = explorer_reveal_argv(Path::new(r"C:\a b&|;^%"), true);
         assert_eq!(folder_arg, r"C:\a b&|;^%");
+    }
+
+    #[test]
+    fn explorer_reveal_argv_normalizes_forward_slashes_and_verbatim_prefixes() {
+        assert_eq!(
+            explorer_reveal_argv(
+                Path::new("C:/Programacion/terminal/target/shots/pinned-and-projects.png"),
+                false,
+            ),
+            r#"/select,"C:\Programacion\terminal\target\shots\pinned-and-projects.png""#
+        );
+        assert_eq!(
+            explorer_reveal_argv(Path::new("C:/Programacion/terminal/"), true),
+            r"C:\Programacion\terminal"
+        );
+        assert_eq!(
+            explorer_reveal_argv(Path::new(r"\\?\C:\Programacion\terminal\file.png"), false),
+            r#"/select,"C:\Programacion\terminal\file.png""#
+        );
+        assert_eq!(
+            explorer_reveal_argv(Path::new(r"\\?\UNC\server\share\dir\file.png"), false),
+            r#"/select,"\\server\share\dir\file.png""#
+        );
+        assert_eq!(explorer_reveal_argv(Path::new("C:/"), true), r"C:\");
     }
 
     #[test]
