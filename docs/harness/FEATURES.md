@@ -107,7 +107,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Header ⋮: maximize within the host pane, copy path, reveal. Changes, Stats, and Settings remain
   in the right column and coexist with the viewer.
 - Takes keyboard focus on click; Esc closes; arrows / Page keys scroll.
-- Reads and syntect off the UI thread; 256 KB / 5000 lines cap; `file:line` lands a third down
+- Reads and syntect off the UI thread; 256 KB / 5000 lines cap; `file:line` lands a third down.
+  Binary files are identified by magic bytes/extension (type, image dimensions, size): PNGs preview inline (decoded off-thread, max 16 MB / 2048 px, freed on close); other binaries show a metadata card with Open/Reveal actions. Reveal/Open normalize Windows paths (`/` → `\`, stripping `\\?\`) for Explorer.
   with a fading highlight. Syntax set dropped after colouring. Honours `show_line_numbers`, `word_wrap`, and dark bundled `syntax_theme` choices (legacy light/unknown values fall back to `base16-ocean.dark`).
 - Ctrl+K can open the focused pane's scrollback as a read-only, plain-text snapshot held only in
   viewer memory; opens at the newest line, reopening returns to the end, newest 256 KB / 5000 lines

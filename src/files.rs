@@ -1555,7 +1555,7 @@ fn parse_jpeg_dimensions(header: &[u8]) -> Option<(u32, u32)> {
             continue;
         }
         let len = be_u16(header, i)? as usize;
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2) {
+        if matches!(marker, 0xC0..=0xC2) {
             let h = be_u16(header, i + 3)? as u32;
             let w = be_u16(header, i + 5)? as u32;
             return Some((w, h));
