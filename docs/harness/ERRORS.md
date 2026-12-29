@@ -263,3 +263,7 @@ Several gaps blocked live updates after `/new`: (1) `TerminalSession::write_now`
 ## Home dashboard cards overflowed on long titles
 
 `home::project_card` painted `&card.name` and `&card.subline` with unconstrained `painter.text(...)`, so long session titles spilled outside the card's right border, and `card_grid` used `.max(min_w)` without clamping to `content_w`. Now `project_card` ellipsizes both lines with `sidebar::ellipsize` to `rect.right() - pad - x`, and `card_grid` clamps `card_w` with `.min(content_w)`. Test: `home_project_card_ellipsizes_long_title_and_subtitle_inside_card`.
+
+## Reopening Ankar started a blank agent conversation while keeping the old tab title
+
+Command-launched agent tabs (e.g. pinned Antigravity launchers with `& 'agy'`) updated `tab.resumed_session_id`, `tab.title`, and `tab.session_name` as sessions were discovered or switched via `/new`, but never updated `tab.args`, `tab.command`, or `tab.pane_launch`. Restarting Ankar therefore showed the old conversation's title while spawning a fresh blank conversation (or a stale pre-`/new` id). Now `Tab::sync_resume_launch` keeps command-launched agent args synced to the validated current session id, and `persist::restore_tab` upgrades stale saved agent launcher args on restore when `resumed_session_id` is valid. Tests: `sync_resume_launch_updates_agent_command_tab_and_leaves_plain_shells_alone`, `restore_tab_upgrades_stale_agent_launcher_args_when_resumed_session_id_is_valid`.

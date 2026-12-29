@@ -255,6 +255,59 @@ impl Tab {
         true
     }
 
+    /// Keep a command-launched agent tab's saved launch args in sync with its tracked session id
+    /// so restarting Ankar resumes the current conversation instead of opening a blank one.
+    pub fn sync_resume_launch(
+        &mut self,
+        agent: crate::agent_history::HistoryAgent,
+        pane_id: u64,
+        session_id: &str,
+        config: &crate::config::Config,
+    ) -> bool {
+        if self.profile_id != "command" {
+            return false;
+        }
+        let Some(prog) = self.program.as_deref().filter(|p| !p.is_empty()) else {
+            return false;
+        };
+        if self
+            .agent
+            .as_deref()
+            .and_then(crate::agent_history::HistoryAgent::from_name)
+            != Some(agent)
+        {
+            return false;
+        }
+        if self.args.iter().any(|a| a.eq_ignore_ascii_case("-NoExit")) {
+            return false;
+        }
+        let Some((_cmd, script)) =
+            crate::agent_history::resume_powershell_script(agent, session_id, config)
+        else {
+            return false;
+        };
+        let new_args = vec!["-NoLogo".into(), "-Command".into(), script];
+        let mut changed = false;
+        if self.args != new_args {
+            self.args = new_args.clone();
+            self.command = Some(format!("{prog} {}", new_args.join(" ")));
+            changed = true;
+        }
+        if let Some(launch) = self.pane_launch.get_mut(&pane_id) {
+            if launch.profile_id == "command"
+                && !launch.args.iter().any(|a| a.eq_ignore_ascii_case("-NoExit"))
+                && launch.args != new_args
+            {
+                if let Some(lp) = launch.program.as_deref().filter(|p| !p.is_empty()) {
+                    launch.args = new_args.clone();
+                    launch.command = Some(format!("{lp} {}", new_args.join(" ")));
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     pub fn toggle_pane_zoom(&mut self) {
         let pane_count = collect_leaves(&self.layout).len();
         self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane, pane_count);
@@ -354,6 +407,7 @@ impl Workspace {
     #[allow(clippy::type_complexity)]
     pub fn new(
         ctx: &Context,
+        config: &crate::config::Config,
         term_spawn: crate::config::TermSpawnOpts,
         default_shell: &str,
         initial_cwd: Option<PathBuf>,
@@ -368,10 +422,11 @@ impl Workspace {
     )> {
         let profiles = crate::shell::list_profiles();
         let (tabs, active_tab, archived, next_id, corrupt, deferred, expanded_projects) =
-            crate::persist::load_workspace(ctx, &profiles, &term_spawn, restore_sessions).unwrap_or_else(|e| {
-                log::warn!("session restore failed: {e}");
-                (Vec::new(), 0, Vec::new(), 1, false, Vec::new(), Vec::new())
-            });
+            crate::persist::load_workspace(ctx, &profiles, config, &term_spawn, restore_sessions)
+                .unwrap_or_else(|e| {
+                    log::warn!("session restore failed: {e}");
+                    (Vec::new(), 0, Vec::new(), 1, false, Vec::new(), Vec::new())
+                });
         let had_saved_tabs = !tabs.is_empty();
         let (spawn_tx, spawn_rx) = std::sync::mpsc::channel();
         let mut ws = Self {
@@ -1934,5 +1989,105 @@ pub(crate) mod tests {
                     height: 16.0,
                 },
             );
+    }
+
+    #[test]
+    fn sync_resume_launch_updates_agent_command_tab_and_leaves_plain_shells_alone() {
+        let cfg = crate::config::Config::default();
+        let uuid1 = "11111111-2222-3333-4444-555555555555";
+        let uuid2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let mut ws = bare(&[("Antigravity", true), ("PowerShell", false)]);
+
+        let agy_tab = &mut ws.tabs[0];
+        let p1 = agy_tab.focused_pane;
+        let p2 = p1 + 100;
+        agy_tab.profile_id = "command".into();
+        agy_tab.program = Some("pwsh.exe".into());
+        agy_tab.args = vec!["-NoLogo".into(), "-Command".into(), "& 'agy'".into()];
+        agy_tab.command = Some("pwsh.exe -NoLogo -Command & 'agy'".into());
+        agy_tab.agent = Some("Antigravity".into());
+        agy_tab.pane_launch.insert(
+            p1,
+            PaneLaunch {
+                profile_id: "command".into(),
+                cwd: None,
+                command: Some("pwsh.exe -NoLogo -Command & 'agy'".into()),
+                program: Some("pwsh.exe".into()),
+                args: vec!["-NoLogo".into(), "-Command".into(), "& 'agy'".into()],
+            },
+        );
+        agy_tab.pane_launch.insert(
+            p2,
+            PaneLaunch {
+                profile_id: "powershell".into(),
+                cwd: None,
+                command: None,
+                program: None,
+                args: vec![],
+            },
+        );
+
+        assert!(agy_tab.sync_resume_launch(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            uuid1,
+            &cfg,
+        ));
+        let want1 = vec![
+            "-NoLogo".to_string(),
+            "-Command".to_string(),
+            format!("& 'agy' '--conversation' '{uuid1}'"),
+        ];
+        assert_eq!(agy_tab.args, want1);
+        assert_eq!(agy_tab.pane_launch[&p1].args, want1);
+        assert!(agy_tab.pane_launch[&p2].args.is_empty());
+
+        // Switching to a second conversation updates args again.
+        assert!(agy_tab.sync_resume_launch(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            uuid2,
+            &cfg,
+        ));
+        let want2 = vec![
+            "-NoLogo".to_string(),
+            "-Command".to_string(),
+            format!("& 'agy' '--conversation' '{uuid2}'"),
+        ];
+        assert_eq!(agy_tab.args, want2);
+        assert_eq!(agy_tab.pane_launch[&p1].args, want2);
+        // Idempotent when already up to date.
+        assert!(!agy_tab.sync_resume_launch(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            uuid2,
+            &cfg,
+        ));
+        // Invalid session IDs are rejected.
+        assert!(!agy_tab.sync_resume_launch(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            "not-a-uuid",
+            &cfg,
+        ));
+
+        // -NoExit missing-tool tabs are untouched.
+        agy_tab.args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), "Write-Host".into()];
+        assert!(!agy_tab.sync_resume_launch(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            uuid1,
+            &cfg,
+        ));
+
+        // Plain shell tabs are never rewritten.
+        let sh_tab = &mut ws.tabs[1];
+        sh_tab.agent = Some("Antigravity".into());
+        assert!(!sh_tab.sync_resume_launch(
+            crate::agent_history::HistoryAgent::Antigravity,
+            sh_tab.focused_pane,
+            uuid1,
+            &cfg,
+        ));
     }
 }

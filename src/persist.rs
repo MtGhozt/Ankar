@@ -203,6 +203,7 @@ pub fn last_used_cwd() -> Option<PathBuf> {
 pub fn load_workspace(
     _ctx: &Context,
     profiles: &[ShellProfile],
+    config: &crate::config::Config,
     _term_spawn: &crate::config::TermSpawnOpts,
     restore_sessions: bool,
 ) -> anyhow::Result<LoadedWorkspace> {
@@ -240,7 +241,7 @@ pub fn load_workspace(
     let built: Vec<_> = saved
         .tabs
         .iter()
-        .map(|st| restore_tab(st, profiles, &mut next_id))
+        .map(|st| restore_tab(st, profiles, config, &mut next_id))
         .collect();
     let (now, _) = restore_spawn_plan(saved.active_tab, built.len());
     let active = now.first().copied().unwrap_or(0);
@@ -332,9 +333,64 @@ fn layout_to_saved(node: &LayoutNode, tab: &Tab) -> SavedLayout {
     }
 }
 
+fn is_upgradable_agent_args(args: &[String], id: &str) -> bool {
+    !args.iter().any(|a| a.eq_ignore_ascii_case("-NoExit"))
+        && !args.iter().any(|a| a.contains(id))
+        && args.iter().any(|a| a.eq_ignore_ascii_case("-Command"))
+}
+
+fn maybe_upgrade_saved_agent_resume(
+    saved: &SavedTab,
+    panes: &mut [PaneSpec],
+    tab_args: &mut Vec<String>,
+    tab_command: &mut Option<String>,
+    config: &crate::config::Config,
+) {
+    if saved.profile_id != "command" {
+        return;
+    }
+    let Some(agent) = saved
+        .agent
+        .as_deref()
+        .and_then(crate::agent_history::HistoryAgent::from_name)
+    else {
+        return;
+    };
+    let Some(id) = saved
+        .resumed_session_id
+        .as_deref()
+        .filter(|s| crate::agent_history::is_valid_session_id(agent, s))
+    else {
+        return;
+    };
+    let Some((_cmd, script)) =
+        crate::agent_history::resume_powershell_script(agent, id, config)
+    else {
+        return;
+    };
+    let new_args = vec!["-NoLogo".into(), "-Command".into(), script];
+    if let Some(prog) = saved.program.as_deref().filter(|p| !p.is_empty()) {
+        if is_upgradable_agent_args(tab_args, id) {
+            *tab_args = new_args.clone();
+            *tab_command = Some(format!("{prog} {}", new_args.join(" ")));
+        }
+    }
+    for pane in panes {
+        if pane.launch.profile_id == "command"
+            && pane.launch.program.as_deref().is_some_and(|p| !p.is_empty())
+            && is_upgradable_agent_args(&pane.args, id)
+        {
+            pane.args = new_args.clone();
+            pane.launch.args = new_args.clone();
+            pane.launch.command = Some(format!("{} {}", pane.program, new_args.join(" ")));
+        }
+    }
+}
+
 fn restore_tab(
     saved: &SavedTab,
     profiles: &[ShellProfile],
+    config: &crate::config::Config,
     next_id: &mut u64,
 ) -> (Tab, Vec<PaneSpec>) {
     let mut panes = Vec::new();
@@ -349,6 +405,9 @@ fn restore_tab(
         .map(|p| p.pane_id)
         .or_else(|| crate::layout::collect_leaves(&layout).into_iter().next())
         .unwrap_or(0);
+    let mut tab_args = saved.args.clone();
+    let mut tab_command = saved.command.clone();
+    maybe_upgrade_saved_agent_resume(saved, &mut panes, &mut tab_args, &mut tab_command, config);
     let mut pane_launch = HashMap::new();
     for p in &panes {
         pane_launch.insert(p.pane_id, p.launch.clone());
@@ -362,9 +421,9 @@ fn restore_tab(
         layout,
         sessions,
         focused_pane: focused,
-        command: saved.command.clone(),
+        command: tab_command,
         program: saved.program.clone(),
-        args: saved.args.clone(),
+        args: tab_args,
         session_name: saved.session_name.clone(),
         pinned: saved.pinned,
         project_key: project_key_for(cwd.as_ref()),
@@ -920,8 +979,9 @@ mod tests {
             back.tabs[0].resumed_session_id.as_deref(),
             Some("ses_1234567890abcdefghijklmnop")
         );
+        let cfg = crate::config::Config::default();
         let mut next = 1u64;
-        let (tab, _) = restore_tab(&back.tabs[0], &[], &mut next);
+        let (tab, _) = restore_tab(&back.tabs[0], &[], &cfg, &mut next);
         assert_eq!(tab.custom_title.as_deref(), Some("Mine"));
         assert_eq!(tab.agent.as_deref(), Some("opencode"));
         assert_eq!(
@@ -938,7 +998,7 @@ mod tests {
         assert!(old.tabs[0].custom_title.is_none());
         assert!(old.tabs[0].agent.is_none());
         assert!(old.tabs[0].resumed_session_id.is_none());
-        let (tab, _) = restore_tab(&old.tabs[0], &[], &mut next);
+        let (tab, _) = restore_tab(&old.tabs[0], &[], &cfg, &mut next);
         assert!(tab.custom_title.is_none());
         assert!(tab.agent.is_none());
         assert!(tab.resumed_session_id.is_none());
@@ -964,8 +1024,9 @@ mod tests {
         let saved: SavedWorkspace = serde_json::from_str(old).expect("old sessions.json");
         assert!(saved.expanded_projects.is_empty());
         assert_eq!(saved.tabs.len(), 1);
+        let cfg = crate::config::Config::default();
         let mut next = 1u64;
-        let (tab, _) = restore_tab(&saved.tabs[0], &[], &mut next);
+        let (tab, _) = restore_tab(&saved.tabs[0], &[], &cfg, &mut next);
         assert_eq!(tab.session_name, "proj");
         assert!(tab.sessions.is_empty(), "loading does not start a console");
         let round = SavedWorkspace {
@@ -1067,11 +1128,76 @@ mod tests {
             _ => panic!("expected leaf"),
         }
 
+        let cfg = crate::config::Config::default();
         let mut next_id = 100;
-        let (restored, _) = restore_tab(&saved, &[], &mut next_id);
+        let (restored, _) = restore_tab(&saved, &[], &cfg, &mut next_id);
         let restored_leaves = crate::layout::collect_leaves(&restored.layout);
         assert_eq!(restored_leaves.len(), 2);
         assert_eq!(restored.focused_pane, restored_leaves[1]);
         assert_eq!(restored.pane_launch[&restored_leaves[1]].profile_id, "cmd");
+    }
+
+    #[test]
+    fn restore_tab_upgrades_stale_agent_launcher_args_when_resumed_session_id_is_valid() {
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        let saved = SavedTab {
+            title: "Fix importer security".into(),
+            profile_id: "command".into(),
+            cwd: None,
+            layout: SavedLayout::Split {
+                direction: SplitDirSerde::Vertical,
+                ratio: 0.5,
+                first: Box::new(SavedLayout::Leaf {
+                    id: 1,
+                    profile_id: "command".into(),
+                    cwd: None,
+                    command: Some("pwsh.exe -NoLogo -Command & 'agy'".into()),
+                    program: Some("pwsh.exe".into()),
+                    args: vec!["-NoLogo".into(), "-Command".into(), "& 'agy'".into()],
+                }),
+                second: Box::new(SavedLayout::Leaf {
+                    id: 2,
+                    profile_id: "powershell".into(),
+                    cwd: None,
+                    command: None,
+                    program: None,
+                    args: vec![],
+                }),
+            },
+            focused_pane: 1,
+            command: Some("pwsh.exe -NoLogo -Command & 'agy'".into()),
+            program: Some("pwsh.exe".into()),
+            args: vec!["-NoLogo".into(), "-Command".into(), "& 'agy'".into()],
+            session_name: "Fix importer security".into(),
+            pinned: true,
+            custom_title: None,
+            agent: Some("Antigravity".into()),
+            resumed_session_id: Some(uuid.into()),
+        };
+
+        let cfg = crate::config::Config::default();
+        let mut next_id = 10;
+        let (tab, panes) = restore_tab(&saved, &[], &cfg, &mut next_id);
+        let want = vec![
+            "-NoLogo".to_string(),
+            "-Command".to_string(),
+            format!("& 'agy' '--conversation' '{uuid}'"),
+        ];
+        assert_eq!(tab.args, want);
+        assert_eq!(panes[0].args, want);
+        assert_eq!(tab.pane_launch[&panes[0].pane_id].args, want);
+        assert_ne!(panes[1].args, want, "split plain shell pane must not be rewritten");
+
+        // Missing-tool (-NoExit) and tabs without a resumed_session_id stay untouched.
+        let mut no_exit = saved.clone();
+        no_exit.args = vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), "Write-Host".into()];
+        let (tab_ne, _) = restore_tab(&no_exit, &[], &cfg, &mut next_id);
+        assert_eq!(tab_ne.args, no_exit.args);
+
+        let mut fresh = saved;
+        fresh.resumed_session_id = None;
+        let (tab_fresh, panes_fresh) = restore_tab(&fresh, &[], &cfg, &mut next_id);
+        assert_eq!(tab_fresh.args, vec!["-NoLogo", "-Command", "& 'agy'"]);
+        assert_eq!(panes_fresh[0].args, vec!["-NoLogo", "-Command", "& 'agy'"]);
     }
 }

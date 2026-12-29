@@ -231,6 +231,7 @@ impl AnkarApp {
         let demo_hold = shot.is_none() && demo_tabs > 0;
         let (mut workspace, archived, deferred_spawns, had_saved_tabs, expanded_projects) = Workspace::new(
             &cc.egui_ctx,
+            &config,
             term_spawn,
             &config.default_shell,
             startup_cwd,
@@ -1078,9 +1079,15 @@ impl AnkarApp {
         for tab in &mut self.workspace.tabs {
             let focused_id = tab.focused_pane;
             let sole = tab.sessions.len() == 1;
-            let Some(session) = tab.sessions.get(&focused_id).or_else(|| {
-                sole.then(|| tab.sessions.values().next()).flatten()
-            }) else {
+            let Some((pane_id, session)) = tab
+                .sessions
+                .get(&focused_id)
+                .map(|s| (focused_id, s))
+                .or_else(|| {
+                    sole.then(|| tab.sessions.iter().next().map(|(&id, s)| (id, s)))
+                        .flatten()
+                })
+            else {
                 continue;
             };
             let info = session.agent();
@@ -1115,6 +1122,7 @@ impl AnkarApp {
             let prev_id = tab.resumed_session_id.clone();
             let prev_title = tab.session_title.clone();
             let switched = tab.apply_session_update(agent, reported.to_string(), info.title.clone());
+            let launch_updated = tab.sync_resume_launch(agent, pane_id, reported, &self.config);
             if switched {
                 self.status.reset_tab_turn(tab.id);
                 if !osc_switched_agents.contains(&agent) {
@@ -1124,6 +1132,7 @@ impl AnkarApp {
             if tab.resumed_session_id != prev_id
                 || tab.session_title != prev_title
                 || cleared_stale
+                || launch_updated
             {
                 self.workspace.dirty = true;
             }
@@ -1236,6 +1245,10 @@ impl AnkarApp {
                     let prev_id = tab.resumed_session_id.clone();
                     let prev_title = tab.session_title.clone();
                     let switched = tab.apply_session_update(agent, resolved.id, resolved.title);
+                    let launch_updated = tab
+                        .resumed_session_id
+                        .clone()
+                        .is_some_and(|id| tab.sync_resume_launch(agent, q.pane_id, &id, &self.config));
                     if switched {
                         self.status.reset_tab_turn(tab.id);
                         any_switched = true;
@@ -1246,6 +1259,7 @@ impl AnkarApp {
                     if tab.resumed_session_id != prev_id
                         || tab.session_title != prev_title
                         || cleared_stale
+                        || launch_updated
                     {
                         any_changed = true;
                         self.workspace.dirty = true;
