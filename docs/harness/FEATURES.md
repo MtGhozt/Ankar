@@ -79,6 +79,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
   `--version` / `--help` print to the parent console in release.
 - Archive, launchers row, palette entries per agent CLI (quoted per shell).
 - Native voice controls pill: bottom-right floating overlay on Antigravity (Mic → `F5` record prompt, Headset → `/voice` voice chat) and Claude Code (Mic → `/voice` voice input) panes; mode-aware PTY encoding (legacy VT, Kitty, `win32-input-mode`), keeps terminal focus on click, zero extra RAM.
+- Quick Peek & Image Preview: hovering a file path (immediately with `Ctrl` or after 300 ms plain hover) or a pasted PNG attachment (`image/png`) opens a non-focus-stealing floating preview card (code snippet around `:line` or downscaled PNG thumbnail), loaded off-thread and dropped immediately on unhover.
 
 ## Sidebar
 

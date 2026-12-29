@@ -636,6 +636,7 @@ pub struct TerminalSession {
     launch_label: Option<String>,
     /// Active IME composition text shown inline near the terminal cursor.
     ime_preedit: Option<ImePreedit>,
+    quick_peek: crate::quick_peek::QuickPeekState,
     #[cfg(test)]
     sent_log: Option<Arc<Mutex<Vec<u8>>>>,
 }
@@ -1014,6 +1015,7 @@ impl TerminalSession {
             spawned_ms: jiff::Timestamp::now().as_millisecond(),
             launch_label: None,
             ime_preedit: None,
+            quick_peek: crate::quick_peek::QuickPeekState::default(),
             #[cfg(test)]
             sent_log: None,
         })
@@ -1356,6 +1358,14 @@ impl TerminalSession {
 
     pub fn clear_ime_preedit(&mut self) {
         self.ime_preedit = None;
+    }
+
+    pub fn quick_peek(&self) -> &crate::quick_peek::QuickPeekState {
+        &self.quick_peek
+    }
+
+    pub fn quick_peek_mut(&mut self) -> &mut crate::quick_peek::QuickPeekState {
+        &mut self.quick_peek
     }
 
     fn write_now(&mut self, bytes: Vec<u8>) {

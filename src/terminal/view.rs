@@ -28,7 +28,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use super::box_drawing::*;
 
 const FONT_FAMILY: egui::FontFamily = egui::FontFamily::Monospace;
@@ -315,7 +315,52 @@ impl TerminalView {
         }
         if let Some(link) = &hover {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            paint_link_tooltip(ui, &response, link, content);
+            if matches!(link.kind, HoverKind::Url(_)) {
+                paint_link_tooltip(ui, &response, link, content);
+            }
+        }
+        let mouse_reporting_now = config.mouse_reporting
+            && session.snapshot().mode.intersects(TermMode::MOUSE_MODE)
+            && !ui.input(|i| i.modifiers.shift);
+        let active_peek = resolve_active_quick_peek(
+            ui,
+            &response,
+            session,
+            content,
+            hover.as_ref(),
+            !session.is_exited()
+                && !hints_open
+                && !over_voice_pill
+                && !over_search_bar
+                && !close_confirm_open
+                && !paste_open
+                && !external_url_open
+                && !mouse_reporting_now
+                && !response.dragged(),
+        );
+        session
+            .quick_peek_mut()
+            .sync(ui.ctx(), active_peek.as_ref().map(|(_, t)| t));
+        if let Some((peek_row, peek_target)) = &active_peek {
+            if let (Some(pointer), Some(peek_content)) = (
+                ui.input(|i| i.pointer.hover_pos()),
+                session.quick_peek().content(),
+            ) {
+                let row_top = ui_theme::term_row_top(content.min.y, i32::from(*peek_row), ppp);
+                let row_bottom =
+                    ui_theme::term_row_top(content.min.y, i32::from(*peek_row) + 1, ppp);
+                crate::quick_peek::paint_peek_card(
+                    ui,
+                    response.id,
+                    content,
+                    row_top,
+                    row_bottom,
+                    pointer.x,
+                    peek_target,
+                    peek_content,
+                    lang,
+                );
+            }
         }
         if session.is_exited() {
             paint_exit_overlay(ui, response.rect, &exit_overlay_label(session.exit_code()));
@@ -541,6 +586,130 @@ fn hover_link(ui: &Ui, response: &egui::Response, session: &TerminalSession, con
         spans: vec![(row, start, end)],
         kind,
     })
+}
+
+#[derive(Clone)]
+struct QuickPeekDwell {
+    target: crate::quick_peek::PeekTarget,
+    since: Instant,
+}
+
+fn quick_peek_dwell_store(session_id: u64) -> egui::Id {
+    egui::Id::unique(("ankar_quick_peek_dwell", session_id))
+}
+
+fn hover_file_candidate(
+    ui: &Ui,
+    response: &egui::Response,
+    session: &TerminalSession,
+    content: Rect,
+) -> Option<(u16, crate::quick_peek::PeekTarget)> {
+    if !response.hovered() {
+        return None;
+    }
+    let pos = ui.input(|i| i.pointer.hover_pos())?;
+    if !content.contains(pos) {
+        return None;
+    }
+    let local = to_content_local(pos, content);
+    let (col, row) = session.cell_at(local.x, local.y);
+    let snapshot = session.snapshot();
+    if let Some(span) = links::osc8_span_at(&snapshot.osc8_links, row, col) {
+        if let Some(links::Osc8Target::File { path, line }) = links::parse_osc8_target(&span.uri) {
+            let raw = path.to_string_lossy();
+            if safe::local_file_allowed(&raw) {
+                if let Some(full) = existing_file(session.cwd().as_deref(), &raw) {
+                    if safe::openable_local_file(&full) {
+                        return Some((
+                            span.row,
+                            crate::quick_peek::PeekTarget { path: full, line },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let text = session.viewport_row(row);
+    let cwd = session.cwd();
+    if let Some(LinkAt::File { file, .. }) = links::link_at(&text, col as usize) {
+        if safe::local_file_allowed(&file.path) {
+            if let Some(path) = existing_file(cwd.as_deref(), &file.path) {
+                if safe::openable_local_file(&path) {
+                    return Some((
+                        row,
+                        crate::quick_peek::PeekTarget {
+                            path,
+                            line: file.line,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(path) = crate::quick_peek::media_attached_png_candidate(&text) {
+        if safe::openable_local_file(&path) {
+            return Some((row, crate::quick_peek::PeekTarget { path, line: None }));
+        }
+    }
+    None
+}
+
+fn resolve_active_quick_peek(
+    ui: &Ui,
+    response: &egui::Response,
+    session: &TerminalSession,
+    content: Rect,
+    ctrl_hover: Option<&HoverLink>,
+    allow_plain_hover: bool,
+) -> Option<(u16, crate::quick_peek::PeekTarget)> {
+    const DWELL: Duration = Duration::from_millis(300);
+    let store_id = quick_peek_dwell_store(session.id());
+    if let Some(link) = ctrl_hover {
+        if let HoverKind::File { path, line } = &link.kind {
+            ui.ctx().data_mut(|d| d.remove::<QuickPeekDwell>(store_id));
+            return Some((
+                link.row,
+                crate::quick_peek::PeekTarget {
+                    path: path.clone(),
+                    line: *line,
+                },
+            ));
+        }
+    }
+    if !allow_plain_hover {
+        ui.ctx().data_mut(|d| d.remove::<QuickPeekDwell>(store_id));
+        return None;
+    }
+    let Some((row, target)) = hover_file_candidate(ui, response, session, content) else {
+        ui.ctx().data_mut(|d| d.remove::<QuickPeekDwell>(store_id));
+        return None;
+    };
+    let now = Instant::now();
+    let prev = ui.ctx().data(|d| d.get_temp::<QuickPeekDwell>(store_id));
+    match prev {
+        Some(dwell) if dwell.target == target => {
+            let elapsed = now.saturating_duration_since(dwell.since);
+            if elapsed >= DWELL {
+                Some((row, target))
+            } else {
+                ui.ctx().request_repaint_after(DWELL - elapsed);
+                None
+            }
+        }
+        _ => {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    store_id,
+                    QuickPeekDwell {
+                        target,
+                        since: now,
+                    },
+                );
+            });
+            ui.ctx().request_repaint_after(DWELL);
+            None
+        }
+    }
 }
 
 fn existing_file(cwd: Option<&Path>, raw: &str) -> Option<PathBuf> {
@@ -4807,5 +4976,87 @@ mod tests {
         assert!(claude_layout.voice_chat_btn.is_none());
         let _ = click_pill(&mut session, &mut cfg, &mut open_file, VoiceAgent::Claude, claude_layout.record_btn.center());
         assert_eq!(session.test_drain_sent(), b"/voice\r");
+    }
+
+    #[test]
+    fn e2e_quick_peek_previews_text_and_png_on_ctrl_hover_and_drops_on_unhover() {
+        let dir = std::env::temp_dir().join(format!("ankar_e2e_peek_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rs_file = dir.join("hello.rs");
+        std::fs::write(&rs_file, "fn main() {\n    println!(\"ok\");\n}\n").unwrap();
+        let png_file = dir.join("pic.png");
+        let img = image::RgbaImage::from_pixel(64, 48, image::Rgba([20, 180, 90, 255]));
+        img.save_with_format(&png_file, image::ImageFormat::Png).unwrap();
+
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut session = TerminalSession::spawn_test_harness();
+        let line_text = format!("{} {}\r\n", rs_file.display(), png_file.display());
+        session.test_feed_bytes(line_text.as_bytes());
+        let mut cfg = crate::config::Config::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 300.0));
+        let mut open_file = None;
+
+        // Plain hover over the first file path on row 0 -> after 300 ms dwell, worker loads text preview.
+        let hover_pos = Pos2::new(24.0, 6.0);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !session.quick_peek().has_loaded() && Instant::now() < deadline {
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                focused: true,
+                events: vec![egui::Event::PointerMoved(hover_pos)],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = TerminalView::show(
+                    ui,
+                    &mut session,
+                    true,
+                    12.0,
+                    None,
+                    None,
+                    false,
+                    &mut open_file,
+                    Language::Es,
+                    &mut cfg,
+                    true,
+                    None,
+                );
+            });
+            out.textures_delta.clear();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            matches!(session.quick_peek().content(), Some(crate::quick_peek::PeekContent::Text { .. })),
+            "expected text quick peek on Ctrl+hover"
+        );
+
+        // Moving pointer away clears the cached preview immediately.
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            focused: true,
+            events: vec![egui::Event::PointerMoved(Pos2::new(850.0, 250.0))],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _ = TerminalView::show(
+                ui,
+                &mut session,
+                true,
+                12.0,
+                None,
+                None,
+                false,
+                &mut open_file,
+                Language::Es,
+                &mut cfg,
+                true,
+                None,
+            );
+        });
+        out.textures_delta.clear();
+        assert!(session.quick_peek().content().is_none(), "unhover must drop quick peek");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
