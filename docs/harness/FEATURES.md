@@ -56,7 +56,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - Tab bar: double-click renames in place (pill widens to at least 172 px, frameless field;
   saved, wins over OSC titles); drag reorders within the pinned
   or unpinned group; keyboard focus rings.
-- Pin (sidebar or Ctrl+Shift+P): stays left; every close path is a no-op until unpinned.
+- Pin (sidebar or Ctrl+Shift+P): stays left in the tab bar and at the top of its project in the sidebar (red left bar + red pin, no separate Pinned section); every close path is a no-op until unpinned.
 - New session (Ctrl+Shift+T) in the active cwd, else `C:\`. Folder picker next to it: search,
   parent row, folders only, Enter navigates, **Open here** / Ctrl+Enter starts a session.
 - Plain shells take the name and icon of the agent running inside (process snapshot).
@@ -84,8 +84,8 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - SESSIONS/FILES title and footer status dots glide, split and merge (snap under Reduced animations); Working dots play a gentle 1.2 s wave while visible, focused, and not minimized.
   Sessions/Files switch, hide/show slide (terminal resizes once at the end). Width 220..420,
   draggable, saved.
-- Sessions: pinned rows, then **Projects** (git root else cwd; case-insensitive on Windows, keeping on-disk casing), expandable (saved), **+** spawns
-  in that project. Rows: status dot, 14 px agent logo (plain shells keep no gap), title, `2m · working`, hover pin/archive, right-click
+- Sessions: **Projects** (git root else cwd; case-insensitive on Windows, keeping on-disk casing), expandable (saved), **+** spawns
+  in that project; pinned sessions stay inside their project sorted first with a red left accent bar and red pin icon. Rows: status dot, 14 px agent logo (plain shells keep no gap), title, `2m · working`, hover pin/archive, right-click
   menu (rename, pin, archive, close). Expanded projects include a collapsed **Previous** / **Anteriores**
   list (OpenCode, Copilot, Junie, Antigravity metadata only, loaded off-thread on open, 5 then View all,
   hides open sessions) that resumes validated session ids on click. Running tabs follow their agent's

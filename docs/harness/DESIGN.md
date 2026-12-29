@@ -130,7 +130,7 @@ Short controls use `RADIUS_PILL` where they read as capsules.
 
 Filter pills in the sidebar use the segmented pattern above (not separate outline chips).
 
-Title tabs are width-to-title pills (`TAB_PILL_MIN` **96** … `TAB_PILL_MAX` 220) in one centered `#111` track sized to the tab cluster; truncated titles ellipsis, then marquee on hover; **+** inside the track. Tab focus ring uses `paint_focus_if_tab_nav` (keyboard Tab only — pointer clicks do not show the ring). Selected pill: black title text; monochrome tab logos tint `#262626` on the light pill.
+Title tabs are width-to-title pills (`TAB_PILL_MIN` **96** … `TAB_PILL_MAX` 220, **31 px** tall) in one centered `#111` track sized to the tab cluster; tabs whose title differs from their project folder show a subtle **9 px** project subtitle underneath, with a faint **1 px** vertical hairline between different projects (hidden beside the active pill); truncated titles ellipsis, then marquee on hover; **+** inside the track. Tab focus ring uses `paint_focus_if_tab_nav` (keyboard Tab only — pointer clicks do not show the ring). Selected pill: black title text; monochrome tab logos tint `#262626` on the light pill.
 
 ## Title-bar anatomy
 
@@ -146,7 +146,7 @@ The column is flush to the window (`#000` / `SIDEBAR_BG`), width **220–420** p
 - **Switch:** segmented Sessions / Files (see above) and a black circle hide control.
 - **New session:** full-width outline pill; folder segment opens the directory picker.
 - **Search:** underline field; filter segmented row (All / Waiting / Working / Idle).
-- **List:** dim uppercase UI **project** headers; **Pinned** first.
+- **List:** dim uppercase UI **project** headers; pinned sessions stay inside their project (top of group, `NEEDS` left accent bar and `NEEDS` pin glyph).
 - **Bottom:** wrapping launcher pills; **Archived** drawer.
 
 ## Sidebar row anatomy
