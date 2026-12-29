@@ -14,6 +14,8 @@ use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PREVIEW_DIM: u32 = 2048;
 const MAX_FILE_LINES: usize = 5000;
 const CONTENT_FONT_SIZE: f32 = 12.0;
 
@@ -88,6 +90,32 @@ impl DirCache {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BinaryKind {
+    Image(&'static str),
+    Document(&'static str),
+    Archive(&'static str),
+    Database(&'static str),
+    Executable(&'static str),
+    Font(&'static str),
+    Media(&'static str),
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BinaryInfo {
+    kind: BinaryKind,
+    extension: Option<String>,
+    file_size: u64,
+    dimensions: Option<(u32, u32)>,
+}
+
+struct DecodedImage {
+    info: BinaryInfo,
+    pending: Option<egui::ColorImage>,
+    texture: Option<egui::TextureHandle>,
+}
+
 struct HighlightedText {
     lines: Vec<Arc<LayoutJob>>,
     max_cols: usize,
@@ -99,6 +127,8 @@ enum FileContent {
     Empty,
     Loading,
     Ready(HighlightedText),
+    Image(DecodedImage),
+    Binary(BinaryInfo),
     Error(String),
 }
 
@@ -147,6 +177,7 @@ pub struct FileViewer {
     open_files_in: crate::config::OpenFilesIn,
     files_custom_editor: String,
     syntax_theme: String,
+    language: Language,
 }
 
 impl Default for FileViewer {
@@ -181,6 +212,7 @@ impl Default for FileViewer {
             open_files_in: crate::config::OpenFilesIn::AnkarViewer,
             files_custom_editor: String::new(),
             syntax_theme: "base16-ocean.dark".into(),
+            language: Language::En,
         }
     }
 }
@@ -207,6 +239,7 @@ impl FileViewer {
         self.show_line_numbers = config.show_line_numbers;
         self.word_wrap = config.word_wrap;
         self.open_files_in = config.open_files_in;
+        self.language = config.language;
         if self.files_custom_editor != config.files_custom_editor {
             self.files_custom_editor.clone_from(&config.files_custom_editor);
         }
@@ -297,12 +330,7 @@ impl FileViewer {
         let theme_name = self.syntax_theme.clone();
         let font_size = self.content_font_size();
         std::thread::spawn(move || {
-            let content = match read_file_capped(&path) {
-                Ok((text, truncated)) => {
-                    FileContent::Ready(highlight_lines(&path, &text, truncated, &theme_name, font_size))
-                }
-                Err(e) => FileContent::Error(format!("Failed to read file: {e}")),
-            };
+            let content = load_file_content(&path, &theme_name, font_size);
             if tx.send(LoadResult { generation, content }).is_ok() {
                 ctx.request_repaint();
             }
@@ -573,16 +601,24 @@ impl FileViewer {
         for dy in [-4.0, 0.0, 4.0] {
             painter.circle_filled(menu.center() + Vec2::new(0.0, dy), 1.3, ui_theme::TEXT_MUTED);
         }
+        let lang = self.language;
+        let gen = self.generation;
+        let content_font_size = self.content_font_size();
         let _ = ui_theme::show_menu_popup(&m, |ui| {
-            let label = if self.maximized { "Restore pane" } else { "Maximize pane" };
+            let label = match (self.maximized, lang) {
+                (true, Language::Es) => "Restaurar panel",
+                (true, Language::En) => "Restore pane",
+                (false, Language::Es) => "Maximizar panel",
+                (false, Language::En) => "Maximize pane",
+            };
             if ui_theme::menu_row(ui, Some(Icon::Square), label, None, ui_theme::TEXT).clicked() {
                 self.maximized = !self.maximized;
             }
             if let Some(path) = path.as_ref() {
-                if ui_theme::menu_row(ui, Some(Icon::Copy), "Copy file path", None, ui_theme::TEXT).clicked() {
+                if ui_theme::menu_row(ui, Some(Icon::Copy), t(lang, Key::CopyPath), None, ui_theme::TEXT).clicked() {
                     ui.ctx().copy_text(path.display().to_string());
                 }
-                if ui_theme::menu_row(ui, Some(Icon::Folder), "Reveal in Explorer", None, ui_theme::TEXT)
+                if ui_theme::menu_row(ui, Some(Icon::Folder), t(lang, Key::RevealExplorer), None, ui_theme::TEXT)
                     .clicked()
                 {
                     reveal_in_explorer(path, false);
@@ -592,15 +628,164 @@ impl FileViewer {
 
         let body = Rect::from_min_max(egui::pos2(rect.left(), header.bottom()), rect.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(Vec2::new(6.0, 4.0))));
-        match &self.content {
+        match &mut self.content {
             FileContent::Empty | FileContent::Loading => {
-                child.label(ui_theme::text_sub("Loading…"));
+                child.label(ui_theme::text_sub(t(lang, Key::LoadingEllipsis)));
             }
             FileContent::Error(msg) => {
                 child.label(ui_theme::text_sub(msg.clone()));
             }
+            FileContent::Image(img) => {
+                if let Some(color_img) = img.pending.take() {
+                    let tex = child.ctx().load_texture(
+                        format!("ankar_viewer_img_{gen}"),
+                        color_img,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    img.texture = Some(tex);
+                }
+                let area = child.max_rect();
+                let meta = binary_metadata_line(&img.info, lang);
+                let top_h = 26.0;
+                let bar = Rect::from_min_size(area.min, Vec2::new(area.width(), top_h));
+                let mut right_x = bar.right();
+                let open_label = if lang == Language::Es { "Abrir" } else { "Open" };
+                let reveal_label = if lang == Language::Es { "Explorador" } else { "Reveal" };
+                if let Some(file_path) = path.as_ref() {
+                    let rev_r = viewer_pill_button(&child, egui::pos2(right_x, bar.center().y), reveal_label, true, "img_reveal");
+                    right_x = rev_r.rect.left() - 6.0;
+                    if rev_r.clicked() {
+                        reveal_in_explorer(file_path, false);
+                    }
+                    let open_r = viewer_pill_button(&child, egui::pos2(right_x, bar.center().y), open_label, true, "img_open");
+                    right_x = open_r.rect.left() - 8.0;
+                    if open_r.clicked() {
+                        open_with_default_app(file_path);
+                    }
+                }
+                let meta_max = (right_x - bar.left() - 4.0).max(0.0);
+                let meta_font = FontId::proportional(ui_theme::SIZE_UI_SMALL);
+                let meta_galley = child.fonts_mut(|f| f.layout_no_wrap(meta, meta_font, ui_theme::TEXT_MUTED));
+                child
+                    .painter()
+                    .with_clip_rect(Rect::from_min_max(bar.min, egui::pos2(bar.left() + meta_max, bar.bottom())))
+                    .galley(
+                        egui::pos2(bar.left() + 4.0, bar.center().y - meta_galley.size().y * 0.5),
+                        meta_galley,
+                        ui_theme::TEXT_MUTED,
+                    );
+                let canvas = Rect::from_min_max(
+                    egui::pos2(area.left() + 4.0, bar.bottom() + 6.0),
+                    egui::pos2(area.right() - 4.0, area.bottom() - 4.0),
+                );
+                if canvas.width() > 4.0 && canvas.height() > 4.0 {
+                    if let Some(tex) = img.texture.as_ref() {
+                        let natural = tex.size_vec2();
+                        let shown = fit_image_size(natural, canvas.size());
+                        let img_rect = Rect::from_center_size(canvas.center(), shown);
+                        child.painter().image(
+                            tex.id(),
+                            img_rect,
+                            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                        child.painter().rect_stroke(
+                            img_rect,
+                            egui::CornerRadius::ZERO,
+                            egui::Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                }
+            }
+            FileContent::Binary(info) => {
+                let area = child.max_rect();
+                let card_w = (area.width() - 24.0).clamp(160.0, 360.0);
+                let card_h = 176.0_f32.min((area.height() - 16.0).max(120.0));
+                let card = Rect::from_center_size(area.center(), Vec2::new(card_w, card_h));
+                let painter = child.painter().with_clip_rect(area);
+                painter.rect_filled(card, egui::CornerRadius::same(ui_theme::RADIUS_CARD), ui_theme::BG);
+                painter.rect_stroke(
+                    card,
+                    egui::CornerRadius::same(ui_theme::RADIUS_CARD),
+                    egui::Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+                    egui::StrokeKind::Inside,
+                );
+                let cx = card.center().x;
+                let mut y = card.top() + 26.0;
+                painter.text(
+                    egui::pos2(cx, y),
+                    egui::Align2::CENTER_CENTER,
+                    Icon::File.codepoint().to_string(),
+                    FontId::new(22.0, egui::FontFamily::Name(ui_theme::FONT_ICONS.into())),
+                    ui_theme::TEXT_MUTED,
+                );
+                y += 28.0;
+                let title_text = binary_type_label(info, lang);
+                painter.text(
+                    egui::pos2(cx, y),
+                    egui::Align2::CENTER_CENTER,
+                    title_text,
+                    FontId::proportional(ui_theme::SIZE_UI + 1.0),
+                    ui_theme::TEXT,
+                );
+                y += 20.0;
+                let mut parts = Vec::new();
+                if let Some((w, h)) = info.dimensions {
+                    parts.push(format!("{w} × {h} px"));
+                }
+                parts.push(format_file_size(info.file_size));
+                painter.text(
+                    egui::pos2(cx, y),
+                    egui::Align2::CENTER_CENTER,
+                    parts.join(" · "),
+                    FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                    ui_theme::TEXT_MUTED,
+                );
+                y += 18.0;
+                let note = if lang == Language::Es {
+                    "Vista previa no disponible en el visor"
+                } else {
+                    "Preview not available in viewer"
+                };
+                painter.text(
+                    egui::pos2(cx, y),
+                    egui::Align2::CENTER_CENTER,
+                    note,
+                    FontId::proportional(ui_theme::SIZE_UI_SMALL),
+                    ui_theme::TEXT_FAINT,
+                );
+                if let Some(file_path) = path.as_ref() {
+                    let open_label = if lang == Language::Es {
+                        "Abrir con app predeterminada"
+                    } else {
+                        "Open in default app"
+                    };
+                    let reveal_label = t(lang, Key::RevealExplorer);
+                    let btn_y = (card.bottom() - 28.0).max(y + 24.0);
+                    let open_w = pill_button_width(&child, open_label);
+                    let rev_w = pill_button_width(&child, reveal_label);
+                    let gap = 8.0;
+                    if open_w + gap + rev_w <= card_w - 24.0 {
+                        let start = cx - (open_w + gap + rev_w) * 0.5;
+                        let open_r = viewer_pill_button(&child, egui::pos2(start, btn_y), open_label, false, "bin_open");
+                        if open_r.clicked() {
+                            open_with_default_app(file_path);
+                        }
+                        let rev_r = viewer_pill_button(&child, egui::pos2(start + open_w + gap, btn_y), reveal_label, false, "bin_reveal");
+                        if rev_r.clicked() {
+                            reveal_in_explorer(file_path, false);
+                        }
+                    } else {
+                        let open_r = viewer_pill_button(&child, egui::pos2(cx - open_w * 0.5, btn_y - 14.0), open_label, false, "bin_open");
+                        if open_r.clicked() {
+                            open_with_default_app(file_path);
+                        }
+                    }
+                }
+            }
             FileContent::Ready(text) => {
-                let font = FontId::monospace(self.content_font_size());
+                let font = FontId::monospace(content_font_size);
                 let (row_h, char_w) = child.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
                 let show_line_numbers = self.show_line_numbers;
                 let gutter = gutter_width(text.lines.len(), char_w, show_line_numbers);
@@ -1163,16 +1348,367 @@ pub(crate) fn tree_context_menu(
     }
 }
 
-fn read_file_capped(path: &Path) -> std::io::Result<(String, bool)> {
-    let mut file = File::open(path)?;
+fn pill_button_width(ui: &Ui, label: &str) -> f32 {
+    let font = FontId::proportional(ui_theme::SIZE_UI_SMALL);
+    let w = ui
+        .fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font, ui_theme::TEXT))
+        .size()
+        .x;
+    w + 20.0
+}
+
+fn viewer_pill_button(
+    ui: &Ui,
+    anchor: egui::Pos2,
+    label: &str,
+    right_aligned: bool,
+    salt: &str,
+) -> egui::Response {
+    let h = 24.0;
+    let w = pill_button_width(ui, label);
+    let left = if right_aligned { anchor.x - w } else { anchor.x };
+    let rect = Rect::from_min_size(egui::pos2(left, anchor.y - h * 0.5), Vec2::new(w, h));
+    let id = ui.scope_id().with(salt);
+    let resp = ui.interact(rect, id, Sense::click());
+    let fade = ui_theme::hover_fade(ui.ctx(), id.with("hover"), resp.hovered());
+    let fill = ui_theme::mix_color(ui_theme::BG, ui_theme::SURFACE_2, fade);
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(ui_theme::RADIUS_PILL), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(ui_theme::RADIUS_PILL),
+        egui::Stroke::new(ui_theme::STROKE, ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(ui_theme::SIZE_UI_SMALL),
+        ui_theme::TEXT,
+    );
+    ui_theme::paint_focus_if_keyboard(ui.painter(), &resp);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+fn fit_image_size(img: Vec2, avail: Vec2) -> Vec2 {
+    if img.x <= 0.0 || img.y <= 0.0 || avail.x <= 0.0 || avail.y <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let scale = (avail.x / img.x).min(avail.y / img.y).min(1.0);
+    Vec2::new((img.x * scale).max(1.0), (img.y * scale).max(1.0))
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else if (bytes as f64) < GB {
+        format!("{:.1} MB", bytes as f64 / MB)
+    } else {
+        format!("{:.2} GB", bytes as f64 / GB)
+    }
+}
+
+fn binary_type_label(info: &BinaryInfo, lang: Language) -> String {
+    match (info.kind.clone(), lang) {
+        (BinaryKind::Image(fmt), Language::Es) => format!("Imagen {fmt}"),
+        (BinaryKind::Image(fmt), Language::En) => format!("{fmt} image"),
+        (BinaryKind::Document(fmt), Language::Es) => format!("Documento {fmt}"),
+        (BinaryKind::Document(fmt), Language::En) => format!("{fmt} document"),
+        (BinaryKind::Archive(fmt), Language::Es) => format!("Archivo comprimido {fmt}"),
+        (BinaryKind::Archive(fmt), Language::En) => format!("{fmt} archive"),
+        (BinaryKind::Database(fmt), Language::Es) => format!("Base de datos {fmt}"),
+        (BinaryKind::Database(fmt), Language::En) => format!("{fmt} database"),
+        (BinaryKind::Executable(fmt), Language::Es) => format!("Ejecutable / binario {fmt}"),
+        (BinaryKind::Executable(fmt), Language::En) => format!("{fmt} binary"),
+        (BinaryKind::Font(fmt), Language::Es) => format!("Fuente {fmt}"),
+        (BinaryKind::Font(fmt), Language::En) => format!("{fmt} font"),
+        (BinaryKind::Media(fmt), Language::Es) => format!("Multimedia {fmt}"),
+        (BinaryKind::Media(fmt), Language::En) => format!("{fmt} media"),
+        (BinaryKind::Unknown, Language::Es) => match info.extension.as_deref() {
+            Some(ext) => format!("Archivo binario (.{ext})"),
+            None => "Archivo binario".into(),
+        },
+        (BinaryKind::Unknown, Language::En) => match info.extension.as_deref() {
+            Some(ext) => format!("Binary file (.{ext})"),
+            None => "Binary file".into(),
+        },
+    }
+}
+
+fn binary_metadata_line(info: &BinaryInfo, lang: Language) -> String {
+    let mut parts = vec![binary_type_label(info, lang)];
+    if let Some((w, h)) = info.dimensions {
+        parts.push(format!("{w} × {h} px"));
+    }
+    parts.push(format_file_size(info.file_size));
+    parts.join(" · ")
+}
+
+fn be_u16(bytes: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(bytes.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn be_u32(bytes: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn le_u16(bytes: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn le_u32(bytes: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn parse_png_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() >= 24 && &header[..8] == b"\x89PNG\r\n\x1a\n" && &header[12..16] == b"IHDR" {
+        return Some((be_u32(header, 16)?, be_u32(header, 20)?));
+    }
+    None
+}
+
+fn parse_gif_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() >= 10 && (&header[..6] == b"GIF87a" || &header[..6] == b"GIF89a") {
+        return Some((le_u16(header, 6)? as u32, le_u16(header, 8)? as u32));
+    }
+    None
+}
+
+fn parse_bmp_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() >= 26 && header.starts_with(b"BM") {
+        let w = le_u32(header, 18)?;
+        let h = le_u32(header, 22)? as i32;
+        if w > 0 && h != 0 {
+            return Some((w, h.unsigned_abs()));
+        }
+    }
+    None
+}
+
+fn parse_ico_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() >= 8 && header.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        let w = if header[6] == 0 { 256 } else { header[6] as u32 };
+        let h = if header[7] == 0 { 256 } else { header[7] as u32 };
+        return Some((w, h));
+    }
+    None
+}
+
+fn parse_webp_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() < 30 || &header[..4] != b"RIFF" || &header[8..12] != b"WEBP" {
+        return None;
+    }
+    match &header[12..16] {
+        b"VP8X" => {
+            let w = 1 + (header[24] as u32) + ((header[25] as u32) << 8) + ((header[26] as u32) << 16);
+            let h = 1 + (header[27] as u32) + ((header[28] as u32) << 8) + ((header[29] as u32) << 16);
+            Some((w, h))
+        }
+        b"VP8 " => {
+            if header.get(23..26)? == [0x9d, 0x01, 0x2a] {
+                let w = (le_u16(header, 26)? & 0x3fff) as u32;
+                let h = (le_u16(header, 28)? & 0x3fff) as u32;
+                Some((w, h))
+            } else {
+                None
+            }
+        }
+        b"VP8L" => {
+            if header[20] == 0x2f {
+                let bits = le_u32(header, 21)?;
+                let w = (bits & 0x3fff) + 1;
+                let h = ((bits >> 14) & 0x3fff) + 1;
+                Some((w, h))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn parse_jpeg_dimensions(header: &[u8]) -> Option<(u32, u32)> {
+    if !header.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 < header.len() {
+        if header[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < header.len() && header[i] == 0xFF {
+            i += 1;
+        }
+        let marker = *header.get(i)?;
+        i += 1;
+        if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
+            continue;
+        }
+        let len = be_u16(header, i)? as usize;
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) {
+            let h = be_u16(header, i + 3)? as u32;
+            let w = be_u16(header, i + 5)? as u32;
+            return Some((w, h));
+        }
+        if len < 2 {
+            break;
+        }
+        i = i.checked_add(len)?;
+    }
+    None
+}
+
+fn inspect_binary(path: &Path, header: &[u8], file_size: u64) -> BinaryInfo {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let (kind, dimensions) = if header.starts_with(b"\x89PNG\r\n\x1a\n") {
+        (BinaryKind::Image("PNG"), parse_png_dimensions(header))
+    } else if header.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        (BinaryKind::Image("JPEG"), parse_jpeg_dimensions(header))
+    } else if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
+        (BinaryKind::Image("GIF"), parse_gif_dimensions(header))
+    } else if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"WEBP" {
+        (BinaryKind::Image("WebP"), parse_webp_dimensions(header))
+    } else if header.starts_with(b"BM") {
+        (BinaryKind::Image("BMP"), parse_bmp_dimensions(header))
+    } else if header.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        (BinaryKind::Image("ICO"), parse_ico_dimensions(header))
+    } else if header.starts_with(b"%PDF-") {
+        (BinaryKind::Document("PDF"), None)
+    } else if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") || header.starts_with(b"PK\x07\x08") {
+        let kind = match ext.as_deref() {
+            Some("docx") => BinaryKind::Document("DOCX"),
+            Some("xlsx") => BinaryKind::Document("XLSX"),
+            Some("pptx") => BinaryKind::Document("PPTX"),
+            Some("jar") => BinaryKind::Archive("JAR"),
+            Some("apk") => BinaryKind::Archive("APK"),
+            _ => BinaryKind::Archive("ZIP"),
+        };
+        (kind, None)
+    } else if header.starts_with(b"SQLite format 3\0") {
+        (BinaryKind::Database("SQLite"), None)
+    } else if header.starts_with(b"\x1f\x8b") {
+        (BinaryKind::Archive("GZIP"), None)
+    } else if header.starts_with(&[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) {
+        (BinaryKind::Archive("7-Zip"), None)
+    } else if header.starts_with(b"Rar!\x1a\x07") {
+        (BinaryKind::Archive("RAR"), None)
+    } else if header.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        (BinaryKind::Archive("Zstandard"), None)
+    } else if header.starts_with(b"MZ") {
+        let label = match ext.as_deref() {
+            Some("dll") => "DLL",
+            Some("sys") => "SYS",
+            _ => "PE / EXE",
+        };
+        (BinaryKind::Executable(label), None)
+    } else if header.starts_with(b"\x7fELF") {
+        (BinaryKind::Executable("ELF"), None)
+    } else if header.starts_with(b"\0asm") {
+        (BinaryKind::Executable("WebAssembly"), None)
+    } else if matches!(
+        header.get(..4),
+        Some([0xfe, 0xed, 0xfa, 0xce])
+            | Some([0xfe, 0xed, 0xfa, 0xcf])
+            | Some([0xce, 0xfa, 0xed, 0xfe])
+            | Some([0xcf, 0xfa, 0xed, 0xfe])
+    ) {
+        (BinaryKind::Executable("Mach-O"), None)
+    } else if header.starts_with(b"wOFF") {
+        (BinaryKind::Font("WOFF"), None)
+    } else if header.starts_with(b"wOF2") {
+        (BinaryKind::Font("WOFF2"), None)
+    } else if header.starts_with(b"OTTO") {
+        (BinaryKind::Font("OpenType"), None)
+    } else if header.starts_with(&[0x00, 0x01, 0x00, 0x00]) && ext.as_deref() == Some("ttf") {
+        (BinaryKind::Font("TrueType"), None)
+    } else if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"WAVE" {
+        (BinaryKind::Media("WAV"), None)
+    } else if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"AVI " {
+        (BinaryKind::Media("AVI"), None)
+    } else if header.starts_with(b"fLaC") {
+        (BinaryKind::Media("FLAC"), None)
+    } else if header.starts_with(b"OggS") {
+        (BinaryKind::Media("OGG"), None)
+    } else if header.starts_with(b"ID3")
+        || (header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0 && ext.as_deref() == Some("mp3"))
+    {
+        (BinaryKind::Media("MP3"), None)
+    } else if header.len() >= 8 && &header[4..8] == b"ftyp" {
+        (BinaryKind::Media("MP4"), None)
+    } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        (BinaryKind::Media("WebM / MKV"), None)
+    } else {
+        (BinaryKind::Unknown, None)
+    };
+    BinaryInfo {
+        kind,
+        extension: ext,
+        file_size,
+        dimensions,
+    }
+}
+
+fn load_file_content(path: &Path, theme_name: &str, font_size: f32) -> FileContent {
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => return FileContent::Error(format!("Failed to read file: {e}")),
+    };
+    let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mut buf = Vec::new();
-    file.by_ref().take(MAX_FILE_BYTES).read_to_end(&mut buf)?;
+    if let Err(e) = file.by_ref().take(MAX_FILE_BYTES).read_to_end(&mut buf) {
+        return FileContent::Error(format!("Failed to read file: {e}"));
+    }
     let truncated = buf.len() as u64 == MAX_FILE_BYTES;
     let probe = &buf[..buf.len().min(8 * 1024)];
     if probe.contains(&0) {
-        return Ok(("Binary file, not shown".into(), false));
+        let mut info = inspect_binary(path, &buf, file_size);
+        if matches!(info.kind, BinaryKind::Image("PNG")) && file_size <= MAX_IMAGE_BYTES {
+            let bytes_res = if file_size < MAX_FILE_BYTES && !truncated {
+                Ok(buf)
+            } else {
+                fs::read(path)
+            };
+            if let Ok(bytes) = bytes_res {
+                if let Ok(decoded) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) {
+                    let orig_w = decoded.width();
+                    let orig_h = decoded.height();
+                    info.dimensions = Some((orig_w, orig_h));
+                    let preview = if orig_w > MAX_PREVIEW_DIM || orig_h > MAX_PREVIEW_DIM {
+                        decoded.thumbnail(MAX_PREVIEW_DIM, MAX_PREVIEW_DIM)
+                    } else {
+                        decoded
+                    };
+                    let rgba = preview.to_rgba8();
+                    let pending = egui::ColorImage::from_rgba_unmultiplied(
+                        [rgba.width() as usize, rgba.height() as usize],
+                        rgba.as_raw(),
+                    );
+                    return FileContent::Image(DecodedImage {
+                        info,
+                        pending: Some(pending),
+                        texture: None,
+                    });
+                }
+            }
+        }
+        return FileContent::Binary(info);
     }
-    Ok((String::from_utf8_lossy(&buf).into_owned(), truncated))
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    FileContent::Ready(highlight_lines(path, &text, truncated, theme_name, font_size))
 }
 
 /// Names that are ignored even without a `.gitignore` (kept visible, painted dim).
@@ -2311,5 +2847,161 @@ mod tests {
         cfg.viewer_font_size = 16.0;
         viewer.sync_config(&ctx, &cfg);
         assert_eq!(find_font_size(&mut viewer, "scrollback_marker"), Some(16.0));
+    }
+
+    #[test]
+    fn inspect_binary_detects_common_formats_and_image_dimensions() {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+        png.extend_from_slice(&1280u32.to_be_bytes());
+        png.extend_from_slice(&720u32.to_be_bytes());
+        let png_info = inspect_binary(Path::new("shot.png"), &png, 4096);
+        assert_eq!(png_info.kind, BinaryKind::Image("PNG"));
+        assert_eq!(png_info.dimensions, Some((1280, 720)));
+
+        let jpg = [
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x01, 0xE0, 0x02, 0x80, 0x01,
+        ];
+        let jpg_info = inspect_binary(Path::new("photo.jpg"), &jpg, 9000);
+        assert_eq!(jpg_info.kind, BinaryKind::Image("JPEG"));
+        assert_eq!(jpg_info.dimensions, Some((640, 480)));
+
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&32u16.to_le_bytes());
+        gif.extend_from_slice(&16u16.to_le_bytes());
+        let gif_info = inspect_binary(Path::new("anim.gif"), &gif, 512);
+        assert_eq!(gif_info.kind, BinaryKind::Image("GIF"));
+        assert_eq!(gif_info.dimensions, Some((32, 16)));
+
+        assert_eq!(
+            inspect_binary(Path::new("doc.pdf"), b"%PDF-1.7\n\x00", 1234).kind,
+            BinaryKind::Document("PDF")
+        );
+        assert_eq!(
+            inspect_binary(Path::new("book.docx"), b"PK\x03\x04\x00\x00", 2048).kind,
+            BinaryKind::Document("DOCX")
+        );
+        assert_eq!(
+            inspect_binary(Path::new("archive.zip"), b"PK\x03\x04\x00\x00", 2048).kind,
+            BinaryKind::Archive("ZIP")
+        );
+        assert_eq!(
+            inspect_binary(Path::new("data.db"), b"SQLite format 3\0", 4096).kind,
+            BinaryKind::Database("SQLite")
+        );
+        assert_eq!(
+            inspect_binary(Path::new("app.exe"), b"MZ\x90\x00", 8192).kind,
+            BinaryKind::Executable("PE / EXE")
+        );
+        assert_eq!(
+            inspect_binary(Path::new("lib.dll"), b"MZ\x90\x00", 8192).kind,
+            BinaryKind::Executable("DLL")
+        );
+        assert_eq!(
+            inspect_binary(Path::new("mod.wasm"), b"\0asm\x01\x00\x00\x00", 512).kind,
+            BinaryKind::Executable("WebAssembly")
+        );
+        let unknown = inspect_binary(Path::new("blob.dat"), &[0, 1, 2, 3], 42);
+        assert_eq!(unknown.kind, BinaryKind::Unknown);
+        assert_eq!(unknown.extension.as_deref(), Some("dat"));
+    }
+
+    #[test]
+    fn format_file_size_and_fit_image_size_behave_cleanly() {
+        assert_eq!(format_file_size(0), "0 B");
+        assert_eq!(format_file_size(512), "512 B");
+        assert_eq!(format_file_size(2048), "2.0 KB");
+        assert_eq!(format_file_size(3 * 1024 * 1024), "3.0 MB");
+
+        // Small image is not upscaled.
+        assert_eq!(fit_image_size(Vec2::new(64.0, 32.0), Vec2::new(400.0, 300.0)), Vec2::new(64.0, 32.0));
+        // Large image shrinks proportionally.
+        let fitted = fit_image_size(Vec2::new(1000.0, 500.0), Vec2::new(500.0, 500.0));
+        assert!((fitted.x - 500.0).abs() < 0.01 && (fitted.y - 250.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn viewer_loads_and_renders_png_preview_then_frees_on_close() {
+        let dir = std::env::temp_dir().join(format!("ankar-png-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("sample.png");
+        let img = image::RgbaImage::from_pixel(32, 16, image::Rgba([200, 100, 50, 255]));
+        img.save_with_format(&path, image::ImageFormat::Png).expect("save png");
+
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut viewer = FileViewer::default();
+        viewer.open_in_pane(&ctx, path.clone(), None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !matches!(viewer.content, FileContent::Image(_)) && std::time::Instant::now() < deadline {
+            viewer.poll_load();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        match &viewer.content {
+            FileContent::Image(decoded) => assert_eq!(decoded.info.dimensions, Some((32, 16))),
+            other => panic!("expected FileContent::Image, got {}", match other {
+                FileContent::Empty => "Empty",
+                FileContent::Loading => "Loading",
+                FileContent::Ready(_) => "Ready",
+                FileContent::Binary(_) => "Binary",
+                FileContent::Error(e) => e.as_str(),
+                FileContent::Image(_) => "Image",
+            }),
+        }
+
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 320.0));
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = viewer.draw_pane(ui, rect);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(matches!(&viewer.content, FileContent::Image(d) if d.texture.is_some()));
+
+        viewer.close_pane();
+        assert!(matches!(viewer.content, FileContent::Empty));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn viewer_renders_binary_info_card_with_detected_type() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut viewer = FileViewer {
+            open_file: Some(PathBuf::from(r"C:\docs\report.pdf")),
+            pane_open: true,
+            language: Language::Es,
+            content: FileContent::Binary(BinaryInfo {
+                kind: BinaryKind::Document("PDF"),
+                extension: Some("pdf".into()),
+                file_size: 2048,
+                dimensions: None,
+            }),
+            ..FileViewer::default()
+        };
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(420.0, 320.0));
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = viewer.draw_pane(ui, rect);
+            },
+        );
+        out.textures_delta.clear();
+        let texts: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(ts) => Some(ts.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == "Documento PDF"), "got {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("2.0 KB")), "got {texts:?}");
     }
 }
