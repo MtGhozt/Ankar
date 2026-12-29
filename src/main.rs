@@ -30,6 +30,7 @@ mod win_startup;
 mod shortcuts;
 mod persist;
 mod procs;
+mod quick_peek;
 mod shell;
 mod sidebar;
 mod tab_bar;
