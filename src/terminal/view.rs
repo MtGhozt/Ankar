@@ -103,6 +103,7 @@ impl TerminalView {
         lang: Language,
         config: &mut crate::config::Config,
         can_save_config: bool,
+        voice_agent: Option<crate::voice_controls::VoiceAgent>,
     ) -> egui::Response {
         let available = ui.available_size();
         let (response, painter) = ui.allocate_painter(available, Sense::click_and_drag());
@@ -196,7 +197,24 @@ impl TerminalView {
         // Pointer reporting must work while hovering, even if another widget owns
         // the keyboard. Keys stay gated on this pane being active and focused.
         session.sync();
-        let hover = if hints_open {
+        let show_voice_pill = voice_agent.filter(|_| {
+            !session.is_exited()
+                && !hints_open
+                && !close_confirm_open
+                && !paste_open
+                && !external_url_open
+        });
+        let voice_layout =
+            show_voice_pill.and_then(|a| crate::voice_controls::pill_layout(response.rect, a));
+        let over_voice_pill = voice_layout.is_some_and(|l| {
+            ui.input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .or(i.pointer.interact_pos())
+                    .is_some_and(|p| l.rect.contains(p))
+            })
+        });
+        let hover = if hints_open || over_voice_pill {
             None
         } else {
             hover_link(ui, &response, session, content)
@@ -216,8 +234,8 @@ impl TerminalView {
             session,
             font_size,
             focused && response.has_focus() && !block_keys,
-            hints_open || close_confirm_open || external_url_open,
-            over_search_bar,
+            hints_open || close_confirm_open || external_url_open || over_voice_pill,
+            over_search_bar || over_voice_pill,
             content,
             hover.as_ref(),
             lang,
@@ -260,6 +278,23 @@ impl TerminalView {
         if hints_open {
             if let Some(slot) = hints {
                 handle_hints_pointer(ui, &response, session, content, slot, open_file, ppp);
+            }
+        }
+        if let Some(agent) = show_voice_pill {
+            if let Some(action) =
+                crate::voice_controls::paint_pill(ui, response.rect, session.id(), agent, lang)
+            {
+                let snap = session.snapshot();
+                let bytes = crate::voice_controls::action_bytes(
+                    agent,
+                    action,
+                    snap.win32_input_mode,
+                    snap.mode,
+                );
+                if !bytes.is_empty() {
+                    session.write(bytes);
+                }
+                response.request_focus();
             }
         }
         let snap = session.snapshot();
@@ -4668,6 +4703,7 @@ mod tests {
                     Language::En,
                     &mut cfg,
                     true,
+                    None,
                 );
             });
             out.textures_delta.clear();
@@ -4677,5 +4713,99 @@ mod tests {
             delay >= std::time::Duration::from_secs(5),
             "unfocused terminal scheduled repaint_delay={delay:?}"
         );
+    }
+
+    #[test]
+    fn e2e_voice_pill_clicks_send_agent_commands_keep_focus_and_block_pane_clicks() {
+        use crate::voice_controls::{pill_layout, VoiceAgent};
+
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut session = TerminalSession::spawn_test_harness();
+        session.test_feed_bytes(b"\x1b[?1000h\x1b[?1006h");
+        let mut cfg = crate::config::Config::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0));
+        let mut open_file = None;
+
+        let click_pill = |session: &mut TerminalSession,
+                          cfg: &mut crate::config::Config,
+                          open_file: &mut Option<(PathBuf, Option<u32>)>,
+                          agent: VoiceAgent,
+                          pos: Pos2|
+         -> bool {
+            let mut focused = false;
+            let frames = [
+                vec![],
+                vec![egui::Event::PointerMoved(pos)],
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ];
+            for events in frames {
+                let raw = egui::RawInput {
+                    screen_rect: Some(rect),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let resp = TerminalView::show(
+                        ui,
+                        session,
+                        true,
+                        12.0,
+                        None,
+                        None,
+                        false,
+                        open_file,
+                        Language::Es,
+                        cfg,
+                        true,
+                        Some(agent),
+                    );
+                    focused = resp.has_focus();
+                });
+                out.textures_delta.clear();
+            }
+            focused
+        };
+
+        let agy_layout = pill_layout(rect, VoiceAgent::Antigravity).unwrap();
+        let _ = click_pill(&mut session, &mut cfg, &mut open_file, VoiceAgent::Antigravity, agy_layout.record_btn.center());
+        assert_eq!(
+            session.test_drain_sent(),
+            b"\x1b[15~",
+            "Mic click must send F5 and not leak mouse-report bytes"
+        );
+
+        let _ = click_pill(
+            &mut session,
+            &mut cfg,
+            &mut open_file,
+            VoiceAgent::Antigravity,
+            agy_layout.voice_chat_btn.unwrap().center(),
+        );
+        assert_eq!(session.test_drain_sent(), b"/voice\r");
+
+        // Claude shows only the Mic button and sends /voice\r.
+        let claude_layout = pill_layout(rect, VoiceAgent::Claude).unwrap();
+        assert!(claude_layout.voice_chat_btn.is_none());
+        let _ = click_pill(&mut session, &mut cfg, &mut open_file, VoiceAgent::Claude, claude_layout.record_btn.center());
+        assert_eq!(session.test_drain_sent(), b"/voice\r");
     }
 }

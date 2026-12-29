@@ -78,6 +78,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - CLI: `ankar [PATH]` opens that directory focused (sanitizes Explorer drive roots like `C:\` and spaces);
   `--version` / `--help` print to the parent console in release.
 - Archive, launchers row, palette entries per agent CLI (quoted per shell).
+- Native voice controls pill: bottom-right floating overlay on Antigravity (Mic → `F5` record prompt, Headset → `/voice` voice chat) and Claude Code (Mic → `/voice` voice input) panes; mode-aware PTY encoding (legacy VT, Kitty, `win32-input-mode`), keeps terminal focus on click, zero extra RAM.
 
 ## Sidebar
 
