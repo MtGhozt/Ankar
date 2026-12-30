@@ -615,6 +615,8 @@ pub struct TerminalSession {
     last_submit: Option<Instant>,
     /// Unix epoch ms when the user last sent Enter (used for multi-tab `/new` disambiguation).
     last_submit_ms: Option<i64>,
+    pending_session_reset: bool,
+    session_reset_ms: Option<i64>,
     last_input: Instant,
     pub colors: TermColors,
     spawn_cursor_shape: crate::config::CursorShapePref,
@@ -674,6 +676,31 @@ fn is_kitty_plain_enter(bytes: &[u8]) -> bool {
         i += 1;
     }
     false
+}
+
+pub(crate) fn is_session_reset_prompt(line: &str) -> bool {
+    let trimmed = line
+        .trim()
+        .trim_start_matches(|c: char| matches!(c, '>' | '❯' | '›' | '$' | '»' | ' ') || c.is_whitespace())
+        .trim();
+    trimmed.eq_ignore_ascii_case("/new") || trimmed.eq_ignore_ascii_case("/clear")
+}
+
+fn cursor_row_text(term: &Term<EventProxy>) -> String {
+    let grid = term.grid();
+    let line = grid.cursor.point.line;
+    let row = &grid[line];
+    let mut s = String::with_capacity(row.len());
+    for cell in row.into_iter() {
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            continue;
+        }
+        s.push(cell.c);
+    }
+    s.trim_end().to_string()
 }
 
 pub(crate) fn is_submit_bytes(bytes: &[u8]) -> bool {
@@ -1000,6 +1027,8 @@ impl TerminalSession {
             pty_thread: Some(pty_thread),
             last_submit: None,
             last_submit_ms: None,
+            pending_session_reset: false,
+            session_reset_ms: None,
             last_input: Instant::now(),
             colors,
             spawn_cursor_shape: cursor_shape,
@@ -1252,6 +1281,22 @@ impl TerminalSession {
         }
     }
 
+    pub fn clear_agent_session_report(&self) {
+        if let Ok(mut g) = self.agent.lock() {
+            g.session_id = None;
+            g.title = None;
+            g.resolved_session_id = None;
+        }
+    }
+
+    pub fn take_session_reset(&mut self) -> bool {
+        std::mem::take(&mut self.pending_session_reset)
+    }
+
+    pub fn session_reset_ms(&self) -> Option<i64> {
+        self.session_reset_ms
+    }
+
     /// OSC 9 / 777 body, once. Already stripped of control characters.
     pub fn take_notice(&self) -> Option<String> {
         self.agent.lock().ok().and_then(|mut g| g.notice.take())
@@ -1374,8 +1419,17 @@ impl TerminalSession {
         }
         self.last_input = Instant::now();
         if is_submit_bytes(&bytes) {
+            let now_ms = jiff::Timestamp::now().as_millisecond();
             self.last_submit = Some(Instant::now());
-            self.last_submit_ms = Some(jiff::Timestamp::now().as_millisecond());
+            self.last_submit_ms = Some(now_ms);
+            let line = {
+                let term = self.term.lock();
+                cursor_row_text(&term)
+            };
+            if is_session_reset_prompt(&line) {
+                self.pending_session_reset = true;
+                self.session_reset_ms = Some(now_ms);
+            }
         }
         #[cfg(test)]
         if let Some(log) = &self.sent_log {
@@ -2952,6 +3006,32 @@ mod tests {
         assert!(!is_submit_bytes(b"\x1b[13;5u"), "Kitty Ctrl+Enter");
         assert!(!is_submit_bytes(b"\x1b[13;1:3u"), "Kitty Enter release");
         assert!(!is_submit_bytes(b"hello"));
+    }
+
+    #[test]
+    fn is_session_reset_prompt_matches_slash_new_and_clear_only() {
+        assert!(is_session_reset_prompt("> /new"));
+        assert!(is_session_reset_prompt("❯ /new  "));
+        assert!(is_session_reset_prompt("/clear"));
+        assert!(is_session_reset_prompt("> /NEW"));
+        assert!(!is_session_reset_prompt("> /new something"));
+        assert!(!is_session_reset_prompt("echo /new"));
+        assert!(!is_session_reset_prompt("> levantalo"));
+        assert!(!is_session_reset_prompt(""));
+    }
+
+    #[test]
+    fn write_now_flags_session_reset_when_cursor_line_is_slash_new() {
+        let mut session = TerminalSession::spawn_test_harness();
+        session.test_feed_bytes(b"> /new");
+        session.write(b"\r".to_vec());
+        assert!(session.take_session_reset());
+        assert!(session.session_reset_ms().is_some());
+        assert!(!session.take_session_reset(), "consumed once");
+
+        session.test_feed_bytes(b"\r\n> levantalo");
+        session.write(b"\x1b[13u".to_vec());
+        assert!(!session.take_session_reset());
     }
 
     #[test]

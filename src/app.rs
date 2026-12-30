@@ -1077,6 +1077,56 @@ impl AnkarApp {
     fn sync_agent_sessions(&mut self, ctx: &Context, turn_events: &crate::status::TurnEvents) {
         use crate::agent_history::{resolve_pane_session, HistoryAgent, PaneSessionQuery};
 
+        // 0. Instant reset when the user submits `/new` or `/clear` on the prompt line.
+        for tab in &mut self.workspace.tabs {
+            let focused_id = tab.focused_pane;
+            let sole = tab.sessions.len() == 1;
+            let primary_id = if tab.sessions.contains_key(&focused_id) {
+                Some(focused_id)
+            } else if sole {
+                tab.sessions.keys().next().copied()
+            } else {
+                None
+            };
+            let Some(pane_id) = primary_id else {
+                continue;
+            };
+            let reset_hit = tab
+                .sessions
+                .get_mut(&pane_id)
+                .is_some_and(|s| s.take_session_reset());
+            if !reset_hit {
+                continue;
+            }
+            let agent = tab
+                .sessions
+                .get(&pane_id)
+                .and_then(|s| s.agent().agent_name)
+                .as_deref()
+                .or(tab.agent.as_deref())
+                .or(tab.detected.as_deref())
+                .and_then(HistoryAgent::from_name)
+                .or_else(|| crate::usage_limits::history_agent_for_tab(tab));
+            let Some(agent) = agent else {
+                continue;
+            };
+            let old_title = tab.session_title.clone().or_else(|| {
+                let old_id = tab.resumed_session_id.as_deref()?;
+                self.sidebar
+                    .history
+                    .sessions()
+                    .iter()
+                    .find(|s| s.agent == agent && s.id == old_id && s.has_title)
+                    .map(|s| s.title.clone())
+            });
+            if let Some(session) = tab.sessions.get(&pane_id) {
+                session.clear_agent_session_report();
+            }
+            tab.reset_agent_session(agent, pane_id, old_title.as_deref(), &self.config);
+            self.status.reset_tab_turn(tab.id);
+            self.workspace.dirty = true;
+        }
+
         // 1. Apply any direct OSC 7501 session_id / title updates immediately (no I/O).
         let mut osc_switched_agents: Vec<HistoryAgent> = Vec::new();
         for tab in &mut self.workspace.tabs {
@@ -1222,7 +1272,10 @@ impl AnkarApp {
                     group_key: group_key.clone(),
                     cwd,
                     agent_pids: info.subtree_pids.clone(),
-                    agent_started_ms: info.agent_started_ms.unwrap_or_else(|| session.spawned_ms()),
+                    agent_started_ms: info
+                        .agent_started_ms
+                        .unwrap_or_else(|| session.spawned_ms())
+                        .max(session.session_reset_ms().unwrap_or(0)),
                     reported_id: info.session_id.clone(),
                     reported_title: info.title.clone(),
                     current_session_id: tab

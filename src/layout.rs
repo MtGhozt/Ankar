@@ -308,6 +308,62 @@ impl Tab {
         changed
     }
 
+    /// Immediately clear the tracked conversation when the user submits `/new` or `/clear`,
+    /// resetting the tab title to the agent's display name (unless hand-renamed) and reverting
+    /// command-launched agent args back to the plain launcher until the new session id is known.
+    pub fn reset_agent_session(
+        &mut self,
+        agent: crate::agent_history::HistoryAgent,
+        pane_id: u64,
+        old_session_title: Option<&str>,
+        config: &crate::config::Config,
+    ) {
+        self.clear_stale_resumed_custom_title(old_session_title);
+        self.resumed_session_id = None;
+        self.session_title = None;
+        if self.custom_title.as_deref().filter(|s| !s.is_empty()).is_none() {
+            let label = agent.display_name().to_string();
+            self.session_name = label.clone();
+            self.title = label;
+        }
+        self.unseen = false;
+        self.last_turn = None;
+        self.needs_you = false;
+        self.blocked_kind = BlockedKind::Other;
+        self.activity = None;
+        self.status_changed_at = Instant::now();
+        if self.status == SessionStatus::Waiting {
+            self.status = SessionStatus::Idle;
+            self.prev_status = SessionStatus::Idle;
+        }
+        if self.profile_id == "command"
+            && self
+                .agent
+                .as_deref()
+                .and_then(crate::agent_history::HistoryAgent::from_name)
+                == Some(agent)
+            && !self.args.iter().any(|a| a.eq_ignore_ascii_case("-NoExit"))
+        {
+            if let Some(prog) = self.program.as_deref().filter(|p| !p.is_empty()) {
+                let cmd = crate::agent_history::resolve_resume_command(agent, config);
+                let script = crate::launchers::launcher_powershell_script(&cmd, &[]);
+                let plain_args = vec!["-NoLogo".into(), "-Command".into(), script];
+                self.args = plain_args.clone();
+                self.command = Some(format!("{prog} {}", plain_args.join(" ")));
+                if let Some(launch) = self.pane_launch.get_mut(&pane_id) {
+                    if launch.profile_id == "command"
+                        && !launch.args.iter().any(|a| a.eq_ignore_ascii_case("-NoExit"))
+                    {
+                        if let Some(lp) = launch.program.as_deref().filter(|p| !p.is_empty()) {
+                            launch.args = plain_args.clone();
+                            launch.command = Some(format!("{lp} {}", plain_args.join(" ")));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn toggle_pane_zoom(&mut self) {
         let pane_count = collect_leaves(&self.layout).len();
         self.zoomed_pane = pane_zoom_toggle(self.zoomed_pane, self.focused_pane, pane_count);
@@ -2089,5 +2145,46 @@ pub(crate) mod tests {
             uuid1,
             &cfg,
         ));
+    }
+
+    #[test]
+    fn reset_agent_session_clears_title_id_and_reverts_launcher_args() {
+        let cfg = crate::config::Config::default();
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        let mut ws = bare(&[("Auditar GameVault", true)]);
+        let tab = &mut ws.tabs[0];
+        let p1 = tab.focused_pane;
+        tab.profile_id = "command".into();
+        tab.program = Some("pwsh.exe".into());
+        tab.agent = Some("Antigravity".into());
+        tab.resumed_session_id = Some(uuid.into());
+        tab.session_title = Some("Auditar GameVault".into());
+        tab.args = vec![
+            "-NoLogo".into(),
+            "-Command".into(),
+            format!("& 'agy' '--conversation' '{uuid}'"),
+        ];
+
+        tab.reset_agent_session(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            Some("Auditar GameVault"),
+            &cfg,
+        );
+        assert!(tab.resumed_session_id.is_none());
+        assert!(tab.session_title.is_none());
+        assert_eq!(tab.shown_name(), "Antigravity");
+        assert_eq!(tab.args, vec!["-NoLogo", "-Command", "& 'agy'"]);
+
+        // Hand-typed custom_title is preserved across reset.
+        tab.custom_title = Some("Mi Tab".into());
+        tab.resumed_session_id = Some(uuid.into());
+        tab.reset_agent_session(
+            crate::agent_history::HistoryAgent::Antigravity,
+            p1,
+            Some("Other"),
+            &cfg,
+        );
+        assert_eq!(tab.shown_name(), "Mi Tab");
     }
 }
