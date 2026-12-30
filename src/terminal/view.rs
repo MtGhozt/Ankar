@@ -67,7 +67,7 @@ impl TerminalView {
                     PendingExternalUrl {
                         url: url.to_string(),
                         host,
-                        focus_pending: true,
+                        focus_cancel: false,
                     },
                 );
             });
@@ -836,7 +836,7 @@ fn external_url_store(session_id: u64) -> egui::Id {
 struct PendingExternalUrl {
     url: String,
     host: String,
-    focus_pending: bool,
+    focus_cancel: bool,
 }
 
 enum ExternalUrlChoice {
@@ -872,6 +872,17 @@ fn show_external_url_confirm(
     pending: &mut PendingExternalUrl,
 ) -> ExternalUrlChoice {
     let mut choice = ExternalUrlChoice::Open;
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    let flip = ctx.input(|i| {
+        i.key_pressed(egui::Key::Tab)
+            || i.key_pressed(egui::Key::ArrowLeft)
+            || i.key_pressed(egui::Key::ArrowRight)
+    });
+    if flip {
+        pending.focus_cancel = !pending.focus_cancel;
+    }
+
     egui::Window::new(t(lang, Key::OpenLink))
         .id(egui::Id::unique(("ankar_external_url_dialog", session_id)))
         .title_bar(false)
@@ -879,40 +890,44 @@ fn show_external_url_confirm(
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .order(egui::Order::Foreground)
-        .frame(
-            egui::Frame::NONE
-                .fill(ui_theme::BG)
-                .stroke(Stroke::new(1.0, ui_theme::BORDER))
-                .corner_radius(CornerRadius::same(ui_theme::RADIUS_POPUP))
-                .inner_margin(12.0),
-        )
+        .frame(ui_theme::confirm_dialog_frame())
         .show(ctx, |ui| {
-            ui.set_width(360.0);
+            ui.set_width(380.0);
             ui.label(ui_theme::text_title(pending.host.clone()));
             ui.add_space(4.0);
-            ui.label(ui_theme::text_sub(pending.url.clone()));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let open_btn = ui.add(
-                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Open))).frame(false),
-                );
-                if pending.focus_pending {
-                    open_btn.request_focus();
-                    pending.focus_pending = false;
-                }
-                ui_theme::paint_focus_if_keyboard(ui.painter(), &open_btn);
-                let cancel_btn = ui.add(
-                    egui::Button::new(ui_theme::text_kbd(t(lang, Key::Cancel))).frame(false),
-                );
-                ui_theme::paint_focus_if_keyboard(ui.painter(), &cancel_btn);
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if open_btn.clicked() || (enter && open_btn.has_focus()) {
-                    choice = ExternalUrlChoice::Go;
-                } else if cancel_btn.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    choice = ExternalUrlChoice::Cancel;
-                }
-            });
+            ui.add(egui::Label::new(ui_theme::text_sub(pending.url.clone())).wrap());
+            ui.add_space(14.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(380.0, 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let open_btn = ui_theme::dialog_pill_btn(ui, t(lang, Key::Open));
+                    if !pending.focus_cancel {
+                        ui_theme::paint_focus_ring(ui.painter(), open_btn.rect);
+                    }
+                    ui.add_space(6.0);
+                    let cancel_btn = ui_theme::dialog_pill_btn(ui, t(lang, Key::Cancel));
+                    if pending.focus_cancel {
+                        ui_theme::paint_focus_ring(ui.painter(), cancel_btn.rect);
+                    }
+                    if cancel_btn.clicked() {
+                        choice = ExternalUrlChoice::Cancel;
+                    } else if open_btn.clicked() {
+                        choice = ExternalUrlChoice::Go;
+                    }
+                },
+            );
         });
+
+    if esc {
+        choice = ExternalUrlChoice::Cancel;
+    } else if enter && matches!(choice, ExternalUrlChoice::Open) {
+        choice = if pending.focus_cancel {
+            ExternalUrlChoice::Cancel
+        } else {
+            ExternalUrlChoice::Go
+        };
+    }
     choice
 }
 
@@ -5058,5 +5073,51 @@ mod tests {
         out.textures_delta.clear();
         assert!(session.quick_peek().content().is_none(), "unhover must drop quick peek");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_url_dialog_uses_pill_buttons_and_keyboard_navigation() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0));
+        let mut pending = PendingExternalUrl {
+            url: "http://127.0.0.1:3000".into(),
+            host: "127.0.0.1".into(),
+            focus_cancel: false,
+        };
+        let key_press = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Tab toggles focus from Open to Cancel, then Enter cancels.
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![key_press(egui::Key::Tab)],
+                ..Default::default()
+            },
+            |ui| {
+                let c = show_external_url_confirm(ui.ctx(), 7, Language::Es, &mut pending);
+                assert!(matches!(c, ExternalUrlChoice::Open));
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pending.focus_cancel);
+
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![key_press(egui::Key::Enter)],
+                ..Default::default()
+            },
+            |ui| {
+                let c = show_external_url_confirm(ui.ctx(), 7, Language::Es, &mut pending);
+                assert!(matches!(c, ExternalUrlChoice::Cancel));
+            },
+        );
+        out.textures_delta.clear();
     }
 }

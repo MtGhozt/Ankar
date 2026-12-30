@@ -18,7 +18,7 @@ const MAX_SNIPPET_LINES: usize = 12;
 const MAX_LINE_CHARS: usize = 96;
 const MAX_THUMB_W: u32 = 260;
 const MAX_THUMB_H: u32 = 180;
-const CARD_MAX_W: f32 = 380.0;
+const CARD_MAX_W: f32 = 420.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeekTarget {
@@ -388,7 +388,7 @@ pub fn paint_peek_card(
     let gap = 6.0;
     let est_h = match content {
         PeekContent::Image { .. } => 230.0,
-        PeekContent::Text { lines, .. } => 56.0 + (lines.len().min(MAX_SNIPPET_LINES) as f32) * 14.0,
+        PeekContent::Text { lines, .. } => 56.0 + (lines.len().min(MAX_SNIPPET_LINES) as f32) * 14.5,
         _ => 64.0,
     };
     let fits_below = row_bottom + gap + est_h <= content_rect.max.y;
@@ -447,7 +447,7 @@ pub fn paint_peek_card(
         .fill(ui_theme::BG)
         .stroke(Stroke::new(1.0, ui_theme::CHIP_BORDER))
         .corner_radius(CornerRadius::same(ui_theme::RADIUS_CARD))
-        .inner_margin(egui::Margin::same(10));
+        .inner_margin(egui::Margin::symmetric(10, 8));
 
     egui::Area::new(anchor_id.with("quick_peek_card"))
         .order(egui::Order::Tooltip)
@@ -503,8 +503,17 @@ pub fn paint_peek_card(
                     PeekContent::Text {
                         lines, truncated, ..
                     } => {
-                        let mono = FontId::new(11.0, FontFamily::Monospace);
-                        for (num, line) in lines {
+                        let mono = FontId::new(11.5, FontFamily::Monospace);
+                        let mut job = egui::text::LayoutJob::default();
+                        job.wrap.max_width = f32::INFINITY;
+                        for (idx, (num, line)) in lines.iter().enumerate() {
+                            if idx > 0 {
+                                job.append(
+                                    "\n",
+                                    0.0,
+                                    egui::TextFormat::simple(mono.clone(), ui_theme::TEXT_FAINT),
+                                );
+                            }
                             let is_target = target.line == Some(*num as u32);
                             let num_color = if is_target {
                                 ui_theme::TEXT
@@ -516,20 +525,18 @@ pub fn paint_peek_card(
                             } else {
                                 ui_theme::TEXT_MUTED
                             };
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(
-                                    egui::RichText::new(format!("{num:>4}"))
-                                        .font(mono.clone())
-                                        .color(num_color),
-                                );
-                                ui.label(
-                                    egui::RichText::new(line)
-                                        .font(mono.clone())
-                                        .color(text_color),
-                                );
-                            });
+                            job.append(
+                                &format!("{num:>4}  "),
+                                0.0,
+                                egui::TextFormat::simple(mono.clone(), num_color),
+                            );
+                            job.append(
+                                line,
+                                0.0,
+                                egui::TextFormat::simple(mono.clone(), text_color),
+                            );
                         }
+                        ui.add(egui::Label::new(job).selectable(false));
                         if *truncated {
                             ui.label(
                                 egui::RichText::new("…")

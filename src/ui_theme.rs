@@ -689,10 +689,6 @@ pub fn text_sub(s: impl Into<String>) -> RichText {
     RichText::new(s).size(SIZE_SUB).color(TEXT_MUTED)
 }
 
-pub fn text_kbd(s: impl Into<String>) -> RichText {
-    RichText::new(s).size(SIZE_KBD).color(TEXT_FAINT)
-}
-
 #[inline]
 pub fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
