@@ -1736,6 +1736,28 @@ impl eframe::App for AnkarApp {
             .show_separator_line(false)
             .show(ui, |ui| {
                 let changes = git.root.as_ref().map(|_| git.totals().map_or((0, 0), |t| (t.1, t.2)));
+                let active_voice_agent = if self.workspace.showing_home {
+                    None
+                } else {
+                    self.workspace.active_tab().and_then(|tab| {
+                        let pane_id = tab.focused_pane;
+                        let session = tab.sessions.get(&pane_id)?;
+                        if session.is_exited() {
+                            return None;
+                        }
+                        let allow_tab_fallback = tab
+                            .pane_launch
+                            .get(&pane_id)
+                            .map(|l| l.profile_id == "command")
+                            .unwrap_or(true);
+                        crate::voice_controls::detect_for_pane(
+                            session.agent().agent_name.as_deref(),
+                            tab.agent.as_deref(),
+                            tab.detected.as_deref(),
+                            allow_tab_fallback,
+                        )
+                    })
+                };
                 let clicks = draw_tab_bar(
                     ui,
                     &mut self.workspace,
@@ -1751,8 +1773,26 @@ impl eframe::App for AnkarApp {
                         updates: &mut self.updates,
                         usage: &mut self.usage,
                         running_usage: &running_usage,
+                        active_voice_agent,
                     },
                 );
+                if let (Some(agent), Some(action)) = (active_voice_agent, clicks.voice_action) {
+                    if let Some(tab) = self.workspace.active_tab_mut() {
+                        let pane_id = tab.focused_pane;
+                        if let Some(session) = tab.sessions.get_mut(&pane_id) {
+                            let snap = session.snapshot();
+                            let bytes = crate::voice_controls::action_bytes(
+                                agent,
+                                action,
+                                snap.win32_input_mode,
+                                snap.mode,
+                            );
+                            if !bytes.is_empty() {
+                                session.write(bytes);
+                            }
+                        }
+                    }
+                }
                 if clicks.reopen_sidebar {
                     self.sidebar.show = true;
                 }

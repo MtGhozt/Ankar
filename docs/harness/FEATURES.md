@@ -78,7 +78,7 @@ What exists today, by theme: behaviour only. Colours, sizes and anatomy live in 
 - CLI: `ankar [PATH]` opens that directory focused (sanitizes Explorer drive roots like `C:\` and spaces);
   `--version` / `--help` print to the parent console in release.
 - Archive, launchers row, palette entries per agent CLI (quoted per shell).
-- Native voice controls pill: bottom-right floating overlay on Antigravity (Mic → `F5` record prompt, Headset → `/voice` voice chat) and Claude Code (Mic → `/voice` voice input) panes; mode-aware PTY encoding (legacy VT, Kitty, `win32-input-mode`), keeps terminal focus on click, zero extra RAM.
+- Native voice controls: Mic (`F5` record prompt) and Headset (`/voice` voice chat) buttons for Antigravity, and Mic (`/voice`) for Claude Code, placed cleanly in the top tab bar beside the usage-limit icons (zero terminal overlap, mode-aware PTY encoding, zero extra RAM).
 - Quick Peek & Image Preview: hovering a file path (immediately with `Ctrl` or after 300 ms plain hover) or a pasted PNG attachment (`image/png`) opens a non-focus-stealing floating preview card (code snippet around `:line` or downscaled PNG thumbnail), loaded off-thread and dropped immediately on unhover.
 
 ## Sidebar

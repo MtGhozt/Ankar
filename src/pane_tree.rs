@@ -224,9 +224,6 @@ pub(crate) fn render_layout(
             &mut tab.layout,
             &mut tab.sessions,
             &tab.pending_panes,
-            &tab.pane_launch,
-            tab.agent.as_deref(),
-            tab.detected.as_deref(),
             &mut tab.focused_pane,
             focused,
             zoom_id,
@@ -252,9 +249,6 @@ pub(crate) fn render_layout(
             layout,
             sessions,
             pending_panes,
-            pane_launch,
-            agent,
-            detected,
             focused_pane,
             zoomed_pane,
             ..
@@ -264,9 +258,6 @@ pub(crate) fn render_layout(
             layout,
             sessions,
             pending_panes,
-            pane_launch,
-            agent.as_deref(),
-            detected.as_deref(),
             focused_pane,
             focused,
             rect,
@@ -343,9 +334,6 @@ fn render_node_zoomed(
     node: &mut LayoutNode,
     sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
     pending_panes: &std::collections::HashMap<u64, crate::layout::PaneSpawnState>,
-    pane_launch: &std::collections::HashMap<u64, crate::layout::PaneLaunch>,
-    tab_agent: Option<&str>,
-    tab_detected: Option<&str>,
     focused_pane: &mut u64,
     focused: u64,
     zoom_id: u64,
@@ -384,16 +372,6 @@ fn render_node_zoomed(
                             .layout(*ui.layout()),
                     );
                     Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                        let allow_tab_fallback = pane_launch
-                            .get(id)
-                            .map(|l| l.profile_id == "command")
-                            .unwrap_or(true);
-                        let voice_agent = crate::voice_controls::detect_for_pane(
-                            session.agent().agent_name.as_deref(),
-                            tab_agent,
-                            tab_detected,
-                            allow_tab_fallback,
-                        );
                         let response = TerminalView::show(
                             ui,
                             session,
@@ -406,7 +384,6 @@ fn render_node_zoomed(
                             lang,
                             config,
                             can_save_config,
-                            voice_agent,
                         );
                         if response.clicked() || (focus_on_hover && response.hovered()) {
                             viewer.pane_focused = false;
@@ -436,9 +413,6 @@ fn render_node_zoomed(
                 first,
                 sessions,
                 pending_panes,
-                pane_launch,
-                tab_agent,
-                tab_detected,
                 focused_pane,
                 focused,
                 zoom_id,
@@ -461,9 +435,6 @@ fn render_node_zoomed(
                 second,
                 sessions,
                 pending_panes,
-                pane_launch,
-                tab_agent,
-                tab_detected,
                 focused_pane,
                 focused,
                 zoom_id,
@@ -540,9 +511,6 @@ fn render_node(
     node: &mut LayoutNode,
     sessions: &mut std::collections::HashMap<u64, crate::terminal::TerminalSession>,
     pending_panes: &std::collections::HashMap<u64, crate::layout::PaneSpawnState>,
-    pane_launch: &std::collections::HashMap<u64, crate::layout::PaneLaunch>,
-    tab_agent: Option<&str>,
-    tab_detected: Option<&str>,
     focused_pane: &mut u64,
     focused: u64,
     rect: egui::Rect,
@@ -581,16 +549,6 @@ fn render_node(
                     );
                     // Edge-to-edge: padding created a visible black frame around TUIs.
                     Frame::NONE.fill(ui_theme::BG).show(&mut child, |ui| {
-                        let allow_tab_fallback = pane_launch
-                            .get(id)
-                            .map(|l| l.profile_id == "command")
-                            .unwrap_or(true);
-                        let voice_agent = crate::voice_controls::detect_for_pane(
-                            session.agent().agent_name.as_deref(),
-                            tab_agent,
-                            tab_detected,
-                            allow_tab_fallback,
-                        );
                         let response = TerminalView::show(
                             ui,
                             session,
@@ -603,7 +561,6 @@ fn render_node(
                             lang,
                             config,
                             can_save_config,
-                            voice_agent,
                         );
                         if response.clicked() || (focus_on_hover && response.hovered()) {
                             viewer.pane_focused = false;
@@ -722,9 +679,6 @@ fn render_node(
                 first,
                 sessions,
                 pending_panes,
-                pane_launch,
-                tab_agent,
-                tab_detected,
                 focused_pane,
                 focused,
                 first_rect,
@@ -751,9 +705,6 @@ fn render_node(
                 second,
                 sessions,
                 pending_panes,
-                pane_launch,
-                tab_agent,
-                tab_detected,
                 focused_pane,
                 focused,
                 second_rect,

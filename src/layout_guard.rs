@@ -153,6 +153,7 @@ mod tests {
                             updates: &mut updates,
                             usage: &mut usage,
                             running_usage: &[],
+                            active_voice_agent: None,
                         },
                     );
                 },

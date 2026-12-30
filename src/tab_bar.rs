@@ -146,6 +146,7 @@ pub(crate) fn draw_tab_bar(
         updates,
         usage,
         running_usage,
+        active_voice_agent,
     } = right;
     let bar_rect = ui.max_rect();
     // Registered first, so every control added later wins the pointer; what is left of the
@@ -173,10 +174,14 @@ pub(crate) fn draw_tab_bar(
     let avail_for_usage = (content.right() - fixed_right_w - slots.tabs_left).max(0.0);
     let usage_n = bar_usage_icon_count(running_usage.len(), avail_for_usage);
     let usage_w = usage_n as f32 * USAGE_ICON_PITCH;
+    let voice_want = active_voice_agent.map_or(0, |a| a.button_count());
+    let avail_for_voice = (avail_for_usage - usage_w).max(0.0);
+    let voice_n = bar_usage_icon_count(voice_want, avail_for_voice);
+    let voice_w = voice_n as f32 * USAGE_ICON_PITCH;
     // The right icons get their own slot; tabs shrink and are clipped to what is left, so
     // they can never slide under the icons and steal their hover.
     let right_rect = egui::Rect::from_min_max(
-        egui::pos2(content.right() - fixed_right_w - usage_w, content.top()),
+        egui::pos2(content.right() - fixed_right_w - usage_w - voice_w, content.top()),
         content.max,
     );
     let chrome_rect = egui::Rect::from_min_max(content.min, egui::pos2(slots.tabs_left, content.bottom()));
@@ -687,6 +692,32 @@ pub(crate) fn draw_tab_bar(
                     usage.toggle_popover(ui.ctx(), agent, config);
                 }
             }
+            if let Some(agent) = active_voice_agent {
+                let caps = agent.capabilities();
+                if voice_n >= 2 && caps.voice_chat {
+                    ui.add_space(6.0);
+                    let tip = crate::voice_controls::tooltip(
+                        agent,
+                        crate::voice_controls::VoiceAction::VoiceChat,
+                        config.language,
+                    );
+                    if bar_tool_icon(ui, crate::voice_controls::paint_headset_icon, tip).clicked() {
+                        clicks.voice_action = Some(crate::voice_controls::VoiceAction::VoiceChat);
+                    }
+                }
+                if voice_n >= 1 && caps.record_prompt {
+                    ui.add_space(6.0);
+                    let tip = crate::voice_controls::tooltip(
+                        agent,
+                        crate::voice_controls::VoiceAction::RecordPrompt,
+                        config.language,
+                    );
+                    if bar_tool_icon(ui, crate::voice_controls::paint_mic_icon, tip).clicked() {
+                        clicks.voice_action =
+                            Some(crate::voice_controls::VoiceAction::RecordPrompt);
+                    }
+                }
+            }
             #[cfg(debug_assertions)]
             {
                 ui.add_space(6.0);
@@ -728,6 +759,7 @@ pub(crate) struct BarRight<'a> {
     pub(crate) updates: &'a mut crate::update::UpdateState,
     pub(crate) usage: &'a mut crate::usage_limits::UsageLimits,
     pub(crate) running_usage: &'a [crate::agent_history::HistoryAgent],
+    pub(crate) active_voice_agent: Option<crate::voice_controls::VoiceAgent>,
 }
 
 /// Right-hand tab-bar buttons clicked this frame.
@@ -743,6 +775,8 @@ pub(crate) struct BarClicks {
     pub(crate) inbox_rect: egui::Rect,
     /// Tab id requested to close from X or middle-click.
     pub(crate) close_tab: Option<u64>,
+    /// Native voice action clicked for the active Antigravity/Claude tab.
+    pub(crate) voice_action: Option<crate::voice_controls::VoiceAction>,
 }
 
 impl Default for BarClicks {
@@ -756,6 +790,7 @@ impl Default for BarClicks {
             tab: false,
             inbox_rect: egui::Rect::NOTHING,
             close_tab: None,
+            voice_action: None,
         }
     }
 }
@@ -1661,6 +1696,7 @@ mod tests {
                             updates: &mut updates,
                             usage: &mut usage,
                             running_usage: &running,
+                            active_voice_agent: None,
                         },
                     );
                 });
@@ -1703,6 +1739,7 @@ mod tests {
                             updates: &mut updates,
                             usage: &mut usage,
                             running_usage: &running,
+                            active_voice_agent: None,
                         },
                     );
                 });
@@ -1741,6 +1778,7 @@ mod tests {
                             updates: &mut updates,
                             usage: &mut usage,
                             running_usage: &[],
+                            active_voice_agent: None,
                         },
                     );
                 });
@@ -1748,5 +1786,86 @@ mod tests {
         );
         out_empty.textures_delta.clear();
         assert!(!usage.open_anchor.is_positive(), "no icon should be laid out without agents");
+    }
+
+    #[test]
+    fn tab_bar_voice_buttons_render_for_antigravity_and_report_clicks() {
+        let ctx = egui::Context::default();
+        ui_theme::apply(&ctx);
+        let mut ws = crate::layout::tests::bare(&[("Antigravity", false)]);
+        let config = Config::default();
+        let mut logos = LogoAtlas::new(&ctx, Vec::new());
+        let mut updates = crate::update::UpdateState::load();
+        let mut usage = crate::usage_limits::UsageLimits::new(std::sync::Arc::new(
+            std::sync::Mutex::new(crate::stats::AnkarStatsStore::default()),
+        ));
+        let mut show_menu = false;
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1100.0, TAB_BAR_H));
+
+        let mut out_none = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bar),
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                    let clicks = draw_tab_bar(
+                        ui,
+                        &mut ws,
+                        &mut show_menu,
+                        &config,
+                        &mut logos,
+                        true,
+                        BarRight {
+                            changes: None,
+                            inbox_open: false,
+                            inbox_unread: false,
+                            inbox_needs: false,
+                            updates: &mut updates,
+                            usage: &mut usage,
+                            running_usage: &[],
+                            active_voice_agent: None,
+                        },
+                    );
+                    assert!(clicks.voice_action.is_none());
+                });
+            },
+        );
+        out_none.textures_delta.clear();
+
+        let mut out_agy = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bar),
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                    let clicks = draw_tab_bar(
+                        ui,
+                        &mut ws,
+                        &mut show_menu,
+                        &config,
+                        &mut logos,
+                        true,
+                        BarRight {
+                            changes: None,
+                            inbox_open: false,
+                            inbox_unread: false,
+                            inbox_needs: false,
+                            updates: &mut updates,
+                            usage: &mut usage,
+                            running_usage: &[],
+                            active_voice_agent: Some(crate::voice_controls::VoiceAgent::Antigravity),
+                        },
+                    );
+                    assert!(clicks.voice_action.is_none());
+                });
+            },
+        );
+        out_agy.textures_delta.clear();
+        assert!(
+            out_agy.shapes.len() > out_none.shapes.len(),
+            "Antigravity voice buttons should paint icons in the tab bar"
+        );
     }
 }

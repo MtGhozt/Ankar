@@ -1,22 +1,16 @@
-//! Floating native-voice trigger pill for agent panes (Antigravity, Claude Code).
-//! Sends the agent's own keyboard shortcut or slash command into the PTY (zero extra RAM).
+//! Native-voice trigger buttons for agent tabs (Antigravity, Claude Code) rendered in the
+//! top tab bar beside the usage-limit icons. Sends the agent's own shortcut/slash command
+//! into the active PTY (zero extra RAM, never overlaps terminal text).
 
 use crate::i18n::{t, Key, Language};
 use crate::terminal::bindings::{
     kitty_key_bytes, map_key, win32_input_bytes, win32_text_bytes, KeyAction, KeyEventKind,
 };
-use crate::ui_theme;
 use alacritty_terminal::term::TermMode;
-use egui::{Color32, CornerRadius, CursorIcon, Modifiers, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, Modifiers, Pos2, Rect, Shape, Stroke, Vec2};
 use std::f32::consts::PI;
 
-const PILL_H: f32 = 26.0;
-const BTN_SIZE: f32 = 20.0;
-const PAD: f32 = 3.0;
-const GAP: f32 = 2.0;
-const RIGHT_INSET: f32 = 10.0;
-const BOTTOM_INSET: f32 = 28.0;
-const ICON_STROKE: f32 = 1.35;
+const ICON_STROKE: f32 = 1.4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoiceAgent {
@@ -34,13 +28,6 @@ pub struct VoiceCapabilities {
 pub enum VoiceAction {
     RecordPrompt,
     VoiceChat,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VoicePillLayout {
-    pub rect: Rect,
-    pub record_btn: Rect,
-    pub voice_chat_btn: Option<Rect>,
 }
 
 impl VoiceAgent {
@@ -64,6 +51,11 @@ impl VoiceAgent {
             },
         }
     }
+
+    pub const fn button_count(self) -> usize {
+        let caps = self.capabilities();
+        caps.record_prompt as usize + caps.voice_chat as usize
+    }
 }
 
 /// Detect whether this pane runs a native-voice agent.
@@ -83,6 +75,15 @@ pub fn detect_for_pane(
     tab_agent
         .and_then(VoiceAgent::from_name)
         .or_else(|| tab_detected.and_then(VoiceAgent::from_name))
+}
+
+pub fn tooltip(agent: VoiceAgent, action: VoiceAction, lang: Language) -> &'static str {
+    match (agent, action) {
+        (VoiceAgent::Antigravity, VoiceAction::RecordPrompt) => t(lang, Key::VoiceRecordPrompt),
+        (VoiceAgent::Antigravity, VoiceAction::VoiceChat) => t(lang, Key::VoiceChat),
+        (VoiceAgent::Claude, VoiceAction::RecordPrompt) => t(lang, Key::VoiceInput),
+        (VoiceAgent::Claude, VoiceAction::VoiceChat) => t(lang, Key::VoiceChat),
+    }
 }
 
 fn legacy_key_bytes(key: egui::Key, mode: TermMode) -> Vec<u8> {
@@ -148,38 +149,7 @@ pub fn action_bytes(
     }
 }
 
-/// Bottom-right floating pill geometry inside `pane`. Returns `None` when the pane is too small.
-pub fn pill_layout(pane: Rect, agent: VoiceAgent) -> Option<VoicePillLayout> {
-    if pane.width() < 180.0 || pane.height() < 80.0 {
-        return None;
-    }
-    let caps = agent.capabilities();
-    if !caps.record_prompt {
-        return None;
-    }
-    let count = if caps.voice_chat { 2.0 } else { 1.0 };
-    let width = PAD * 2.0 + BTN_SIZE * count + GAP * (count - 1.0);
-    let top = (pane.bottom() - BOTTOM_INSET - PILL_H).max(pane.top() + 8.0);
-    let left = (pane.right() - RIGHT_INSET - width).max(pane.left() + 8.0);
-    let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, PILL_H));
-    let record_btn = Rect::from_min_size(
-        Pos2::new(rect.left() + PAD, rect.top() + PAD),
-        Vec2::splat(BTN_SIZE),
-    );
-    let voice_chat_btn = caps.voice_chat.then(|| {
-        Rect::from_min_size(
-            Pos2::new(record_btn.right() + GAP, rect.top() + PAD),
-            Vec2::splat(BTN_SIZE),
-        )
-    });
-    Some(VoicePillLayout {
-        rect,
-        record_btn,
-        voice_chat_btn,
-    })
-}
-
-fn paint_mic_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
+pub fn paint_mic_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let capsule = Rect::from_center_size(center + Vec2::new(0.0, -2.0), Vec2::new(5.0, 7.4));
     painter.rect_stroke(capsule, CornerRadius::same(3), stroke, egui::StrokeKind::Middle);
@@ -207,7 +177,7 @@ fn paint_mic_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     );
 }
 
-fn paint_headset_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
+pub fn paint_headset_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let arch_center = center + Vec2::new(0.0, 0.2);
     let r = 4.8;
@@ -241,90 +211,6 @@ fn paint_headset_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     painter.circle_filled(Pos2::new(center.x + 0.2, arch_center.y + 5.2), 1.1, color);
 }
 
-/// Paint the floating voice pill in the foreground layer and return any clicked action.
-pub fn paint_pill(
-    ui: &Ui,
-    pane: Rect,
-    session_id: u64,
-    agent: VoiceAgent,
-    lang: Language,
-) -> Option<VoiceAction> {
-    let layout = pill_layout(pane, agent)?;
-    let mut clicked = None;
-    egui::Area::new(egui::Id::unique(("ankar_voice_pill", session_id)))
-        .order(egui::Order::Foreground)
-        .fixed_pos(layout.rect.min)
-        .default_size(layout.rect.size())
-        .interactable(true)
-        .movable(false)
-        .show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(layout.rect.size(), Sense::hover());
-            let shift = rect.min - layout.rect.min;
-            let rec_rect = layout.record_btn.translate(shift);
-            let painter = ui.painter();
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(ui_theme::RADIUS_PILL),
-                ui_theme::BG.gamma_multiply(0.92),
-            );
-            painter.rect_stroke(
-                rect,
-                CornerRadius::same(ui_theme::RADIUS_PILL),
-                Stroke::new(1.0, ui_theme::CHIP_BORDER),
-                egui::StrokeKind::Inside,
-            );
-
-            let rec_tip = match agent {
-                VoiceAgent::Antigravity => t(lang, Key::VoiceRecordPrompt),
-                VoiceAgent::Claude => t(lang, Key::VoiceInput),
-            };
-            let rec_resp = ui
-                .interact(
-                    rec_rect,
-                    egui::Id::unique(("voice_rec", session_id)),
-                    Sense::click(),
-                )
-                .on_hover_text(rec_tip);
-            if rec_resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                painter.circle_filled(rec_rect.center(), BTN_SIZE * 0.5, ui_theme::SURFACE_SEL);
-            }
-            let rec_color = if rec_resp.hovered() {
-                ui_theme::TEXT
-            } else {
-                ui_theme::TEXT_MUTED
-            };
-            paint_mic_icon(painter, rec_rect.center(), rec_color);
-            if rec_resp.clicked() {
-                clicked = Some(VoiceAction::RecordPrompt);
-            }
-
-            if let Some(chat_rect) = layout.voice_chat_btn.map(|r| r.translate(shift)) {
-                let chat_resp = ui
-                    .interact(
-                        chat_rect,
-                        egui::Id::unique(("voice_chat", session_id)),
-                        Sense::click(),
-                    )
-                    .on_hover_text(t(lang, Key::VoiceChat));
-                if chat_resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    painter.circle_filled(chat_rect.center(), BTN_SIZE * 0.5, ui_theme::SURFACE_SEL);
-                }
-                let chat_color = if chat_resp.hovered() {
-                    ui_theme::TEXT
-                } else {
-                    ui_theme::TEXT_MUTED
-                };
-                paint_headset_icon(painter, chat_rect.center(), chat_color);
-                if chat_resp.clicked() {
-                    clicked = Some(VoiceAction::VoiceChat);
-                }
-            }
-        });
-    clicked
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,12 +229,10 @@ mod tests {
             detect_for_pane(Some("claude"), None, None, false),
             Some(VoiceAgent::Claude)
         );
-        // Pane running another agent never falls back to tab_agent.
         assert_eq!(
             detect_for_pane(Some("opencode"), Some("Antigravity"), None, true),
             None
         );
-        // Tab fallback works for launcher/command panes, not split plain-shell panes.
         assert_eq!(
             detect_for_pane(None, Some("Antigravity"), None, true),
             Some(VoiceAgent::Antigravity)
@@ -362,25 +246,12 @@ mod tests {
             None
         );
 
-        assert_eq!(
-            VoiceAgent::Antigravity.capabilities(),
-            VoiceCapabilities {
-                record_prompt: true,
-                voice_chat: true,
-            }
-        );
-        assert_eq!(
-            VoiceAgent::Claude.capabilities(),
-            VoiceCapabilities {
-                record_prompt: true,
-                voice_chat: false,
-            }
-        );
+        assert_eq!(VoiceAgent::Antigravity.button_count(), 2);
+        assert_eq!(VoiceAgent::Claude.button_count(), 1);
     }
 
     #[test]
     fn action_bytes_encodes_legacy_kitty_and_win32_modes() {
-        // Legacy VT
         assert_eq!(
             action_bytes(VoiceAgent::Antigravity, VoiceAction::RecordPrompt, false, TermMode::empty()),
             b"\x1b[15~"
@@ -397,92 +268,15 @@ mod tests {
             action_bytes(VoiceAgent::Claude, VoiceAction::VoiceChat, false, TermMode::empty()).is_empty()
         );
 
-        // Kitty REPORT_ALL_KEYS + REPORT_EVENT_TYPES
         let kitty_all = TermMode::REPORT_ALL_KEYS_AS_ESC | TermMode::REPORT_EVENT_TYPES;
         let f5_kitty = action_bytes(VoiceAgent::Antigravity, VoiceAction::RecordPrompt, false, kitty_all);
         assert_eq!(f5_kitty, b"\x1b[15~\x1b[15;1:3~");
         let voice_kitty = action_bytes(VoiceAgent::Antigravity, VoiceAction::VoiceChat, false, kitty_all);
         assert_eq!(voice_kitty, b"/voice\x1b[13u\x1b[13;1:3u");
 
-        // win32-input-mode takes precedence
         let f5_w32 = action_bytes(VoiceAgent::Antigravity, VoiceAction::RecordPrompt, true, kitty_all);
         assert_eq!(f5_w32, b"\x1b[116;63;0;1;0;1_\x1b[116;63;0;0;0;1_");
         let voice_w32 = action_bytes(VoiceAgent::Antigravity, VoiceAction::VoiceChat, true, TermMode::empty());
         assert!(voice_w32.ends_with(b"\x1b[13;28;13;1;0;1_\x1b[13;28;0;0;0;1_"));
-    }
-
-    #[test]
-    fn pill_layout_stays_inside_pane_and_hides_when_too_small() {
-        let tiny = Rect::from_min_size(Pos2::ZERO, Vec2::new(150.0, 200.0));
-        assert!(pill_layout(tiny, VoiceAgent::Antigravity).is_none());
-        let short = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 70.0));
-        assert!(pill_layout(short, VoiceAgent::Antigravity).is_none());
-
-        let pane = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(600.0, 400.0));
-        let agy = pill_layout(pane, VoiceAgent::Antigravity).unwrap();
-        assert!(pane.contains_rect(agy.rect));
-        assert!(agy.rect.contains_rect(agy.record_btn));
-        let chat = agy.voice_chat_btn.unwrap();
-        assert!(agy.rect.contains_rect(chat));
-        assert!(chat.left() > agy.record_btn.right());
-
-        let claude = pill_layout(pane, VoiceAgent::Claude).unwrap();
-        assert!(pane.contains_rect(claude.rect));
-        assert!(claude.voice_chat_btn.is_none());
-        assert!(claude.rect.width() < agy.rect.width());
-    }
-
-    #[test]
-    fn paint_pill_click_triggers_record_and_voice_chat_within_bounds() {
-        let ctx = egui::Context::default();
-        ui_theme::apply(&ctx);
-        let pane = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0));
-        let layout = pill_layout(pane, VoiceAgent::Antigravity).unwrap();
-
-        let click_at = |pos: Pos2| -> Option<VoiceAction> {
-            let mut got = None;
-            let frames = [
-                vec![],
-                vec![egui::Event::PointerMoved(pos)],
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-            ];
-            for events in frames {
-                let raw = egui::RawInput {
-                    screen_rect: Some(pane),
-                    events,
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(raw, |ui| {
-                    if let Some(a) = paint_pill(ui, pane, 42, VoiceAgent::Antigravity, Language::Es) {
-                        got = Some(a);
-                    }
-                });
-                out.textures_delta.clear();
-            }
-            got
-        };
-
-        assert_eq!(click_at(layout.record_btn.center()), Some(VoiceAction::RecordPrompt));
-        assert_eq!(
-            click_at(layout.voice_chat_btn.unwrap().center()),
-            Some(VoiceAction::VoiceChat)
-        );
     }
 }
