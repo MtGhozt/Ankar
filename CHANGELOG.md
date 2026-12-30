@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 0.4.3 — 2026-12-30
+
+- **Preview & dialogs:** Tightened Quick Peek code card line spacing using a single layout job and switched the external URL confirmation dialog to the standard modal frame and pill buttons.
+- **Voice controls:** Moved the Mic and Headset voice buttons from the bottom-right terminal overlay into the top tab bar beside the agent usage icons so they never overlap terminal status lines.
+- **Sessions:** Reset agent tab titles and saved resume arguments immediately when submitting `/new` or `/clear`, instead of waiting for background session rechecks.
+
 ## 0.4.2 — 2026-12-29
 
 - **Home:** Long project/session card titles and subtitles ellipsize cleanly inside card bounds and clamp card widths in narrow viewports.

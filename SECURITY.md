@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---|---|
-| 0.4.2 | yes |
+| 0.4.3 | yes |
 | earlier | no |
 
 Security fixes go into the latest release. Older installers are not patched in place.
