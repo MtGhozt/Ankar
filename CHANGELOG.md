@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 0.4.2 — 2026-12-29
+
+- **Home:** Long project/session card titles and subtitles ellipsize cleanly inside card bounds and clamp card widths in narrow viewports.
+- **Sessions:** Command-launched agent tabs keep their saved launch args synced to the active session ID (and upgrade stale `sessions.json` entries on restore) so reopening Ankar resumes the current conversation instead of starting a blank one; live `/new` tracking now clears stale OSC 7501 titles on session switch, detects Kitty and numpad Enter submits, tolerates whole-second DB timestamps, handles extra Enters in multi-tab projects, and extends bounded rechecks (+2 s / +5 s / +12 s) with guarded cancellation.
+- **Voice controls:** Discreet bottom-right floating pill on Antigravity (Mic `F5` record prompt + Headset `/voice` voice chat) and Claude Code (Mic `/voice` voice input) panes with mode-aware PTY encoding (legacy VT, Kitty, `win32-input-mode`), localized EN/ES tooltips, preserved terminal focus, and zero extra RAM.
+- **Preview (Quick Peek & Image Preview):** Floating non-focus-stealing hover card for file paths (code snippet centered on `:line`) and `.png` files / clipboard `image/png` attachments (downscaled thumbnail, decoded off-thread and freed immediately on unhover; immediate with `Ctrl` or after 300 ms plain hover).
+
 ## 0.4.1 — 2026-12-29
 
 - **Sidebar:** Pinned sessions stay inside their project (sorted first, red left accent bar + red pin marker; removed the separate Pinned section and deprecated `show_pinned_section`).
